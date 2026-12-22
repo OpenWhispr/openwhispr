@@ -250,6 +250,42 @@
       "title": "Errore di avvio di OpenWhispr",
       "message": "Impossibile avviare l'applicazione:\n\n{{error}}\n\nSegnala questo problema."
     },
+    "sandboxError": {
+      "title": "Impossibile avviare OpenWhispr",
+      "message": "Windows ha arrestato i processi in sandbox di OpenWhispr, quindi non è stato possibile aprirne la finestra.",
+      "cause": "Di solito significa che alla cartella di OpenWhispr manca un'autorizzazione necessaria alle app Windows in sandbox.",
+      "repairHint": "La riparazione aggiunge questa autorizzazione alla cartella e riavvia OpenWhispr.",
+      "reinstallHint": "La reinstallazione di OpenWhispr aggiunge questa autorizzazione.",
+      "programFilesHint": "OpenWhispr è installato in Program Files, dove l'autorizzazione necessaria alle app Windows in sandbox è già presente, quindi è stato qualcos'altro ad arrestare i processi in sandbox di OpenWhispr. La pagina di assistenza spiega cosa controllare e come segnalare il problema.",
+      "codeIntegrityHint": "Smart App Control o un criterio di App Control ha bloccato parte di OpenWhispr.",
+      "processes": "Processi arrestati:",
+      "processLine": "{{process}}: {{reason}}, codice di uscita {{exitCode}}",
+      "noProcesses": "Nessun processo ha indicato il motivo dell'arresto.",
+      "error": "Errore: {{error}}",
+      "logPath": "Dettagli salvati in {{path}}",
+      "afterRepair": {
+        "message": "OpenWhispr non si avvia ancora dopo la riparazione delle autorizzazioni.",
+        "detail": "L'autorizzazione è stata aggiunta alla cartella, ma Windows continua ad arrestare i processi in sandbox di OpenWhispr. La pagina di assistenza spiega cos'altro controllare e come segnalare il problema."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr non è riuscito a riparare le autorizzazioni della cartella.",
+        "detail": "Esegui questo comando nel Prompt dei comandi, come amministratore se OpenWhispr è installato per tutti gli utenti, poi avvia di nuovo OpenWhispr:",
+        "reinstall": "Anche la reinstallazione di OpenWhispr aggiunge questa autorizzazione.",
+        "reason": "Motivo: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls non è terminato in tempo.",
+          "couldNotRun": "Impossibile eseguire icacls ({{code}}).",
+          "accessDenied": "Windows ha negato l'accesso alla cartella.",
+          "exitCode": "icacls si è arrestato con codice di uscita {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Ripara autorizzazioni e riavvia",
+        "help": "Ottieni aiuto",
+        "copyCommand": "Copia comando",
+        "quit": "Esci"
+      }
+    },
     "globeHotkey": {
       "title": "Scorciatoia Globe non disponibile",
       "message": "OpenWhispr non è riuscito ad attivare la scorciatoia del tasto Globe.",

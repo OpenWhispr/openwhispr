@@ -383,6 +383,32 @@ const { ensureYdotool } = require("./src/helpers/ensureYdotool");
 const sidecarRegistry = require("./src/helpers/sidecarRegistry");
 const { reapStaleSidecars } = require("./src/helpers/sidecarReaper");
 const { resolvePrewarmModel } = require("./src/helpers/localServerPolicy");
+const startupFailureLog = require("./src/helpers/startupFailureLog");
+const windowsSandboxStartup = require("./src/helpers/windowsSandboxStartup");
+
+// Windows can stop Chromium's sandboxed processes before the first window
+// commits, and their exits are then the only clue to why startup failed
+// (#2555). The first ones can come before app ready, so they're recorded from
+// here until the app is up.
+const startupExitRecorder =
+  process.platform === "win32"
+    ? windowsSandboxStartup.createProcessExitRecorder({
+        onRecord: (exit) =>
+          startupFailureLog.writeStartupFailureLog(
+            "Process gone during startup",
+            windowsSandboxStartup.describeProcessExit(exit)
+          ),
+      })
+    : null;
+if (startupExitRecorder) {
+  app.on("child-process-gone", (_event, details) => startupExitRecorder.record(details));
+  app.on("render-process-gone", (_event, _contents, details) =>
+    startupExitRecorder.record({ ...details, type: "Renderer" })
+  );
+}
+// Set once startup has failed, so a second launch doesn't open windows behind
+// the failure dialog.
+let startupFailed = false;
 
 // Manager instances - initialized after app.whenReady()
 let debugLogger = null;
@@ -1844,7 +1870,7 @@ async function startApp() {
   const startMinimized = environmentManager.getStartMinimized() || launchedHidden;
   if (debugLogger) debugLogger.info("Start minimized", { enabled: startMinimized, launchedHidden });
   windowManager.startedMinimized = startMinimized;
-  await windowManager.createMainWindow();
+  await windowManager.createMainWindow({ reportInitialLoadFailure: false });
   await checkStartupHold();
   if (!startMinimized) {
     await windowManager.createControlPanelWindow();
@@ -2754,6 +2780,144 @@ async function startApp() {
   }
 }
 
+// Only resume known navigation actions. Authentication callbacks must never
+// be replayed by a relaunch, even when their query contains a navigation URL.
+function canResumeStartupLink(value) {
+  if (value.length > 4096 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.protocol !== `${OAUTH_PROTOCOL}:` || url.username || url.password || url.port || url.hash)
+    return false;
+  if (url.hostname === "enterprise-audio-test") {
+    return Boolean(
+      require("./src/helpers/enterpriseAudioDeepLink").parseEnterpriseAudioDeepLink(
+        value,
+        OAUTH_PROTOCOL
+      )
+    );
+  }
+  if (url.hostname === "affiliate") {
+    const links = require("./src/helpers/affiliateLinks");
+    const config = links.configuration();
+    return Boolean(config && links.parseArrival(value, OAUTH_PROTOCOL, config.domain));
+  }
+  if (url.search) return false;
+  if (isNoteDeepLink(value)) return Boolean(parseNoteCloudId(value));
+  if (isInvitationDeepLink(value)) return /^\/[^/]+$/.test(url.pathname);
+  return url.hostname === "upgrade-success" && ["", "/"].includes(url.pathname);
+}
+
+// How long a failed first load waits for the renderer's exit, which Electron
+// reports after loadFile() has already rejected.
+const SANDBOX_EXIT_WAIT_MS = 500;
+
+function showGenericStartupError(error) {
+  try {
+    dialog.showErrorBox(
+      i18nMain.t("startup.error.title"),
+      i18nMain.t("startup.error.message", { error: error?.message || String(error) })
+    );
+  } finally {
+    app.exit(1);
+  }
+}
+
+// Every failed launch ends here. On Windows, a main window that never loaded
+// because the sandbox stopped its processes (#2555) gets a dialog that says so
+// and can repair the install folder's permissions; anything else keeps the
+// generic error. Whatever goes wrong in here still ends in that error and an exit.
+async function reportStartupFailure(error, { isShuttingDown = () => false } = {}) {
+  startupFailed = true;
+  console.error("Failed to start app:", error);
+  // A quit already under way (an update install) owns the exit. isShuttingDown
+  // also sees a quit that began before the window manager existed.
+  const quitting = () => isShuttingDown() || Boolean(windowManager?.isQuitting);
+  try {
+    if (
+      startupExitRecorder &&
+      error?.startupStage === windowsSandboxStartup.MAIN_WINDOW_LOAD_STAGE
+    ) {
+      await startupExitRecorder.waitForRenderer(SANDBOX_EXIT_WAIT_MS);
+    }
+    const exits = startupExitRecorder?.list() ?? [];
+    startupExitRecorder?.close();
+    const sandboxFailure = windowsSandboxStartup.classifyStartupFailure({
+      platform: process.platform,
+      error,
+      exits,
+    });
+    const failure = {
+      error: windowsSandboxStartup.redactUserPaths(String(error?.message || error)),
+      errno: error?.errno,
+      stage: error?.startupStage,
+      sandboxFailure: Boolean(sandboxFailure),
+      exits: exits.map((exit) => windowsSandboxStartup.describeProcessExit(exit)),
+    };
+    const logPath = startupFailureLog.writeStartupFailureLog("Startup failed", failure);
+    debugLogger?.error("Startup failed", failure);
+
+    if (quitting()) return;
+    if (!sandboxFailure) {
+      showGenericStartupError(error);
+      return;
+    }
+
+    const installDir = path.dirname(process.execPath);
+    const afterRepair = process.argv.includes(windowsSandboxStartup.SANDBOX_REPAIRED_FLAG);
+    const codeIntegrity = windowsSandboxStartup.hasCodeIntegrityExit(sandboxFailure.exits);
+    const programFiles = windowsSandboxStartup.isUnderProgramFiles(installDir);
+    const canRepair = app.isPackaged && !afterRepair && !codeIntegrity && !programFiles;
+    const { clipboard } = require("electron");
+    const { execFileSync } = require("child_process");
+    const { openExternalUrl } = require("./src/helpers/externalUrlOpener");
+    const outcome = windowsSandboxStartup.runSandboxFailureFlow({
+      t: (key, options) => i18nMain.t(key, options),
+      error,
+      exits: sandboxFailure.exits,
+      logPath,
+      canRepair,
+      afterRepair,
+      codeIntegrity,
+      programFiles,
+      installDir,
+      // Synchronous, so nothing on the main thread can act on a child's crash
+      // and end the app while the dialog is open.
+      showMessageBoxSync: (options) => dialog.showMessageBoxSync(options),
+      openHelp: () => openExternalUrl(windowsSandboxStartup.SANDBOX_HELP_URL),
+      writeClipboard: (text) => clipboard.writeText(text),
+      repair: () =>
+        windowsSandboxStartup.repairInstallFolderPermissions({
+          installDir,
+          execFileSyncImpl: execFileSync,
+        }),
+      onRepairResult: (result) =>
+        startupFailureLog.writeStartupFailureLog(
+          result.ok
+            ? "Repaired install folder permissions"
+            : "Could not repair install folder permissions",
+          {
+            installDir: windowsSandboxStartup.redactUserPaths(installDir),
+            ...(result.ok ? {} : { reason: result.reason }),
+          }
+        ),
+    });
+    if (outcome === "relaunch") {
+      app.relaunch({
+        args: windowsSandboxStartup.relaunchArgsAfterRepair({
+          argv: process.argv,
+          protocol: OAUTH_PROTOCOL,
+          canResumeLink: canResumeStartupLink,
+        }),
+      });
+      app.exit(0);
+      return;
+    }
+    app.exit(1);
+  } catch (handlerError) {
+    console.error("Startup failure handler failed:", handlerError);
+    if (!quitting()) showGenericStartupError(error);
+  }
+}
+
 ipcMain.on("mac-accessibility-features-ready", (_event, expectedAccountScope) => {
   if (process.platform !== "darwin") return;
   if (expectedAccountScope) {
@@ -2782,7 +2946,7 @@ ipcMain.on("limit-reached", (_event, data) => {
 if (gotSingleInstanceLock) {
   app.on("second-instance", async (_event, commandLine) => {
     await app.whenReady();
-    if (!windowManager) {
+    if (!windowManager || startupFailed) {
       return;
     }
 
@@ -2855,15 +3019,10 @@ if (gotSingleInstanceLock) {
         });
       }
 
-      startApp().catch((error) => {
-        console.error("Failed to start app:", error);
-        if (isShuttingDown) return;
-        dialog.showErrorBox(
-          i18nMain.t("startup.error.title"),
-          i18nMain.t("startup.error.message", { error: error.message })
-        );
-        app.exit(1);
-      });
+      startApp().then(
+        () => startupExitRecorder?.close(),
+        (error) => reportStartupFailure(error, { isShuttingDown: () => isShuttingDown })
+      );
     });
 
   app.on("window-all-closed", () => {

@@ -27,6 +27,7 @@ const {
 const { pathToFileURL } = require("url");
 const dockManager = require("./dockManager");
 const { i18nMain } = require("./i18nMain");
+const { MAIN_WINDOW_LOAD_STAGE } = require("./windowsSandboxStartup");
 const { NotificationDismissTimer, getNotificationTimeoutMs } = require("./notificationTimer");
 const {
   DICTATION_LIFECYCLE,
@@ -155,7 +156,11 @@ class WindowManager {
     });
   }
 
-  async createMainWindow() {
+  // Startup passes reportInitialLoadFailure: false and reports a failed first
+  // load itself (main.js reportStartupFailure, #2555), so the user sees one
+  // dialog that explains it rather than this generic one on top.
+  async createMainWindow({ reportInitialLoadFailure = true } = {}) {
+    let initialLoadPending = true;
     // The agent window anchors above a center-docked dictation pill, so it
     // follows once the pill has moved.
     void plasmaWorkAreas.start(async () => {
@@ -194,7 +199,7 @@ class WindowManager {
               this.mainWindow.reload();
             }
           }, 2000);
-        } else {
+        } else if (reportInitialLoadFailure || !initialLoadPending) {
           this.showLoadFailureDialog(
             i18nMain.t("window.voiceRecorderTitle"),
             errorCode,
@@ -224,7 +229,15 @@ class WindowManager {
       this._notifyMainWindowHorizontalDirection();
     });
 
-    await this.loadMainWindow();
+    try {
+      await this.loadMainWindow();
+    } catch (error) {
+      // Lets the startup failure handler tell this load from any other step.
+      if (error && typeof error === "object") error.startupStage = MAIN_WINDOW_LOAD_STAGE;
+      throw error;
+    } finally {
+      initialLoadPending = false;
+    }
     await this.initializeHotkey();
     this.dragManager.setTargetWindow(this.mainWindow);
     MenuManager.setupMainMenu(() => this.openSettings());
