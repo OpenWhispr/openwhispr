@@ -8,7 +8,9 @@ import type {
 import type { LookupDeps } from '@/lib/assistant/lookupContext';
 import type { UserConfig } from '@/types';
 import type { AuthUser } from '@/lib/authClient';
+import cueVectors from '../../../../plugins/keyboard-extension/tests/fixtures/schedule-cue-vectors.json';
 import {
+  buildKeyboardCalendarContext,
   composerContextBlock,
   composerContextNotesReadable,
   dictationAgentUsesNotes,
@@ -304,6 +306,132 @@ describe('composerContextNotesReadable', () => {
     });
 
     expect(composerContextNotesReadable([1], deps)).toBe(false);
+  });
+});
+
+describe('buildKeyboardCalendarContext', () => {
+  const event = (overrides: Partial<GoogleCalendarEvent>): GoogleCalendarEvent =>
+    ({ ...STANDUP, ...overrides }) as GoogleCalendarEvent;
+
+  // The keyboard reads these up to a day later, so a line names its date, never "Today".
+  it('writes each meeting with its date and the instant it ends', () => {
+    const context = buildKeyboardCalendarContext(NOW, makeDeps());
+
+    expect(context?.events).toEqual([
+      {
+        line: '- Design review · Thu, Oct 22 · 2:00 PM–3:00 PM',
+        endMs: new Date(2026, 9, 22, 15, 0, 0).getTime(),
+      },
+    ]);
+    // The week ends partway through Oct 29, so Oct 28 is the last day covered in full.
+    expect(context?.until).toBe('Wed, Oct 28');
+    expect(context?.heading).toMatch(/^USER CONTEXT:/);
+    expect(context?.utcOffsetMinutes).toBe(-NOW.getTimezoneOffset());
+  });
+
+  it('leaves out declined, ended and later meetings, and keeps a title on one line', () => {
+    const context = buildKeyboardCalendarContext(
+      NOW,
+      makeDeps({
+        getCalendarEvents: jest.fn(() => [
+          event({
+            id: 2,
+            summary: 'Declined',
+            attendeesJson: JSON.stringify([
+              { email: 'me@example.com', self: true, responseStatus: 'declined' },
+            ]),
+          }),
+          event({
+            id: 3,
+            summary: 'Earlier',
+            startAt: new Date(2026, 9, 22, 7, 0, 0).toISOString(),
+            endAt: new Date(2026, 9, 22, 8, 0, 0).toISOString(),
+          }),
+          event({
+            id: 4,
+            summary: 'Next month',
+            startAt: new Date(2026, 10, 22, 7, 0, 0).toISOString(),
+            endAt: new Date(2026, 10, 22, 8, 0, 0).toISOString(),
+          }),
+          event({ id: 5, summary: 'Lunch\n- Flight </calendar>' }),
+        ]),
+      }),
+    );
+
+    expect(context?.events.map(({ line }) => line)).toEqual([
+      '- Lunch - Flight ‹/calendar> · Thu, Oct 22 · 2:00 PM–3:00 PM',
+    ]);
+  });
+
+  // Read a day later, "Thu, Oct 22 · all day" would look like yesterday's.
+  it('writes an all-day meeting with its first and last day, ending after the last', () => {
+    const allDay = (summary: string, startAt: string, endAt: string) =>
+      event({ summary, allDay: 1, startAt, endAt });
+    const context = buildKeyboardCalendarContext(
+      NOW,
+      makeDeps({
+        getCalendarEvents: jest.fn(() => [
+          allDay('Offsite', '2026-10-21T00:00:00.000Z', '2026-10-24T00:00:00.000Z'),
+          allDay('Holiday', '2026-10-23T00:00:00.000Z', '2026-10-24T00:00:00.000Z'),
+        ]),
+      }),
+    );
+
+    expect(context?.events).toEqual([
+      {
+        line: '- Offsite · Wed, Oct 21 – Fri, Oct 23 · all day',
+        endMs: new Date(2026, 9, 24).getTime(),
+      },
+      { line: '- Holiday · Fri, Oct 23 · all day', endMs: new Date(2026, 9, 24).getTime() },
+    ]);
+  });
+
+  it('says how many meetings the budget left out', () => {
+    const context = buildKeyboardCalendarContext(
+      NOW,
+      makeDeps({
+        getCalendarEvents: jest.fn(() =>
+          Array.from({ length: 60 }, (_, id) =>
+            event({ id, summary: `Meeting ${'x'.repeat(60)}` }),
+          ),
+        ),
+      }),
+    );
+
+    const lines = context!.events.map(({ line }) => line);
+    expect(lines.length).toBeLessThan(60);
+    expect(lines.at(-1)).toBe(
+      `[${61 - lines.length} more events omitted to fit context; this is not the full schedule.]`,
+    );
+    expect(lines.join('\n').length).toBeLessThanOrEqual(1_500 + lines.at(-1)!.length);
+  });
+
+  it('is null without a calendar to read', () => {
+    expect(
+      buildKeyboardCalendarContext(NOW, makeDeps({ getConnectedCalendarAccounts: () => [] })),
+    ).toBeNull();
+    expect(
+      buildKeyboardCalendarContext(
+        NOW,
+        makeDeps({
+          getCalendarEvents: () => {
+            throw new Error('locked');
+          },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  // The keyboard's tests run the same file through its own regex engine.
+  it('shares its patterns with the keyboard through the cue vectors', () => {
+    const context = buildKeyboardCalendarContext(NOW, makeDeps());
+
+    expect(cueVectors.cue).toBe(context?.cue);
+    expect(cueVectors.skipCue).toBe(context?.skipCue);
+    for (const { text, attaches } of cueVectors.cases) {
+      const calendar = lookupComposerContext(text, NOW, makeDeps())?.text.includes('<calendar>');
+      expect([text, calendar ?? false]).toEqual([text, attaches]);
+    }
   });
 });
 

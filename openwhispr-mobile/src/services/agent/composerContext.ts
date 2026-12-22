@@ -8,7 +8,13 @@ import {
   type LookupDeps,
   type NotesLookup,
 } from '@/lib/assistant/lookupContext';
-import { formatUserContext, parseChatQuery } from '@/lib/chat/chatContext';
+import {
+  formatCalendarDigest,
+  formatUserContext,
+  parseChatQuery,
+  type CalendarDigest,
+} from '@/lib/chat/chatContext';
+import { USER_CONTEXT_HEADING } from './composerPrompt';
 import { cloudAccessFor, workflowSelection } from '@/lib/aiWorkflows';
 import { isNoteChatEnabled } from '@/lib/dictationAgent';
 
@@ -18,6 +24,7 @@ const MAX_NOTES = 2;
 const NOTE_CHAR_CAP = 1_500;
 const NOTE_CHAR_BUDGET = 3_000;
 const CALENDAR_CHAR_BUDGET = 1_500;
+const CALENDAR_WINDOW_HOURS = 7 * 24;
 
 // Each cue is a phrase about the user's own time or their own notes, never a look-alike word:
 // "free", "tomorrow", "call" and "we agreed" turn up in instructions that ask for neither ("feel
@@ -212,6 +219,40 @@ export function lookupComposerContext(
       calendarCharBudget: CALENDAR_CHAR_BUDGET,
     });
     return text ? { text, noteIds: notes.map((note) => note.id) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The calendar for a keyboard that runs the assistant itself, with the app not running: it can't
+ * read the database, so the app leaves it the coming week's meetings and the rules for using
+ * them. `cue` and `skipCue` are the patterns above as text, so both sides attach the calendar to
+ * the same instructions. Notes are never part of it.
+ */
+export interface KeyboardCalendarContext extends CalendarDigest {
+  heading: string;
+  cue: string;
+  skipCue: string;
+  /** The zone the lines' times are written in; the keyboard drops them in any other. */
+  utcOffsetMinutes: number;
+}
+
+/** Null when no calendar can be read. */
+export function buildKeyboardCalendarContext(
+  now: Date = new Date(),
+  deps: LookupDeps = createComposerLookupDeps(),
+): KeyboardCalendarContext | null {
+  try {
+    const calendar = lookupCalendar(deps, now);
+    if (!Array.isArray(calendar)) return null;
+    return {
+      heading: USER_CONTEXT_HEADING,
+      cue: SCHEDULE_CUE.source,
+      skipCue: ASKED_OF_SOMEONE.source,
+      utcOffsetMinutes: -now.getTimezoneOffset(),
+      ...formatCalendarDigest(calendar, now, CALENDAR_WINDOW_HOURS, CALENDAR_CHAR_BUDGET),
+    };
   } catch {
     return null;
   }

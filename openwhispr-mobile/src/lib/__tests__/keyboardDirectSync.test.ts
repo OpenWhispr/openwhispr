@@ -8,6 +8,7 @@ import {
   startKeyboardDirectSync,
   type KeyboardDirectInputs,
 } from '@/lib/keyboardDirectSync';
+import type { KeyboardCalendarContext } from '@/services/agent/composerContext';
 
 // The pure rule and the sync loop are tested here; gathering from the stores is glue the
 // device checklist covers.
@@ -45,7 +46,12 @@ function inputs(overrides: Partial<KeyboardDirectInputs> = {}): KeyboardDirectIn
     localEngine: null,
     localLanguageHint: null,
     translationApplies: false,
-    assistant: { onCloud: false, dictionary: { personal: [], shared: [] }, language: null },
+    assistant: {
+      onCloud: false,
+      dictionary: { personal: [], shared: [] },
+      language: null,
+      usesCalendar: false,
+    },
     ...overrides,
   };
 }
@@ -102,6 +108,7 @@ describe('buildKeyboardDirectConfig', () => {
       onCloud: true,
       dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
       language: 'en',
+      usesCalendar: false,
     };
 
     // The keyboard joins the parts as DirectAssistant.swift does; the result must be the prompt
@@ -181,7 +188,12 @@ describe('buildKeyboardDirectConfig', () => {
     it('has no suffix without words or a language', () => {
       const { assistant } = buildKeyboardDirectConfig(
         inputs({
-          assistant: { onCloud: true, dictionary: { personal: [], shared: [] }, language: null },
+          assistant: {
+            onCloud: true,
+            dictionary: { personal: [], shared: [] },
+            language: null,
+            usesCalendar: false,
+          },
         }),
       );
       expect(assistant?.prompt.suffix).toBe('');
@@ -757,7 +769,17 @@ describe('startKeyboardDirectSync', () => {
     let current = initial;
     const listeners: (() => void)[] = [];
     const written: string[] = [];
+    const contexts: (string | null)[] = [];
+    const calendar = { current: null as KeyboardCalendarContext | null, reads: 0 };
     const stop = startKeyboardDirectSync({
+      readCalendar: () => {
+        calendar.reads += 1;
+        return calendar.current;
+      },
+      writeContext: (json) => {
+        contexts.push(json);
+        return true;
+      },
       gather: () => current,
       subscribe: (listener) => {
         listeners.push(listener);
@@ -770,6 +792,8 @@ describe('startKeyboardDirectSync', () => {
     });
     return {
       written,
+      contexts,
+      calendar,
       stop,
       change(next: Partial<KeyboardDirectInputs>) {
         current = { ...current, ...next };
@@ -819,6 +843,88 @@ describe('startKeyboardDirectSync', () => {
     sync.change({});
     expect(sync.written).toHaveLength(1);
     sync.stop();
+  });
+
+  describe('calendar for the assistant', () => {
+    const CALENDAR: KeyboardCalendarContext = {
+      heading: 'USER CONTEXT:',
+      cue: 'my calendar',
+      skipCue: 'ask',
+      utcOffsetMinutes: -300,
+      events: [{ line: '- Standup · Thu, Dec 24 · 2:00 PM–2:30 PM', endMs: 2 }],
+      until: 'Wed, Dec 30',
+    };
+    const assisting = {
+      onCloud: true,
+      dictionary: { personal: [], shared: [] },
+      language: null,
+      usesCalendar: true,
+    };
+
+    afterEach(() => jest.useRealTimers());
+
+    it('is written beside the snapshot, which never carries it', () => {
+      jest.useFakeTimers().setSystemTime(1_000_000);
+      const sync = harness(inputs({ assistant: assisting }));
+      sync.calendar.current = CALENDAR;
+      sync.change({});
+
+      expect(sync.contexts.map((json) => json && JSON.parse(json))).toEqual([
+        null,
+        { ...CALENDAR, userId: 'u1', atMs: 1_000_000 },
+      ]);
+      expect(sync.written.join()).not.toContain('Standup');
+      sync.stop();
+    });
+
+    // A launch can't know what an earlier one left there.
+    it('is removed on start when it may not be read, without reading it', () => {
+      const sync = harness(inputs({ assistant: { ...assisting, usesCalendar: false } }));
+
+      expect(sync.contexts).toEqual([null]);
+      expect(sync.calendar.reads).toBe(0);
+      sync.stop();
+    });
+
+    it.each([
+      ['the switch goes off', { assistant: { ...assisting, usesCalendar: false } }],
+      ['the keyboard stops running the assistant', { settingEnabled: false }],
+      ['the user signs out', { userId: null }],
+    ])('is removed when %s', (_label, change) => {
+      const sync = harness(inputs({ assistant: assisting }));
+      sync.calendar.current = CALENDAR;
+      sync.change({});
+      sync.calendar.reads = 0;
+      sync.change(change);
+
+      expect(sync.contexts.at(-1)).toBeNull();
+      expect(sync.calendar.reads).toBe(0);
+      sync.stop();
+    });
+
+    it('keeps an unchanged calendar for an hour, and rewrites one that changed', () => {
+      jest.useFakeTimers().setSystemTime(5_000_000);
+      const sync = harness(inputs({ assistant: assisting }));
+      sync.calendar.current = CALENDAR;
+      sync.change({});
+      const writes = sync.contexts.length;
+
+      jest.setSystemTime(5_000_000 + 59 * 60 * 1000);
+      sync.change({});
+      expect(sync.contexts).toHaveLength(writes);
+
+      sync.calendar.current = { ...CALENDAR, events: [] };
+      sync.change({});
+      expect(JSON.parse(sync.contexts.at(-1)!)).toMatchObject({
+        events: [],
+        atMs: 5_000_000 + 59 * 60 * 1000,
+      });
+
+      jest.setSystemTime(5_000_000 + 3 * 60 * 60 * 1000);
+      sync.change({});
+      expect(JSON.parse(sync.contexts.at(-1)!).atMs).toBe(5_000_000 + 3 * 60 * 60 * 1000);
+      sync.stop();
+    });
   });
 
   it('stops after unsubscribe', () => {
