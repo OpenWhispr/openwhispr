@@ -107,6 +107,9 @@ test("isVoiceStopCommand recognizes whole-utterance stops across languages witho
   assert.equal(isVoiceStopCommand("Please stop, that is enough. Thank you."), true);
   assert.equal(isVoiceStopCommand("Stop, thats enough, thanks."), true);
   assert.equal(isVoiceStopCommand("Please stop sharing my screen."), false);
+  assert.equal(isVoiceStopCommand("You stop."), true);
+  assert.equal(isVoiceStopCommand("Could you please stop now?"), true);
+  assert.equal(isVoiceStopCommand("Would you stop sharing my screen?"), false);
   assert.equal(isVoiceStopCommand("Arrête !"), true);
   assert.equal(isVoiceStopCommand("止めて"), true);
   assert.equal(isVoiceStopCommand("रुको"), true);

@@ -795,7 +795,17 @@ test("a question distinguishes spoken stop commands from No and Cancel in each c
     replies.push([text, stop]);
     return true;
   };
-  const stops = ["Stop!", "Basta.", "Arrête !", "Stopp.", "रुको।", "रुकिए।", "बंद करो।"];
+  const stops = [
+    "Stop!",
+    "You stop.",
+    "Can you please stop?",
+    "Basta.",
+    "Arrête !",
+    "Stopp.",
+    "रुको।",
+    "रुकिए।",
+    "बंद करो।",
+  ];
   const answers = [
     "No.",
     "Cancel.",
@@ -806,6 +816,7 @@ test("a question distinguishes spoken stop commands from No and Cancel in each c
     "Abbrechen.",
     "नहीं।",
     "Stop the timer.",
+    "Can you stop the timer?",
   ];
   for (const text of [...stops, ...answers]) await say(text, 2000 + replies.length * 2000);
   assert.deepEqual(replies, [

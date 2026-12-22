@@ -60,6 +60,7 @@ export function isVoiceStopCommand(rawText, { cancelIsAnswer = false } = {}) {
   // Match the entire command so "stop the timer, thanks" remains a task.
   const command = cleaned
     .replace(/^please /u, "")
+    .replace(/^(?:(?:can|could|would|will) )?you (?:please )?(?=stop\b)/u, "")
     .replace(/ (?:please|thanks|thank you)$/u, "")
     .replace(/\bthat(?:’s|s| is) enough$/u, "that's enough");
   return STOP_UTTERANCES.has(command) || (!cancelIsAnswer && CANCEL_UTTERANCES.has(command));
