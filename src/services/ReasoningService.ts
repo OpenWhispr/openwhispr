@@ -12,6 +12,8 @@ import { API_ENDPOINTS, TOKEN_LIMITS, buildApiUrl, ensureV1Suffix } from "../con
 import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
+import { getCleanupPromptProfile } from "../config/cleanupPromptProfiles";
+import { getCleanupValidationDictionaryLists } from "../utils/snippets";
 import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
 import {
@@ -693,6 +695,30 @@ class ReasoningService extends BaseReasoningService {
       throw new Error(`Unsupported reasoning provider: ${providerId}`);
     }
 
+    const localProfile =
+      !managed.isManaged && providerId === "local"
+        ? getCleanupPromptProfile(trimmedModel, {
+            ...dispatchConfig,
+            hasCustomCleanupPrompt: hasEffectiveCustomCleanupPrompt(
+              dispatchConfig,
+              settings.customPrompts.cleanup
+            ),
+          })
+        : null;
+    // Skip dictionary-run validation when the prompt didn't carry dictionary
+    // suffixes (e.g. S1-mini) or when Chinese script conversion intentionally
+    // rewrites Simplified <-> Traditional codepoints across the transcript.
+    const profileSkipsDictionary =
+      Boolean(localProfile && !localProfile.appendsCleanupSuffixes) &&
+      !dispatchConfig.toneStyle?.fromAppRule;
+    const cleanupDictionaryLists =
+      validateCleanup && !dispatchConfig.cleanupScript && !profileSkipsDictionary
+        ? getCleanupValidationDictionaryLists(
+            this.getCustomDictionary(dispatchConfig.extraDictionaryWords),
+            settings
+          )
+        : undefined;
+
     const startTime = Date.now();
     const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
     const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
@@ -715,7 +741,9 @@ class ReasoningService extends BaseReasoningService {
       });
       assertStillAllowed();
       if (isRequestCancelled(requestId)) throw requestCancelledError();
-      if (validateCleanup) assertValidCleanupOutput(text, result);
+      if (validateCleanup) {
+        assertValidCleanupOutput(text, result, { dictionaryLists: cleanupDictionaryLists });
+      }
       if (dispatchConfig.cleanupScript && cleanupApplied && result.trim()) onScriptHandled?.();
 
       logger.logReasoning("PROVIDER_SUCCESS", {

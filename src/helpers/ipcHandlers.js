@@ -1190,8 +1190,11 @@ class IPCHandlers {
     this._retentionCleanupInterval = null;
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
+    this._captureRetentionDays = null;
     this._granolaImportPending = null;
     this._granolaImportRequest = 0;
+    this._unifiedImportPending = null;
+    this._unifiedImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
     this.speakerDiarizationEnabled = true;
     // Default for the saved process-detection toggle. The engine keeps both detectors
@@ -1500,6 +1503,10 @@ class IPCHandlers {
     // different account or workspace retires it once it is learned.
     if (!token) {
       if (!provenGuest) this._retireAccountProductStreams?.(this.databaseManager.activeAccountId);
+      if (!provenGuest) {
+        this.windowManager.annotateWindow?.dismiss();
+        this.windowManager.annotateWindow?.clearAttachedCapture();
+      }
       this._retireEnterpriseAudio?.(false, "accountChanged");
       this._enterpriseAudioOwner = null;
     }
@@ -2221,7 +2228,99 @@ class IPCHandlers {
     // sweep instead.
     this._retentionCleanupInterval = setInterval(() => {
       if (this._retentionSettingsSynced) this._runRetentionCleanup();
+      this._pruneExpiredCaptures();
     }, SIX_HOURS_MS);
+  }
+
+  // Null until the renderer syncs it, so nothing is pruned on a default (#1370).
+  _pruneExpiredCaptures() {
+    if (!(this._captureRetentionDays > 0)) return;
+    try {
+      const { deleted, files } = this.databaseManager.pruneExpiredCaptures(
+        this._captureRetentionDays
+      );
+      if (files.length > 0) require("./captureStorage").deleteCaptureFiles(files);
+      if (deleted > 0) broadcastToWindows("saved-captures-changed");
+    } catch (error) {
+      debugLogger.warn("Capture retention cleanup failed", { error: error.message }, "captures");
+    }
+  }
+
+  _retireAnnotateForPolicy() {
+    this._pendingAnnotatePolicyRestore = false;
+    this.windowManager.annotateWindow?.dismiss();
+    this.windowManager.annotateWindow?.destroy();
+    this.windowManager.setAnnotateContentProtection?.(false);
+    const hotkeyManager = this.windowManager.hotkeyManager;
+    if (!hotkeyManager) return;
+    void runHotkeyExclusive(hotkeyManager, async () => {
+      const current = this.effectivePolicyManager?.getCurrent?.();
+      if (current && current.status !== "error" && !isScreenContextBlocked(current)) return;
+      this.windowManager.setAnnotateContentProtection?.(false);
+      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) {
+        await hotkeyManager.unregisterSlot("annotate");
+        this.windowManager.reconcileNativeKeyListeners?.();
+        this._notifyHotkeyChanged?.("");
+      }
+    }).catch(() => {});
+  }
+
+  _restoreAnnotateForPolicy() {
+    const hotkeyManager = this.windowManager.hotkeyManager;
+    const savedKey = this.environmentManager?.getAnnotateKey?.() || "";
+    const annotateCallback = this.windowManager._annotateHotkeyCallback;
+    if (
+      !savedKey ||
+      !hotkeyManager ||
+      !annotateCallback ||
+      !screenContextCapture.getAccessResult().supported
+    ) {
+      return;
+    }
+    const isBlockedNow = () => {
+      const current = this.effectivePolicyManager?.getCurrent?.();
+      return (
+        !current ||
+        current.status === "loading" ||
+        current.status === "error" ||
+        isScreenContextBlocked(current)
+      );
+    };
+    void runHotkeyExclusive(hotkeyManager, async () => {
+      if (isBlockedNow()) return;
+      const currentSavedKey = this.environmentManager?.getAnnotateKey?.() || "";
+      if (!currentSavedKey) return;
+      if (hotkeyManager.isInListeningMode?.()) {
+        this._pendingAnnotatePolicyRestore = true;
+        return;
+      }
+      this._pendingAnnotatePolicyRestore = false;
+      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) {
+        this.windowManager.setAnnotateContentProtection?.(true);
+        this.windowManager.annotateWindow?.prewarm();
+        return;
+      }
+      const result = await hotkeyManager.registerSlot(
+        "annotate",
+        currentSavedKey,
+        annotateCallback,
+        {
+          atomic: true,
+        }
+      );
+      if (result?.success && isBlockedNow()) {
+        await hotkeyManager.unregisterSlot("annotate");
+        this.windowManager.setAnnotateContentProtection?.(false);
+        this.windowManager.reconcileNativeKeyListeners?.();
+        return;
+      }
+      this.windowManager.reconcileNativeKeyListeners?.();
+      if (result?.success) {
+        this.windowManager.setAnnotateContentProtection?.(true);
+        this.windowManager.annotateWindow?.prewarm();
+        this._notifyHotkeyChanged?.(currentSavedKey);
+      }
+    }).catch(() => {});
   }
 
   _runRetentionCleanup() {
@@ -3129,6 +3228,73 @@ class IPCHandlers {
       return this.windowManager.agentWindow?.deliverCommand(command, { isCurrent }) ?? false;
     });
 
+    // The full-screen annotation overlay (`?annotate=true`) channels; each checks sender.
+    ipcMain.on("annotate-window-ready", (event) =>
+      this.windowManager.annotateWindow?.markReady(event)
+    );
+    ipcMain.on("annotate-window-frame-ready", (event, sessionId) =>
+      this.windowManager.annotateWindow?.markFrameReady(event, sessionId)
+    );
+    ipcMain.handle(
+      "annotate-window-voice-state",
+      (event, state, attempt) =>
+        this.windowManager.annotateWindow?.setVoiceState(event, state, attempt) ?? false
+    );
+    ipcMain.handle("annotate-window-cancel", (event) =>
+      Boolean(this.windowManager.annotateWindow?.cancel(event))
+    );
+    ipcMain.handle(
+      "annotate-window-submit",
+      (event, payload) =>
+        this.windowManager.annotateWindow?.submit(event, payload) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle(
+      "annotate-open-for-assistant",
+      (event) =>
+        this.windowManager.annotateWindow?.openForAssistantAttach(event) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle("annotate-clear-attached-capture", (event, captureId) =>
+      Boolean(this.windowManager.annotateWindow?.clearAttachedCaptureFromRenderer(event, captureId))
+    );
+    ipcMain.handle(
+      "annotate-send-to-app",
+      (event, payload) =>
+        this.windowManager.annotateWindow?.deliverAttachedCapture(event, payload) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle("get-saved-captures-count", (event) => {
+      if (!isFromWindow(event, this.windowManager.controlPanelWindow)) return 0;
+      try {
+        return this.databaseManager.getCapturesCount();
+      } catch {
+        return 0;
+      }
+    });
+    ipcMain.handle("delete-all-saved-captures", (event) => {
+      if (!isFromWindow(event, this.windowManager.controlPanelWindow)) {
+        return { success: false, deleted: 0 };
+      }
+      try {
+        const { deleteCaptureFiles, clearZoomTempFiles } = require("./captureStorage");
+        const { deleted, files } = this.databaseManager.deleteAllCaptures();
+        deleteCaptureFiles(files);
+        clearZoomTempFiles();
+        if (deleted > 0) broadcastToWindows("saved-captures-changed");
+        return { success: true, deleted };
+      } catch (error) {
+        debugLogger.warn("Failed to delete saved captures", { error: error.message }, "captures");
+        return { success: false, deleted: 0 };
+      }
+    });
+
     // WindowManager owns every teardown path for a demo (id-matched end,
     // onboarding-set-active(false), control panel closed); without this hook a
     // renderer crash mid-demo would leave the session set and broadcast every
@@ -3600,23 +3766,30 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.on(
-      "retention-settings-changed",
-      createRetentionSettingsHandler({
-        getCurrentSettings: () => this._retentionSettings,
-        getOwner: () => this.windowManager.mainWindow?.webContents,
-        hasSynced: () => this._retentionSettingsSynced,
-        onSettingsChanged: (settings) => {
-          this._retentionSettings = settings;
-          this._retentionSettingsSynced = true;
-          this._runRetentionCleanup();
-          // First point at which the local-history switch is known to be real.
-          // After the sweep, so expired transcripts are gone before they can be
-          // reconstructed into counters the sweep would only have to purge.
-          void this._ensureAnalyticsHistoryBackfilled();
-        },
-      })
-    );
+    const handleRetentionSettings = createRetentionSettingsHandler({
+      getCurrentSettings: () => this._retentionSettings,
+      getOwner: () => this.windowManager.mainWindow?.webContents,
+      hasSynced: () => this._retentionSettingsSynced,
+      onSettingsChanged: (settings) => {
+        this._retentionSettings = settings;
+        this._retentionSettingsSynced = true;
+        this._runRetentionCleanup();
+        // First point at which the local-history switch is known to be real.
+        // After the sweep, so expired transcripts are gone before they can be
+        // reconstructed into counters the sweep would only have to purge.
+        void this._ensureAnalyticsHistoryBackfilled();
+      },
+    });
+    ipcMain.on("retention-settings-changed", (event, incoming) => {
+      handleRetentionSettings(event, incoming);
+      if (event.sender !== this.windowManager.mainWindow?.webContents) return;
+      const rawCaptureDays = incoming?.annotateCaptureRetentionDays;
+      if (typeof rawCaptureDays !== "number" || !Number.isFinite(rawCaptureDays)) return;
+      const days = Math.trunc(rawCaptureDays);
+      if (days < 0 || days === this._captureRetentionDays) return;
+      this._captureRetentionDays = days;
+      this._pruneExpiredCaptures();
+    });
 
     ipcMain.handle("delete-all-audio", async () => {
       // Another account's recordings stay, as with Clear history.
@@ -4642,6 +4815,8 @@ class IPCHandlers {
           this._enterpriseAudioOwner = null;
         }
         this.windowManager.retireMeetingNotificationScope();
+        this.windowManager.annotateWindow?.dismiss();
+        this.windowManager.annotateWindow?.clearAttachedCapture();
         this._cancelCalendarAuthorizations();
       }
       if (accountChanged) {
@@ -4658,7 +4833,10 @@ class IPCHandlers {
       this.databaseManager.ensureAccountDefaultFolders();
       this._flushAccountRepairMirrors();
       // After the claims, so the new account's notes include the ones it took over.
-      if (accountChanged) this.noteFiles.accountChanged();
+      if (accountChanged) {
+        this.noteFiles.accountChanged();
+        if (this._captureRetentionDays > 0) this._pruneExpiredCaptures();
+      }
       if (accountChanged) {
         if (this._dictionaryHotwordHints?.accountId === accountId) {
           this.parakeetManager.refreshHotwordsSoon();
@@ -4781,6 +4959,16 @@ class IPCHandlers {
           }
           this._calendarAccountsChanged();
           this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
+          if (Array.isArray(result.deletedCaptureFiles) && result.deletedCaptureFiles.length > 0) {
+            const { deleteCaptureFiles } = require("./captureStorage");
+            deleteCaptureFiles(result.deletedCaptureFiles);
+          }
+          try {
+            const { annotateTempDirs } = require("./annotateDelivery");
+            for (const dir of annotateTempDirs()) {
+              fs.rmSync(dir, { recursive: true, force: true });
+            }
+          } catch {}
           this.metaActivation?.purge(accountId);
           this.notifyVectorChanges();
           for (const noteId of result.deletedNoteIds) {
@@ -4800,7 +4988,9 @@ class IPCHandlers {
             });
           }
           if (productEventsFailure) throw productEventsFailure;
-          return { success: true, ...withoutOtherAccountsNotes(result) };
+          const sanitized = withoutOtherAccountsNotes(result);
+          if (sanitized && typeof sanitized === "object") delete sanitized.deletedCaptureFiles;
+          return { success: true, ...sanitized };
         } catch (error) {
           return {
             success: false,
@@ -7225,6 +7415,16 @@ class IPCHandlers {
         }
       }
       try {
+        this.windowManager.annotateWindow?.destroy();
+        const { annotateTempDirs } = require("./annotateDelivery");
+        for (const dir of annotateTempDirs()) fs.rmSync(dir, { recursive: true, force: true });
+      } catch {}
+      try {
+        require("./captureStorage").removeCapturesDirectory();
+      } catch (e) {
+        errors.push(`Saved captures: ${e.message}`);
+      }
+      try {
         autoStart.setAutoStartEnabled(false);
       } catch (e) {
         errors.push(`Launch at login: ${e.message}`);
@@ -7527,6 +7727,11 @@ class IPCHandlers {
               debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
             }
           }
+
+          if (this._pendingAnnotatePolicyRestore) {
+            this._pendingAnnotatePolicyRestore = false;
+            this._restoreAnnotateForPolicy();
+          }
         }
 
         return { success: true };
@@ -7600,6 +7805,10 @@ class IPCHandlers {
       this._cancelHotkeyOwner = owner;
       watchCancelOwner(owner);
       const result = await hotkeyManager.registerSlot("cancel", key, () => {
+        if (this.windowManager.annotateWindow?.isOpen?.()) {
+          this.windowManager.annotateWindow.dismiss();
+          return;
+        }
         if (!owner.isDestroyed()) owner.send("cancel-hotkey-pressed");
       });
       this.windowManager.reconcileNativeKeyListeners?.();
@@ -10273,6 +10482,11 @@ class IPCHandlers {
         else if (snapshot.success || snapshot.policy) {
           this._retireDisallowedProductWork(snapshot);
           if (snapshot.success) this._startRemoteProductWork();
+        }
+        if (snapshot.status === "error" || isScreenContextBlocked(snapshot)) {
+          this._retireAnnotateForPolicy();
+        } else if (snapshot.status !== "loading") {
+          this._restoreAnnotateForPolicy();
         }
         broadcastToWindows("effective-policy-changed", snapshot);
       },
@@ -21138,6 +21352,68 @@ class IPCHandlers {
       return this.environmentManager.getTranslationKey?.() || "";
     });
 
+    ipcMain.handle("update-annotate-hotkey", async (event, hotkey) => {
+      if (
+        !isFromWindow(event, this.windowManager.controlPanelWindow) &&
+        !isFromWindow(event, this.windowManager.mainWindow)
+      ) {
+        return { success: false };
+      }
+      return runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const annotateCallback = this.windowManager._annotateHotkeyCallback;
+        if (!annotateCallback) {
+          return { success: false };
+        }
+
+        if (!hotkey) {
+          const removed = await hotkeyManager.unregisterSlot("annotate");
+          if (removed === false) return { success: false };
+          this.environmentManager.saveAnnotateKey?.("");
+          this.windowManager.annotateWindow?.destroy();
+          this.windowManager.setAnnotateContentProtection?.(false);
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true, message: "Annotate hotkey cleared" };
+        }
+
+        if (!screenContextCapture.getAccessResult().supported) {
+          return { success: false, message: i18nMain.t("annotate.errors.unsupportedPlatform") };
+        }
+
+        const heldPolicy = this.effectivePolicyManager?.getCurrent?.();
+        if (
+          !heldPolicy ||
+          heldPolicy.status === "error" ||
+          heldPolicy.status === "loading" ||
+          isScreenContextBlocked(heldPolicy)
+        ) {
+          return {
+            success: false,
+            message: i18nMain.t("settingsPage.general.annotateHotkey.policyBlocked"),
+          };
+        }
+
+        const result = await hotkeyManager.registerSlot("annotate", hotkey, annotateCallback, {
+          atomic: true,
+        });
+        this.windowManager.reconcileNativeKeyListeners();
+        if (result.success) {
+          this.environmentManager.saveAnnotateKey?.(hotkey);
+          this.windowManager.setAnnotateContentProtection?.(true);
+          this.windowManager.annotateWindow?.prewarm();
+          this._notifyHotkeyChanged(hotkey);
+          return { success: true, message: `Annotate hotkey updated to: ${hotkey}` };
+        }
+
+        return { success: false, message: result.error };
+      });
+    });
+
+    ipcMain.handle("get-annotate-key", async () => {
+      return this.environmentManager.getAnnotateKey?.() || "";
+    });
+
     ipcMain.handle("update-transform-hotkey", async (_event, transformId, hotkey, label, options) =>
       runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
         if (!isValidTransformId(transformId)) {
@@ -21989,6 +22265,353 @@ class IPCHandlers {
       } catch (error) {
         debugLogger.error("Dragon import failed", { error: error.message }, "dragon-import");
         return { canceled: false, success: false, error: "READ_FAILED" };
+      }
+    });
+
+    const clearUnifiedImportPending = () => {
+      const existing = this._unifiedImportPending;
+      if (!existing) return;
+      this._unifiedImportPending = null;
+      existing.dispose?.();
+    };
+
+    ipcMain.handle("importer-detect-installed", async () => {
+      try {
+        const { detectInstalledApps } = await import("./importers/detectInstalledApps.js");
+        return { success: true, detected: await detectInstalledApps() };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor detection failed",
+          { error: error.message },
+          "competitor-import"
+        );
+        return { success: false, detected: [] };
+      }
+    });
+
+    ipcMain.handle("importer-cancel", async (event) => {
+      // Bump request counter so any slow in-flight preview (e.g. Apple Notes JXA)
+      // discards its result instead of re-installing a pending bundle after cancel.
+      this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1;
+      if (this._unifiedImportPending?.sender === event.sender) {
+        clearUnifiedImportPending();
+      }
+      return { success: true };
+    });
+
+    ipcMain.handle("importer-preview", async (event, options = {}) => {
+      const sourceId = typeof options?.sourceId === "string" ? options.sourceId : "";
+      const mode = options?.mode === "auto" ? "auto" : "pick";
+      const request = (this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1);
+      clearUnifiedImportPending();
+      const isStale = () =>
+        request !== this._unifiedImportRequest || Boolean(event.sender?.isDestroyed?.());
+
+      try {
+        const [
+          { getImportSourceMeta, isBundleEmpty },
+          { detectInstalledApps },
+          { runAutoImporter, runImporterForPaths },
+        ] = await Promise.all([
+          import("./importers/types.js"),
+          import("./importers/detectInstalledApps.js"),
+          import("./importers/registry.js"),
+        ]);
+        if (isStale()) return { canceled: true };
+
+        const meta = getImportSourceMeta(sourceId);
+        if (!meta) {
+          return { canceled: false, success: false, error: "UNSUPPORTED_SOURCE" };
+        }
+
+        let selectedPaths = [];
+        let directAutoLabel = null;
+        if (mode === "auto") {
+          if (meta.directAutoImport) {
+            directAutoLabel = meta.defaultFolderName || sourceId;
+          } else {
+            const detected = await detectInstalledApps();
+            if (isStale()) return { canceled: true };
+            const hit = detected.find((item) => item.sourceId === sourceId);
+            if (!hit) {
+              return { canceled: false, success: false, needsPicker: true, error: "NOT_DETECTED" };
+            }
+            selectedPaths = [hit.detectedPath];
+          }
+        } else {
+          const { dialog } = require("electron");
+          const parentWindow = BrowserWindow.fromWebContents(event.sender);
+          const properties = [];
+          if (meta.pickerMode === "directory" || options?.pickDirectory) {
+            properties.push("openDirectory");
+          } else if (meta.pickerMode === "fileOrDir") {
+            properties.push("openFile", "multiSelections");
+            // macOS supports selecting either files or folders in one dialog; Windows/Linux do not.
+            if (process.platform === "darwin") {
+              properties.push("openDirectory");
+            }
+          } else if (meta.pickerMode === "multiFile") {
+            properties.push("openFile", "multiSelections");
+          } else {
+            properties.push("openFile");
+          }
+
+          const filterLabel = meta.defaultFolderName || sourceId;
+          const dialogOptions = {
+            properties,
+            ...(meta.extensions.length > 0 && !properties.includes("openDirectory")
+              ? { filters: [{ name: filterLabel, extensions: meta.extensions }] }
+              : {}),
+          };
+          const result = parentWindow
+            ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+            : await dialog.showOpenDialog(dialogOptions);
+          if (isStale()) return { canceled: true };
+          if (result.canceled || !result.filePaths.length) {
+            return { canceled: true };
+          }
+          selectedPaths = [...result.filePaths].sort();
+        }
+
+        let bundle;
+        try {
+          bundle =
+            mode === "auto"
+              ? await runAutoImporter(sourceId, selectedPaths[0] ?? null)
+              : await runImporterForPaths(sourceId, selectedPaths);
+        } catch (parseError) {
+          if (isStale()) return { canceled: true };
+          if (mode === "auto" && (parseError?.code === "EACCES" || parseError?.code === "EPERM")) {
+            return { canceled: false, success: false, error: "ACCESS_DENIED" };
+          }
+          const knownCodes = new Set([
+            "EMPTY_FILE",
+            "FILE_TOO_LARGE",
+            "TOO_MANY_FILES",
+            "INVALID_JSON",
+            "INVALID_YAML",
+            "HEADERS_UNRECOGNIZED",
+            "NO_DATA_ROWS",
+            "UNSUPPORTED_XML",
+            "UNRECOGNIZED_FORMAT",
+            "UNSUPPORTED_SOURCE",
+          ]);
+          const code = knownCodes.has(parseError?.code) ? parseError.code : "READ_FAILED";
+          debugLogger.error(
+            "Competitor import preview failed",
+            { sourceId, error: parseError?.message },
+            "competitor-import"
+          );
+          return { canceled: false, success: false, error: code };
+        }
+
+        if (isStale()) return { canceled: true };
+        const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
+        const effectiveTranscriptions = localHistoryDisabled ? [] : bundle.transcriptions;
+
+        const effectiveBundle = { ...bundle, transcriptions: effectiveTranscriptions };
+        if (isBundleEmpty(effectiveBundle)) {
+          if (localHistoryDisabled && bundle.transcriptions.length > 0) {
+            return { canceled: false, success: false, error: "LOCAL_HISTORY_DISABLED" };
+          }
+          return { canceled: false, success: false, error: "EMPTY_FILE" };
+        }
+
+        const existingNoteIds =
+          bundle.notes.length > 0
+            ? new Set(this.databaseManager.getImportedClientNoteIds(bundle.notes))
+            : new Set();
+        const freshNotes = bundle.notes.filter((n) => !existingNoteIds.has(n.clientNoteId));
+
+        const existingTxIds =
+          effectiveTranscriptions.length > 0
+            ? new Set(
+                this.databaseManager.getImportedClientTranscriptionIds(effectiveTranscriptions)
+              )
+            : new Set();
+        const freshTranscriptions = effectiveTranscriptions.filter(
+          (tx) => !existingTxIds.has(tx.clientTranscriptionId)
+        );
+
+        const sender = event.sender;
+        const onDestroyed = () => {
+          if (this._unifiedImportPending?.sender === sender) {
+            this._unifiedImportPending = null;
+          }
+        };
+        sender?.once?.("destroyed", onDestroyed);
+        this._unifiedImportPending = {
+          sourceId,
+          bundle,
+          accountId: this.databaseManager.activeAccountId ?? null,
+          sender,
+          dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
+        };
+
+        const formattedSourceLabel =
+          directAutoLabel ||
+          (selectedPaths.length > 3
+            ? `${selectedPaths
+                .slice(0, 2)
+                .map((p) => path.basename(p))
+                .join(", ")} (+${selectedPaths.length - 2})`
+            : selectedPaths.map((p) => path.basename(p)).join(", "));
+
+        return {
+          canceled: false,
+          success: true,
+          sourceId,
+          sourceLabel: formattedSourceLabel,
+          counts: {
+            dictionary: {
+              total: bundle.dictionary.length,
+              samples: bundle.dictionary.slice(0, 5),
+            },
+            snippets: {
+              total: bundle.snippets.length,
+              samples: bundle.snippets.slice(0, 5).map((s) => s.trigger),
+            },
+            transcriptions: {
+              total: effectiveTranscriptions.length,
+              newCount: freshTranscriptions.length,
+              duplicateCount: effectiveTranscriptions.length - freshTranscriptions.length,
+              samples: freshTranscriptions.slice(0, 3).map((tx) => tx.text.slice(0, 80)),
+            },
+            notes: {
+              total: bundle.notes.length,
+              newCount: freshNotes.length,
+              duplicateCount: bundle.notes.length - freshNotes.length,
+              samples: freshNotes.slice(0, 5).map((n) => n.title),
+            },
+            appRules: {
+              total: bundle.appRules.length,
+              samples: bundle.appRules.slice(0, 5).map((r) => r.name),
+            },
+            customTransforms: {
+              total: bundle.customTransforms.length,
+              samples: bundle.customTransforms.slice(0, 5).map((tr) => tr.name),
+            },
+          },
+          // Send lightweight keys (omit full 4KB snippet replacement bodies) for live preview dedup.
+          rendererItems: {
+            dictionary: bundle.dictionary,
+            snippets: bundle.snippets.map((s) => ({ trigger: s.trigger, replacement: "" })),
+            appRules: bundle.appRules,
+            customTransforms: bundle.customTransforms,
+          },
+          warningCount: bundle.warnings.length,
+        };
+      } catch (error) {
+        if (isStale()) return { canceled: true };
+        debugLogger.error(
+          "Competitor import preview failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { canceled: false, success: false, error: "READ_FAILED" };
+      }
+    });
+
+    ipcMain.handle("importer-commit", async (event, selection = {}) => {
+      const pending = this._unifiedImportPending;
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
+      clearUnifiedImportPending();
+
+      const currentAccountId = this.databaseManager.activeAccountId ?? null;
+      if (pending.accountId !== currentAccountId) {
+        return { success: false, error: "ACCOUNT_CHANGED" };
+      }
+
+      const { bundle, sourceId } = pending;
+      const include = (key) => selection?.[key] !== false;
+      const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
+
+      try {
+        let notesResult = { imported: 0, skipped: 0, errors: [] };
+        if (include("notes") && bundle.notes.length > 0) {
+          notesResult = this.databaseManager.importNotes(bundle.notes, {
+            folderName: bundle.folderName || "Imported",
+          });
+          if (notesResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some notes failed during competitor import",
+              { sourceId, errorCount: notesResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (notesResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                this.notifyVectorChanges();
+                if (this.noteFiles?.enabled) {
+                  this.noteFiles.rebuild().catch((rebuildError) => {
+                    debugLogger.error(
+                      "Note file rebuild failed after competitor import",
+                      { sourceId, error: rebuildError.message },
+                      "competitor-import"
+                    );
+                  });
+                }
+              } catch (sideEffectError) {
+                debugLogger.error(
+                  "Competitor import side effects failed",
+                  { sourceId, error: sideEffectError.message },
+                  "competitor-import"
+                );
+              }
+            });
+          }
+        }
+
+        let txResult = { imported: 0, skipped: 0, errors: [] };
+        if (
+          !localHistoryDisabled &&
+          include("transcriptions") &&
+          bundle.transcriptions.length > 0
+        ) {
+          txResult = this.databaseManager.importTranscriptions(bundle.transcriptions);
+          if (txResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some transcriptions failed during competitor import",
+              { sourceId, errorCount: txResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (txResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                broadcastToWindows("transcriptions-changed", {
+                  imported: txResult.imported,
+                  sourceId,
+                });
+              } catch {
+                // Best-effort refresh broadcast.
+              }
+            });
+          }
+        }
+
+        return {
+          success: true,
+          sourceId,
+          notes: { imported: notesResult.imported, skipped: notesResult.skipped },
+          transcriptions: { imported: txResult.imported, skipped: txResult.skipped },
+          rendererPayload: {
+            dictionary: include("dictionary") ? bundle.dictionary : [],
+            snippets: include("snippets") ? bundle.snippets : [],
+            appRules: include("appRules") ? bundle.appRules : [],
+            customTransforms: include("customTransforms") ? bundle.customTransforms : [],
+          },
+        };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor import commit failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { success: false, error: "IMPORT_FAILED" };
       }
     });
 

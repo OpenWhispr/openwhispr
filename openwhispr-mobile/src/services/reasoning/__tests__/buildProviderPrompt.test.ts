@@ -108,10 +108,7 @@ describe('buildTunedCleanupPrompt desktop fixture parity', () => {
     'matches desktop fixture exactly: %s',
     (_name, fixtureCase) => {
       const { settings, toneStyle } = fixtureCase;
-      const customDictionary = [
-        ...settings.customDictionary,
-        ...settings.snippets.map((s) => s.trigger),
-      ];
+      const customDictionary = settings.customDictionary;
       const sharedDictionary = [
         ...settings.sharedDictionaryHints.space,
         ...settings.sharedDictionaryHints.workspace,

@@ -261,6 +261,7 @@ final class Harness {
   lazy var scheduler = FakeScheduler(clock: clock)
   lazy var store = DirectDictationStore(directory: folder, now: { [clock] in clock.ms })
   var configJSON: String? = DirectDictationTests.validConfig
+  var assistantContextJSON: String?
   var cookie: String? = "session=1"
   /// The account the shared session belongs to.
   var cookieUser = "u1"
@@ -313,6 +314,7 @@ final class Harness {
       scheduler: scheduler,
       store: store,
       readConfigJSON: { [unowned self] in self.configJSON },
+      readAssistantContextJSON: { [unowned self] in self.assistantContextJSON },
       readCookie: { [unowned self] userId in userId == self.cookieUser ? self.cookie : nil },
       readTone: { [unowned self] in self.tone },
       readTranslation: { [unowned self] in

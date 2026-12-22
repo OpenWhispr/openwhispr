@@ -1,9 +1,4 @@
-const { platformColor } = require('nativewind/theme');
-
-const BRAND = '#007AFF';
-
-const ios = (iosName, androidFallback, web = androidFallback) =>
-  platformColor(iosName, androidFallback, web);
+const rgb = (name) => `rgb(var(--rgb-${name}) / <alpha-value>)`;
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
@@ -12,59 +7,97 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        brand: BRAND,
+        // Canonical OpenWhispr Figma UI Kit tokens (design/tokens/colors.json)
+        surface: {
+          primary: rgb('surface-primary'),
+          secondary: rgb('surface-secondary'),
+          tertiary: rgb('surface-tertiary'),
+        },
+        'text-primary': rgb('text-primary'),
+        'text-secondary': rgb('text-secondary'),
+        'text-tertiary': rgb('text-tertiary'),
+        'text-on-solid': rgb('text-on-solid'),
+        'border-default': rgb('border-default'),
+        'border-hover': rgb('border-hover'),
+        'border-focus': rgb('border-focus'),
+        'brand-solid': rgb('brand-solid'),
+        'brand-surface': rgb('brand-surface'),
+        'brand-border': rgb('brand-border'),
+        'brand-text': rgb('brand-text'),
+        'accent-solid': rgb('accent-solid'),
+        'accent-text': rgb('accent-text'),
+        'green-solid': rgb('green-solid'),
+        'green-surface': rgb('green-surface'),
+        'green-border': rgb('green-border'),
+        'green-text': rgb('green-text'),
+        'red-solid': rgb('red-solid'),
+        'red-surface': rgb('red-surface'),
+        'red-border': rgb('red-border'),
+        'red-text': rgb('red-text'),
+        'amber-solid': rgb('amber-solid'),
+        'amber-surface': rgb('amber-surface'),
+        'amber-border': rgb('amber-border'),
+        'amber-text': rgb('amber-text'),
+        'state-hover': 'var(--color-state-hover)',
+        'state-scrim': 'var(--color-state-scrim)',
 
-        label: ios('label', '#000000', '#000000'),
-        secondaryLabel: ios('secondaryLabel', '#3C3C434D', '#3C3C434D'),
-        tertiaryLabel: ios('tertiaryLabel', '#3C3C434D', '#3C3C434D'),
-        quaternaryLabel: ios('quaternaryLabel', '#3C3C432E', '#3C3C432E'),
+        // Semantic mobile aliases backed by the same desktop Light/Dark variables.
+        // Using rgb(var(--rgb-...) / <alpha-value>) makes opacity modifiers (/10, /15, etc.)
+        // work reliably on iOS, Android, and Dark Mode.
+        brand: rgb('brand-solid'),
+        label: rgb('text-primary'),
+        secondaryLabel: rgb('text-secondary'),
+        tertiaryLabel: rgb('text-tertiary'),
+        quaternaryLabel: 'rgb(var(--rgb-text-tertiary) / 0.65)',
 
-        systemBackground: '#F8F6F5',
-        secondarySystemBackground: ios('secondarySystemBackground', '#F2F2F7', '#F2F2F7'),
-        secondarySystemGroupedBackground: '#FFFFFF',
-        tertiarySystemFill: ios('tertiarySystemFill', '#76768014', '#76768014'),
-        quaternarySystemFill: ios('quaternarySystemFill', '#7676800F', '#7676800F'),
+        systemBackground: rgb('canvas'),
+        systemGroupedBackground: rgb('canvas'),
+        secondarySystemBackground: rgb('surface-tertiary'),
+        secondarySystemGroupedBackground: rgb('surface-primary'),
+        tertiarySystemFill: 'rgb(var(--rgb-text-primary) / 0.06)',
+        quaternarySystemFill: 'rgb(var(--rgb-text-primary) / 0.04)',
 
-        separator: ios('separator', '#3C3C4349', '#3C3C4349'),
-        link: ios('link', BRAND, BRAND),
+        separator: rgb('border-default'),
+        link: rgb('brand-text'),
 
-        systemRed: ios('systemRed', '#FF3B30', '#FF3B30'),
-        systemGreen: ios('systemGreen', '#34C759', '#34C759'),
-        systemBlue: ios('systemBlue', BRAND, BRAND),
-        systemOrange: ios('systemOrange', '#FF9500', '#FF9500'),
+        systemRed: rgb('red-solid'),
+        systemGreen: rgb('green-solid'),
+        systemBlue: rgb('brand-solid'),
+        systemOrange: rgb('amber-solid'),
 
-        border: 'hsl(214.3 31.8% 91.4%)',
-        input: 'hsl(214.3 31.8% 91.4%)',
-        ring: BRAND,
-        background: 'hsl(0 0% 100%)',
-        foreground: 'hsl(222.2 84% 4.9%)',
+        // Primitives compatibility layer (Button, Card, Input, Onboarding) mapped to desktop tokens
+        border: rgb('border-default'),
+        input: rgb('border-default'),
+        ring: rgb('border-focus'),
+        background: rgb('canvas'),
+        foreground: rgb('text-primary'),
         primary: {
-          DEFAULT: BRAND,
-          foreground: 'hsl(210 40% 98%)',
+          DEFAULT: rgb('brand-solid'),
+          foreground: rgb('text-on-solid'),
         },
         secondary: {
-          DEFAULT: 'hsl(210 40% 96.1%)',
-          foreground: 'hsl(222.2 47.4% 11.2%)',
+          DEFAULT: rgb('surface-tertiary'),
+          foreground: rgb('text-primary'),
         },
         destructive: {
-          DEFAULT: 'hsl(0 84.2% 60.2%)',
-          foreground: 'hsl(210 40% 98%)',
+          DEFAULT: rgb('red-solid'),
+          foreground: rgb('text-on-solid'),
         },
         muted: {
-          DEFAULT: 'hsl(210 40% 96.1%)',
-          foreground: 'hsl(215.4 16.3% 46.9%)',
+          DEFAULT: rgb('surface-tertiary'),
+          foreground: rgb('text-secondary'),
         },
         accent: {
-          DEFAULT: 'hsl(210 40% 96.1%)',
-          foreground: 'hsl(222.2 47.4% 11.2%)',
+          DEFAULT: rgb('accent-solid'),
+          foreground: rgb('text-on-solid'),
         },
         popover: {
-          DEFAULT: 'hsl(0 0% 100%)',
-          foreground: 'hsl(222.2 84% 4.9%)',
+          DEFAULT: rgb('surface-primary'),
+          foreground: rgb('text-primary'),
         },
         card: {
-          DEFAULT: 'hsl(0 0% 100%)',
-          foreground: 'hsl(222.2 84% 4.9%)',
+          DEFAULT: rgb('surface-primary'),
+          foreground: rgb('text-primary'),
         },
       },
       borderRadius: {
@@ -73,7 +106,7 @@ module.exports = {
         sm: '0.25rem',
       },
       fontFamily: {
-        sans: ['SpaceGrotesk_400Regular'],
+        sans: ['Yowza-Std-Regular', 'SpaceGrotesk_400Regular'],
       },
     },
   },

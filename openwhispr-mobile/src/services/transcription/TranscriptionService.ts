@@ -994,6 +994,7 @@ export class TranscriptionService {
     audioUri: string,
     language?: string,
     requestContext?: TranscriptionRequest['requestContext'],
+    languageOverride?: string | null,
   ): Promise<TranscriptionResponse> {
     if (!LocalTranscriptionService.isAvailable()) {
       throw new Error(
@@ -1021,6 +1022,7 @@ export class TranscriptionService {
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     const response = await LocalTranscriptionService.transcribe(audioUri, {
       language,
+      languageOverride,
       prompt: prompt || undefined,
       model: getPickedLocalModel(requestContext === 'file' ? 'upload' : 'dictation'),
     });
@@ -1048,7 +1050,10 @@ export class TranscriptionService {
     }
 
     const cleanupLanguage =
-      request.language && request.language !== 'auto' ? request.language : undefined;
+      request.cleanupLanguage === null
+        ? undefined
+        : (request.cleanupLanguage ??
+          (request.language && request.language !== 'auto' ? request.language : undefined));
     const extraParameters: Record<string, string> = {
       cleanup: 'full',
       cleanupEnabled: '1',
@@ -1200,7 +1205,12 @@ export class TranscriptionService {
         // Private mode must never silently leave the device. If the on-device
         // model is unavailable we surface the error so the caller can ask the
         // user for explicit consent before any cloud fallback.
-        return await this.transcribeLocally(audioUri, language, request.requestContext);
+        return await this.transcribeLocally(
+          audioUri,
+          language,
+          request.requestContext,
+          request.languageOverride,
+        );
 
       case 'cloud':
         try {

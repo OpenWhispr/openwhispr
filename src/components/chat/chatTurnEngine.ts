@@ -322,6 +322,10 @@ export interface ChatTurnOptions {
   productHelpEnabled?: boolean;
   /** The user's skills reach the model. Off unless a surface opts in. */
   skillsEnabled?: boolean;
+  /** Returns the main-process stash ID for an explicitly attached screen region (Voice Assistant). */
+  getActiveCaptureId?: () => string | null;
+  /** True only when a manual screen capture was attached to the current turn. */
+  hasCurrentTurnCapture?: () => boolean;
   /**
    * The note's meeting (note chat). Its attendees are listed for the model
    * only in a send that offers connector tools, so recipients come from them.
@@ -874,6 +878,20 @@ export function createChatTurnEngine(
           keepNotesUnchanged,
           noteApprovals: allowNoteApprovals,
           interactions,
+          screenHandoff:
+            inferenceScope === "dictationAgent" &&
+            isScreenContextAllowed(policy) &&
+            typeof window !== "undefined" &&
+            typeof window.electronAPI?.annotateSendToApp === "function"
+              ? {
+                  getActiveCaptureId: () => turnOptions.getActiveCaptureId?.() ?? null,
+                  hasCurrentTurnCapture: turnOptions.hasCurrentTurnCapture
+                    ? () => Boolean(turnOptions.hasCurrentTurnCapture?.())
+                    : undefined,
+                  getAutoSubmit: () => getSettings().annotateAutoSubmit,
+                  getNewChat: () => getSettings().annotateNewChat,
+                }
+              : undefined,
           skills: skillsEnabled
             ? {
                 usable: offeredSkills,
@@ -1069,7 +1087,7 @@ export function createChatTurnEngine(
             : undefined,
           skillContent: skillBlocks.length > 0,
         }),
-        getLlmDictionaryWords(settings, { includeTriggers: true }),
+        getLlmDictionaryWords(settings, { includeTriggers: false }),
         settings.uiLanguage
       );
 

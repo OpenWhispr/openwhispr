@@ -1,5 +1,11 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import {
+  AutoLearnCorrectionsContext,
+  useAutoLearnCorrections,
+  useOptionalAutoLearnCorrections,
+  type AutoLearnCorrectionsValue,
+} from "./autoLearnContext";
 import {
   useSettingsStore,
   initializeSettings,
@@ -147,12 +153,8 @@ export interface ChatAgentSettings {
   chatAgentCustomApiKey: string;
 }
 
-interface AutoLearnCorrectionsValue {
-  autoLearnCorrections: boolean;
-  setAutoLearnCorrections: (enabled: boolean) => void;
-}
-
-const AutoLearnCorrectionsContext = createContext<AutoLearnCorrectionsValue | null>(null);
+export { useAutoLearnCorrections, useOptionalAutoLearnCorrections };
+export type { AutoLearnCorrectionsValue };
 
 function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const applyCustomDictionaryFromExternal = useSettingsStore(
@@ -210,6 +212,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const audioRetentionDays = useSettingsStore((settings) => settings.audioRetentionDays);
   const transcriptRetentionDays = useSettingsStore((settings) => settings.transcriptRetentionDays);
   const dataRetentionEnabled = useSettingsStore((settings) => settings.dataRetentionEnabled);
+  const annotateCaptureRetentionDays = useSettingsStore(
+    (settings) => settings.annotateCaptureRetentionDays
+  );
   const enforcedAudioRetentionDays = usePolicyStore((policyState) =>
     effectiveAudioRetentionDays(policyState, audioRetentionDays)
   );
@@ -227,12 +232,14 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       transcriptRetentionDays,
       dataRetentionEnabled: enforcedDataRetentionEnabled,
       localHistoryPolicyResolved,
+      annotateCaptureRetentionDays,
     });
   }, [
     enforcedAudioRetentionDays,
     transcriptRetentionDays,
     enforcedDataRetentionEnabled,
     localHistoryPolicyResolved,
+    annotateCaptureRetentionDays,
   ]);
 
   // Sync startup pre-warming preferences to main process. Every window sends
@@ -274,7 +281,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       state.chineseScriptPreference,
       state.englishVariantPreference
     );
-    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
+    const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: false });
     const uiLanguage = state.uiLanguage || "en";
     const profile = getCleanupPromptProfile(localServerPrefs.cleanupModel, {
       inferenceScope: "dictationCleanup",
@@ -359,10 +366,4 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     { value: autoLearnCorrections },
     children
   );
-}
-
-export function useAutoLearnCorrections(): AutoLearnCorrectionsValue {
-  const value = useContext(AutoLearnCorrectionsContext);
-  if (!value) throw new Error("useAutoLearnCorrections must be used within SettingsProvider");
-  return value;
 }

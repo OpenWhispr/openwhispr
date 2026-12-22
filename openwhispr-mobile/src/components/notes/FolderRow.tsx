@@ -32,7 +32,7 @@ export function FolderRow({
       leadingIconSlot={<SystemIcon name={sfName} mdName={mdName} size={22} color={iconColor} />}
     >
       <View className="flex-row items-center justify-between">
-        <Text className="text-[17px] font-medium text-label" numberOfLines={1}>
+        <Text className="mr-2 flex-1 text-[17px] font-medium text-label" numberOfLines={1}>
           {label}
         </Text>
         <View className="flex-row items-center gap-2">
@@ -42,12 +42,7 @@ export function FolderRow({
           >
             {count}
           </Text>
-          <SystemIcon
-            name="chevron.right"
-            mdName="ChevronRight"
-            size={13}
-            color="quaternaryLabel"
-          />
+          <SystemIcon name="chevron.right" mdName="ChevronRight" size={13} color="tertiaryLabel" />
         </View>
       </View>
     </GroupedList.Row>

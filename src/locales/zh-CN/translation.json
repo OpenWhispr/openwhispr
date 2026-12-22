@@ -1,12 +1,10 @@
 {
   "settings": {
     "language": {
-      "sectionTitle": "语言",
-      "sectionDescription": "分别设置界面语言和转录语言",
       "uiLabel": "界面语言",
       "uiDescription": "选择 OpenWhispr 界面使用的语言",
       "transcriptionLabel": "转录语言",
-      "transcriptionDescription": "选择你说话的语言，以提高转录准确率",
+      "transcriptionDescription": "选择您在听写和笔记录音时使用的语言，或自动检测",
       "englishVariantLabel": "英语拼写（听写）",
       "englishVariantDescription": "检测到英语时，对听写转录结果使用英式英语或美式英语拼写。",
       "englishVariantAsTranscribed": "保持转录原样",
@@ -16,7 +14,9 @@
       "chineseScriptDescription": "检测到中文时，将听写的转录结果转换为简体或繁体。口语听起来一样；Whisper 只会输出一种字形。",
       "chineseScriptAsTranscribed": "保持转录原样",
       "chineseScriptSimplified": "简体",
-      "chineseScriptTraditional": "繁体"
+      "chineseScriptTraditional": "繁体",
+      "regionalTitle": "区域拼写与文字（听写）",
+      "regionalDefault": "默认（按转录结果）"
     },
     "noteFiles": {
       "title": "将笔记保存为文件",
@@ -65,6 +65,138 @@
         "description": "麦克风在音频接口上插入的输入口。如果笔记录音听不到接在第二个输入口的麦克风，请选择输入 2。",
         "input1": "输入 1",
         "input2": "输入 2"
+      }
+    },
+    "competitorImport": {
+      "title": "从其他应用导入",
+      "description": "切换到 OpenWhispr 时，一键迁移您的词典、快捷短语、规则、听写历史或笔记。",
+      "detectedHeading": "在此电脑上检测到",
+      "detectedBadge": "已检测",
+      "quickImport": "从 {{source}} 导入",
+      "autoImport": "快速导入",
+      "chooseFile": "选择文件",
+      "chooseFolder": "选择文件夹",
+      "chooseFileOrFolder": "选择文件或文件夹",
+      "tabs": {
+        "dictation": "听写与快捷方式",
+        "notes": "笔记与会议"
+      },
+      "entities": {
+        "dictionary": "词典词汇",
+        "snippets": "快捷短语",
+        "transcriptions": "听写历史",
+        "notes": "笔记与会议",
+        "appRules": "应用规则",
+        "customTransforms": "自定义转换"
+      },
+      "sources": {
+        "wispr-flow": {
+          "name": "Wispr Flow",
+          "howTo": "自动检测 flow.sqlite，或选择导出的词典 (.csv) 或快捷短语 (.json)。"
+        },
+        "superwhisper": {
+          "name": "Superwhisper",
+          "howTo": "自动检测 Superwhisper 文件夹（词典、替换规则、模式和历史记录）。"
+        },
+        "voiceink": {
+          "name": "VoiceInk",
+          "howTo": "自动检测 VoiceInk 本地数据库，或选择导出的 JSON/CSV 文件。"
+        },
+        "aqua-voice": {
+          "name": "Aqua Voice",
+          "howTo": "已安装 aqua CLI 时自动导入，或选择导出的词典/替换文件 (.json 或 .csv)。"
+        },
+        "macos-text-replacements": {
+          "name": "macOS 文本替换",
+          "howTo": "直接读取系统键盘文本替换，或导入拖出的 .plist 文件。"
+        },
+        "macwhisper": {
+          "name": "MacWhisper",
+          "howTo": "导入全局查找与替换 (.json) 或导出的转录文件 (.json、.srt、.vtt、.md)。"
+        },
+        "dragon": {
+          "name": "Dragon NaturallySpeaking",
+          "howTo": "导入导出的自定义词汇和短语列表 (.txt 或 .xml)。"
+        },
+        "gboard": {
+          "name": "Gboard 个人词典",
+          "howTo": "导入从 Gboard 设置导出的 PersonalDictionary.zip 或 dictionary.txt。"
+        },
+        "notion": {
+          "name": "Notion",
+          "howTo": "在 Notion 中前往：设置 → 导出 → Markdown & CSV（包含子页面），然后选择 .zip 或文件夹。"
+        },
+        "apple-notes": {
+          "name": "Apple Notes",
+          "howTo": "点击“快速导入”直接从 Apple 备忘录读取，或选择导出的 .md / .html 文件。"
+        },
+        "granola": {
+          "name": "Granola",
+          "howTo": "在 Granola 中前往：设置 → 个人资料 → 生成 CSV，然后选择一个或多个 .csv 文件。"
+        },
+        "fireflies": {
+          "name": "Fireflies.ai",
+          "howTo": "从 Fireflies 下载 .json、.md、.docx、.csv 或 .srt 格式的会议记录（或 .zip 压缩包）。"
+        },
+        "otter": {
+          "name": "Otter.ai",
+          "howTo": "从 Otter 导出包含说话人和时间戳的 .txt、.docx 或 .srt 转录文件（或 .zip 压缩包）。"
+        },
+        "google-keep": {
+          "name": "Google Keep",
+          "howTo": "通过 Google Takeout 导出 Google Keep，然后选择 .zip 或解压后的 Keep 文件夹。"
+        },
+        "google-docs": {
+          "name": "Google 文档与 Meet",
+          "howTo": "将 Google 文档或 Gemini 会议纪要下载为 .md 或 .docx（或 Google Takeout Drive .zip）。"
+        },
+        "markdown-folder": {
+          "name": "Obsidian / Markdown 文件夹",
+          "howTo": "导入 Obsidian 仓库、Markdown 导出文件夹或任意包含 .md 文件的目录。"
+        },
+        "generic": {
+          "name": "CSV、JSON 或 YAML（其他应用）",
+          "howTo": "支持 Willow Voice、Raycast Snippets、Espanso YAML、TextExpander 和 Fathom。"
+        }
+      },
+      "preview": {
+        "title": "从 {{source}} 导入",
+        "description": "选择要从 {{fileName}} 导入的内容。",
+        "nothingNew": "此导出中的所有内容均已存在于 OpenWhispr 中。",
+        "selectAtLeastOne": "请至少选择一个导入类别。",
+        "newCount": "新增 {{count}} 项",
+        "duplicates": "已存在 {{count}} 项",
+        "overLimit": "超出上限 {{count}} 项",
+        "confirm": "导入 {{count}} 项",
+        "importing": "正在导入…",
+        "allOverLimit": "所有新项目均已超出当前的存储上限。",
+        "warnings_other": "已调整或跳过 {{count}} 条格式警告。",
+        "warnings_one": "已调整或跳过 {{count}} 条格式警告。"
+      },
+      "done": {
+        "title": "导入完成",
+        "summary": "已导入：{{items}}。",
+        "nothingAdded": "未添加新项目。"
+      },
+      "summary": {
+        "dictionary": "词典：{{count}}",
+        "snippets": "短语：{{count}}",
+        "notes": "笔记：{{count}}",
+        "transcriptions": "听写：{{count}}",
+        "appRules": "规则：{{count}}",
+        "customTransforms": "转换：{{count}}"
+      },
+      "error": {
+        "title": "导入失败",
+        "EMPTY_FILE": "未找到可导入的项目。",
+        "FILE_TOO_LARGE": "所选文件或压缩包过大。",
+        "TOO_MANY_FILES": "所选文件夹或压缩包包含的文件过多。",
+        "UNRECOGNIZED_FORMAT": "无法识别所选应用的文件格式。",
+        "NO_DATA_ROWS": "文件仅包含表头，没有数据行。",
+        "ACCOUNT_CHANGED": "活动账号已更改，请重新预览。",
+        "generic": "无法读取导入数据。请检查权限后重试。",
+        "ACCESS_DENIED": "OpenWhispr 没有自动读取此应用的权限。请在系统设置中授权，或手动选择导出的文件。",
+        "LOCAL_HISTORY_DISABLED": "此导出文件仅包含听写历史记录，而“隐私与数据”中当前已关闭本地历史记录。"
       }
     }
   },
@@ -264,7 +396,8 @@
     "deviceLocalOnly": "此设备仅使用本地处理。云端功能不可用，已登录过的账户也不例外。",
     "deviceSignInRequired": "你的组织要求在此设备上登录。",
     "devicePolicyInvalid": "无法读取设备策略，或策略无效。请联系管理员。策略修正前，无法使用 OpenWhispr。",
-    "deviceWorkspaceUnavailable": "此设备要求本地处理，但已保存账户的工作区策略不可用。请退出登录以不使用该账户继续，或联系管理员。"
+    "deviceWorkspaceUnavailable": "此设备要求本地处理，但已保存账户的工作区策略不可用。请退出登录以不使用该账户继续，或联系管理员。",
+    "beta": "测试版"
   },
   "onboarding": {
     "rehaul": {
@@ -1191,6 +1324,8 @@
         "providerKeyMissing": "尚未为您的转录服务商设置 API 密钥。请在“设置 → 语音转文字”中添加。",
         "cleanupTruncated": "AI 模型的输出长度达到上限，未能完成听写清理。",
         "cleanupDuplicated": "AI 清理重复了转录内容。已保留原始文本。",
+        "cleanupDictionaryLeak": "AI 清理插入了无关的词典词条。已保留原始文本。",
+        "cleanupUnexpectedSnippet": "AI 清理插入了未说出的代码片段触发词。已保留原始文本。",
         "cleanupEmptyReply": "AI 模型返回了空响应，没有生成清理后的文本。",
         "micPermissionDenied": "请在系统设置中授予麦克风权限，然后重试。",
         "micNotFound": "未检测到麦克风。请连接麦克风后重试。",
@@ -1658,7 +1793,8 @@
         "60": "1 分钟",
         "900": "15 分钟"
       }
-    }
+    },
+    "disconnectedDevice": "{{device}} 未连接"
   },
   "pasteToolsInfo": {
     "checking": "正在检查系统功能...",
@@ -1786,7 +1922,7 @@
         "description": "工作区 API 密钥"
       },
       "general": {
-        "description": "外观、声音与启动",
+        "description": "外观、听写、音频与通知",
         "label": "偏好设置"
       },
       "hotkeys": {
@@ -2109,19 +2245,15 @@
       "appearance": {
         "auto": "自动",
         "dark": "深色",
-        "description": "控制 OpenWhispr 的外观",
         "light": "浅色",
         "theme": "主题",
-        "themeDescription": "选择浅色、深色或跟随系统",
-        "title": "外观"
+        "themeDescription": "选择浅色、深色或跟随系统"
       },
       "floatingIcon": {
-        "autoHide": "空闲时自动隐藏",
-        "autoHideDescription": "在开始听写前保持图标隐藏",
-        "description": "控制听写图标在屏幕上的显示",
-        "title": "悬浮图标",
-        "startPosition": "起始位置",
-        "startPositionDescription": "语音录制面板在屏幕上的显示位置",
+        "autoHide": "自动隐藏听写面板",
+        "autoHideDescription": "在开始听写前保持听写面板隐藏",
+        "startPosition": "听写面板位置",
+        "startPositionDescription": "听写面板在屏幕上的显示位置",
         "bottomRight": "右下角",
         "center": "底部居中",
         "bottomLeft": "左下角"
@@ -2157,33 +2289,26 @@
         "title": "语音助手快捷键",
         "description": "说出请求，助手会在自己的窗口中回答，并使用你的笔记、日历和网页工具。事先选中的文本会作为上下文一并发送。"
       },
-      "microphone": {
-        "description": "选择用于听写的输入设备",
-        "title": "麦克风"
-      },
       "soundEffects": {
         "dictationSounds": "听写音效",
         "dictationSoundsDescription": "在录音开始和停止时播放提示音",
         "pauseMedia": "暂停媒体",
-        "pauseMediaDescription": "开始听写时自动暂停音乐",
-        "title": "音效"
+        "pauseMediaDescription": "开始听写时自动暂停音乐"
       },
       "notifications": {
         "title": "通知",
         "description": "设置 OpenWhispr 可以显示哪些通知",
-        "disableAll": "禁用所有通知",
-        "disableAllDescription": "静音除错误消息外的所有内容",
         "meetingDetection": "会议检测",
         "meetingDetectionDescription": "检测到会议时通知您以便开始录音",
         "ignoredApps": "已忽略的应用",
-        "ignoredAppsDescription": "这些应用使用麦克风时，会议检测不会提示",
         "stopIgnoringApp": "取消忽略",
         "calendarReminders": "日历提醒",
-        "calendarRemindersDescription": "预定会议即将开始时通知您"
+        "calendarRemindersDescription": "预定会议即将开始时通知您",
+        "allowAll": "允许通知",
+        "allowAllDescription": "显示会议检测和日历提醒的桌面通知",
+        "allowAllMutedDescription": "除严重错误外，已静音所有通知"
       },
       "clipboard": {
-        "title": "剪贴板",
-        "autoPaste": "自动粘贴",
         "autoPasteDescription": "听写结束后自动将转录文本粘贴到当前活动的应用中",
         "keepInClipboard": "将转录内容保留在剪贴板",
         "keepInClipboardDescription": "将听写文本保留在剪贴板中，以便在需要时手动粘贴"
@@ -2191,8 +2316,6 @@
       "startup": {
         "launchAtLogin": "登录时启动",
         "launchAtLoginDescription": "登录时在后台启动 OpenWhispr",
-        "title": "启动",
-        "description": "控制 OpenWhispr 启动时的行为",
         "startMinimized": "启动时最小化",
         "startMinimizedDescription": "启动时不显示控制面板窗口",
         "needsApproval": {
@@ -2346,8 +2469,74 @@
       },
       "transformHotkeys": {
         "title": "改写快捷键",
-        "description": "在“写作”中为改写设置的活动快捷键。",
-        "manage": "在写作中管理"
+        "description": "为改写设置的活动快捷键。",
+        "manage": "在改写中管理"
+      },
+      "app": {
+        "title": "外观与启动",
+        "description": "主题、界面语言以及 OpenWhispr 的启动方式"
+      },
+      "dictation": {
+        "title": "听写",
+        "description": "口语语言、文本输出方式和听写面板",
+        "afterDictation": "听写完成后",
+        "modePaste": "粘贴到光标处",
+        "modeCopy": "复制到剪贴板",
+        "modeHistory": "仅保存到历史",
+        "afterDictationCopyDescription": "将转录文本复制到剪贴板以便手动粘贴",
+        "afterDictationHistoryDescription": "仅保存到听写历史，不粘贴也不更改剪贴板",
+        "fixInPermissions": "前往权限修复",
+        "openPermissions": "打开权限",
+        "openDictionary": "打开词典",
+        "autoLearnRequiresPaste": "仅在“听写完成后”设为“粘贴到光标处”时生效。",
+        "pasteNeedsAccessibility": "自动粘贴需要辅助功能权限。",
+        "pasteNeedsWtype": "在此 Wayland 桌面上自动粘贴需要安装 wtype。",
+        "pasteNeedsWlCopy": "在此 Wayland 桌面上自动粘贴需要安装 wl-clipboard (wl-copy)。",
+        "pasteNeedsWayland": "在 Wayland 上自动粘贴需要额外设置。",
+        "pasteNeedsNixOs": "在 NixOS 上自动粘贴需要配置 ydotool 和 /dev/uinput。",
+        "pasteNeedsX11": "在 Linux 上自动粘贴需要安装 xdotool。",
+        "historyDisabledWarning": "数据保留已关闭，因此听写内容不会保存到历史记录。",
+        "historyLockedByOrg": "您的组织已关闭本地听写历史记录，因此听写内容不会被保存。",
+        "openPrivacyData": "打开隐私与数据"
+      },
+      "audio": {
+        "title": "音频",
+        "description": "麦克风输入、听写提示音和媒体播放控制"
+      },
+      "annotateHotkey": {
+        "title": "屏幕标注快捷键",
+        "description": "边说边圈出屏幕上的任意内容，并将带标注的截图直接发送给你的 AI 智能体",
+        "enableLabel": "启用屏幕标注",
+        "enableDescription": "通过快捷键冻结屏幕，边听写边圈出界面元素，并直接发送到 Claude、ChatGPT、Gemini、Antigravity、Cursor 或 Grok",
+        "policyBlocked": "屏幕标注已被您的组织策略禁用。",
+        "permissionTitle": "需要屏幕录制权限",
+        "permissionDescription": "请在系统设置中授予屏幕录制权限，以便 OpenWhispr 截取你要标注的屏幕。",
+        "permissionRelaunch": "权限已授予——请重新启动 OpenWhispr，让 macOS 应用屏幕录制权限。",
+        "permissionButton": "授予权限",
+        "advancedOptions": "高级选项",
+        "defaultTargetLabel": "默认 AI 智能体：",
+        "targetLastUsed": "上次使用的智能体",
+        "targetPrevious": "上一个应用",
+        "targetClipboard": "仅复制",
+        "cropModeLabel": "导出范围：",
+        "cropModeFull": "整个屏幕",
+        "cropModeRegion": "围绕标注区域裁剪",
+        "autoSubmitLabel": "粘贴后自动发送",
+        "autoSubmitDescription": "将截图和转写文本粘贴到智能体后自动按下 Enter",
+        "newChatLabel": "新建对话",
+        "newChatDescription": "在支持的应用（Claude Desktop、ChatGPT Desktop）中粘贴前自动开启新对话",
+        "saveCapturesLabel": "为 AI 智能体保存截图",
+        "saveCapturesDescription": "在本地保留全分辨率的标注截图和原始截图，以便智能体通过 OpenWhispr CLI 桥接查看和放大",
+        "retentionLabel": "保留已保存的截图：",
+        "retention7Days": "7 天",
+        "retention30Days": "30 天",
+        "retention90Days": "90 天",
+        "retentionManual": "直到删除",
+        "savedCount": "本地已保存 {{count}} 张",
+        "deleteAllCaptures": "删除所有截图",
+        "deleteAllConfirmTitle": "删除所有已保存的截图？",
+        "deleteAllConfirmDescription": "所有已保存的截图都将从此设备移除，且无法撤销。",
+        "deleteAllFailed": "无法删除已保存的截图"
       }
     },
     "permissions": {
@@ -2411,7 +2600,8 @@
       "clearHistoryAudio": "清除音频",
       "clearAllAudioConfirm": "删除所有已存储的音频文件？此操作无法撤销。",
       "saveDiscarded": "保存已放弃的听写",
-      "saveDiscardedDescription": "用 Escape 取消听写时，将其音频保留在历史记录中以便恢复。需开启数据和音频保留。"
+      "saveDiscardedDescription": "用 Escape 取消听写时，将其音频保留在历史记录中以便恢复。需开启数据和音频保留。",
+      "audioRetentionDuration": "音频保留时长"
     },
     "prompts": {
       "description": "查看、自定义和测试用于文本整理和指令识别的统一系统提示词",
@@ -3785,8 +3975,10 @@
         "openai_gpt_4_1_mini": "精简版 GPT-4.1",
         "anthropic_claude_fable_5_1": "Mythos 级别旗舰模型，1M 上下文",
         "anthropic_claude_fable_5": "上一代 Mythos 级旗舰模型",
-        "anthropic_claude_opus_5_5": "最新 Opus 模型，适合复杂推理，1M 上下文",
-        "anthropic_claude_sonnet_5_5": "最新 Sonnet：快速强大，适合日常工作，1M 上下文",
+        "anthropic_claude_opus_5_6": "最新 Opus 模型，适合复杂推理，1M 上下文",
+        "anthropic_claude_opus_5_5": "Opus 模型，适合复杂推理，1M 上下文",
+        "anthropic_claude_sonnet_5_6": "最新 Sonnet：快速强大，适合日常工作，1M 上下文",
+        "anthropic_claude_sonnet_5_5": "快速强大，适合日常工作，1M 上下文",
         "anthropic_claude_haiku_5_5": "速度最快、成本最低的 Claude 模型，1M 上下文",
         "anthropic_claude_sonnet_5": "快速且强大的助手模型，成本更低",
         "anthropic_claude_sonnet_4_6": "均衡性能",
@@ -4904,8 +5096,6 @@
     "editWord": "编辑 {{word}}",
     "wordsReady_one": "{{count}} 个词语就绪",
     "noMatches": "无匹配项 — 按 Enter 添加“{{word}}”",
-    "tabDictionary": "词典",
-    "tabSnippets": "片段",
     "snippets": {
       "title": "片段",
       "edit": "编辑 {{trigger}}",
@@ -4978,7 +5168,8 @@
       "expandEditor": "展开编辑器",
       "collapseEditor": "收起编辑器",
       "writeTab": "编辑",
-      "previewTab": "预览"
+      "previewTab": "预览",
+      "importMenu": "导入"
     },
     "emptyTitle": "向词典添加词语",
     "emptyDescription": "添加希望{{agentName}}始终识别正确的词：名字、工具、缩写。",
@@ -5324,7 +5515,10 @@
     "chat": "聊天",
     "collapse": "折叠侧边栏",
     "expand": "展开侧边栏",
-    "writing": "写作"
+    "dictionary": "词典",
+    "snippets": "片段",
+    "toneStyle": "语气与风格",
+    "transforms": "改写"
   },
   "chat": {
     "answering": "正在回答…",
@@ -5694,7 +5888,8 @@
       "delete_skillName": "删除技能",
       "delete_skillStatus": "正在删除技能…",
       "manageFolderName": "管理文件夹",
-      "manageFolderStatus": "正在更新文件夹"
+      "manageFolderStatus": "正在更新文件夹",
+      "send_capture_to_appStatus": "正在发送到应用…"
     },
     "turn": {
       "reasoning": "推理过程",
@@ -5861,7 +6056,8 @@
       "close": "关闭",
       "regenerate": "重新生成",
       "readAloud": "朗读",
-      "stopReading": "停止朗读"
+      "stopReading": "停止朗读",
+      "selectScreenRegion": "选择屏幕区域"
     },
     "notices": {
       "nothingHeard": "没有听清",
@@ -5869,7 +6065,9 @@
       "micUnavailable": "无法打开麦克风",
       "regenerateFailed": "无法重新生成回答",
       "dictationActive": "听写正在使用麦克风",
-      "answerAgain": "请重新回答这个问题"
+      "answerAgain": "请重新回答这个问题",
+      "screenRecordingRequired": "请允许屏幕录制权限以选择屏幕区域",
+      "screenRecordingRelaunch": "请重启 OpenWhispr 以启用屏幕区域选择"
     },
     "composer": {
       "placeholder": "说出或输入你的问题…",
@@ -5909,7 +6107,16 @@
       "steps_one": "{{count}} 个步骤",
       "steps_other": "{{count}} 个步骤"
     },
-    "waitingForAnswer": "等待回答"
+    "waitingForAnswer": "等待回答",
+    "attachedScreen": {
+      "region": "屏幕区域",
+      "fullScreen": "全屏",
+      "cleanCrop": "纯净裁剪",
+      "annotated": "已标注",
+      "preview": "预览已附加截图",
+      "edit": "重新选择屏幕区域",
+      "remove": "移除已附加截图"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "您的组织已关闭 API 和 MCP 访问权限。",
@@ -8005,12 +8212,6 @@
       "anotherGhost": "幽灵"
     }
   },
-  "writing": {
-    "tabs": {
-      "transforms": "改写",
-      "toneStyle": "语气与风格"
-    }
-  },
   "transforms": {
     "title": "改写",
     "description": "在任意应用中选中文本并按下快捷键，即可就地使用 AI 改写。",
@@ -8093,5 +8294,87 @@
       "title": "暂无改写",
       "description": "创建你自己的改写提示词，或从下方模板开始。"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "边说边标出想展示的内容 · Enter 发送 · Esc 取消",
+      "notePlaceholder": "添加随截图发送的补充备注…",
+      "muteMic": "静音麦克风 (M)",
+      "unmuteMic": "开启麦克风 (M)",
+      "muted": "已静音",
+      "cropRegion": "围绕标注区域裁剪 (C)",
+      "cropFull": "带标注的整个屏幕 (C)",
+      "toggleNote": "添加文字备注",
+      "undo": "撤销 ({{shortcut}})",
+      "clear": "清除标注",
+      "sending": "正在发送…",
+      "sendTo": "发送到 {{target}}",
+      "send": "发送",
+      "lastUsedFor": "上次用于 {{context}}：{{target}}",
+      "streamingUnsupported": "仅支持流式传输的服务商无法使用语音输入——请改为输入备注",
+      "cropShort": "裁剪",
+      "fullShort": "全屏",
+      "newChatToggle": "粘贴前新建对话 (N)",
+      "newChatShort": "新对话",
+      "cancel": "取消 (Esc)",
+      "tools": {
+        "circle": "圈选 (D)",
+        "box": "方框 (R)",
+        "arrow": "箭头 (A)"
+      },
+      "moreTargets": "更多",
+      "attachHint": "拖动选择区域 · 按 Enter 附加 · 按 Esc 取消",
+      "attach": "附加",
+      "attaching": "正在附加…",
+      "attachFullScreen": "附加全屏",
+      "annotateToggle": "标注",
+      "fullScreenAction": "全屏",
+      "cropRegionAction": "裁剪区域",
+      "assistantListening": "正在聆听…"
+    },
+    "targets": {
+      "previousApp": "上一个应用",
+      "previousShort": "上一个",
+      "previousSublabel": "上一个应用",
+      "previousTerminalSublabel": "上一个 · 终端",
+      "terminalSublabel": "终端 · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "网页 · {{app}}",
+      "desktopIde": "桌面 IDE",
+      "desktopApp": "桌面应用",
+      "openUrl": "打开 {{url}}",
+      "notRunning": "未运行 · 复制图片",
+      "copyOnly": "仅复制",
+      "copyShort": "复制",
+      "copySublabel": "保存 PNG 并复制到剪贴板",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "终端",
+      "fallbackBrowser": "浏览器",
+      "assistant": "OpenWhispr 助手",
+      "assistantShort": "助手",
+      "assistantSublabel": "内置语音助手"
+    },
+    "errors": {
+      "unsupportedPlatform": "屏幕标注暂不支持 Wayland",
+      "sendFailed": "无法发送截图，请重试。"
+    },
+    "notifications": {
+      "copiedTitle": "截图已复制",
+      "copiedBody": "按 {{pasteKey}} 粘贴带标注的截图。",
+      "copiedSavedBody": "按 {{pasteKey}} 粘贴截图（已保存到 {{fileName}}）。",
+      "openedTitle": "已打开 {{target}}",
+      "openedBody": "带标注的截图已复制。按 {{pasteKey}} 粘贴。",
+      "copiedForTitle": "已为 {{target}} 复制",
+      "pasteUnavailableBody": "无法自动粘贴。请按 {{pasteKey}} 手动粘贴。",
+      "pasteNotReadBody": "请点击 {{target}} 中的聊天输入框，然后按 {{pasteKey}}。",
+      "pasteFailedBody": "自动粘贴失败。请按 {{pasteKey}} 粘贴截图。",
+      "activationFailedBody": "无法切换到 {{target}}。请按 {{pasteKey}} 在那里粘贴截图。",
+      "textCopiedTitle": "消息已复制",
+      "textCopiedBody": "在任意应用中按 {{pasteKey}} 即可粘贴消息。",
+      "textOpenedBody": "消息已复制到剪贴板。在 {{target}} 中按 {{pasteKey}} 即可粘贴。",
+      "textActivationFailedBody": "无法将 {{target}} 置顶。请在其中按 {{pasteKey}} 粘贴消息。",
+      "textPasteFailedBody": "消息已在剪贴板中。按 {{pasteKey}} 即可粘贴。"
+    },
+    "assistantDefaultPrompt": "请查看这张截图。"
   }
 }

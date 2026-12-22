@@ -208,6 +208,20 @@ describe('LocalTranscriptionService', () => {
     });
   });
 
+  it('getAvailability keeps the other models when the native build predates Parakeet 110M', async () => {
+    mockParakeet.isModelDownloaded.mockImplementation(async (version) => {
+      if (version === '110m') throw new Error("Unknown model version '110m'");
+      return true;
+    });
+
+    await expect(LocalTranscriptionService.getAvailability()).resolves.toMatchObject({
+      ribbon1Downloaded: true,
+      parakeetV2Downloaded: true,
+      parakeetV3Downloaded: true,
+      parakeet110mDownloaded: false,
+    });
+  });
+
   it('prepareForLanguage warms the engine the selection routes to and releases the other engine', async () => {
     setLanguages(['en']);
     await LocalTranscriptionService.prepareForLanguage('en');

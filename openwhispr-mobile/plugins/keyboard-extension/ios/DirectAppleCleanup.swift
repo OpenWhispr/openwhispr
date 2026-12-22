@@ -62,9 +62,15 @@ enum DirectAppleCleanup {
     "<transcript>\n\(rawText)\n</transcript>\n\nOutput only the cleaned transcript."
   }
 
-  /// Appends the active keyboard tone sentence (with priority instruction) when present.
-  static func buildInstructions(base: String, tone: String, tones: [String: String]) -> String {
+  /// Appends the active custom style or keyboard tone sentence (with priority instruction) when present.
+  static func buildInstructions(
+    base: String, tone: String, tones: [String: String], customStyle: String? = nil
+  ) -> String {
     let trimmedBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let custom = customStyle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+      let block = DirectStyleRule.formatCleanupBlock(custom)
+      return trimmedBase.isEmpty ? block : "\(trimmedBase)\n\n\(block)"
+    }
     guard tone != "default", let sentence = tones[tone]?.trimmingCharacters(in: .whitespacesAndNewlines),
       !sentence.isEmpty
     else { return trimmedBase }

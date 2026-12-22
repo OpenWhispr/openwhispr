@@ -100,7 +100,7 @@ export async function runTransformOnText({
 
   const local = provider === "local";
   const marker = local ? "" : createSelectionCompletionMarker();
-  const dictionary = getLlmDictionaryWords(settings, { includeTriggers: true });
+  const dictionary = getLlmDictionaryWords(settings, { includeTriggers: false });
   const toneSentence = transform.respectToneStyle
     ? transformToneSentence(
         resolveDictationToneStyle(

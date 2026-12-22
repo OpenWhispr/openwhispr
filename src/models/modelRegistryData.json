@@ -747,16 +747,32 @@
           "supportsTemperature": false
         },
         {
-          "name": "Claude Opus 5.5",
+          "name": "Claude Opus 5.6",
           "description": "Latest Opus model for complex reasoning, 1M context",
+          "descriptionKey": "models.descriptions.cloud.anthropic_claude_opus_5_6",
+          "id": "claude-opus-5-6",
+          "supportsVision": true,
+          "supportsTemperature": false
+        },
+        {
+          "name": "Claude Opus 5.5",
+          "description": "Opus model for complex reasoning, 1M context",
           "descriptionKey": "models.descriptions.cloud.anthropic_claude_opus_5_5",
           "id": "claude-opus-5-5",
           "supportsVision": true,
           "supportsTemperature": false
         },
         {
-          "name": "Claude Sonnet 5.5",
+          "name": "Claude Sonnet 5.6",
           "description": "Latest Sonnet: fast and capable for everyday work, 1M context",
+          "descriptionKey": "models.descriptions.cloud.anthropic_claude_sonnet_5_6",
+          "id": "claude-sonnet-5-6",
+          "supportsVision": true,
+          "supportsTemperature": false
+        },
+        {
+          "name": "Claude Sonnet 5.5",
+          "description": "Fast and capable for everyday work, 1M context",
           "descriptionKey": "models.descriptions.cloud.anthropic_claude_sonnet_5_5",
           "id": "claude-sonnet-5-5",
           "supportsVision": true,
