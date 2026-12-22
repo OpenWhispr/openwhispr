@@ -88,6 +88,15 @@ test("scoring: expected tool called, no tool when none expected, unavailable too
   );
 });
 
+test("a scripted stop must actually stop the reply without starting a new turn", () => {
+  const scenario = HARNESS_SCENARIOS.find((item) => item.bargeIn?.expectStop);
+  const stop = { ...scenario.bargeIn, calledTools: [], expectTools: [], bargeInMs: 280 };
+  assert.equal(scoreTurn({ ...stop, outcome: "stopped" }).status, "pass");
+  assert.equal(scoreTurn({ ...stop, outcome: "stopped", bargeInMs: null }).status, "fail");
+  assert.equal(scoreTurn({ ...stop, outcome: "barge-in" }).status, "fail");
+  assert.equal(scoreTurn({ ...stop, outcome: "spoke" }).status, "fail");
+});
+
 test("percentile uses nearest rank and ignores missing values", () => {
   assert.equal(percentile([5, 1, 3, null, 4, 2], 50), 3);
   assert.equal(percentile([5, 1, 3, 4, 2], 90), 5);

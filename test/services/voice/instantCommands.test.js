@@ -104,6 +104,9 @@ test("mapCursorToFrame projects global display and app-scoped crop coordinates i
 test("isVoiceStopCommand recognizes whole-utterance stops across languages without catching normal tasks", () => {
   assert.equal(isVoiceStopCommand("Stop!"), true);
   assert.equal(isVoiceStopCommand("please stop"), true);
+  assert.equal(isVoiceStopCommand("Please stop, that is enough. Thank you."), true);
+  assert.equal(isVoiceStopCommand("Stop, thats enough, thanks."), true);
+  assert.equal(isVoiceStopCommand("Please stop sharing my screen."), false);
   assert.equal(isVoiceStopCommand("Arrête !"), true);
   assert.equal(isVoiceStopCommand("止めて"), true);
   assert.equal(isVoiceStopCommand("रुको"), true);

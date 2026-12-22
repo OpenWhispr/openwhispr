@@ -1,12 +1,13 @@
 const STOP_UTTERANCES = new Set([
   "stop",
-  "please stop",
   "stop now",
   "stop it",
   "cancel",
   "abort",
   "halt",
   "enough",
+  "that's enough",
+  "stop that's enough",
   "quiet",
   "be quiet",
   "arrete",
@@ -53,6 +54,10 @@ export function isVoiceStopCommand(rawText) {
     .replace(/\s+/g, " ")
     .trim();
 
-  if (!cleaned) return false;
-  return STOP_UTTERANCES.has(cleaned);
+  // Match the entire command so "stop the timer, thanks" remains a task.
+  const command = cleaned
+    .replace(/^please /u, "")
+    .replace(/ (?:please|thanks|thank you)$/u, "")
+    .replace(/\bthat(?:’s|s| is) enough$/u, "that's enough");
+  return STOP_UTTERANCES.has(command);
 }

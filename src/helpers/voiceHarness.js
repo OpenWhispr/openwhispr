@@ -54,7 +54,13 @@ const HARNESS_SCENARIOS = [
     id: "barge-in",
     say: "Tell me about the history of the Roman Empire.",
     expectTools: [],
-    bargeIn: { say: "Stop, that's enough, thanks." },
+    bargeIn: { say: "Actually, what is the capital of Italy?" },
+  },
+  {
+    id: "spoken-stop",
+    say: "Describe the solar system in five sentences.",
+    expectTools: [],
+    bargeIn: { say: "Stop, that's enough, thanks.", expectStop: true },
   },
   { id: "plain-capital", say: "What's the capital of Australia?", expectTools: [] },
   { id: "web-weather", say: "What's the weather in Tokyo right now?", expectTools: ["web_search"] },
@@ -84,11 +90,14 @@ function toFrames(samples, frameSize = 512) {
   return frames;
 }
 
-function scoreTurn({ expectTools, calledTools, availableTools, outcome, bargeInMs }) {
+function scoreTurn({ expectTools, calledTools, availableTools, outcome, bargeInMs, expectStop }) {
+  if (expectStop && (outcome !== "stopped" || !Number.isFinite(bargeInMs))) {
+    return { status: "fail", reason: `expected a spoken stop, got ${outcome}` };
+  }
   // No reply finished: a card left waiting, a timeout, or a turn talked over
   // (unless talking over it was the scenario).
   const bargedIn = outcome === "barge-in" && Number.isFinite(bargeInMs);
-  if (outcome !== "spoke" && !bargedIn) {
+  if (!expectStop && outcome !== "spoke" && !bargedIn) {
     return { status: "incomplete", reason: outcome };
   }
   if (expectTools.length === 0) {
