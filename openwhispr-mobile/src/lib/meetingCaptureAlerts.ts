@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, AppState, Platform } from 'react-native';
 import { getNotificationStatus, requestNotifications } from '@/lib/notifications';
 import {
@@ -18,10 +18,6 @@ const CAPTURE_PAUSED_DELAY_SECONDS = 20;
 
 const CAPTURE_PAUSED_TITLE = 'Meeting recording paused';
 const CAPTURE_PAUSED_BODY = 'Open OpenWhispr to resume recording.';
-
-const NOTIFICATION_REASON_TITLE = 'Know when recording pauses';
-const NOTIFICATION_REASON_MESSAGE =
-  'A phone call or another app can pause a meeting recording. OpenWhispr can notify you so you can resume it.';
 
 type NotificationsModule = typeof import('expo-notifications');
 
@@ -82,64 +78,63 @@ export async function cancelCapturePausedNotification(id: string | null): Promis
   }
 }
 
-// A native alert can outlive the meeting that presented it. Let the next meeting wait for it.
-let notificationReasonOpen: Promise<void> | null = null;
+/**
+ * Return the inline explanation's Continue action only for the meeting that read the permission.
+ * Stop and cloud refusal can precede effect cleanup, so both the read and tap check the live session.
+ */
+export function useCapturePausedPermission(isCurrent: (() => boolean) | null): (() => void) | null {
+  const [offer, setOffer] = useState<{
+    owner: () => boolean;
+    onContinue: () => void;
+  } | null>(null);
 
-/** Explain the permission before asking iOS. A previous system decision is final. */
-export async function requestCapturePausedPermission(
-  isCurrent: () => boolean = () => true,
-): Promise<void> {
-  if (Platform.OS !== 'ios') return;
-  if (notificationReasonOpen || AppState.currentState !== 'active') return;
-  if ((await getNotificationStatus()) !== 'undetermined') return;
-  if (notificationReasonOpen || !isCurrent() || AppState.currentState !== 'active') return;
-  notificationReasonOpen = new Promise<void>((resolve) => {
-    Alert.alert(NOTIFICATION_REASON_TITLE, NOTIFICATION_REASON_MESSAGE, [
-      {
-        text: 'Continue',
-        onPress: () => {
-          notificationReasonOpen = null;
-          resolve();
-          if (isCurrent() && AppState.currentState === 'active') {
-            requestNotifications().catch(() => undefined);
-          }
-        },
-      },
-    ]);
-  }).catch(() => {
-    // A failed presentation must not block future meetings.
-    notificationReasonOpen = null;
-  });
-}
-
-/** Wait for the foreground if the first captured second or the permission read finishes offscreen. */
-export function useCapturePausedPermission(recording: boolean): void {
   useEffect(() => {
-    if (!recording || Platform.OS !== 'ios') return;
-    let disposed = false;
-    let subscription: ReturnType<typeof AppState.addEventListener> | undefined;
+    if (!isCurrent || Platform.OS !== 'ios') return;
+    let finished = false;
+    let foreground = false;
+    let revision = 0;
 
-    const ask = async (): Promise<void> => {
-      if (notificationReasonOpen) await notificationReasonOpen;
-      if (disposed) return;
-      if (AppState.currentState === 'active') {
-        await requestCapturePausedPermission(() => !disposed).catch(() => undefined);
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      subscription.remove();
+      setOffer(null);
+    };
+
+    const refresh = (): void => {
+      const active = AppState.currentState === 'active';
+      if (finished || foreground === active || !isCurrent()) return;
+      foreground = active;
+      const read = ++revision;
+      if (!active) {
+        setOffer(null);
+        return;
       }
-      if (disposed || AppState.currentState === 'active') return;
-      subscription = AppState.addEventListener('change', (state) => {
-        if (state !== 'active' || !subscription) return;
-        subscription.remove();
-        subscription = undefined;
-        ask();
-      });
+      // A trip to Settings can change the decision even if the read resolves back in the app.
+      const valid = (): boolean =>
+        !finished && read === revision && AppState.currentState === 'active' && isCurrent();
+      getNotificationStatus()
+        .then((status) => {
+          if (!valid()) return;
+          if (status !== 'undetermined') return finish();
+          setOffer({
+            owner: isCurrent,
+            onContinue: () => {
+              if (!valid()) return;
+              finish();
+              requestNotifications().catch(() => undefined);
+            },
+          });
+        })
+        .catch(() => undefined);
     };
 
-    ask();
-    return () => {
-      disposed = true;
-      subscription?.remove();
-    };
-  }, [recording]);
+    const subscription = AppState.addEventListener('change', refresh);
+    refresh();
+    return finish;
+  }, [isCurrent]);
+
+  return offer?.owner === isCurrent ? offer.onContinue : null;
 }
 
 /**

@@ -94,7 +94,7 @@ export function pcm16Samples(pcm: Buffer): Int16Array {
 export interface AudioWindow {
   startMs: number;
   endMs: number;
-  /** Known unsent replay audio. Recover it even if only a short final frame is missing. */
+  /** Replay audio without a transcript. Recover it even if only a short final frame is missing. */
   replayTail?: true;
 }
 
@@ -268,10 +268,16 @@ export class LegCaptureTimeline {
     this.anchors.push({ legAudioMs, captureMs });
   }
 
-  toCaptureMs(legAudioMs: number): number {
+  get currentSegmentStartMs(): number {
+    return this.anchors[this.anchors.length - 1].captureMs;
+  }
+
+  // At a cut the preceding interval ends before the gap and the next starts after it.
+  toCaptureMs(legAudioMs: number, boundary: 'start' | 'end' = 'start'): number {
     let chosen = this.anchors[0];
     for (let i = this.anchors.length - 1; i >= 0; i--) {
-      if (this.anchors[i].legAudioMs <= legAudioMs) {
+      const cut = this.anchors[i].legAudioMs;
+      if (cut < legAudioMs || (cut === legAudioMs && boundary === 'start')) {
         chosen = this.anchors[i];
         break;
       }
@@ -290,7 +296,7 @@ export function applyLegTimeline<T extends object>(event: T, timeline: LegCaptur
     next.audio_start_ms = Math.round(timeline.toCaptureMs(next.audio_start_ms));
   }
   if (typeof next.audio_end_ms === 'number') {
-    next.audio_end_ms = Math.round(timeline.toCaptureMs(next.audio_end_ms));
+    next.audio_end_ms = Math.round(timeline.toCaptureMs(next.audio_end_ms, 'end'));
   }
   return next as unknown as T;
 }

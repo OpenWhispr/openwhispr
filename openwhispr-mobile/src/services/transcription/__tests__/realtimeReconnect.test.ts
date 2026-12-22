@@ -6,6 +6,8 @@ import {
   namespaceItemId,
   legItemPrefix,
   applyLegOffset,
+  applyLegTimeline,
+  LegCaptureTimeline,
   shouldRotate,
   pcmTailCapBytes,
   pcm16Samples,
@@ -23,6 +25,23 @@ import {
   shortLegBackoffMs,
 } from '../realtimeReconnect';
 import { createRealtimeEventReducer } from '../realtimeEvents';
+
+describe('LegCaptureTimeline', () => {
+  it('keeps exclusive ends and inclusive starts on opposite sides of each cut', () => {
+    const timeline = new LegCaptureTimeline(200);
+    timeline.record(1000, 2200);
+    timeline.record(1500, 3000);
+    expect(applyLegTimeline({ audio_start_ms: 0, audio_end_ms: 1000 }, timeline)).toEqual({
+      audio_start_ms: 200,
+      audio_end_ms: 1200,
+    });
+    expect(applyLegTimeline({ audio_start_ms: 1000, audio_end_ms: 1500 }, timeline)).toEqual({
+      audio_start_ms: 2200,
+      audio_end_ms: 2700,
+    });
+    expect(timeline.toCaptureMs(1500)).toBe(3000);
+  });
+});
 
 describe('PcmRingBuffer', () => {
   const sampleRate = 24000;

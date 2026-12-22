@@ -1247,18 +1247,20 @@ describe('MeetingSessionProvider', () => {
     it('asks for notification permission only once the meeting has captured audio', () => {
       mockCloud.capturedSeconds = 0;
       const view = renderProvider();
-      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(false);
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(null);
       act(() => {
         session.startCloud(input);
       });
       // Still connecting: the microphone prompt may be up.
-      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(false);
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(null);
 
       act(() => {
         mockCloud.capturedSeconds = 1;
         view.rerender(providerTree());
       });
-      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(true);
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(
+        expect.any(Function),
+      );
       mockCloud.capturedSeconds = 30;
     });
 
@@ -1273,7 +1275,7 @@ describe('MeetingSessionProvider', () => {
       });
 
       expect(session.capturing).toBe(false);
-      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(false);
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(null);
       expect(jest.mocked(useCapturePausedNotification)).toHaveBeenLastCalledWith(false, false);
     });
 

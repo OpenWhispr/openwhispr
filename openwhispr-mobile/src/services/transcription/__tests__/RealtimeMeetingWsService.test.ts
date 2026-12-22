@@ -18,6 +18,9 @@ import { setDebugRotationMs } from '@/lib/debug/meetingDebug';
 import { acquireCaptureLease, releaseCaptureLease } from '@/lib/captureLease';
 import { MEETING_RECORDING_DISABLED_MESSAGE, UPGRADE_REQUIRED_MESSAGE } from '../policyErrors';
 import { api } from '@/lib/apiClient';
+import { mapUtterancesToSegments } from '@/lib/notes/cloudMeetingSegments';
+import { BACKFILL_CHUNK_MS, BACKFILL_MIN_MS, mergeTranscript } from '@/lib/notes/meetingPostPass';
+import { splitWindows } from '@/lib/notes/wavRange';
 import * as Network from 'expo-network';
 import {
   LivePCMStreaming,
@@ -176,6 +179,18 @@ function failRecording(): void {
   const calls = (addRecordingFailedListener as jest.Mock).mock.calls;
   (calls[calls.length - 1]?.[0] as (() => void) | undefined)?.();
 }
+
+const speechStarted = (itemId: string, audioStartMs: number): WsMessage => ({
+  type: 'input_audio_buffer.speech_started',
+  item_id: itemId,
+  audio_start_ms: audioStartMs,
+});
+
+const speechStopped = (itemId: string, audioEndMs: number): WsMessage => ({
+  type: 'input_audio_buffer.speech_stopped',
+  item_id: itemId,
+  audio_end_ms: audioEndMs,
+});
 
 const committed = (itemId: string): WsMessage => ({
   type: 'input_audio_buffer.committed',
@@ -367,6 +382,101 @@ describe('startRealtimeMeetingWs — org policy refusal', () => {
       expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
     });
 
+    it('still refuses an online start after the first token request times out', async () => {
+      (Network.getNetworkStateAsync as jest.Mock).mockResolvedValue({
+        isConnected: true,
+        isInternetReachable: true,
+      });
+      (api.post as jest.Mock)
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => setTimeout(() => reject(meetingRefusal()), 12_100)),
+        )
+        .mockRejectedValue(meetingRefusal());
+      const callbacks = { onStreamEnded: jest.fn(), onReconnecting: jest.fn() };
+      const session = await startRealtimeMeetingWs({ recordingUri }, callbacks, { wsFactory });
+
+      await jest.advanceTimersByTimeAsync(13_000);
+
+      expect(callbacks.onReconnecting).toHaveBeenCalledTimes(1);
+      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(callbacks.onStreamEnded).toHaveBeenCalledTimes(1);
+      expect(callbacks.onStreamEnded).toHaveBeenCalledWith(
+        expect.objectContaining({ capturing: false, refusedStart: true }),
+      );
+      expect(FakeWebSocket.instances).toHaveLength(0);
+      await session.stop();
+      expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+      expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+    });
+
+    it('honors an explicit policy refusal from recording config before trying a provider', async () => {
+      const apiWithGet = api as unknown as { get?: jest.Mock };
+      apiWithGet.get = jest.fn().mockRejectedValue(meetingRefusal());
+      const callbacks = { onStreamEnded: jest.fn() };
+      try {
+        await startRealtimeMeetingWs({ recordingUri }, callbacks, { wsFactory });
+        await flushMicro();
+
+        expect(apiWithGet.get).toHaveBeenCalledTimes(1);
+        expect(api.post).not.toHaveBeenCalled();
+        expect(callbacks.onStreamEnded).toHaveBeenCalledWith({
+          error: expect.objectContaining({ message: MEETING_RECORDING_DISABLED_MESSAGE }),
+          capturing: false,
+          refusedStart: true,
+        });
+        expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+        expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+      } finally {
+        delete apiWithGet.get;
+      }
+    });
+
+    it('stops capture when a Gemini token was granted but OpenAI fallback was refused', async () => {
+      const apiWithGet = api as unknown as { get?: jest.Mock };
+      apiWithGet.get = jest.fn().mockResolvedValue({ providers: [{ id: 'gemini' }] });
+      (api.post as jest.Mock)
+        .mockResolvedValueOnce({ gatewayUrl: 'wss://gateway.test', token: 'granted' })
+        .mockRejectedValue(meetingRefusal());
+      const callbacks = { onStreamEnded: jest.fn() };
+      try {
+        await startRealtimeMeetingWs({ recordingUri }, callbacks, { wsFactory });
+        await flushMicro();
+        lastLeg().serverClose(1006);
+        await flushMicro();
+
+        expect(api.post).toHaveBeenCalledTimes(2);
+        expect(callbacks.onStreamEnded).toHaveBeenCalledWith(
+          expect.objectContaining({ capturing: false, refusedStart: false }),
+        );
+        expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+      } finally {
+        delete apiWithGet.get;
+      }
+    });
+
+    it('closes the active leg without retrying when policy refuses rotation', async () => {
+      const callbacks = { onStreamEnded: jest.fn(), onReconnecting: jest.fn() };
+      const { session, leg1 } = await boot(callbacks, { recordingUri, sampleRate: 100 });
+      await flushMicro();
+      emitFrame(new Array(200).fill(3));
+      (api.post as jest.Mock).mockClear().mockRejectedValue(meetingRefusal());
+      await advanceToRotation();
+
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(callbacks.onReconnecting).not.toHaveBeenCalled();
+      expect(callbacks.onStreamEnded).toHaveBeenCalledTimes(1);
+      expect(callbacks.onStreamEnded).toHaveBeenCalledWith(
+        expect.objectContaining({ capturing: false, refusedStart: false }),
+      );
+      expect(leg1.didCommit()).toBe(false);
+      expect(leg1.closed).toBe(true);
+      expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 1000 }]);
+      await session.stop();
+      expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+      expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
     it('stops capture when the org refuses a token after the meeting connected', async () => {
       const callbacks = { onStreamEnded: jest.fn(), onError: jest.fn(), onClose: jest.fn() };
       const { leg1 } = await boot(callbacks, { recordingUri });
@@ -400,6 +510,24 @@ describe('startRealtimeMeetingWs — org policy refusal', () => {
       expect(callbacks.onStreamEnded).toHaveBeenCalledWith(
         expect.objectContaining({ capturing: false, refusedStart: false }),
       );
+    });
+
+    it('keeps a start that went offline between the first request and the refusal', async () => {
+      (api.post as jest.Mock)
+        .mockRejectedValueOnce(new Error('Network request failed'))
+        .mockRejectedValue(meetingRefusal());
+      const callbacks = { onStreamEnded: jest.fn() };
+      await startRealtimeMeetingWs({ recordingUri }, callbacks, { wsFactory });
+      await flushMicro();
+      emitNetworkState({ isConnected: false });
+      emitNetworkState({ isConnected: true, isInternetReachable: true });
+      await flushMicro();
+
+      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(callbacks.onStreamEnded).toHaveBeenCalledWith(
+        expect.objectContaining({ capturing: false, refusedStart: false }),
+      );
+      expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
     });
 
     it('is no refused start when the refusal comes after an offline start', async () => {
@@ -655,7 +783,7 @@ describe('startRealtimeMeetingWs — reconnect', () => {
     await jest.advanceTimersByTimeAsync(300_000);
     await flushMicro();
 
-    // One sample for the close decision, then one per reconnect attempt.
+    // A sample at close, then one per scheduled retry.
     expect((Network.getNetworkStateAsync as jest.Mock).mock.calls.length).toBeGreaterThanOrEqual(
       21,
     );
@@ -1343,11 +1471,6 @@ describe('startRealtimeMeetingWs — dropped audio windows', () => {
 describe('startRealtimeMeetingWs — audio a dead leg never transcribed', () => {
   // sampleRate 100 → 200 bytes a second, so a 200-byte frame is 1000 ms of capture.
   const SECOND = new Array(200).fill(5);
-  const speechStopped = (itemId: string, audioEndMs: number): WsMessage => ({
-    type: 'input_audio_buffer.speech_stopped',
-    item_id: itemId,
-    audio_end_ms: audioEndMs,
-  });
 
   async function sendSeconds(count: number): Promise<void> {
     for (let i = 0; i < count; i++) {
@@ -1647,12 +1770,6 @@ describe('startRealtimeMeetingWs — audio a dead leg never transcribed', () => 
   });
 });
 
-const speechStarted = (itemId: string, audioStartMs: number): WsMessage => ({
-  type: 'input_audio_buffer.speech_started',
-  item_id: itemId,
-  audio_start_ms: audioStartMs,
-});
-
 describe('startRealtimeMeetingWs — timestamps across legs', () => {
   // sampleRate 100 → 200 bytes a second, so 1000 bytes are 5 s of captured audio.
   it('stamps a reconnected leg from where its audio sits in the capture', async () => {
@@ -1698,10 +1815,13 @@ describe('startRealtimeMeetingWs — timestamps across legs', () => {
 
 describe('startRealtimeMeetingWs — closes past the rotation age', () => {
   it('wakes a delayed rotation only when connectivity returns', async () => {
+    const remove = jest.fn();
+    (Network.addNetworkStateListener as jest.Mock).mockReturnValue({ remove });
     const { session, leg1 } = await boot();
     jest.setSystemTime(Date.now() + 55 * 60_000);
     leg1.serverClose(1006);
     await flushMicro();
+    expect(remove).toHaveBeenCalledTimes(1);
     const replacement = lastLeg();
     replacement.open();
     await flushMicro();
@@ -1715,6 +1835,8 @@ describe('startRealtimeMeetingWs — closes past the rotation age', () => {
     emitNetworkState(online);
     await flushMicro();
     expect(lastLeg()).not.toBe(replacement);
+    expect(Network.addNetworkStateListener).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalledTimes(2);
     await session.stop();
     expect(jest.getTimerCount()).toBe(0);
   });
@@ -2002,11 +2124,6 @@ describe("startRealtimeMeetingWs — timing for our own commit's turn", () => {
   // sampleRate 100 → 200 bytes a second, so a 200-byte frame is 1000 ms of capture.
   const SECOND = new Array(200).fill(6);
   const DEBUG_ROTATION_MS = 120_000;
-  const speechStopped = (itemId: string, audioEndMs: number): WsMessage => ({
-    type: 'input_audio_buffer.speech_stopped',
-    item_id: itemId,
-    audio_end_ms: audioEndMs,
-  });
 
   async function sendSeconds(count: number): Promise<void> {
     for (let i = 0; i < count; i++) {
@@ -2307,6 +2424,16 @@ describe('startRealtimeMeetingWs — reconnect backoff', () => {
   const offline = { isConnected: false, isInternetReachable: false };
   const recordingUri = 'file:///documents/meeting-7.wav';
 
+  function holdNextPoll(): (state: typeof online) => void {
+    let finish!: (state: typeof online) => void;
+    (Network.getNetworkStateAsync as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    return finish;
+  }
+
   /** A live meeting whose leg dropped while offline, sitting in the backoff's 15 s steps. */
   async function offlineInBackoff(): ReturnType<typeof boot> {
     const { session, leg1 } = await boot();
@@ -2335,6 +2462,114 @@ describe('startRealtimeMeetingWs — reconnect backoff', () => {
     emitFrame([5, 5]);
     await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
     expect(leg2.appendedBytes()).toBe(2);
+  });
+
+  it('listens during the close decision and ignores a superseded offline sample', async () => {
+    const { session, leg1 } = await boot();
+    const finishPoll = holdNextPoll();
+    (Network.getNetworkStateAsync as jest.Mock).mockResolvedValue(offline);
+    ageLeg();
+    leg1.serverClose(1006);
+    emitNetworkState(online);
+    await flushMicro();
+    expect(tokenCalls()).toBe(2);
+    expect(Network.addNetworkStateListener).toHaveBeenCalledTimes(1);
+    finishPoll(offline);
+    const replacement = lastLeg();
+    replacement.open();
+    await flushMicro();
+    expect(tokenCalls()).toBe(2);
+    const stopping = session.stop();
+    replacement.emit(commitEmpty);
+    await stopping;
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it.each(['close', 'early'])('cancels a pending %s poll at Stop', async (phase) => {
+    const { session, leg1 } = await boot();
+    const poll = Network.getNetworkStateAsync as jest.Mock;
+    const remove = jest.fn();
+    (Network.addNetworkStateListener as jest.Mock).mockReturnValue({ remove });
+    if (phase === 'early') poll.mockResolvedValueOnce(offline);
+    const finishPoll = holdNextPoll();
+    ageLeg();
+    leg1.serverClose(1006);
+    await flushMicro();
+    if (phase === 'early') emitNetworkState(online);
+    await flushMicro();
+    expect(poll).toHaveBeenCalledTimes(phase === 'early' ? 2 : 1);
+    await session.stop();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+
+    finishPoll(online);
+    emitNetworkState(online);
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(tokenCalls()).toBe(1);
+    expect(lastLeg()).toBe(leg1);
+  });
+
+  it('uses a network return during a pending poll and ignores its late offline result', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.999999);
+    const poll = Network.getNetworkStateAsync as jest.Mock;
+    poll.mockResolvedValueOnce(offline);
+    const finishPoll = holdNextPoll();
+    (api.post as jest.Mock).mockRejectedValue(Object.assign(new Error('Busy'), { status: 503 }));
+    const session = await startRealtimeMeetingWs({ recordingUri }, {}, { wsFactory });
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(poll).toHaveBeenCalledTimes(2);
+
+    emitNetworkState(online);
+    await flushMicro();
+    expect(tokenCalls()).toBe(1);
+    finishPoll(offline);
+    await flushMicro();
+    emitNetworkState(online);
+    await jest.advanceTimersByTimeAsync(1_999);
+    expect(tokenCalls()).toBe(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(tokenCalls()).toBe(2);
+    await session.stop();
+  });
+
+  it('keeps the jittered deadline while an early reachability check is pending', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
+    const poll = Network.getNetworkStateAsync as jest.Mock;
+    poll.mockResolvedValueOnce(offline);
+    const finishEarly = holdNextPoll();
+    const session = await startRealtimeMeetingWs({ recordingUri }, {}, { wsFactory });
+    await jest.advanceTimersByTimeAsync(700);
+    emitNetworkState(online);
+    await flushMicro();
+    expect(poll).toHaveBeenCalledTimes(2);
+    emitNetworkState(online);
+    await jest.advanceTimersByTimeAsync(49);
+    expect(tokenCalls()).toBe(0);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(tokenCalls()).toBe(1);
+
+    finishEarly(online);
+    await flushMicro();
+    expect(tokenCalls()).toBe(1);
+    await session.stop();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('does not re-arm repeated online events when an early poll still reports offline', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.999999);
+    const poll = Network.getNetworkStateAsync as jest.Mock;
+    poll.mockResolvedValueOnce(offline).mockResolvedValueOnce(offline);
+    const session = await startRealtimeMeetingWs({ recordingUri }, {}, { wsFactory });
+    await flushMicro();
+    emitNetworkState(online);
+    await flushMicro();
+    emitNetworkState(online);
+    await jest.advanceTimersByTimeAsync(999);
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(tokenCalls()).toBe(0);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(tokenCalls()).toBe(1);
+    await session.stop();
   });
 
   it('keeps waiting until both connectivity and reachability are confirmed', async () => {
@@ -2448,6 +2683,7 @@ describe('startRealtimeMeetingWs — reconnect backoff', () => {
     ageLeg();
     leg1.serverClose(1006);
     await flushMicro();
+    expect(Network.getNetworkStateAsync).toHaveBeenCalledTimes(1);
     expect(Network.addNetworkStateListener).toHaveBeenCalledTimes(1);
     const subscription = (Network.addNetworkStateListener as jest.Mock).mock.results[0].value as {
       remove: jest.Mock;
@@ -2610,11 +2846,6 @@ describe('startRealtimeMeetingWs — a token request that never answers', () => 
 describe('startRealtimeMeetingWs — audio frames on the socket', () => {
   const SAMPLE_RATE = 24000;
   const FRAME_MAX_BYTES = SAMPLE_RATE * 2;
-  const speechStopped = (itemId: string, audioEndMs: number): WsMessage => ({
-    type: 'input_audio_buffer.speech_stopped',
-    item_id: itemId,
-    audio_end_ms: audioEndMs,
-  });
 
   /** `bytes` of audible PCM16 whose content differs sample to sample. */
   const audio = (bytes: number, seed: number): Buffer => {
@@ -2746,6 +2977,39 @@ describe('startRealtimeMeetingWs — audio frames on the socket', () => {
     expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 2_000, replayTail: true }]);
   });
 
+  it('places a later Stop turn after the failed frame', async () => {
+    const { session, leg2 } = await failSecondSend();
+    leg2.emit(speechStarted('one', 0));
+    leg2.emit(speechStopped('one', 1000));
+    leg2.emit(committed('one'));
+    leg2.emit(completed('one', 'one'));
+    emitFrame([...audio(FRAME_MAX_BYTES, 3)]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    const stopped = session.stop();
+    leg2.emit(committed('three'));
+    leg2.emit(completed('three', 'three'));
+    await stopped;
+    expect(session.utterances()[1]).toMatchObject({ startMs: 2000, endMs: 3000 });
+    const { segments } = mapUtterancesToSegments(session.utterances(), 3);
+    const transcript = mergeTranscript(segments, [
+      { text: 'two', startMs: 1000, endMs: 2000, sortOrder: 0, speakerLabel: null },
+    ]);
+    expect(transcript.map((row) => row.text)).toEqual(['one', 'two', 'three']);
+  });
+
+  it('maps a delayed prefix end at the exact replay cut to the earlier audio', async () => {
+    const { session, leg2 } = await failSecondSend();
+    emitFrame([...audio(FRAME_MAX_BYTES, 3)]);
+    await jest.advanceTimersByTimeAsync(FLUSH_MS + 10);
+    leg2.emit(speechStarted('one', 0));
+    leg2.emit(speechStopped('one', 1000));
+    leg2.emit(committed('one'));
+    leg2.emit(completed('one', 'one'));
+    leg2.serverClose(1006);
+    await session.stop();
+    expect(session.utterances()[0].endMs).toBe(1000);
+  });
+
   it('does not commit silence after the last audible message of an OpenAI replay', async () => {
     const { session, leg1 } = await boot();
     emitFrame([...audio(FRAME_MAX_BYTES, 1)]);
@@ -2759,6 +3023,59 @@ describe('startRealtimeMeetingWs — audio frames on the socket', () => {
     expect(leg1.didCommit()).toBe(false);
     await stopped;
     expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it.each([
+    [0, 50, true],
+    [0, 100, false],
+    [400, 450, true],
+    [400, 500, false],
+    [950, 1000, true],
+    [950, 1050, false],
+  ] as const)(
+    'tracks a native peak at %i ms against an OpenAI cut at %i ms',
+    async (startMs, cutMs, shouldCommit) => {
+      const { session, leg1 } = await boot({}, { sampleRate: 1000 });
+      if (startMs) emitFrame(new Array(startMs * 2).fill(0));
+      // Zero bytes ensure only the native peak can make this 100 ms frame audible.
+      emitFrame(new Array(200).fill(0), { rms: 0.001, peak: 0.007 });
+      emitFrame(new Array((1900 - startMs) * 2).fill(0));
+      await jest.advanceTimersByTimeAsync(FLUSH_MS);
+      leg1.emit(speechStarted('word', startMs));
+      leg1.emit(speechStopped('word', cutMs));
+      leg1.emit(committed('word'));
+      leg1.emit(completed('word', 'Word'));
+      const stopped = session.stop();
+      expect(leg1.didCommit()).toBe(shouldCommit);
+      if (shouldCommit) leg1.emit(commitEmpty);
+      await stopped;
+      expect(session.droppedWindows()).toEqual([]);
+    },
+  );
+
+  it('commits the audible part of a frame split by pre-roll when the second send fails', async () => {
+    const { session, leg1 } = await boot({}, { sampleRate: 1000 });
+    for (let i = 0; i < 23; i++) {
+      emitFrame(new Array(200).fill(0));
+      await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    }
+    // Pre-roll (300 ms) and silence (650 ms) put 50 ms of the word on either side of the cut.
+    const send = leg1.send.bind(leg1);
+    jest
+      .spyOn(leg1, 'send')
+      .mockImplementationOnce(send)
+      .mockImplementationOnce(() => {
+        throw new Error('socket gone');
+      });
+    emitFrame(new Array(1300).fill(0));
+    emitFrame(new Array(200).fill(0), { rms: 0.003, peak: 0.004 });
+    await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    const stopped = session.stop();
+    expect(leg1.didCommit()).toBe(true);
+    leg1.emit(committed('prefix'));
+    leg1.emit(completed('prefix', 'Yes'));
+    await stopped;
+    expect(session.droppedWindows()).toEqual([{ startMs: 3000, endMs: 3050, replayTail: true }]);
   });
 
   async function replayGemini(amplitudes: number[]) {
@@ -3962,5 +4279,204 @@ describe('startRealtimeMeetingWs — Gemini Live 3.5 gateway & automatic fallbac
     } finally {
       delete apiWithGet.get;
     }
+  });
+});
+
+describe('reconnect replay and Stop at audio boundaries', () => {
+  const recordingUri = 'file:///documents/meeting-7.wav';
+
+  async function replay(
+    provider: 'gemini' | 'openai-realtime',
+    levels: (number | { rms: number; peak: number })[],
+    earlierWord = false,
+  ) {
+    if (provider === 'gemini') {
+      (api.post as jest.Mock).mockResolvedValue({
+        gatewayUrl: 'wss://gateway.openwhispr.test/v1/gemini/live',
+        token: 'test',
+      });
+    }
+    const session = await startRealtimeMeetingWs({ provider, recordingUri }, {}, { wsFactory });
+    const open = async () => {
+      const leg = lastLeg();
+      leg.open();
+      if (provider === 'gemini') leg.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      await flushMicro();
+      return leg;
+    };
+    const complete = (leg: FakeWebSocket, text: string, start: number, end: number) => {
+      if (provider === 'gemini') {
+        const inputTranscription = { text, speechStartOffsetMs: start, speechEndOffsetMs: end };
+        leg.onmessage?.({
+          data: JSON.stringify({ serverContent: { inputTranscription, generationComplete: true } }),
+        });
+      } else {
+        leg.emit(speechStarted(text, start));
+        leg.emit(speechStopped(text, end));
+        leg.emit(committed(text));
+        leg.emit(completed(text, text));
+      }
+    };
+    await flushMicro();
+    const first = await open();
+    if (earlierWord) {
+      emitFrame(new Array(48000).fill(7));
+      await jest.advanceTimersByTimeAsync(FLUSH_MS);
+      complete(first, 'Before', 0, 1000);
+      expect(session.utterances()).toHaveLength(1);
+    }
+    ageLeg();
+    first.serverClose(1006);
+    await flushMicro();
+    // Each input represents 100 ms at 24 kHz, measured by JS or supplied by native.
+    for (const amplitude of levels) {
+      const pcm = Buffer.alloc(4800);
+      if (typeof amplitude !== 'number') {
+        emitFrame([...pcm], amplitude);
+        continue;
+      }
+      for (let i = 0; i < 2400; i++) {
+        pcm.writeInt16LE(Math.round(amplitude * Math.sin((2 * Math.PI * 230 * i) / 24000)), i * 2);
+      }
+      emitFrame([...pcm]);
+    }
+    const leg = await open();
+    const final = (text: string, start: number, end: number) => complete(leg, text, start, end);
+    return { session, leg, final };
+  }
+
+  it.each(['openai-realtime', 'gemini'] as const)(
+    'drains a quiet last word on %s',
+    async (provider) => {
+      const levels = [...Array(17).fill(0), 150, 150, 150];
+      const { session, leg, final } = await replay(provider, levels, true);
+      const stopped = session.stop();
+      expect(leg.closed).toBe(false);
+      if (provider === 'gemini') {
+        expect(leg.sent).toContain(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+        final('Yes', 1700, 2000);
+      } else {
+        expect(leg.didCommit()).toBe(true);
+        leg.emit(committed('last'));
+        leg.emit(completed('last', 'Yes'));
+      }
+      await stopped;
+      expect(session.utterances().map((u) => u.text)).toEqual(['Before', 'Yes']);
+      expect(session.droppedWindows()).toEqual([]);
+    },
+  );
+
+  it('preserves Gemini speech in a reconnect that fits in one message', async () => {
+    const { session, leg, final } = await replay('gemini', [250, 0, 0, 0, ...Array(6).fill(250)]);
+    const stopped = session.stop();
+    final('First', 0, 100);
+    expect(leg.closed).toBe(false);
+    final('Second', 400, 1000);
+    await stopped;
+    expect(session.utterances().map((u) => u.text)).toEqual(['First', 'Second']);
+  });
+
+  it('waits for Gemini speech straddling a send boundary but accepts a peak-only tail', async () => {
+    const speech = { rms: 0.006, peak: 0.009 };
+    const { session, leg, final } = await replay('gemini', [
+      ...Array(3).fill(speech),
+      ...Array(4).fill(0),
+      ...Array(6).fill(speech),
+      ...Array(7).fill({ rms: 0.001, peak: 0.007 }),
+    ]);
+    const stopped = session.stop();
+    final('First', 0, 300);
+    expect(leg.closed).toBe(false);
+    final('Second', 700, 1300);
+    expect(leg.closed).toBe(true);
+    await stopped;
+    expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it('keeps Gemini speech above the gateway threshold after 300 ms of silent pre-roll', async () => {
+    const { session, leg, final } = await replay('gemini', Array(10).fill(1500));
+    for (let i = 0; i < 23; i++) {
+      emitFrame(new Array(4800).fill(0));
+      await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    }
+    // 600 ms above the speech floor, below it when averaged with the pre-roll.
+    emitFrame(new Array(28800).fill(0), { rms: 0.0055, peak: 0.007 });
+    const stopped = session.stop();
+    final('First', 0, 1000);
+    expect(leg.closed).toBe(false);
+    final('Second', 3300, 3900);
+    await stopped;
+    expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it('keeps the socket open for speech occupying only part of a Gemini message', async () => {
+    const { session, leg, final } = await replay('gemini', [
+      ...Array(10).fill(1500),
+      ...Array(4).fill(0),
+      ...Array(6).fill(280),
+    ]);
+    const stopped = session.stop();
+    final('First part', 0, 1000);
+    expect(leg.closed).toBe(false);
+    final('Last part', 1400, 2000);
+    await stopped;
+    expect(session.utterances().map((u) => u.text)).toEqual(['First part', 'Last part']);
+  });
+
+  it('does not backfill silence after a short Gemini turn', async () => {
+    const { session, leg, final } = await replay('gemini', [600, 600, ...Array(38).fill(0)]);
+    const stopped = session.stop();
+    final('Yes', 0, 200);
+    expect(leg.closed).toBe(true);
+    await stopped;
+    expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it('preserves a short reconnect word when Stop times out without a reply', async () => {
+    const { session } = await replay('openai-realtime', [600, 600, 600], true);
+    const stopped = session.stop();
+    await jest.advanceTimersByTimeAsync(STOP_FLUSH_TIMEOUT_MS);
+    await stopped;
+    expect(session.droppedWindows()).toEqual([{ startMs: 1000, endMs: 1300, replayTail: true }]);
+  });
+
+  it('keeps the short-gap cutoff for silence after a credited replay word', async () => {
+    const { session, leg, final } = await replay('gemini', [600, 600, ...Array(10).fill(0)]);
+    final('Yes', 0, 200);
+    leg.serverClose(1006);
+    await session.stop();
+    expect(session.droppedWindows()).toEqual([{ startMs: 200, endMs: 1200 }]);
+  });
+
+  it.each(['openai-realtime', 'gemini'] as const)(
+    'recovers an unacknowledged last second on %s after native socket failure',
+    async (provider) => {
+      const { session, leg, final } = await replay(provider, Array(20).fill(2000));
+      final('First part', 0, 1000);
+      leg.readyState = 3;
+      leg.onerror?.();
+      leg.serverClose(1006);
+      await session.stop();
+      expect(splitWindows(session.droppedWindows(), BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)).toEqual([
+        expect.objectContaining({ startMs: 1000, endMs: 2000 }),
+      ]);
+    },
+  );
+
+  it('keeps the original retry deadline when the early connectivity check is stale', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.999999);
+    const started = Date.now(),
+      online = { isConnected: true, isInternetReachable: true };
+    (Network.getNetworkStateAsync as jest.Mock).mockImplementation(async () =>
+      Date.now() - started < 30000 ? { isConnected: false, isInternetReachable: false } : online,
+    );
+    const session = await startRealtimeMeetingWs({ recordingUri }, {}, { wsFactory });
+    await flushMicro();
+    await jest.advanceTimersByTimeAsync(29900);
+    emitNetworkState(online);
+    await flushMicro();
+    await jest.advanceTimersByTimeAsync(100);
+    await session.stop();
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 });

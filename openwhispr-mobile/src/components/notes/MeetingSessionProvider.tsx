@@ -65,6 +65,7 @@ export interface MeetingSession {
   expectedSpeakerCount: number | undefined;
   capturing: boolean;
   capturedSeconds: number;
+  requestPauseNotifications: (() => void) | null;
   /** True while startLocal waits for the recorder, before the phase leaves 'idle'. */
   starting: boolean;
   cloud: Pick<
@@ -187,6 +188,10 @@ export function MeetingSessionProvider({
       endMeetingRef.current().catch(Sentry.captureException);
     },
   });
+  // Unlike the rendered status, this is already set if Stop or Continue follows a refusal
+  // in the same turn. A lost stream with the recorder still running is not an end.
+  const cloudEndRef = useRef<{ startFailure: MeetingStartFailure | null } | null>(null);
+  const captureGeneration = generationRef.current;
   const cloudMeeting = useCloudMeeting({
     enabled: phase === 'cloud-recording',
     // Readable while the meeting is finished; dropped once the session is idle again.
@@ -194,6 +199,9 @@ export function MeetingSessionProvider({
     language: getPreferredTranscriptionLanguage(),
     // The note exists before the session starts, so the recording has its own path from the start.
     recordingUri: noteId != null ? meetingRecordingUri(noteId) : undefined,
+    onCaptureEnded: (startFailure) => {
+      if (captureGeneration === generationRef.current) cloudEndRef.current = { startFailure };
+    },
     onUtterance: (utterance, index, capturedMs) => {
       const currentNoteId = noteIdRef.current;
       if (currentNoteId != null) {
@@ -298,6 +306,7 @@ export function MeetingSessionProvider({
     expectedSpeakerCountRef.current = input.expectedSpeakerCount;
     accountFenceRef.current = captureMeetingAccount();
     generationRef.current += 1;
+    cloudEndRef.current = null;
     setTitle(input.context?.title ?? null);
     setExpectedSpeakerCount(input.expectedSpeakerCount);
     setMeetingStartedAt(meetingStartedAtRef.current);
@@ -882,8 +891,9 @@ export function MeetingSessionProvider({
     const active = phaseRef.current;
     if ((active !== 'recording' && active !== 'cloud-recording') || finishingRef.current) return;
     // A Stop that reaches a refused start before its effect does ends it the same way, once.
-    if (active === 'cloud-recording' && cloudMeeting.startFailure != null) {
-      abandonFailedCloudStart(cloudMeeting.startFailure);
+    const refusal = cloudEndRef.current?.startFailure ?? cloudMeeting.startFailure;
+    if (active === 'cloud-recording' && refusal != null) {
+      abandonFailedCloudStart(refusal);
       return;
     }
     finishingRef.current = true;
@@ -1003,8 +1013,19 @@ export function MeetingSessionProvider({
   // An ended cloud session never resumes, so it is never announced as paused.
   const canResumeCapture =
     meetingActivityPhase === 'recording' && !(path === 'cloud' && cloudMeeting.status === 'error');
+  const isCurrentCapture = useCallback(
+    () =>
+      generationRef.current === captureGeneration &&
+      !finishingRef.current &&
+      (phaseRef.current === 'recording' ||
+        (phaseRef.current === 'cloud-recording' && cloudEndRef.current == null)) &&
+      accountFenceRef.current?.isCurrent() === true,
+    [captureGeneration],
+  );
   // Wait for actual audio so the notification prompt never lands on the microphone prompt.
-  useCapturePausedPermission(canResumeCapture && capturedSeconds > 0);
+  const requestPauseNotifications = useCapturePausedPermission(
+    canResumeCapture && capturedSeconds > 0 ? isCurrentCapture : null,
+  );
   useCapturePausedNotification(canResumeCapture, capturing);
 
   const value: MeetingSession = {
@@ -1015,6 +1036,7 @@ export function MeetingSessionProvider({
     expectedSpeakerCount,
     capturing,
     capturedSeconds,
+    requestPauseNotifications,
     starting,
     cloud: {
       status: cloudMeeting.status,

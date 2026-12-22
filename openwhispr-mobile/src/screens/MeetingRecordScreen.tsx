@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { ProcessingWaveform } from '@/components/features/WaveformVisualizer';
 import { CalendarEventPicker } from '@/components/notes/CalendarEventPicker';
+import { CapturePausedPermissionBanner } from '@/components/notes/CapturePausedPermissionBanner';
 import { CloudMeetingRecording } from '@/components/notes/CloudMeetingRecording';
 import {
   useMeetingSession,
@@ -550,6 +551,9 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
               className="flex-1 text-[16px] leading-6 text-label"
             />
           </View>
+          {session.requestPauseNotifications && keyboardHeight === 0 ? (
+            <CapturePausedPermissionBanner onContinue={session.requestPauseNotifications} />
+          ) : null}
           <View style={{ paddingBottom: footerBottomPadding }}>
             <Button
               testID="meeting-stop"
@@ -580,6 +584,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
         onChangeRawNotes={session.setRawNotes}
         utterances={session.cloud.utterances}
         partialText={session.cloud.partialText}
+        onRequestPauseNotifications={session.requestPauseNotifications}
         onStop={() => {
           session.stop().catch(Sentry.captureException);
         }}

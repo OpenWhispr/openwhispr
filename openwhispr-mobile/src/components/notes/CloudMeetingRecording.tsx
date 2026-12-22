@@ -10,6 +10,7 @@ import { useThemePalette } from '@/hooks/useThemePalette';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { MeetingTabs, type MeetingTab } from './MeetingTabs';
 import { LiveTranscriptList } from './LiveTranscriptList';
+import { CapturePausedPermissionBanner } from './CapturePausedPermissionBanner';
 import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents';
 import type { CloudMeetingStatus } from '@/hooks/useCloudMeeting';
 import {
@@ -46,6 +47,7 @@ interface CloudMeetingRecordingProps {
   onChangeRawNotes: (text: string) => void;
   utterances: RealtimeUtterance[];
   partialText: string;
+  onRequestPauseNotifications?: (() => void) | null;
   onStop: () => void;
 }
 
@@ -66,6 +68,7 @@ export function CloudMeetingRecording({
   onChangeRawNotes,
   utterances,
   partialText,
+  onRequestPauseNotifications,
   onStop,
 }: CloudMeetingRecordingProps): React.JSX.Element {
   const { palette } = useThemePalette();
@@ -156,6 +159,9 @@ export function CloudMeetingRecording({
           ) : (
             <LiveTranscriptList utterances={utterances} partialText={partialText} />
           )}
+          {onRequestPauseNotifications && keyboardHeight === 0 ? (
+            <CapturePausedPermissionBanner onContinue={onRequestPauseNotifications} />
+          ) : null}
         </View>
 
         <View className="px-4 pt-2" style={{ paddingBottom: footerBottomPadding }}>
