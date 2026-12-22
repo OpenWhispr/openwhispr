@@ -9,6 +9,7 @@ test("a bare short name can ask for context without guessing a different word", 
     "What does Pavo mean?",
     "What does a PI stand for?",
     "What does a p stand for?",
+    "What is Alpha Papa Indiana for?",
     "Could you please define Zyrk?",
   ]) {
     const { reply } = standaloneVoiceDefinition(question, [{ content: question }], []);
@@ -183,6 +184,8 @@ test("contextual terms stay with the user's history and notes", async () => {
     "What does it mean?",
     "What does this mean?",
     "Define that.",
+    "What is a hotel in India for?",
+    "What is an API for?",
     "What does Mira mean in astronomy?",
     "What does Mira mean in my project notes?",
   ]) {

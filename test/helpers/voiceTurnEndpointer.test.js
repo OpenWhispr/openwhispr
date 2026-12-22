@@ -73,6 +73,30 @@ test("a complete prediction commits the turn with every segment joined", () => {
   assert.equal(commit.commitSample, ms(3230));
 });
 
+test("a brief note preface stays with the question, without delaying a short reply", () => {
+  const endpointer = createTurnEndpointer({ smartTurn: true });
+  function predict(start, length) {
+    const [action] = endpointer.onSegment({
+      ...segment(start, length),
+      nowSample: ms(start + length + 200),
+    });
+    return endpointer.onPrediction({
+      requestId: action.requestId,
+      probability: 0.95,
+      nowSample: ms(start + length + 270),
+    });
+  }
+  assert.deepEqual(predict(0, 942), []);
+  assert.deepEqual(endpointer.advance(ms(1250), true), []);
+  endpointer.onSpeechStart();
+  const [question] = predict(1210, 1150);
+  assert.equal(question.turnStartSample, 0);
+  assert.equal(question.samples.length, ms(2092));
+  assert.equal(predict(3000, 600)[0].reason, "smart-turn");
+  assert.deepEqual(predict(4100, 900), []);
+  assert.equal(endpointer.advance(ms(5450))[0].reason, "smart-turn");
+});
+
 test("a sentence followed by a breath and another clause stays a single turn", () => {
   const endpointer = createTurnEndpointer({ smartTurn: true });
   const [first] = endpointer.onSegment({ ...segment(0, 2300), nowSample: ms(2500) });

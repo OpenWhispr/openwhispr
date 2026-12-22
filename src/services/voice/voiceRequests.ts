@@ -129,7 +129,14 @@ function directDefinition(
       .exec(request)
       ?.slice(1)
       .find(Boolean);
-  if (!rawTerm) return;
+  if (!rawTerm) {
+    // A clipped "stand for" can leave a purpose question. Ask only if it
+    // contains a broken spelling, leaving normal purpose questions alone.
+    const purpose = /^what is ([a-z., -]+) for$/i.exec(request)?.[1];
+    if (purpose && purpose.includes(" ") && readSpelling(purpose)?.reply)
+      return { reply: SPELLING_REQUEST };
+    return;
+  }
   const spelling = STAND_FOR.test(request) ? readSpelling(rawTerm) : undefined;
   if (spelling?.reply) return { reply: SPELLING_REQUEST };
   const acronym = spelling?.phonetic ? spelling.acronym : separatedLetters(rawTerm);

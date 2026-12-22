@@ -9,8 +9,9 @@ const SAMPLE_RATE = 16000;
 const SMART_TURN_CONTEXT_MS = 8000;
 const PRE_ROLL_MS = 500;
 const QUICK_TURN_MS = 1000;
-// The classifier confidently ends a sentence even when the next one follows
-// after a natural breath. Leave that gap for longer clauses, never for stops.
+// The classifier can end a turn at a breath, even after a short opening
+// phrase like "in my notes". Keep short replies and stops responsive.
+const OPENING_CLAUSE_MS = 800;
 const SENTENCE_MS = 1500;
 const SENTENCE_PAUSE_MS = 450;
 
@@ -88,7 +89,8 @@ function createTurnEndpointer({
         return commit("silence", nowSample);
       }
       if (speechLength(segments) >= maxTurnSamples) return commit("max-turn", nowSample);
-      allowContinuation = !quick && samples.length >= toSamples(SENTENCE_MS);
+      const clauseMs = segments.length === 1 ? OPENING_CLAUSE_MS : SENTENCE_MS;
+      allowContinuation = !quick && samples.length >= toSamples(clauseMs);
       awaitingContinuation = false;
       awaitingRequestId = nextRequestId++;
       const turnStart = Math.max(0, segments[0].startSample - preRollSamples);
