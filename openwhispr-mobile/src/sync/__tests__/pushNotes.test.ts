@@ -456,6 +456,31 @@ describe('pushNotes terminal error classification', () => {
     expect(mockCaptureException).not.toHaveBeenCalled();
   });
 
+  it('halves a create batch too large to send, and keeps a single note that is too large waiting', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue([
+      note({ id: 1, remoteId: null, clientNoteId: 'client-note-1', folderId: null }),
+      note({ id: 2, remoteId: null, clientNoteId: 'client-note-2', folderId: null }),
+    ]);
+    mockBatchCreateNotes.mockRejectedValue(new ApiError('Too large', 413));
+
+    await expect(pushNotes()).resolves.toMatchObject({ failed: 2 });
+
+    expect(mockBatchCreateNotes).toHaveBeenCalledTimes(3);
+    expect(mockNotesRepository.markNoteTerminal).not.toHaveBeenCalled();
+  });
+
+  it('a delete the server answers 404 for is finished, since the note is already gone there', async () => {
+    mockNotesRepository.getPendingNotes.mockReturnValue([
+      note({ id: 4, remoteId: 'remote-4', deletedAt: '2026-09-01T11:00:00.000Z' }),
+    ]);
+    mockDeleteNote.mockRejectedValue(new ApiError('Not found', 404));
+
+    await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
+
+    expect(mockNotesRepository.hardDeleteNote).toHaveBeenCalledWith(4);
+    expect(mockCaptureException).not.toHaveBeenCalled();
+  });
+
   it('400 on update clears pendingSync for that note and does not throw', async () => {
     mockNotesRepository.getPendingNotes.mockReturnValue([
       note({ id: 1, remoteId: 'remote-note-1', folderId: null }),

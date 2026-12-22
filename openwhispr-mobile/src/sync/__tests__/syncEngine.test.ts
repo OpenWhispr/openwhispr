@@ -1228,6 +1228,15 @@ describe('notes push isolation', () => {
     expect(state.lastSyncAt).toBeNull();
   });
 
+  it('says so when every unsynced note is only waiting, none having failed in this run', async () => {
+    mockPushNotes.mockResolvedValue({ failed: 0, deferred: 2 });
+
+    requestSync('manual');
+    await flush();
+
+    expect(useSyncStore.getState().lastError?.message).toBe("2 notes couldn't sync");
+  });
+
   it('a policy block from the notes push still stops the run before the dictionary', async () => {
     mockPushNotes.mockRejectedValue(new ApiError('blocked', 403, 'POLICY_CLOUD_BACKUP_BLOCKED'));
 

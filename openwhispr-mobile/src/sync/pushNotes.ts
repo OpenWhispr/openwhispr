@@ -518,8 +518,10 @@ export async function pushNotes(
       }
       // A 400 refuses the whole chunk without saying which row caused it. Halving the
       // chunk until the refusal lands on a single row gives up on that row
-      // alone and lets the rest of the chunk through.
-      if (action.type === 'terminal' && chunk.length > 1) {
+      // alone and lets the rest of the chunk through. A chunk too large to send (413) is
+      // halved the same way, since sending it whole again would fail again.
+      const tooLarge = isHttpStatus(e, 413);
+      if ((action.type === 'terminal' || tooLarge) && chunk.length > 1) {
         const middle = Math.ceil(chunk.length / 2);
         await pushCreates(chunk.slice(0, middle), personalScope);
         await pushCreates(chunk.slice(middle), personalScope);
@@ -624,6 +626,11 @@ export async function pushNotes(
       if (e instanceof SyncCancelledError) throw e;
       checkpoint();
       if (isPolicyCloudBackupBlocked(e)) throw e;
+      // The server answers 404 for a note already deleted from another device.
+      if (isHttpStatus(e, 404)) {
+        notesRepository.hardDeleteNote(d.localId);
+        continue;
+      }
       failed += 1;
       deferRetry([d]);
       Sentry.captureException(e, { tags: { sync: 'pushNotes.delete' } });

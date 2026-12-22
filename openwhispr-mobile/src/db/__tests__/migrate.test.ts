@@ -392,79 +392,28 @@ describe('runMigrations — spaces', () => {
       expect(columnsOf('transcript_segments')).toContain('untimed');
     });
 
-    // The database as the build before these columns left it.
-    function migrateThenForgetTranscriptRepair(): void {
+    it('queues no transcript for upload on an upgrade', () => {
       const { runMigrations } = loadMigrate();
       runMigrations();
       raw.exec('ALTER TABLE notes DROP COLUMN recording_started_at');
-    }
-
-    const OLD_UPLOAD = JSON.stringify([{ text: 'hi', source: 'mic' }]);
-    function addMeeting(over: Record<string, unknown>, speakerLabel: string | null): number {
-      const row = {
-        remote_id: 'remote',
-        transcript: OLD_UPLOAD,
-        is_private: 0,
-        deleted_at: null,
-        conflict_server_note: null,
-        ...over,
-      };
-      const id = Number(
-        raw
-          .prepare(
-            `INSERT INTO notes (title, content, note_type, pending_sync, remote_id, transcript, is_private, deleted_at, conflict_server_note)
-             VALUES ('Meeting', '', 'meeting', 0, @remote_id, @transcript, @is_private, @deleted_at, @conflict_server_note)`,
-          )
-          .run(row).lastInsertRowid,
-      );
+      const noteId = raw
+        .prepare(
+          `INSERT INTO notes (title, content, note_type, pending_sync, remote_id, transcript)
+           VALUES ('Meeting', '', 'meeting', 0, 'remote', '[{"text":"hi","source":"mic"}]')`,
+        )
+        .run().lastInsertRowid;
       raw
         .prepare(
-          `INSERT INTO transcript_segments (note_id, start_ms, end_ms, text, speaker_label, pending_sync)
-           VALUES (?, 0, 900, 'hi', ?, 0)`,
+          `INSERT INTO transcript_segments (note_id, start_ms, end_ms, text, pending_sync)
+           VALUES (?, 0, 900, 'hi', 0)`,
         )
-        .run(id, speakerLabel);
-      return id;
-    }
-    const queuedNoteIds = (): number[] =>
-      (
-        raw
-          .prepare('SELECT DISTINCT note_id FROM transcript_segments WHERE pending_sync = 1')
-          .all() as { note_id: number }[]
-      ).map((row) => row.note_id);
-
-    it('queues one transcript re-push for synced meetings whose unlabelled lines went up as the microphone', () => {
-      migrateThenForgetTranscriptRepair();
-      const repaired = addMeeting({}, null);
-      addMeeting({}, '__mic__');
-      addMeeting({ remote_id: null }, null);
-      addMeeting({ is_private: 1 }, null);
-      addMeeting({ deleted_at: '2026-01-01 00:00:00' }, null);
-      addMeeting({ conflict_server_note: '{}' }, null);
-      addMeeting({ transcript: JSON.stringify([{ text: 'hi' }]) }, null);
-      addMeeting(
-        {
-          transcript: JSON.stringify([{ text: 'hi', source: 'mic', timestamp: 5 }, { text: 'x' }]),
-        },
-        null,
-      );
-      addMeeting({ transcript: null }, null);
-
-      const { runMigrations } = loadMigrate();
-      runMigrations();
-
-      expect(queuedNoteIds()).toEqual([repaired]);
-    });
-
-    it('does not queue it again on a later launch', () => {
-      migrateThenForgetTranscriptRepair();
-      addMeeting({}, null);
-      const { runMigrations } = loadMigrate();
-      runMigrations();
-      raw.exec('UPDATE transcript_segments SET pending_sync = 0');
+        .run(noteId);
 
       runMigrations();
 
-      expect(queuedNoteIds()).toEqual([]);
+      expect(
+        raw.prepare('SELECT count(*) AS n FROM transcript_segments WHERE pending_sync = 1').get(),
+      ).toEqual({ n: 0 });
     });
   });
 

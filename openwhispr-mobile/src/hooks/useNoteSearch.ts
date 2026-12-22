@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { notesRepository } from '@/data';
 import { useNotesStore } from '@/store/useNotesStore';
 import {
@@ -7,6 +7,8 @@ import {
   type NoteSearchFilter,
   type NoteSearchGroup,
 } from '@/lib/noteSearch';
+
+const SEARCH_DELAY_MS = 150;
 
 /**
  * Notes whose title, text, AI summary or transcript holds the query, narrowed by the filter and
@@ -28,16 +30,22 @@ export function useNoteSearch(
   const notes = useNotesStore((state) => state.notes);
   const folderCounts = useNotesStore((state) => state.folderCounts);
   const trimmed = query.trim();
+  // The query reads every transcript on the JS thread, so it waits for a pause in typing.
+  const [searched, setSearched] = useState(trimmed);
+  useEffect(() => {
+    const timer = setTimeout(() => setSearched(trimmed), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [trimmed]);
   const scopeFolderId = filter === 'folder' && folderId != null ? folderId : undefined;
 
   const results = useMemo(() => {
-    if (!trimmed) return [];
-    return notesRepository.searchNotes(trimmed, scopeFolderId);
+    if (!trimmed || !searched) return [];
+    return notesRepository.searchNotes(searched, scopeFolderId);
     // notes and folderCounts only invalidate. The note list holds just the browsed folder, but
     // the store reloads it after every write to any note (updateNote, deleteNote, the moves,
     // sync), so a new array means the results may be stale. folderCounts covers folder changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trimmed, scopeFolderId, notes, folderCounts]);
+  }, [trimmed, searched, scopeFolderId, notes, folderCounts]);
 
   const filtered = useMemo(
     () =>

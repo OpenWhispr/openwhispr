@@ -239,6 +239,16 @@ describe('per-note push retry state', () => {
     expect(noteRow(db, other.id)).toMatchObject({ pushAttempts: 0, pushRetryAt: null });
   });
 
+  it('an edit ends the wait, so the edit goes with the next sync', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = pendingNote(repo, db);
+    repo.recordNotePushFailure(note.id, '2026-09-01T12:01:00.000Z');
+
+    repo.updateNote(note.id, { content: 'Edited' });
+
+    expect(noteRow(db, note.id)).toMatchObject({ pushAttempts: 1, pushRetryAt: null });
+  });
+
   it('clearing the retry times frees every waiting note but keeps how often each failed', () => {
     const { repo, db } = createMemoryRepository();
     const first = pendingNote(repo, db);

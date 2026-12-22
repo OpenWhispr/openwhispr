@@ -113,9 +113,31 @@ beforeEach(() => {
   mockRestoreRow.mockReset();
 });
 
-function search(text: string) {
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+function type(text: string) {
   fireEvent.changeText(screen.getByTestId('search-input'), text);
 }
+
+// The search runs once typing has paused.
+function search(text: string) {
+  type(text);
+  act(() => jest.advanceTimersByTime(150));
+}
+
+it('searches once typing pauses, not on every keystroke', () => {
+  mockSearchNotes.mockReturnValue([]);
+  render(<NoteSearchScreen />);
+  type('q');
+  type('q3');
+  expect(mockSearchNotes).not.toHaveBeenCalled();
+
+  act(() => jest.advanceTimersByTime(150));
+
+  expect(mockSearchNotes).toHaveBeenCalledTimes(1);
+  expect(mockSearchNotes).toHaveBeenCalledWith('q3', undefined);
+});
 
 it('shows nothing until something is typed, then every match', () => {
   render(<NoteSearchScreen />);

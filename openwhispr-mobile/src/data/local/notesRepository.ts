@@ -687,7 +687,8 @@ export class LocalNotesRepository implements NotesRepository {
   updateNote(id: number, updates: NoteUpdate): void {
     this.database
       .update(notes)
-      .set({ ...updates, pendingSync: 1, updatedAt: sql`datetime('now')` })
+      // An edit is sent with the next sync, not held back by the wait an earlier failure set.
+      .set({ ...updates, pendingSync: 1, pushRetryAt: null, updatedAt: sql`datetime('now')` })
       .where(eq(notes.id, id))
       .run();
   }
