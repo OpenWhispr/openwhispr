@@ -152,6 +152,45 @@ test("startMicStream downmixes explicitly to mono, keeps AGC off, and cleans up 
   assert.equal(env.contexts[0].closed, true);
 });
 
+test("a disconnect error during stop still releases the microphone and audio context", async (t) => {
+  const { startMicStream } = await load();
+  const env = installMicGlobals(t);
+  const mic = await startMicStream({ onFrame() {} });
+  env.workletNodes[0].disconnect = () => {
+    throw new Error("device lost");
+  };
+  await assert.rejects(mic.stop(), /device lost/);
+  assert.equal(env.streams[0].tracks[0].stopped, true);
+  assert.equal(env.contexts[0].closed, true);
+});
+
+for (const stage of ["context", "url", "analyser"]) {
+  test(`a failed ${stage} during call setup releases the acquired microphone`, async (t) => {
+    const { startMicStream } = await load();
+    const env = installMicGlobals(t);
+    const failure = new Error("audio setup failed");
+    if (stage === "context") {
+      globalThis.AudioContext = class {
+        constructor() {
+          throw failure;
+        }
+      };
+    } else if (stage === "url") {
+      globalThis.URL.createObjectURL = () => {
+        throw failure;
+      };
+    } else {
+      globalThis.AudioContext.prototype.createAnalyser = () => {
+        throw failure;
+      };
+    }
+    await assert.rejects(startMicStream({ onFrame() {} }), failure);
+    assert.equal(env.streams[0].tracks[0].stopped, true);
+    if (stage !== "context") assert.equal(env.contexts[0].closed, true);
+    assert.equal(env.getRevoked(), stage === "analyser" ? 1 : 0);
+  });
+}
+
 test("startMicStream falls back to default mic on OverconstrainedError and releases resources on worklet error", async (t) => {
   const { startMicStream } = await load();
   const seen = [];

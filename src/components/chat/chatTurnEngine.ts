@@ -199,6 +199,9 @@ const CONNECTOR_CONNECTION_TARGETS = ["gmail", "slack", "linear", "github", "sal
 const CONNECT_INTENT_RE = /(?:connect|reconnect|integrat|oauth|conect|connexion|verbind|कनेक्ट)/iu;
 const DESKTOP_VOICE_ACTION_RE =
   /\b(?:open|launch|start|switch|focus|click|tap|press|type|scroll|drag|select|search|find|close|minimize|maximize|window|tab|button|menu|field|screen|app|calculator|textedit|settings|finder|explorer|browser|chrome|safari)\b/iu;
+// Only self-contained calculations. A qualifier such as "in my notes" needs normal retrieval.
+const STANDALONE_CALCULATION_RE =
+  /^(?:(?:what(?: is|['’]s)|calculate|how much is)\s+)?\d+(?:[.,]\d+)?\s*(?:[+×÷*]|plus|minus|times|divided by|multiplied by)\s*\d+(?:[.,]\d+)?[?.!]?$/iu;
 const NOTE_OR_MEETING_VOICE_RE =
   /(?:\b(?:notes?|meetings?|transcripts?|standups?|discussed|decided|action items?|summary|summarize)\b|नोट|मीटिंग|notas?|reuni[oó]n|réunion|notizen|besprechung)/iu;
 
@@ -1300,8 +1303,8 @@ export function createChatTurnEngine(
         Boolean(groundingNote) ||
         isDesktopVoiceCommand ||
         (inferenceScope === "dictationAgent" &&
-          Boolean(requestedAttachment) &&
-          Boolean(registry?.get("search_notes")));
+          (STANDALONE_CALCULATION_RE.test(userText.trim()) ||
+            (Boolean(requestedAttachment) && Boolean(registry?.get("search_notes")))));
       const [ragContext, attendeesContext] = await Promise.all([
         skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
         connectorsOffered

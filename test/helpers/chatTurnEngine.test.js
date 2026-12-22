@@ -652,6 +652,48 @@ for (const source of ["rag", "open-note", "container"]) {
   }
 }
 
+test("standalone assistant calculations skip library retrieval but note questions keep it", async (t) => {
+  const queries = [];
+  const note = { id: 7, space_id: 1, title: "Planning", content: "LIBRARY_MARKER" };
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => {
+        queries.push(query);
+        return [note];
+      },
+      getNote: async () => note,
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const requests = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    requests.push(messages.at(-1).content);
+    yield { type: "content", text: "Answer" };
+  });
+  const fromNotes = "What is 2 plus 3 in my planning notes?";
+  for (const question of ["What is 2 plus 3?", "12 × 4", fromNotes]) {
+    await fixture.engine.send(question, [
+      { id: "u1", role: "user", content: "What is the capital of Japan?" },
+      { id: "a1", role: "assistant", content: "Tokyo." },
+      { id: "u2", role: "user", content: question },
+    ]);
+  }
+  assert.deepEqual(queries, [fromNotes]);
+  assert.match(requests[0], /What is 2 plus 3/);
+  assert.doesNotMatch(requests[0], /LIBRARY_MARKER/);
+  assert.doesNotMatch(requests[1], /LIBRARY_MARKER/);
+  assert.match(requests[2], /LIBRARY_MARKER/);
+});
+
 test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is callable and include active_window context", async (t) => {
   let ragCalls = 0;
   const fixture = await setup(t, {
