@@ -76,6 +76,8 @@ interface ToolRegistrySettings {
   noteApprovals?: boolean;
   /** Leaves out update_note, for a turn that must not change any note. */
   keepNotesUnchanged?: boolean;
+  /** Leaves out update_snippets: a misheard spoken request once edited and deleted snippets. */
+  keepSnippetsUnchanged?: boolean;
   /** Present only on surfaces that can show interactions (questions, connect cards). */
   interactions?: InteractionToolOptions;
   /** The user's skills; load_skill is offered once one is usable. */
@@ -137,7 +139,9 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
   if (settings.vocabulary) {
     const snippets = settings.vocabulary.getSnippets();
     if (snippets.length > 0) registry.register(createSnippetTool(settings.vocabulary));
-    registry.register(createUpdateSnippetsTool(settings.vocabulary));
+    if (!settings.keepSnippetsUnchanged) {
+      registry.register(createUpdateSnippetsTool(settings.vocabulary));
+    }
     registry.register(createListDictionaryTool(settings.vocabulary));
     registry.register(createUpdateDictionaryTool(settings.vocabulary));
   }

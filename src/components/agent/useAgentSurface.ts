@@ -25,6 +25,19 @@ const nextFrame = (signal: AbortSignal) =>
     if (!settled) signal.addEventListener("abort", onAbort, { once: true });
   });
 
+// The window size a layout takes: on macOS a call's pill keeps the transcript's window
+// (agentWindowManager), so Expand and Minimize in a call resize nothing.
+const windowSize = (
+  layout: AgentWindowLayout,
+  call: boolean,
+  callKeepsTranscriptWindow: boolean
+) =>
+  call && layout === "pill" && callKeepsTranscriptWindow
+    ? "modal"
+    : call
+      ? `call-${layout}`
+      : layout;
+
 // A resize that changes nothing fires no event; don't wait on it for long.
 const RESIZE_WAIT_MS = 120;
 const waitForResize = (signal: AbortSignal) =>
@@ -58,6 +71,8 @@ export function useAgentSurface({
   focus,
   contentHeight,
   wide = false,
+  call = false,
+  callKeepsTranscriptWindow = false,
 }: {
   visible: boolean;
   layout: AgentWindowLayout;
@@ -66,10 +81,15 @@ export function useAgentSurface({
   contentHeight?: number;
   /** pill only: the wider pill that reads "Waiting for answer" or a notice; it widens in place. */
   wide?: boolean;
+  /** A voice call's layouts: its taller pill, with cards above it. */
+  call?: boolean;
+  /** macOS: a call's pill keeps the transcript's window. */
+  callKeepsTranscriptWindow?: boolean;
 }) {
-  const [shown, setShown] = useState(false);
-  // The layout main last sized the window for; a hide shrinks it to the pill.
-  const appliedLayoutRef = useRef<AgentWindowLayout>("pill");
+  const [shownSize, setShownSize] = useState<string | null>(null);
+  // The size main last gave the window; a hide shrinks it to the pill.
+  const appliedSizeRef = useRef("pill");
+  const size = windowSize(layout, call, callKeepsTranscriptWindow);
   const wasVisibleRef = useRef(false);
   const layoutAbortRef = useRef<AbortController | null>(null);
   const hideRef = useRef<{ controller: AbortController; promise: Promise<void> } | null>(null);
@@ -102,9 +122,9 @@ export function useAgentSurface({
     const { signal } = controller;
     const widePill = layout === "pill" && wide;
     void (async () => {
-      const resizes = appliedLayoutRef.current !== layout;
+      const resizes = appliedSizeRef.current !== size;
       if (resizes) {
-        setShown(false);
+        setShownSize(null);
         await nextFrame(signal);
         await nextFrame(signal);
       } else {
@@ -124,6 +144,7 @@ export function useAgentSurface({
           focus,
           ...(contentHeight !== undefined ? { contentHeight } : {}),
           ...(widePill ? { wide: true } : {}),
+          ...(call ? { call: true } : {}),
         });
         if (ok === false) applied = false;
       } catch {
@@ -132,19 +153,19 @@ export function useAgentSurface({
         if (!applied) resizeAbort?.abort();
       }
       if (signal.aborted) return;
-      if (applied) appliedLayoutRef.current = layout;
+      if (applied) appliedSizeRef.current = size;
       if (resized && applied) {
         await resized;
         await nextFrame(signal);
       }
       if (resizeAbort) signal.removeEventListener("abort", onAbort);
-      if (!signal.aborted) setShown(true);
+      if (!signal.aborted) setShownSize(size);
     })();
     return () => {
       controller.abort();
       if (layoutAbortRef.current === controller) layoutAbortRef.current = null;
     };
-  }, [visible, layout, focus, contentHeight, wide]);
+  }, [visible, layout, focus, contentHeight, wide, call, size]);
 
   // Close: transparent first, so the next show never paints this frame.
   const hide = useCallback(() => {
@@ -156,13 +177,13 @@ export function useAgentSurface({
     const controller = new AbortController();
     const promise = (async () => {
       try {
-        setShown(false);
+        setShownSize(null);
         await nextFrame(controller.signal);
         await nextFrame(controller.signal);
         if (controller.signal.aborted) return;
         try {
           const ok = await window.electronAPI?.agentWindowHide?.();
-          if (!controller.signal.aborted && ok !== false) appliedLayoutRef.current = "pill";
+          if (!controller.signal.aborted && ok !== false) appliedSizeRef.current = "pill";
         } catch {
           // Main window is unavailable or already closing; let callers finish hiding state.
         }
@@ -180,9 +201,11 @@ export function useAgentSurface({
     layoutAbortRef.current = null;
     hideRef.current?.controller.abort();
     hideRef.current = null;
-    setShown(false);
-    appliedLayoutRef.current = "pill";
+    setShownSize(null);
+    appliedSizeRef.current = "pill";
   }, []);
 
-  return { shown, hide, forgetBounds };
+  // Hidden in the very render whose layout the window isn't sized for yet, so no
+  // frame shows it at the old size, whatever set the layout.
+  return { shown: shownSize === size, hide, forgetBounds };
 }
