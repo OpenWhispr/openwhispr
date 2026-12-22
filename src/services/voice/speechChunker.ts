@@ -29,7 +29,7 @@ export function toSpeakableText(text: string): string {
       // A heading is structure, not something to say.
       .replace(/^\s{0,3}#{1,6}\s.*$/gm, "")
       .replace(/^\s*>\s?/gm, "")
-      .replace(/^\s*(?:[-+•–]|\d+[.)])\s+/gm, "")
+      .replace(/^\s*(?:[-+•–]|\d+[.)](?=\s+\S))\s+/gm, "")
       // "Settings → Profile" is read as a pause between the two.
       .replace(/\s*(?:→|⟶|➔|⇒|->|=>)\s*/g, ", ")
       .replace(/\s+/g, " ")
@@ -73,7 +73,9 @@ export function createSpeechChunker(): SpeechChunker {
 
   const emit = (raw: string, out: string[]): void => {
     const speakable = toSpeakableText(raw);
-    if (speakable) out.push(speakable);
+    // A streamed run of ellipses can otherwise exhaust the spoken sentence
+    // limit before the answer arrives.
+    if (speakable && !/^[.…\s]+$/u.test(speakable)) out.push(speakable);
   };
 
   const drain = (): string[] => {
