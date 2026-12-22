@@ -427,7 +427,7 @@ export interface TurnSpeechObserver {
   onTextWithdrawn: (keptLength: number) => void;
   /** The model called these tools. */
   onToolCalls: (toolNames: string[]) => void;
-  /** The tools this turn offers, once (the voice harness scores against them). */
+  /** Tools the voice harness can exercise without a user connecting a service. */
   onToolsOffered?: (toolNames: string[]) => void;
   /** A write tool ran (a repeat the write-once guard blocked never does): whether it succeeded. */
   onWriteRun?: (toolName: string, ok: boolean) => void;
@@ -1342,7 +1342,9 @@ export function createChatTurnEngine(
             ? "text"
             : "parts";
       const offeredTools = registry?.getAll();
-      speech?.onToolsOffered?.(offeredTools?.map((tool) => tool.name) ?? []);
+      speech?.onToolsOffered?.(
+        offeredTools?.filter((tool) => !tool.connectionRequired).map((tool) => tool.name) ?? []
+      );
       const requireCaretDisposition = Boolean(
         options?.plainTextResponse && !registry?.get("ask_user")
       );
@@ -1367,7 +1369,7 @@ export function createChatTurnEngine(
         settings.uiLanguage
       );
       if (options?.voice) {
-        systemPrompt += `\n\n${getSpokenReplyRule(options.voice.replyLanguage, Boolean(options.plainTextResponse))}`;
+        systemPrompt += `\n\n${getSpokenReplyRule(options.voice.replyLanguage, Boolean(options.plainTextResponse), Boolean(offeredTools?.length))}`;
       }
 
       // A whole-note action asks with its own text in place of the saved

@@ -68,6 +68,8 @@ export interface ToolDefinition {
   promptInstruction?: string;
   /** Set on every connector tool: the connector rules join the prompt when any is offered. */
   connectorId?: string;
+  /** The user must connect a service before this tool can run. */
+  connectionRequired?: boolean;
   execute: (args: Record<string, unknown>, context?: ToolExecutionContext) => Promise<ToolResult>;
 }
 

@@ -914,6 +914,49 @@ test("BYOK chat sends desktop crops only to the selected Cloud vision service an
   assert.deepEqual(attached, []);
 });
 
+test("calendar connection prompts stay available to the model but only connected tools count in voice scores", async (t) => {
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  const modelTools = [];
+  const harnessTools = [];
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_, config) {
+    modelTools.push(config.tools.map((tool) => tool.name));
+    yield { type: "content", text: "Done" };
+  });
+  for (const gcalConnected of [false, true]) {
+    useSettingsStore.setState({ gcalConnected });
+    const text = "What's on my calendar?";
+    await fixture.engine.send(text, [{ id: "u", role: "user", content: text }], {
+      voice: {
+        replyLanguage: "en",
+        dryRunWrites: true,
+        speech: {
+          onToolsOffered: (names) => harnessTools.push(names),
+          onText() {},
+          onEnd() {},
+        },
+      },
+    });
+  }
+  for (const name of ["get_calendar_events", "get_calendar_availability"]) {
+    assert.deepEqual(
+      modelTools.map((tools) => tools.includes(name)),
+      [true, true]
+    );
+    assert.deepEqual(
+      harnessTools.map((tools) => tools.includes(name)),
+      [false, true]
+    );
+  }
+});
+
 test("an opted-out automatic image, controls and title never reach a model, but a manual region does", async (t) => {
   const fixture = await setup(t, { options: { inferenceScope: "dictationAgent" } });
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");

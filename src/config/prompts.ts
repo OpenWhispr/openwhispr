@@ -399,8 +399,10 @@ const SPOKEN_LANGUAGE_NAMES: Record<SpokenLanguage, string> = {
 };
 // The tool line comes first: brevity alone made a local model answer from
 // memory instead of using its tools (2/10 tool use in #2349's harness, 9/10 with it).
+const SPOKEN_TOOL_RULE =
+  "When a tool could help, call it in this same response. Never just say you will check. For a quick note or snippet lookup, search once, then try at most one different query if needed. Open only clear matches. If nothing matches, say so briefly. Avoid ask_user for missing results, simple yes/no or retry questions.";
 const SPOKEN_REPLY_RULE =
-  "This request was spoken in a live voice call, and your reply will be read aloud. When a tool could help, call it in this same response; never just say you will check, and avoid calling ask_user for simple yes/no or retry questions—just handle it or answer briefly in one spoken sentence. Answer in one or two short sentences unless the user asks for more. When asked to do something, say first what you did, or that you couldn't and why. When you just typed or edited text on screen, confirm briefly without reading back the entire typed text verbatim unless asked.";
+  "Answer in one or two short sentences unless the user asks for more. When asked to do something, say first what you did, or that you couldn't and why. When you just typed or edited text on screen, confirm briefly without reading back the entire typed text verbatim unless asked.";
 // Left out when the reply is also typed at the user's caret: there it is the text itself.
 const SPOKEN_REPLY_NO_DRAFT =
   "Never write out an email, message or other draft in your reply unless the user asks to hear it.";
@@ -411,9 +413,17 @@ const SPOKEN_REPLY_FORMAT =
  * How a reply read aloud in a voice call is written, and in which language
  * (null: the one spoken). `typedAtCaret`: it is also typed where the user is typing.
  */
-export function getSpokenReplyRule(language: SpokenLanguage | null, typedAtCaret: boolean): string {
+export function getSpokenReplyRule(
+  language: SpokenLanguage | null,
+  typedAtCaret: boolean,
+  hasTools: boolean
+): string {
   const name = language ? SPOKEN_LANGUAGE_NAMES[language] : undefined;
   return [
+    "This request was spoken in a live voice call, and your reply will be read aloud.",
+    hasTools
+      ? SPOKEN_TOOL_RULE
+      : "You have no tools. Never guess calendar events, live information or private data. If the answer requires information you lack, say so briefly.",
     SPOKEN_REPLY_RULE,
     ...(typedAtCaret ? [] : [SPOKEN_REPLY_NO_DRAFT]),
     SPOKEN_REPLY_FORMAT,

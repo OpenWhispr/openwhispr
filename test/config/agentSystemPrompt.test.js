@@ -3,6 +3,16 @@ const assert = require("node:assert/strict");
 
 const load = () => import("../../src/config/prompts.ts");
 
+test("spoken lookups have a stopping point and a model without tools must not guess live data", async () => {
+  const { getSpokenReplyRule } = await load();
+  const connected = getSpokenReplyRule("en", false, true);
+  assert.match(connected, /at most one different query/);
+  assert.match(connected, /If nothing matches/);
+  const offline = getSpokenReplyRule("en", false, false);
+  assert.match(offline, /Never guess calendar events/);
+  assert.doesNotMatch(offline, /call it in this same response/);
+});
+
 test("the prompt lists what the assistant can do, grouped, before how to use each tool", async () => {
   const { getAgentSystemPrompt } = await load();
   const prompt = getAgentSystemPrompt([
