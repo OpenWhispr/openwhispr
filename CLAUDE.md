@@ -525,7 +525,9 @@ Non-secret env vars persisted to `.env` (via `saveAllKeysToEnvFile()`):
 - Standalone wake-word commands go to the agent window (the address is stripped first, `stripAgentAddress`); a highlighted selection is edited in place by the dictation agent
 - Supports multiple AI providers (all models defined in `src/models/modelRegistryData.json`):
   - **OpenAI** (Responses API):
-    - GPT-6 Astra (`gpt-6-astra`) - Most capable OpenAI model for coding, computer use, and research, 1M context
+    - GPT-6.3 Astra (`gpt-6.3-astra`) - Latest Astra model for complex coding, visual design, and research, 1M context
+    - GPT-6.2 Astra (`gpt-6.2-astra`) - Astra model for coding, computer use, and research, 1M context
+    - GPT-6 Astra (`gpt-6-astra`) - Previous Astra flagship for coding, computer use, and research, 1M context
     - GPT-6.1 Sol (`gpt-6.1-sol`) - Near-Astra capability at lower cost, 1M context
     - GPT-6 Luna (`gpt-6-luna`) - Fastest, lowest-cost GPT-6, 1M context
     - GPT-5.6 Series (`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`) - Flagship, balanced, and fastest tiers
