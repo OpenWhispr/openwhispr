@@ -74,7 +74,7 @@ class TrayManager {
       this.updateTrayMenu?.();
     });
 
-    window.once("closed", () => {
+    window.on("closed", () => {
       if (this.controlPanelWindow === window) this.controlPanelWindow = null;
       this.updateTrayMenu?.();
     });
