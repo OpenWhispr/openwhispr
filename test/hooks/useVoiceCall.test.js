@@ -646,15 +646,21 @@ test("a repeated stop or a combined stop tail doesn't start a turn or swallow th
   assert.equal(lastTurn().text, "Stop the timer, please.");
 });
 
-test("a slow stop tail counts from its onset without silencing a later thank you", async (t) => {
+test("a slow stop tail can overlap the stop or start just after it", async (t) => {
   const { calls, startListening, say, lastTurn } = await mountVoiceCall(t);
   await startListening();
   await say("Tell me a story.", 100);
   await say("Stop.", 2000);
   await say("That's enough, thanks.", 3720, 1982);
   assert.equal(calls.turns.length, 1);
-  await say("Thank you.", 5000, 800);
+  await say("Thank you.", 5600, 800);
   assert.equal(lastTurn().text, "Thank you.");
+  await say("Stop.", 6000);
+  await say("That's enough. Thanks!", 8066, 2014);
+  await say("Please.", 8990, 600);
+  assert.equal(calls.turns.length, 2);
+  await say("Please stop the music.", 9990);
+  assert.equal(lastTurn().text, "Please stop the music.");
 });
 
 test("late noise and acknowledgments leave playback paused for newer speech", async (t) => {

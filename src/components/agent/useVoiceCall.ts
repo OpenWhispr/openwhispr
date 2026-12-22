@@ -146,7 +146,7 @@ const SESSION_TICK_MS = 10_000;
 // Re-warm a local model every minute, well inside llama-server's 5-minute idle stop.
 const KEEP_WARM_TICKS = 6;
 // A pause in "Stop. That's enough. Thanks." can produce three transcripts.
-const STOP_TAIL_MS = 1500;
+const STOP_TAIL_GAP_MS = 1000;
 const STOP_TAIL = /^(?:please|thanks|thank you|fine)[.!?,…\s]*$/iu;
 
 const since = (from: number, to: number | undefined) =>
@@ -1056,11 +1056,11 @@ export function useVoiceCall({
         if (
           stoppedAt !== null &&
           event.endedAt >= stoppedAt &&
-          // A slow "that's enough, thanks" can outlast the grace period even
-          // though it was already underway when the stop was detected.
-          event.endedAt - stoppedAt <= Math.max(STOP_TAIL_MS, event.speechMs) &&
+          // Measure the pause before the phrase, excluding the phrase itself.
+          event.endedAt - event.speechMs - stoppedAt <= STOP_TAIL_GAP_MS &&
           (explicitStop || STOP_TAIL.test(event.text.trim()))
         ) {
+          spokenStopAtRef.current = event.endedAt;
           if (!speakingAgain) releaseHold();
           return;
         }
