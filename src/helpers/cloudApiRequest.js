@@ -67,6 +67,16 @@ function captureAuthFence(tokenStore, expectedGeneration) {
   };
 }
 
+async function readOptionalJson(response) {
+  try {
+    return await response.json();
+  } catch (error) {
+    // Only swallow non-JSON/empty bodies; aborts and timeouts must surface as failures.
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") throw error;
+    return null;
+  }
+}
+
 function createCloudApiRequestHandler({
   getApiUrl,
   getAppVersion,
@@ -132,7 +142,7 @@ function createCloudApiRequestHandler({
         // A successful create leaves a copy in the sender's cloud, so its result
         // must reach the sender-bound acknowledgement even after the active
         // sign-in changes: an unlinked chat would be created again elsewhere.
-        if (response.ok) return { success: true, data: await response.json().catch(() => null) };
+        if (response.ok) return { success: true, data: await readOptionalJson(response) };
         fence?.assertCurrent();
       }
 
@@ -156,8 +166,8 @@ function createCloudApiRequestHandler({
       }
 
       const data = fence
-        ? await fence.awaitBound(() => response.json().catch(() => null))
-        : await response.json().catch(() => null);
+        ? await fence.awaitBound(() => readOptionalJson(response))
+        : await readOptionalJson(response);
       // Sync stamps its pull cursors on the server's clock, read from here.
       const serverDate = response.headers.get("date");
       const dated = serverDate ? { serverDate } : {};
@@ -183,10 +193,15 @@ function createCloudApiRequestHandler({
       return { success: true, data, ...dated };
     } catch (error) {
       if (error instanceof AuthContextError) return authFailure(error, requestSent);
+      const isTimeout = error?.name === "TimeoutError";
+      const codeStr = typeof error?.code === "string" ? error.code : "";
       logger?.error?.(
-        `Cloud API request error (${opts?.path}): ${error?.message || error} ${error?.code || ""}`.trim(),
+        `Cloud API request error (${opts?.path}): ${error?.message || error} ${codeStr}`.trim(),
         error?.stack
       );
+      if (isTimeout) {
+        return { success: false, error: "Request timed out", code: "SERVER_ERROR" };
+      }
       return { success: false, error: error?.message || String(error) };
     }
   };

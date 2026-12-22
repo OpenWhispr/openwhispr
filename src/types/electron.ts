@@ -1,4 +1,5 @@
 import type { SarvamMode } from "../utils/sarvam.js";
+import type { InferenceScope } from "../config/inferenceScopes";
 import type { GeminiTranscriptionMode } from "../utils/gemini.js";
 import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
@@ -4019,6 +4020,8 @@ declare global {
       cloudReason?: (
         text: string,
         opts: {
+          requestId?: string;
+          inferenceScope?: InferenceScope;
           model?: string;
           agentName?: string;
           customDictionary?: string[];
@@ -4038,23 +4041,20 @@ declare global {
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        text?: string;
-        model?: string;
-        provider?: string;
-        promptMode?: string;
-        matchType?: string;
-        screenContextApplied?: boolean;
-        /** Managed cleanup can return the raw transcript after an empty model reply. */
-        cleanupApplied?: boolean;
-        error?: string;
-        code?: string;
-        status?: number;
-        messageKey?: string;
-        messageParams?: Record<string, string | number>;
-      }>;
-      cancelCloudReason?: () => void;
+      ) => Promise<
+        {
+          success: boolean;
+          text?: string;
+          model?: string;
+          provider?: string;
+          promptMode?: string;
+          matchType?: string;
+          screenContextApplied?: boolean;
+          /** Managed cleanup can return the raw transcript after an empty model reply. */
+          cleanupApplied?: boolean;
+        } & Partial<IpcErrorFields>
+      >;
+      cancelCloudReason?: (requestId?: string) => void;
       cloudStreamingUsage?: (
         text: string,
         audioDurationSeconds: number,

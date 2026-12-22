@@ -2946,7 +2946,9 @@ class IPCHandlers {
           : controller.signal;
         operation.signal = signal;
         const interrupted = () =>
-          ["TRANSCRIPTION_CANCELLED", "AUTH_CONTEXT_CHANGED"].includes(signal.reason?.code)
+          ["TRANSCRIPTION_CANCELLED", "REASON_CANCELLED", "AUTH_CONTEXT_CHANGED"].includes(
+            signal.reason?.code
+          )
             ? { success: false, ...ipcErrorFields(signal.reason) }
             : policyBlockedFailure(this.effectivePolicyManager.getCurrent());
         this._productRequests.set(controller, operation);
@@ -10334,11 +10336,16 @@ class IPCHandlers {
       if (key) preuploadedScreenContexts.delete(key);
     };
     const getActiveWorkspaceId = () => this.databaseManager.activeWorkspaceId;
+    const CLOUD_API_REQUEST_TIMEOUT_MS = 60_000;
     const handleCloudApiRequest = createCloudApiRequestHandler({
       getApiUrl,
       getAppVersion: () => app.getVersion(),
       getWorkspaceId: getActiveWorkspaceId,
-      proxyFetch,
+      proxyFetch: (url, init = {}) => {
+        const timeoutSignal = AbortSignal.timeout(CLOUD_API_REQUEST_TIMEOUT_MS);
+        const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+        return proxyFetch(url, { ...init, signal });
+      },
       tokenStore,
       logger: debugLogger,
     });
@@ -18613,27 +18620,37 @@ class IPCHandlers {
       }
     });
 
-    handleRemoteProduct("cloud-reason", async (event, text, opts = {}) => {
-      const sender = event.sender;
-      const senderId = sender.id;
-      const requestId = crypto.randomUUID();
-      const controller = this._cloudReasonRequests.begin(senderId, requestId);
-      const cancelSenderRequests = () => this._cloudReasonRequests.cancelSender(senderId);
-      sender.once("destroyed", cancelSenderRequests);
+    const cloudReasonCancelledError = () =>
+      Object.assign(new Error("Cancelled"), { code: "REASON_CANCELLED" });
+
+    const executeCloudReason = async (event, text, opts = {}, controller) => {
+      const reasonScope =
+        opts?.inferenceScope || (opts?.purpose === "noteFormatting" ? "noteFormatting" : undefined);
+      const timeoutSeconds = getLlmRequestTimeoutSeconds({ scope: reasonScope });
+      const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
+      const startTime = Date.now();
       try {
+        if (controller.signal.aborted) {
+          return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
+        }
         const apiUrl = getApiUrl();
         if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
 
         const authHeader = await getAuthHeader(event);
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
+        if (controller.signal.aborted) {
+          return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
+        }
 
         debugLogger.debug(
           "Cloud reason request",
           {
             model: opts.model || "(default)",
             agentName: opts.agentName || "(none)",
+            purpose: opts.purpose,
             textLength: text?.length || 0,
             hasScreenContext: !!opts.screenContext,
+            timeoutSeconds,
           },
           "cloud-api"
         );
@@ -18642,10 +18659,13 @@ class IPCHandlers {
         let cachedScreenContextId = opts.screenContext
           ? await resolvePreuploadedScreenContextId(accountId, opts.screenContext)
           : null;
+        if (controller.signal.aborted) {
+          return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
+        }
         const sendReasonFetch = (usePreuploadedId) =>
           proxyFetch(`${apiUrl}/api/reason`, {
             method: "POST",
-            signal: controller.signal,
+            signal: AbortSignal.any([timeoutSignal, controller.signal]),
             headers: withPolicyHeaders({
               "Content-Type": "application/json",
               ...authHeader,
@@ -18705,8 +18725,30 @@ class IPCHandlers {
           if (response.status === 401) {
             return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
           }
-          if (response.status === 503) {
-            return { success: false, error: "Request timed out", code: "SERVER_ERROR" };
+          if (response.status === 503 || response.status === 504 || response.status === 524) {
+            const cfRay = response.headers?.get?.("cf-ray") || undefined;
+            const errorCode =
+              response.status === 503
+                ? PROVIDER_ERROR_CODES.UNAVAILABLE
+                : PROVIDER_ERROR_CODES.TIMEOUT;
+            const failure = providerError(errorCode, {
+              provider: "OpenWhispr",
+              surface: "llm",
+              technicalDetails: {
+                status: response.status,
+                ...(cfRay ? { requestId: cfRay } : {}),
+              },
+            });
+            debugLogger.warn(
+              "Cloud reason gateway timeout or unavailable",
+              {
+                status: response.status,
+                purpose: opts.purpose,
+                elapsedMs: Date.now() - startTime,
+              },
+              "cloud-api"
+            );
+            return { success: false, ...ipcErrorFields(failure), status: response.status };
           }
           throw await readPolicyResponseError(response, `API error: ${response.status}`);
         }
@@ -18721,6 +18763,7 @@ class IPCHandlers {
             promptMode: data.promptMode,
             matchType: data.matchType,
             screenContextApplied: data.screenContextApplied,
+            elapsedMs: Date.now() - startTime,
           },
           "cloud-api"
         );
@@ -18736,18 +18779,77 @@ class IPCHandlers {
         };
       } catch (error) {
         if (controller.signal.aborted) {
+          debugLogger.debug(
+            "Cloud reason cancelled",
+            { purpose: opts.purpose, elapsedMs: Date.now() - startTime },
+            "cloud-api"
+          );
           return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
         }
-        debugLogger.error("Cloud reasoning error:", error);
+        if (timeoutSignal.aborted) {
+          const failure = asProviderError(llmRequestTimeoutError(timeoutSeconds), {
+            provider: "OpenWhispr",
+            surface: "llm",
+          });
+          debugLogger.warn(
+            "Cloud reason timed out",
+            { timeoutSeconds, purpose: opts.purpose, elapsedMs: Date.now() - startTime },
+            "cloud-api"
+          );
+          return { success: false, ...ipcErrorFields(failure) };
+        }
+        debugLogger.error("Cloud reasoning error:", {
+          error: error?.message || String(error),
+          purpose: opts.purpose,
+          elapsedMs: Date.now() - startTime,
+        });
+        if (error && !error.code && error.status === undefined && error.statusCode === undefined) {
+          const classified = asProviderError(error, { provider: "OpenWhispr", surface: "llm" });
+          if (classified !== error) {
+            return { success: false, ...ipcErrorFields(classified) };
+          }
+        }
         return toPolicyFailure(error);
+      }
+    };
+
+    // Register before the product-policy check can await a verdict so cancelling
+    // during policy loading never dispatches a billed /api/reason request.
+    ipcMain.handle("cloud-reason", async (event, text, opts = {}) => {
+      const sender = event.sender;
+      const senderId = sender.id;
+      const requestId =
+        typeof opts?.requestId === "string" && opts.requestId.trim()
+          ? opts.requestId.trim()
+          : crypto.randomUUID();
+      const controller = this._cloudReasonRequests.begin(senderId, requestId);
+      const cancelOnDestroy = () => controller.abort(cloudReasonCancelledError());
+      sender.once("destroyed", cancelOnDestroy);
+      try {
+        if (sender.isDestroyed?.()) cancelOnDestroy();
+        if (controller.signal.aborted) {
+          return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
+        }
+        const runCloudReason = createProductHandler(
+          "cloud-reason",
+          (ev, txt, options) => executeCloudReason(ev, txt, options, controller),
+          true,
+          controller.signal
+        );
+        return await runCloudReason(event, text, opts);
       } finally {
-        sender.removeListener("destroyed", cancelSenderRequests);
+        sender.removeListener("destroyed", cancelOnDestroy);
         this._cloudReasonRequests.complete(senderId, requestId, controller);
       }
     });
 
-    ipcMain.on("cloud-reason-cancel", (event) => {
-      this._cloudReasonRequests.cancelSender(event.sender.id);
+    ipcMain.on("cloud-reason-cancel", (event, requestId) => {
+      const reason = cloudReasonCancelledError();
+      if (requestId === undefined) {
+        this._cloudReasonRequests.cancelSender(event.sender.id, reason);
+      } else if (typeof requestId === "string" && requestId.trim()) {
+        this._cloudReasonRequests.cancel(event.sender.id, requestId.trim(), reason);
+      }
     });
 
     ipcMain.on("cloud-agent-stream-start", async (event, requestId, messages, opts = {}) => {

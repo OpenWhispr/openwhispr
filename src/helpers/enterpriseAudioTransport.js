@@ -14,7 +14,8 @@ function trustedRoots(extraPem) {
       ...(tls.getCACertificates?.("system") ?? []),
     ]),
   ];
-  return extraPem ? [...systemRoots, extraPem] : systemRoots;
+  if (!extraPem) return systemRoots;
+  return Array.isArray(extraPem) ? [...systemRoots, ...extraPem] : [...systemRoots, extraPem];
 }
 
 const unsupportedProxy = () =>

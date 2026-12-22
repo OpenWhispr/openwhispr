@@ -157,7 +157,7 @@ export async function runTransformOnText({
   const cancel = (): void => {
     cancelRequest(requestId);
     if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
-    if (provider === "openwhispr") void window.electronAPI?.cancelCloudReason?.();
+    if (provider === "openwhispr") void window.electronAPI?.cancelCloudReason?.(requestId);
     if (provider === "anthropic") window.electronAPI?.cancelAnthropicReasoning?.(requestId);
   };
 

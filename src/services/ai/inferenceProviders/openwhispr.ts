@@ -1,10 +1,12 @@
 import type { InferenceProvider } from "./types";
 import { INFERENCE_SCOPES } from "../../../config/inferenceScopes";
 import { resolveCloudCleanupTonePayload } from "../../../config/prompts";
+import { errorFromIpcResult } from "../../../helpers/ipcErrorFields";
 import { withSessionRefresh } from "../../../lib/auth";
 import { getSettings } from "../../../stores/settingsStore";
 import logger from "../../../utils/logger";
 import { toCloudDictionaryFields } from "../../../utils/snippets";
+import { requestCancelledError, requestSignal } from "../requestCancellation";
 
 export const openwhisprProvider: InferenceProvider = {
   id: "openwhispr",
@@ -43,46 +45,54 @@ export const openwhisprProvider: InferenceProvider = {
         : undefined
       : "cleanup";
 
-    const result = await withSessionRefresh(async () => {
-      const res = await window.electronAPI?.cloudReason?.(text, {
-        agentName,
-        ...toCloudDictionaryFields(
-          ctx.getCustomDictionary(config.extraDictionaryWords),
-          getSettings()
-        ),
-        customPrompt: cloudTonePayload.customPrompt,
-        systemPrompt: config.systemPrompt,
-        requestPurpose: config.requiresAgent ? "agent" : undefined,
-        promptMode,
-        purpose: config.inferenceScope
-          ? INFERENCE_SCOPES[config.inferenceScope].cloudPurpose
-          : undefined,
-        screenContext: config.screenContext,
-        ...cloudTonePayload.toneFields,
-        language: config.language || ctx.getPreferredLanguage(),
-        cleanupScript: config.cleanupScript,
-        cleanupEnglishVariant: config.cleanupEnglishVariant,
-        locale: ctx.getUiLanguage(),
-      });
+    const signal = requestSignal(config.requestId);
+    if (signal?.aborted) throw requestCancelledError();
+    const cancel = (): void => {
+      void window.electronAPI?.cancelCloudReason?.(config.requestId);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
 
-      if (!res?.success) {
-        const err: Error & {
-          code?: string;
-          status?: number;
-          messageKey?: string;
-          messageParams?: Record<string, string | number>;
-        } = new Error(res?.error || "OpenWhispr cloud reasoning failed");
-        err.code = res?.code;
-        if (typeof res?.status === "number") err.status = res.status;
-        if (typeof res?.messageKey === "string") err.messageKey = res.messageKey;
-        if (res?.messageParams && typeof res.messageParams === "object") {
-          err.messageParams = res.messageParams;
+    let result;
+    try {
+      result = await withSessionRefresh(async () => {
+        if (signal?.aborted) throw requestCancelledError();
+        const res = await window.electronAPI?.cloudReason?.(text, {
+          requestId: config.requestId,
+          inferenceScope: config.inferenceScope,
+          agentName,
+          ...toCloudDictionaryFields(
+            ctx.getCustomDictionary(config.extraDictionaryWords),
+            getSettings()
+          ),
+          customPrompt: cloudTonePayload.customPrompt,
+          systemPrompt: config.systemPrompt,
+          requestPurpose: config.requiresAgent ? "agent" : undefined,
+          promptMode,
+          purpose: config.inferenceScope
+            ? INFERENCE_SCOPES[config.inferenceScope].cloudPurpose
+            : undefined,
+          screenContext: config.screenContext,
+          ...cloudTonePayload.toneFields,
+          language: config.language || ctx.getPreferredLanguage(),
+          cleanupScript: config.cleanupScript,
+          cleanupEnglishVariant: config.cleanupEnglishVariant,
+          locale: ctx.getUiLanguage(),
+        });
+
+        if (signal?.aborted) throw requestCancelledError();
+
+        if (!res?.success) {
+          throw errorFromIpcResult({
+            ...res,
+            error: res?.error || "OpenWhispr cloud reasoning failed",
+          });
         }
-        throw err;
-      }
 
-      return res;
-    });
+        return res;
+      });
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
 
     logger.logReasoning("OPENWHISPR_SUCCESS", {
       model: result.model,

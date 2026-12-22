@@ -4130,9 +4130,7 @@ class AudioManager {
             ...(cleanup.meta || {}),
           });
           if (!res.success) {
-            const err = new Error(res.error || "Cloud reasoning failed");
-            err.code = res.code;
-            throw err;
+            throw errorFromIpcResult({ ...res, error: res.error || "Cloud reasoning failed" });
           }
           return res;
         });
@@ -4986,9 +4984,7 @@ class AudioManager {
               audioFormat,
             });
             if (!res.success) {
-              const err = new Error(res.error || "Cloud reasoning failed");
-              err.code = res.code;
-              throw err;
+              throw errorFromIpcResult({ ...res, error: res.error || "Cloud reasoning failed" });
             }
             return res;
           });
@@ -8338,9 +8334,10 @@ class AudioManager {
                   audioFormat: "linear16",
                 });
                 if (!res.success) {
-                  const err = new Error(res.error || "Cloud reasoning failed");
-                  err.code = res.code;
-                  throw err;
+                  throw errorFromIpcResult({
+                    ...res,
+                    error: res.error || "Cloud reasoning failed",
+                  });
                 }
                 return res;
               });
