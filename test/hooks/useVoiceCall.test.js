@@ -267,13 +267,13 @@ async function mountVoiceCall(t, { settings = {}, voiceState = true } = {}) {
     await act(() => pending.start.at(-1).resolve({ sessionId: 7, sampleRate: 44100 }));
     await act(() => pending.mic.at(-1).resolve(openMic()));
   };
-  const say = (text, endedAt = 0) =>
+  const say = (text, endedAt = 0, speechMs = 900) =>
     act(() =>
       events.emit({
         type: "transcript",
         sessionId: 7,
         text,
-        speechMs: 900,
+        speechMs,
         sttMs: 80,
         endedAt,
         endpoint: null,
@@ -644,6 +644,17 @@ test("a repeated stop or a combined stop tail doesn't start a turn or swallow th
   assert.equal(calls.turns.length, 1);
   await say("Stop the timer, please.", 3400);
   assert.equal(lastTurn().text, "Stop the timer, please.");
+});
+
+test("a slow stop tail counts from its onset without silencing a later thank you", async (t) => {
+  const { calls, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("Tell me a story.", 100);
+  await say("Stop.", 2000);
+  await say("That's enough, thanks.", 3720, 1982);
+  assert.equal(calls.turns.length, 1);
+  await say("Thank you.", 5000, 800);
+  assert.equal(lastTurn().text, "Thank you.");
 });
 
 test("late noise and acknowledgments leave playback paused for newer speech", async (t) => {

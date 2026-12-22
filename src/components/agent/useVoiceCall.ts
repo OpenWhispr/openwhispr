@@ -1056,7 +1056,9 @@ export function useVoiceCall({
         if (
           stoppedAt !== null &&
           event.endedAt >= stoppedAt &&
-          event.endedAt - stoppedAt <= STOP_TAIL_MS &&
+          // A slow "that's enough, thanks" can outlast the grace period even
+          // though it was already underway when the stop was detected.
+          event.endedAt - stoppedAt <= Math.max(STOP_TAIL_MS, event.speechMs) &&
           (explicitStop || STOP_TAIL.test(event.text.trim()))
         ) {
           if (!speakingAgain) releaseHold();
