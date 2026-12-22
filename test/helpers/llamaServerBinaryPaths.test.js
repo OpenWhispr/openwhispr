@@ -20,10 +20,12 @@ function withResources(t, files) {
     fs.mkdirSync(path.dirname(path.join(resourcesPath, file)), { recursive: true });
     fs.writeFileSync(path.join(resourcesPath, file), "");
   }
-  const previous = process.resourcesPath;
-  process.resourcesPath = resourcesPath;
+  const previous = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+  // Electron makes this property read-only, so assigning to it does nothing there.
+  Object.defineProperty(process, "resourcesPath", { value: resourcesPath, configurable: true });
   t.after(() => {
-    process.resourcesPath = previous;
+    if (previous) Object.defineProperty(process, "resourcesPath", previous);
+    else delete process.resourcesPath;
     fs.rmSync(resourcesPath, { recursive: true, force: true });
   });
   return resourcesPath;
