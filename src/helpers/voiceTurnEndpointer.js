@@ -69,6 +69,8 @@ function createTurnEndpointer({
   };
 
   return {
+    hasPendingTurn: () => segments.length > 0,
+
     onSpeechStart() {
       speaking = true;
       awaitingContinuation = false;

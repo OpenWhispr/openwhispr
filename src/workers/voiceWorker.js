@@ -306,7 +306,8 @@ async function readMicFrame(samples, generation) {
   const activeVad = vad;
   if (!activeVad) return;
   micRing.push(samples);
-  await activeVad.acceptWaveform(samples);
+  // A quieter correction after a pause still belongs to the unfinished turn.
+  await activeVad.acceptWaveform(samples, endpointer.hasPendingTurn());
   if (generation !== vadGeneration || vad !== activeVad) return;
   const detected = activeVad.isDetected();
   if (detected && !vadSpeaking) {

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { createSampleBuffer, createVoiceActivityDetector } = require("../../src/workers/sileroVad");
+const { createTurnEndpointer } = require("../../src/helpers/voiceTurnEndpointer");
 
 const WINDOW = 512;
 const CONFIG = {
@@ -28,6 +29,98 @@ async function feed(detector, windows) {
 }
 
 const repeat = (value, count) => new Array(count).fill(value);
+
+// Model both voices as equally likely speech, with silence between utterances.
+function twoVoices() {
+  const detector = createVoiceActivityDetector({
+    config: CONFIG,
+    readProbability: (window) => (window[0] ? 0.95 : 0),
+  });
+  const play = (level, windows, continuing = false) =>
+    detector.acceptWaveform(new Float32Array(windows * WINDOW).fill(level), continuing);
+  return { detector, play };
+}
+
+test("distant speech and a single pop cannot start a turn after foreground speech", async () => {
+  const { detector, play } = twoVoices();
+  await play(0.1, 16);
+  await play(0, 8);
+  detector.pop();
+  await play(0.004, 15);
+  await play(0.5, 1);
+  await play(0.004, 15);
+  assert.equal(detector.hasPendingSpeech(), false);
+  assert.equal(detector.isDetected(), false);
+  await play(0, 8);
+  assert.equal(detector.isEmpty(), true);
+
+  // A quieter one-word reply still starts in the original five windows.
+  await play(0.025, 5);
+  assert.equal(detector.isDetected(), true);
+});
+
+test("a loud peak during speech does not suppress the next reply", async () => {
+  const { detector, play } = twoVoices();
+  for (const windows of [2, 4]) {
+    detector.reset();
+    await play(0.02, 12);
+    await play(0.4, windows);
+    await play(0.02, 12);
+    await play(0, 8);
+    detector.pop();
+    await play(0.015, 5);
+    assert.equal(detector.isDetected(), true);
+  }
+});
+
+test("the level check leaves quiet endings and corrections in an unfinished turn", async () => {
+  const { detector, play } = twoVoices();
+  const endpointer = createTurnEndpointer({ smartTurn: true });
+  await play(0.1, 16);
+  await play(0.002, 12);
+  assert.equal(detector.isDetected(), true);
+  await play(0, 8);
+  const { samples, start } = detector.front();
+  detector.pop();
+  endpointer.onSegment({ samples, startSample: start, nowSample: 36 * WINDOW });
+  await play(0.002, 1, endpointer.hasPendingTurn());
+  assert.equal(detector.hasPendingSpeech(), true);
+  await play(0.002, 4, endpointer.hasPendingTurn());
+  assert.equal(detector.isDetected(), true);
+  endpointer.onSpeechStart();
+  await play(0, 8);
+  const correction = detector.front();
+  endpointer.onSegment({
+    samples: correction.samples,
+    startSample: correction.start,
+    nowSample: 49 * WINDOW,
+  });
+  const [turn] = endpointer.advance(100 * WINDOW);
+  assert.equal(turn.samples.length, samples.length + correction.samples.length);
+  assert.equal(endpointer.hasPendingTurn(), false);
+});
+
+test("a quiet mic can start a call, resume after reset and adapt after silence", async () => {
+  const { detector, play } = twoVoices();
+  await play(0.002, 5);
+  assert.equal(detector.isDetected(), true);
+  await play(0.2, 12);
+  detector.reset();
+  await play(0.002, 5);
+  assert.equal(detector.isDetected(), true);
+  await play(0.2, 12);
+  await play(0, 1000);
+  await play(0.012, 5);
+  assert.equal(detector.isDetected(), true);
+});
+
+test("a zero minimum still requires a positive speech probability", async () => {
+  const detector = scripted([0, 0.9], { ...CONFIG, minSpeechDuration: 0 });
+  await feed(detector, 1);
+  assert.equal(detector.isDetected(), false);
+  await feed(detector, 1);
+  assert.equal(detector.isDetected(), true);
+});
 
 test("a burst shorter than the minimum speech time is not speech", async () => {
   const detector = scripted([...repeat(0, 10), ...repeat(0.9, 4), ...repeat(0, 20)]);
