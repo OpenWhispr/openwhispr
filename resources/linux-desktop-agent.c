@@ -1979,11 +1979,11 @@ static int run_selftest(void) {
     xtest_device_ids[0] = 7;
     XIRawEvent key = {.evtype = XI_RawKeyPress, .detail = 9, .sourceid = 8};
     XIRawEvent synthetic = {.evtype = XI_RawKeyPress, .detail = 9, .sourceid = 7};
-    unsigned char mask = 3;
+    unsigned char axis_mask = 3;
     double delta[] = {8, 0};
     XIRawEvent move = {.evtype = XI_RawMotion, .sourceid = 8, .raw_values = delta};
     move.valuators.mask_len = 1;
-    move.valuators.mask = &mask;
+    move.valuators.mask = &axis_mask;
     if (classify_input(&key, true) != INPUT_ESCAPE ||
         classify_input(&synthetic, true) != INPUT_IGNORE ||
         classify_input(&key, true) != INPUT_ESCAPE ||

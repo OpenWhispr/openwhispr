@@ -801,3 +801,68 @@ for (const sharing of ["off", "cloud", "override", "revoked"]) {
     assert.doesNotMatch(JSON.stringify(replyMetadata(calls)), /PRIVATE_/);
   });
 }
+
+test("BYOK chat sends desktop crops only to the selected Cloud vision service and stops on a provider change", async (t) => {
+  const uploads = [];
+  const fixture = await setup(t, {
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      desktopAgent: {
+        openTarget: async () => ({ ok: true }),
+        runPlan: async () => ({ ok: true }),
+        getObservation: async () => ({ ok: true }),
+        inspectRegion: async () => ({
+          ok: true,
+          jpegBase64: "CROP_IMAGE",
+          cropRect: { x: 10, y: 10, width: 50, height: 50 },
+          width: 50,
+          height: 50,
+        }),
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5-mini",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+    useDictationAgentVisionModel: true,
+    dictationAgentVisionMode: "openwhispr",
+    dictationAgentVisionCloudMode: "openwhispr",
+  });
+  t.mock.method(fixture.service, "askAboutScreen", async (_q, image) => {
+    uploads.push(image.data);
+    return "mocked answer";
+  });
+  let attached;
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_m, _n, _p, config, tools) {
+      const inspect = (id) =>
+        tools.desktop_action.execute(
+          {
+            action: "inspect",
+            rect: { x: 10, y: 10, width: 50, height: 50 },
+            question: "What is here?",
+          },
+          { toolCallId: id, messages: [] }
+        );
+      await inspect("one");
+      useSettingsStore.setState({ useDictationAgentVisionModel: false });
+      await inspect("two");
+      attached = config.stepImages;
+      yield { type: "content", text: "Finished" };
+    }
+  );
+  await fixture.engine.send("Read that control", [
+    { id: "u", role: "user", content: "Read that control" },
+  ]);
+  assert.deepEqual(uploads, ["CROP_IMAGE"]);
+  assert.deepEqual(attached, []);
+});

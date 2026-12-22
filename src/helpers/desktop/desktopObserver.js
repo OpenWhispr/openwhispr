@@ -376,6 +376,9 @@ class DesktopObserver extends EventEmitter {
 
   _ingestHold(msg) {
     this.holdGeneration += 1;
+    // AX can recover without a new JPEG. Never reuse a frame from before a hold.
+    this.frames.clear();
+    this.elements.clear();
     this.framesHeld = true;
     this.holdReason = msg?.reason || "secure_input";
     const payload = {
@@ -504,9 +507,11 @@ class DesktopObserver extends EventEmitter {
    */
   async getObservation({ maxAgeMs = 1500, forceFresh = false, scopedApp = undefined } = {}) {
     if (scopedApp !== undefined && scopedApp !== this._config.scopedApp) {
-      const configured = await this.configure({ scopedApp });
+      const configuring = this.configure({ scopedApp });
+      const revision = this._scopeRevision;
+      const configured = await configuring;
       if (!configured.ok) return configured;
-      if (this._config.scopedApp !== scopedApp) return { ok: false, reason: "scope_changed" };
+      if (revision !== this._scopeRevision) return { ok: false, reason: "scope_changed" };
     }
 
     const revision = this._scopeRevision;

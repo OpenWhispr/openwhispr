@@ -176,3 +176,22 @@ test("a repeated voice request never resubmits the approved part of a desktop ro
   assert.deepEqual(await desktop.execute(request), partial);
   assert.equal(calls.length, 1);
 });
+
+test("desktop previews never announce a write even if the model repeats the tool call", async () => {
+  for (const name of ["open_desktop_target", "desktop_action"]) {
+    const result = { success: true, data: { preview: true }, displayText: "Preview only" };
+    const { tool, calls } = countingTool(name, [result]);
+    const registry = new ToolRegistry();
+    registry.register(tool);
+    const writes = [];
+    adaptToolsForVoice(registry, { onWriteRun: (...args) => writes.push(args) });
+    const args =
+      name === "desktop_action"
+        ? { action: "replay_routine", routineName: "Mail" }
+        : { target: "Mail" };
+    assert.deepEqual(await registry.get(name).execute(args), result);
+    assert.deepEqual(await registry.get(name).execute(args), result);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(writes, []);
+  }
+});

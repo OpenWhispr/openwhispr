@@ -475,7 +475,9 @@ test("fresh safe accessibility-only results release secure input without revivin
   });
   const observer = new DesktopObserver({ client });
   const before = observer.holdGeneration;
-  assert.equal((await observer.getObservation()).held, true);
+  client.emit("frame", { jpegBase64: "old", elements: [] });
+  assert.equal((await observer.getObservation({ forceFresh: true })).held, true);
+  assert.equal(observer.frames.latest(), null);
   client.collectElements = async () => ({ ok: true, elements: [], frontmostPid: 17 });
   const fresh = await observer.getObservation();
   assert.equal(fresh.frontmostPid, 17);

@@ -720,7 +720,11 @@ export function createDesktopActionTool({
             const reason = replayRes.reason || replayRes.status || "replay_failed";
             return {
               success: false,
-              data: { reason, parameter: replayRes.parameter },
+              data: {
+                reason,
+                parameter: replayRes.parameter,
+                completedSteps: replayRes.executedSteps?.length ?? 0,
+              },
               displayText: `Desktop routine stopped (${reason}).`,
             };
           }
@@ -728,6 +732,7 @@ export function createDesktopActionTool({
             success: true,
             data: {
               mode,
+              preview: mode === "preview",
               routineId: replayRes.routineId,
               routineName: replayRes.routineName,
               completedSteps: replayRes.executedSteps?.length ?? 0,

@@ -59,6 +59,17 @@ const stableKey = (value: unknown): string =>
       : field
   );
 
+function isDesktopPreview(name: string, result: ToolResult): boolean {
+  const data = result.data;
+  return (
+    (name === "open_desktop_target" || name === "desktop_action") &&
+    !!data &&
+    typeof data === "object" &&
+    "preview" in data &&
+    data.preview === true
+  );
+}
+
 function guardRepeats(tool: ToolDefinition): ToolDefinition {
   const calls = new Map<string, { result: Promise<ToolResult>; runs: number }>();
   const run = (key: string, execute: () => Promise<ToolResult>, runs: number) => {
@@ -86,6 +97,7 @@ function guardRepeats(tool: ToolDefinition): ToolDefinition {
           displayText: error.message,
         }));
       } while (calls.get(key) !== earlier);
+      if (isDesktopPreview(tool.name, first)) return first;
       // A desktop plan can stop after an approved step. Replaying the plan would
       // issue that step again, including irreversible actions such as submitting.
       if (
@@ -153,13 +165,13 @@ export function adaptToolsForVoice(
           if (isReadOnlyDesktopCall(write.name, args)) {
             return write.execute(args, context);
           }
-          let ok = false;
+          let result: ToolResult | undefined;
           try {
-            const result = await write.execute(args, context);
-            ok = result.success;
+            result = await write.execute(args, context);
             return result;
           } finally {
-            onWriteRun(write.name, ok);
+            if (!result || !isDesktopPreview(write.name, result))
+              onWriteRun(write.name, result?.success ?? false);
           }
         },
       };
