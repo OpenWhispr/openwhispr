@@ -1353,6 +1353,7 @@ test("a direct hosted voice search replaces pre-turn retrieval only for self-con
   assert.deepEqual(retrievals, []);
   for (const text of [
     "Find my notes about that.",
+    "Search my notes about budgets under Finance.",
     "Find my notes about planning in my work folder.",
     "Find my notes about sales and rename them.",
     "Find my notes about sales. Only look in Private.",
