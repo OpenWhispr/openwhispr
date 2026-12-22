@@ -615,6 +615,23 @@ test("a spoken stop ends playback without submitting a new question, then listen
   assert.equal(lastTurn().joinedRequest, null);
 });
 
+test("a split stop ignores only its immediate trailing words", async (t) => {
+  const { calls, startListening, say, lastTurn } = await mountVoiceCall(t);
+  await startListening();
+  await say("Tell me a story.", 100);
+  await say("Stop.", 2000);
+  await say("That’s enough.", 2600);
+  await say("Thanks.", 2900);
+  assert.equal(calls.turns.length, 1);
+  await say("What about Italy?", 3000);
+  assert.equal(lastTurn().text, "What about Italy?");
+  await say("Please stop!", 4000);
+  await say("Fine.", 4400);
+  assert.equal(calls.turns.length, 2);
+  await say("Thanks.", 7000);
+  assert.equal(lastTurn().text, "Thanks.");
+});
+
 test("words said before any of the reply was heard go on with the request they follow", async (t) => {
   const { calls, act, events, startListening, say, lastTurn } = await mountVoiceCall(t);
   await startListening();

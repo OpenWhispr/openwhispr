@@ -144,6 +144,9 @@ const IDLE_STOP_MS = 150_000;
 const SESSION_TICK_MS = 10_000;
 // Re-warm a local model every minute, well inside llama-server's 5-minute idle stop.
 const KEEP_WARM_TICKS = 6;
+// A pause in "Stop. That's enough. Thanks." can produce three transcripts.
+const STOP_TAIL_MS = 1500;
+const STOP_TAIL = /^(?:(?:that['’]?s|that is) enough|thanks|thank you|fine)[.!?,…\s]*$/iu;
 
 const since = (from: number, to: number | undefined) =>
   to === undefined ? null : Math.round(to - from);
@@ -213,6 +216,7 @@ export function useVoiceCall({
   const resolveHeardRef = useRef<(played: boolean) => void>(() => {});
   // When the user last started speaking, on main's clock (as a transcript's endedAt).
   const lastSpeechStartAtRef = useRef(0);
+  const spokenStopAtRef = useRef<number | null>(null);
   const profileRef = useRef<VoiceSpeechProfile | null>(null);
   const responseDoneRef = useRef(false);
   const chunkIndexRef = useRef(0);
@@ -767,6 +771,7 @@ export function useVoiceCall({
     dropAnswer("stopped");
     notifySpeechIdle();
     lastSpeechStartAtRef.current = 0;
+    spokenStopAtRef.current = null;
     if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
     sessionTimerRef.current = null;
     const player = playerRef.current;
@@ -1022,6 +1027,16 @@ export function useVoiceCall({
           stopSpeech();
           return;
         }
+        const stoppedAt = spokenStopAtRef.current;
+        if (
+          stoppedAt !== null &&
+          event.endedAt >= stoppedAt &&
+          event.endedAt - stoppedAt <= STOP_TAIL_MS &&
+          STOP_TAIL.test(event.text.trim())
+        ) {
+          return;
+        }
+        spokenStopAtRef.current = null;
         const { voiceCallLanguage, uiLanguage } = getSettings();
         const getDanglingLangOption = () =>
           voiceCallLanguage !== "auto"
@@ -1047,6 +1062,7 @@ export function useVoiceCall({
             ? danglingInterruptionKind(priorTurn.transcript, event.text)
             : interruptionKind(event.text);
           if (kind === "stop") {
+            if (/\b(?:stop|enough)\b/iu.test(event.text)) spokenStopAtRef.current = event.endedAt;
             dropAnswer("stopped");
             return;
           }
