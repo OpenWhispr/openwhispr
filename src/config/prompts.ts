@@ -60,8 +60,9 @@ export function getCleanupSystemPrompt(
 
 /**
  * Whether cleanup is governed by a custom prompt / custom style rather than
- * standard built-in cleanup (used consistently across local profiles, validation,
- * and Cloud cleanup). Explicit per-app preset rules override a global custom prompt.
+ * standard built-in cleanup (used consistently across local tuned profiles,
+ * output validation, and snippet guards). Explicit per-app preset rules
+ * override a global custom prompt.
  */
 export function hasEffectiveCustomCleanupPrompt(
   config: { cleanupPrompt?: string; toneStyle?: DictationToneStyle | null },

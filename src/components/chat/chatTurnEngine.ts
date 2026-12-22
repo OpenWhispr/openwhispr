@@ -1087,7 +1087,7 @@ export function createChatTurnEngine(
             : undefined,
           skillContent: skillBlocks.length > 0,
         }),
-        getLlmDictionaryWords(settings, { includeTriggers: true }),
+        getLlmDictionaryWords(settings, { includeTriggers: false }),
         settings.uiLanguage
       );
 

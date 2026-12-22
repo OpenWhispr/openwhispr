@@ -1324,6 +1324,8 @@
         "providerKeyMissing": "Aucune clé API n'est définie pour votre fournisseur de transcription. Ajoutez-la dans Réglages → Reconnaissance vocale.",
         "cleanupTruncated": "Le modèle d'IA a manqué de place avant de terminer le nettoyage de votre dictée.",
         "cleanupDuplicated": "Le nettoyage par IA a répété la transcription. Le texte original a été conservé.",
+        "cleanupDictionaryLeak": "Le nettoyage par IA a inséré des termes du dictionnaire sans rapport. Le texte original a été conservé.",
+        "cleanupUnexpectedSnippet": "Le nettoyage par IA a inséré un déclencheur d'extrait non prononcé. Le texte original a été conservé.",
         "cleanupEmptyReply": "Le modèle d'IA a renvoyé une réponse vide au lieu de la dictée nettoyée.",
         "micPermissionDenied": "Autorisez l'accès au microphone dans les réglages de votre système, puis réessayez.",
         "micNotFound": "Aucun microphone n'a été détecté. Branchez un microphone et réessayez.",

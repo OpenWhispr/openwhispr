@@ -18,7 +18,7 @@ import {
 } from "../helpers/selectionEditing";
 import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
 import { formatActiveWindowSuffix } from "../utils/activeWindowContext";
-import { getDictionaryHintWords } from "../utils/snippets";
+import { getLlmDictionaryWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
 import { usePolicyStore } from "../stores/policyStore";
 import { isScreenContextAllowed } from "../stores/policyRules";
@@ -68,7 +68,7 @@ export async function editSelectedText(
   // finish reason. JSON rejects interrupted strings without server finish metadata.
   const usesJsonResponse = local || (provider === "openwhispr" && Boolean(screenContext));
   const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
-  const dictionary = getDictionaryHintWords(settings);
+  const dictionary = getLlmDictionaryWords(settings, { includeTriggers: false });
   const matchedRule = findAppRuleById(settings.appDictationRules, matchedRuleId);
   const resolvedToneStyle = resolveDictationToneStyle(
     settings.toneStyles,

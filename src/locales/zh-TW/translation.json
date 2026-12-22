@@ -1324,6 +1324,8 @@
         "providerKeyMissing": "尚未為您的轉錄服務商設定 API 金鑰。請在「設定 → 語音轉文字」中新增。",
         "cleanupTruncated": "AI 模型的輸出長度達到上限，未能完成聽寫清理。",
         "cleanupDuplicated": "AI 清理重複了轉錄內容。已保留原始文字。",
+        "cleanupDictionaryLeak": "AI 清理插入了無關的詞典詞條。已保留原始文字。",
+        "cleanupUnexpectedSnippet": "AI 清理插入了未說出的片段觸發詞。已保留原始文字。",
         "cleanupEmptyReply": "AI 模型傳回空白回應，沒有產生清理後的文字。",
         "micPermissionDenied": "請在系統設定中授予麥克風權限，然後再試一次。",
         "micNotFound": "未偵測到麥克風。請連接麥克風後再試一次。",

@@ -1324,6 +1324,8 @@
         "providerKeyMissing": "Nessuna chiave API impostata per il tuo provider di trascrizione. Aggiungila in Impostazioni → Riconoscimento vocale.",
         "cleanupTruncated": "Il modello IA ha esaurito lo spazio prima di finire la pulizia della dettatura.",
         "cleanupDuplicated": "La pulizia con IA ha ripetuto la trascrizione. Il testo originale è stato conservato.",
+        "cleanupDictionaryLeak": "La pulizia con IA ha inserito termini del dizionario non correlati. Il testo originale è stato conservato.",
+        "cleanupUnexpectedSnippet": "La pulizia con IA ha inserito un attivatore di snippet non pronunciato. Il testo originale è stato conservato.",
         "cleanupEmptyReply": "Il modello IA ha restituito una risposta vuota invece della dettatura pulita.",
         "micPermissionDenied": "Concedi l'autorizzazione al microfono nelle impostazioni di sistema e riprova.",
         "micNotFound": "Nessun microfono rilevato. Collega un microfono e riprova.",
