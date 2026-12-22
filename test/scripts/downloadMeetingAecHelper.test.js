@@ -33,7 +33,11 @@ async function runDownloader(t, cached, isAll = false) {
     require(name) {
       if (name !== "./lib/download-utils") return require(name);
       return {
-        parseArgs: () => ({ targetPlatform: "win32", targetArch: "x64", isAll }),
+        parseArgs: () => ({
+          targetPlatform: isAll ? "linux" : "win32",
+          targetArch: "x64",
+          isAll,
+        }),
         fetchLatestRelease,
         downloadFile,
         extractArchive: (file, dir) => fs.copyFileSync(file, path.join(dir, binary)),
