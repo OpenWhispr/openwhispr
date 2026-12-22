@@ -632,8 +632,14 @@ test("when every Microsoft account needs reconnect, sync stops and isConnected i
   assert.deepEqual(synced, ["cal-1"]);
   assert.equal(broadcasts.length, 1);
   assert.equal(manager.isConnected(), false);
+  assert.equal(manager.getConnectionStatus().connected, false);
   assert.equal(manager.syncRunner.timer, null);
   assert.equal(scheduled.length, 0);
+
+  // A stop -> start cycle must not revive syncRunner while every account still needs reconnect.
+  manager.stop();
+  manager.start();
+  assert.equal(manager.syncRunner.timer, null);
 });
 
 test("fetchCalendars flags a refused login and still loads the others", async (t) => {
@@ -671,11 +677,17 @@ test("_refreshOwnAddresses flags a refused login instead of swallowing it", asyn
 test("_backfillStrippedOccurrences aborts immediately on needsReconnect and flags the account", async (t) => {
   const { manager, broadcasts } = createReconnectManager(t, { emails: ["expired@corp.test"] });
   const masterRequests = [];
-  let savedEvents = 0;
-  manager.databaseManager.saveCalendarEvents = () => {
-    savedEvents += 1;
+  let upsertedEvents = 0;
+  let updatedSyncTokens = 0;
+  manager.databaseManager.getMicrosoftOwnAddresses = () => [];
+  manager.databaseManager.upsertCalendarEvents = () => {
+    upsertedEvents += 1;
   };
-  manager.databaseManager.updateMicrosoftCalendarSyncToken = () => {};
+  manager.databaseManager.removeStaleCalendarEvents = () => {};
+  manager.databaseManager.syncCalendarContacts = () => {};
+  manager.databaseManager.updateMicrosoftCalendarSyncToken = () => {
+    updatedSyncTokens += 1;
+  };
   manager._apiGet = async (path) => {
     if (path.includes("calendarView/delta")) {
       return {
@@ -703,55 +715,114 @@ test("_backfillStrippedOccurrences aborts immediately on needsReconnect and flag
   await manager.syncEvents();
 
   assert.equal(masterRequests.length, 1);
-  assert.equal(savedEvents, 0);
+  assert.equal(upsertedEvents, 0);
+  assert.equal(updatedSyncTokens, 0);
   assert.deepEqual(broadcasts, [[{ email: "expired@corp.test", needsReconnect: true }]]);
 });
 
-test("a Graph 401 forces token refresh and flags needsReconnect when Microsoft refuses", async (t) => {
-  let fetchCalls = 0;
-  const { manager, broadcasts } = createReconnectManager(t, {
+test("a Graph 401 forces token refresh: retries on success, throws without flagging on repeated 401, and flags on invalid_grant", async (t) => {
+  // Path 1: 401 -> forceRefresh succeeds -> retry with new Bearer token succeeds.
+  const authHeaders = [];
+  const okCase = createReconnectManager(t, {
+    emails: ["works@corp.test"],
+    fetchImpl: async (_url, init) => {
+      authHeaders.push(init.headers.Authorization);
+      if (authHeaders.length === 1) {
+        return {
+          status: 401,
+          text: async () => JSON.stringify({ error: { message: "Expired" } }),
+        };
+      }
+      return { status: 200, text: async () => JSON.stringify({ value: [] }) };
+    },
+  });
+  okCase.manager.oauth.refreshAccessToken = async () => ({
+    access_token: "fresh-token",
+    expires_in: 3600,
+  });
+  okCase.manager.databaseManager.updateMicrosoftTokens = () => ({ success: true });
+  const data = await okCase.manager._apiGet("/me/calendars", "works@corp.test");
+  assert.deepEqual(data, { value: [] });
+  assert.deepEqual(authHeaders, ["Bearer cached", "Bearer fresh-token"]);
+  assert.deepEqual(okCase.broadcasts, []);
+
+  // Path 2: 401 -> forceRefresh succeeds -> second 401 throws API error 401 without flagging.
+  let repeatedCalls = 0;
+  const repeatCase = createReconnectManager(t, {
+    emails: ["works@corp.test"],
+    fetchImpl: async () => {
+      repeatedCalls += 1;
+      return {
+        status: 401,
+        text: async () => JSON.stringify({ error: { message: "Still unauthorized" } }),
+      };
+    },
+  });
+  repeatCase.manager.oauth.refreshAccessToken = async () => ({
+    access_token: "fresh-token",
+    expires_in: 3600,
+  });
+  repeatCase.manager.databaseManager.updateMicrosoftTokens = () => ({ success: true });
+  await assert.rejects(
+    () => repeatCase.manager._apiGet("/me/calendars", "works@corp.test"),
+    (err) => err.statusCode === 401 && !err.needsReconnect
+  );
+  assert.equal(repeatedCalls, 2);
+
+  // Path 3: 401 -> forceRefresh refused with invalid_grant -> flags needsReconnect.
+  let refusedCalls = 0;
+  const refusedCase = createReconnectManager(t, {
     emails: ["expired@corp.test"],
     fetchImpl: async () => {
-      fetchCalls += 1;
+      refusedCalls += 1;
       return {
         status: 401,
         text: async () => JSON.stringify({ error: { message: "InvalidAuthenticationToken" } }),
       };
     },
   });
-  manager.oauth.refreshAccessToken = async () => ({
+  refusedCase.manager.oauth.refreshAccessToken = async () => ({
     error: "invalid_grant",
     error_description: "AADSTS70043: revoked",
   });
 
-  await manager.syncEvents();
+  await refusedCase.manager.syncEvents();
 
-  assert.equal(fetchCalls, 1);
-  assert.deepEqual(broadcasts, [[{ email: "expired@corp.test", needsReconnect: true }]]);
+  assert.equal(refusedCalls, 1);
+  assert.deepEqual(refusedCase.broadcasts, [
+    [{ email: "expired@corp.test", needsReconnect: true }],
+  ]);
 });
 
-test("removeAccount and accountChanged clear _needsReconnect", async (t) => {
+test("removeAccount stops syncRunner when removing the last healthy account and clears _needsReconnect", async (t) => {
   const { manager } = createReconnectManager(t);
+  manager.syncRunner.start();
   manager._flagIfLoginGone(
     "expired@corp.test",
     Object.assign(new Error("Token refresh failed"), { needsReconnect: true })
   );
   assert.equal(manager._needsReconnect.has("expired@corp.test"), true);
+  assert.ok(manager.syncRunner.timer);
+
+  // Removing the last healthy account while an expired account remains stops syncRunner.
+  manager.removeAccount("works@corp.test");
+  assert.equal(manager.syncRunner.timer, null);
+  assert.equal(manager.isConnected(), false);
 
   manager.removeAccount("expired@corp.test");
   assert.equal(manager._needsReconnect.has("expired@corp.test"), false);
 
   manager._flagIfLoginGone(
-    "works@corp.test",
+    "other@corp.test",
     Object.assign(new Error("Token refresh failed"), { needsReconnect: true })
   );
-  assert.equal(manager._needsReconnect.has("works@corp.test"), true);
+  assert.equal(manager._needsReconnect.has("other@corp.test"), true);
 
   manager.accountChanged();
   assert.equal(manager._needsReconnect.size, 0);
 });
 
-test("startOAuth broadcasts cleared reconnect state even if follow-up sync fails or caller cancels", async (t) => {
+test("startOAuth resumes syncRunner on follow-up failure/cancel and preserves immediate re-flag", async (t) => {
   const { manager, broadcasts } = createReconnectManager(t, { emails: ["expired@corp.test"] });
   manager._flagIfLoginGone(
     "expired@corp.test",
@@ -774,12 +845,14 @@ test("startOAuth broadcasts cleared reconnect state even if follow-up sync fails
   );
   assert.equal(passedHint, "expired@corp.test");
   assert.deepEqual(broadcasts, [[{ email: "expired@corp.test" }]]);
+  assert.ok(manager.syncRunner.timer);
 
-  // Caller cancels follow-up sync without stopping the manager: broadcast still fires.
+  // Caller cancels follow-up sync without stopping the manager: broadcast and syncRunner resume.
   manager._flagIfLoginGone(
     "expired@corp.test",
     Object.assign(new Error("Token refresh failed"), { needsReconnect: true })
   );
+  assert.equal(manager.syncRunner.timer, null);
   broadcasts.length = 0;
   const controller = new AbortController();
   manager.fetchCalendars = async () => {
@@ -788,6 +861,24 @@ test("startOAuth broadcasts cleared reconnect state even if follow-up sync fails
   const result = await manager.startOAuth({ signal: controller.signal });
   assert.deepEqual(result, { success: true, email: "expired@corp.test" });
   assert.deepEqual(broadcasts, [[{ email: "expired@corp.test" }]]);
+  assert.ok(manager.syncRunner.timer);
+
+  // Follow-up fetchCalendars immediately re-flags needsReconnect: syncRunner stays stopped
+  // and startOAuth reports needsReconnect so the caller window cannot clobber it.
+  manager.syncRunner.stop();
+  manager.fetchCalendars = async (email) => {
+    manager._flagIfLoginGone(
+      email,
+      Object.assign(new Error("Token refresh failed"), { needsReconnect: true })
+    );
+  };
+  const reflagged = await manager.startOAuth();
+  assert.deepEqual(reflagged, {
+    success: true,
+    email: "expired@corp.test",
+    needsReconnect: true,
+  });
+  assert.equal(manager.syncRunner.timer, null);
 });
 
 test("a stale in-flight refusal finishing after reconnect does not re-flag the login", async (t) => {

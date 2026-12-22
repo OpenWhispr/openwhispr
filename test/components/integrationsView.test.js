@@ -168,6 +168,7 @@ async function renderView(
   t.after(() => {
     delete globalThis.__connectorStatuses;
     delete globalThis.__gcalAccounts;
+    delete globalThis.__mcalAccounts;
     delete globalThis.__connectorAccess;
     delete globalThis.__connectorsMounts;
     delete globalThis.__skillsPaneProps;

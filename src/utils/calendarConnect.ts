@@ -51,7 +51,11 @@ export async function connectCalendar(
       if (!result?.success || !result.email)
         return currentSignal.aborted ? "cancelled" : oauthFailure(result?.error);
       const current = useSettingsStore.getState().mcalAccounts;
-      const updated = { email: result.email, tenantId: result.tenantId };
+      const updated = {
+        email: result.email,
+        tenantId: result.tenantId,
+        ...(result.needsReconnect ? { needsReconnect: true } : {}),
+      };
       store.setMcalAccounts(
         current.some((a) => a.email === result.email)
           ? current.map((a) => (a.email === result.email ? updated : a))

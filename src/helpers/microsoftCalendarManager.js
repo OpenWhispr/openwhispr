@@ -78,7 +78,7 @@ class MicrosoftCalendarManager {
     this._started = true;
     const signal = this._syncAbort.signal;
     this._loadAccounts();
-    if (this.accounts.size === 0) return;
+    if (!this._hasHealthyAccount()) return;
 
     this.fetchCalendars(null, signal)
       .then(() => this.syncEvents(signal))
@@ -143,8 +143,10 @@ class MicrosoftCalendarManager {
     this.databaseManager.removeMicrosoftAccount(email);
     this._broadcastAccountsChanged();
 
-    if (this.accounts.size === 0) {
+    if (!this._hasHealthyAccount()) {
       this.syncRunner.stop();
+    }
+    if (this.accounts.size === 0) {
       this.reminderScheduler.reset("microsoft");
       this.reminderScheduler.scheduleNextMeeting();
     }
@@ -171,10 +173,11 @@ class MicrosoftCalendarManager {
       await this.syncEvents(followupSignal);
       followupSignal.throwIfAborted();
       this.reminderScheduler.scheduleNextMeeting();
-      this.syncRunner.start();
+      if (this._hasHealthyAccount()) this.syncRunner.start();
       this._broadcastAccountsChanged();
     } catch (error) {
       if (!followupSignal.aborted) {
+        if (this._hasHealthyAccount()) this.syncRunner.start();
         this._broadcastAccountsChanged();
         throw error;
       }
@@ -187,13 +190,14 @@ class MicrosoftCalendarManager {
         return { success: false, error: "oauth_cancelled" };
       }
       // Caller cancelled the follow-up sync without retiring the login; other
-      // windows still need the updated connection state.
+      // windows still need the updated connection state and periodic sync.
       if (!syncSignal.aborted) {
+        if (this._hasHealthyAccount()) this.syncRunner.start();
         this._broadcastAccountsChanged();
       }
     }
 
-    return result;
+    return this._needsReconnect.has(result.email) ? { ...result, needsReconnect: true } : result;
   }
 
   // Microsoft has no public token-revocation endpoint for this flow; deleting
@@ -206,7 +210,7 @@ class MicrosoftCalendarManager {
 
   getConnectionStatus() {
     const accounts = this.getAccounts();
-    return { connected: accounts.length > 0, accounts };
+    return { connected: accounts.some((account) => !account.needsReconnect), accounts };
   }
 
   getAccounts() {

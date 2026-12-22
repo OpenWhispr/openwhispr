@@ -61,6 +61,9 @@ async function mountCalendarsPane(t, { electronAPI = {}, systemAudioGranted = fa
     },
   });
   globalThis.__audioRequests = 0;
+  t.after(() => {
+    delete globalThis.__audioRequests;
+  });
   const { CalendarsPane } = await vite.ssrLoadModule("/components/integrations/CalendarsPane.tsx");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
 
@@ -146,7 +149,8 @@ test("clicking Reconnect bypasses System Audio gate, passes loginHint, supports 
   const cancelBtn = () =>
     findElement(container, (el) => el.tagName === "BUTTON" && el.textContent === "Cancel");
 
-  // Start reconnect: bypasses System Audio, passes loginHint, disables button, shows Cancel.
+  // Start reconnect: bypasses System Audio, passes loginHint, disables button, shows Cancel,
+  // and keeps the healthy row's Unlink icon hidden (opacity-0, not opacity-50).
   await React.act(async () => click(reconnectBtn()));
   assert.equal(getAudioRequests(), 0);
   assert.equal(oauthCalls.length, 1);
@@ -154,12 +158,35 @@ test("clicking Reconnect bypasses System Audio gate, passes loginHint, supports 
   assert.equal(reconnectBtn().getAttribute("disabled") !== null, true);
   assert.equal(container.textContent.includes("Finish connecting in your browser"), true);
   assert.ok(cancelBtn());
+  const unlinkButtons = findAll(
+    container,
+    (el) => el.tagName === "BUTTON" && el.getAttribute("aria-label") === "Disconnect"
+  );
+  assert.equal(unlinkButtons.length, 2);
+  assert.equal(unlinkButtons[1].getAttribute("class").includes("opacity-0"), true);
+  assert.equal(unlinkButtons[1].getAttribute("class").includes("opacity-50"), false);
 
   // Cancel aborts in-flight OAuth cleanly without error dialog.
   await React.act(async () => click(cancelBtn()));
   assert.equal(cancelledIds.length, 1);
   assert.equal(reconnectBtn().getAttribute("disabled") !== null, false);
   assert.equal(container.textContent.includes("Connection Failed"), false);
+
+  // If follow-up sync immediately re-flags the account, needsReconnect is preserved.
+  await React.act(async () => click(reconnectBtn()));
+  await React.act(async () => {
+    resolveOAuth({
+      success: true,
+      email: "expired@corp.test",
+      tenantId: "tenant-1",
+      needsReconnect: true,
+    });
+  });
+  assert.deepEqual(useSettingsStore.getState().mcalAccounts, [
+    { email: "expired@corp.test", tenantId: "tenant-1", needsReconnect: true },
+    { email: "works@corp.test" },
+  ]);
+  assert.ok(reconnectBtn());
 
   // Successful reconnect clears needsReconnect and keeps expired@corp.test in first position.
   await React.act(async () => click(reconnectBtn()));

@@ -422,15 +422,14 @@ export default function UpcomingMeetings({
 
   return (
     <div>
-      {!isLoading && mcalNeedsReconnect && (
+      {!isLoading && isConnected && mcalNeedsReconnect && (
         <div
-          role="status"
           className={cn(
             CARD_SURFACE_CLASS,
             "mb-2.5 flex items-center justify-between gap-3 px-3.5 py-2.5"
           )}
         >
-          <p className="text-xs text-red min-w-0 flex-1" dir="auto">
+          <p role="status" className="text-xs text-red min-w-0 flex-1" dir="auto">
             {t("integrations.microsoftCalendar.needsReconnect")}
           </p>
           <Button

@@ -53,20 +53,22 @@ class MicrosoftCalendarOAuth {
       signal,
       errorParam: "mcal_error",
       buildAuthUrl: (redirectUri, state, codeChallenge) => {
+        const hint = typeof loginHint === "string" ? loginHint.trim() : "";
         const params = new URLSearchParams({
           client_id: this.getClientId(),
           redirect_uri: redirectUri,
           response_type: "code",
           scope: CALENDAR_SCOPE,
-          // Without this, SSO silently re-links the signed-in account when
-          // the user tries to add another one.
-          prompt: "select_account",
           state,
           code_challenge: codeChallenge,
           code_challenge_method: "S256",
         });
-        if (typeof loginHint === "string" && loginHint.trim()) {
-          params.set("login_hint", loginHint.trim());
+        if (hint) {
+          params.set("login_hint", hint);
+        } else {
+          // Without this, SSO silently re-links the signed-in account when
+          // the user tries to add another one.
+          params.set("prompt", "select_account");
         }
         return `${MICROSOFT_AUTH_URL}?${params.toString()}`;
       },
@@ -172,6 +174,9 @@ class MicrosoftCalendarOAuth {
       );
       err.needsReconnect = OAUTH_LOGIN_GONE.has(refreshed.error);
       throw err;
+    }
+    if (!refreshed.access_token) {
+      throw new Error("Token refresh failed: missing access token");
     }
 
     // Persist the rotated refresh token or the old one stops working within 24h.

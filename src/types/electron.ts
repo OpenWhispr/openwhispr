@@ -5011,6 +5011,7 @@ declare global {
         success: boolean;
         email?: string;
         tenantId?: string | null;
+        needsReconnect?: boolean;
         error?: string;
       }>;
       mcalDisconnect?: (email?: string) => Promise<{ success: boolean; error?: string }>;

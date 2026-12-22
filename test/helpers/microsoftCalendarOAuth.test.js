@@ -97,14 +97,19 @@ test("a refresh with an id_token saves its tenant", async () => {
   assert.equal(saved[0].tenant_id, "tenant-2");
 });
 
-test("startOAuthFlow includes login_hint when reconnecting a specific account", () => {
+test("startOAuthFlow uses login_hint on reconnect and prompt=select_account otherwise", () => {
   const oauth = createOAuth([]);
   oauth.getClientId = () => "client-id";
-  oauth.startOAuthFlow({ loginHint: "expired@corp.test" });
 
-  const authUrl = new URL(flowOptions.buildAuthUrl("http://127.0.0.1/cb", "state", "challenge"));
-  assert.equal(authUrl.searchParams.get("prompt"), "select_account");
-  assert.equal(authUrl.searchParams.get("login_hint"), "expired@corp.test");
+  oauth.startOAuthFlow({ loginHint: "  expired@corp.test  " });
+  const hintedUrl = new URL(flowOptions.buildAuthUrl("http://127.0.0.1/cb", "state", "challenge"));
+  assert.equal(hintedUrl.searchParams.get("login_hint"), "expired@corp.test");
+  assert.equal(hintedUrl.searchParams.get("prompt"), null);
+
+  oauth.startOAuthFlow({ loginHint: "   " });
+  const defaultUrl = new URL(flowOptions.buildAuthUrl("http://127.0.0.1/cb", "state", "challenge"));
+  assert.equal(defaultUrl.searchParams.get("login_hint"), null);
+  assert.equal(defaultUrl.searchParams.get("prompt"), "select_account");
 });
 
 test("a refused refresh says whether the user has to sign in again", async () => {
@@ -147,6 +152,9 @@ test("a refused refresh says whether the user has to sign in again", async () =>
 
   const nonObject = await expectRefreshError(null);
   assert.equal(Boolean(nonObject.needsReconnect), false);
+
+  const missingToken = await expectRefreshError({ message: "Service Unavailable" });
+  assert.equal(Boolean(missingToken.needsReconnect), false);
 });
 
 test("getValidAccessToken supports forceRefresh and clears in-flight state on refusal", async () => {

@@ -18,6 +18,9 @@ import googleCalendarIcon from "../../assets/icons/google-calendar.svg";
 import microsoftCalendarIcon from "../../assets/icons/microsoft-calendar.webp";
 import appleCalendarIcon from "../../assets/icons/apple-calendar.svg";
 
+type MsConnectTarget =
+  { kind: "connect" } | { kind: "add" } | { kind: "reconnect"; email: string } | null;
+
 interface ProviderRowProps {
   icon: string;
   i18nKey: string;
@@ -106,6 +109,8 @@ function CalendarAccountRows({
       {accounts.map((account) => {
         const showReconnect = Boolean(account.needsReconnect && onReconnect);
         const isReconnectingThis = reconnectingEmail === account.email;
+        const isDisconnectingThis = disconnectingEmail === account.email;
+        const unlinkDisabled = isDisconnectingThis || isConnecting;
         return (
           <SettingsPanelRow key={account.email}>
             <div className="group flex items-center gap-3 ps-12">
@@ -142,7 +147,7 @@ function CalendarAccountRows({
                 <Button
                   size="sm"
                   onClick={() => onReconnect?.(account.email)}
-                  disabled={isConnecting || disconnectingEmail === account.email}
+                  disabled={isConnecting || isDisconnectingThis}
                   aria-label={`${t(`${i18nKey}.reconnect`)} ${account.email}`}
                   className="shrink-0"
                 >
@@ -155,11 +160,15 @@ function CalendarAccountRows({
               )}
               <button
                 onClick={() => onUnlink(account.email)}
-                disabled={disconnectingEmail === account.email || isConnecting}
-                className={`${showReconnect ? "opacity-60" : "opacity-0"} group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-md text-secondary hover:text-red hover:bg-red-solid/10 transition-all disabled:opacity-50`}
+                disabled={unlinkDisabled}
+                className={
+                  unlinkDisabled
+                    ? `${isDisconnectingThis || showReconnect ? "opacity-50" : "opacity-0"} p-1 rounded-md text-secondary transition-all pointer-events-none`
+                    : `${showReconnect ? "opacity-60" : "opacity-0"} group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-md text-secondary hover:text-red hover:bg-red-solid/10 transition-all`
+                }
                 aria-label={t(`${i18nKey}.disconnect`)}
               >
-                {disconnectingEmail === account.email ? (
+                {isDisconnectingThis ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Unlink className="h-3.5 w-3.5" />
@@ -235,7 +244,7 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const [isConnecting, setIsConnecting] = useState(false);
   const [disconnectingEmail, setDisconnectingEmail] = useState<string | null>(null);
   const [confirmDisconnectEmail, setConfirmDisconnectEmail] = useState<string | null>(null);
-  const [msConnectingTarget, setMsConnectingTarget] = useState<string | null>(null);
+  const [msConnectingTarget, setMsConnectingTarget] = useState<MsConnectTarget>(null);
   const msConnectControllerRef = useRef<AbortController | null>(null);
   const isMsConnecting = msConnectingTarget !== null;
   const [msDisconnectingEmail, setMsDisconnectingEmail] = useState<string | null>(null);
@@ -271,12 +280,13 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
 
   useEffect(() => () => msConnectControllerRef.current?.abort(), []);
 
-  const startMicrosoftOAuth = useCallback(async (target: string, loginHint?: string) => {
+  const startMicrosoftOAuth = useCallback(async (target: NonNullable<MsConnectTarget>) => {
     msConnectControllerRef.current?.abort();
     const controller = new AbortController();
     msConnectControllerRef.current = controller;
     setMsConnectingTarget(target);
     try {
+      const loginHint = target.kind === "reconnect" ? target.email : undefined;
       const result = await connectCalendar(
         "microsoft",
         controller.signal,
@@ -327,17 +337,17 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   );
 
   const handleMicrosoftConnect = useCallback(
-    () => withSystemAudioGate(() => startMicrosoftOAuth("connect")),
+    () => withSystemAudioGate(() => startMicrosoftOAuth({ kind: "connect" })),
     [withSystemAudioGate, startMicrosoftOAuth]
   );
 
   const handleMicrosoftAddAnother = useCallback(
-    () => withSystemAudioGate(() => startMicrosoftOAuth("add")),
+    () => withSystemAudioGate(() => startMicrosoftOAuth({ kind: "add" })),
     [withSystemAudioGate, startMicrosoftOAuth]
   );
 
   const handleMicrosoftReconnect = useCallback(
-    (email: string) => void startMicrosoftOAuth(`reconnect:${email}`, email),
+    (email: string) => void startMicrosoftOAuth({ kind: "reconnect", email }),
     [startMicrosoftOAuth]
   );
 
@@ -453,7 +463,7 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
           needsReconnect={
             mcalAccounts.length > 0 && mcalAccounts.every((account) => account.needsReconnect)
           }
-          isConnecting={msConnectingTarget === "connect"}
+          isConnecting={msConnectingTarget?.kind === "connect"}
           onConnect={handleMicrosoftConnect}
         />
         <CalendarAccountRows
@@ -464,11 +474,9 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
           primaryOnly={mcalPrimaryOnly}
           onPrimaryOnlyChange={setMcalPrimaryOnly}
           isConnecting={isMsConnecting}
-          isAddingAnother={msConnectingTarget === "add"}
+          isAddingAnother={msConnectingTarget?.kind === "add"}
           reconnectingEmail={
-            msConnectingTarget?.startsWith("reconnect:")
-              ? msConnectingTarget.slice("reconnect:".length)
-              : null
+            msConnectingTarget?.kind === "reconnect" ? msConnectingTarget.email : null
           }
           onConnect={handleMicrosoftAddAnother}
           onReconnect={handleMicrosoftReconnect}
