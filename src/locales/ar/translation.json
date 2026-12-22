@@ -2994,7 +2994,10 @@
     "prompt": {
       "title": "مطالبة المساعد",
       "description": "موجه النظام المستخدم لتعديلات المساعد الصوتي المضمّنة. يعود تلقائياً إلى الإعداد الافتراضي المدمج."
-    }
+    },
+    "shortcutMissingTitle": "لم يتم تعيين اختصار",
+    "shortcutMissingDescription": "عيّن اختصارًا للمساعد الصوتي لتشغيله من أي تطبيق.",
+    "shortcutMissingAction": "تعيين اختصار"
   },
   "agentMode": {
     "settings": {
@@ -7823,7 +7826,8 @@
     "remove": "إزالة الاختصار",
     "addAnother": "إضافة اختصار آخر",
     "duplicate": "تمت إضافته بالفعل",
-    "singleModifierNeedsRightSide": "لا يمكن أن يكون {{key}} بمفرده اختصارًا. اضغط على {{alternative}} بدلًا من ذلك، أو أضف مفتاحًا ثانيًا."
+    "singleModifierNeedsRightSide": "لا يمكن أن يكون {{key}} بمفرده اختصارًا. اضغط على {{alternative}} بدلًا من ذلك، أو أضف مفتاحًا ثانيًا.",
+    "altGrNeedsNoOtherKey": "لا يمكن دمج AltGr مع مفتاح آخر. استخدم AltGr بمفرده أو مفتاح تعديل مختلفًا."
   },
   "languageSelector": {
     "noLanguagesFound": "لم يتم العثور على لغات",

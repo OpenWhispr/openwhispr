@@ -1893,7 +1893,8 @@
     "remove": "Tastenkürzel entfernen",
     "addAnother": "Weiteres Tastenkürzel hinzufügen",
     "duplicate": "Bereits hinzugefügt",
-    "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu."
+    "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu.",
+    "altGrNeedsNoOtherKey": "AltGr lässt sich nicht mit einer anderen Taste kombinieren. Verwende AltGr allein oder eine andere Zusatztaste."
   },
   "languageSelector": {
     "noLanguagesFound": "Keine Sprachen gefunden",
@@ -6171,7 +6172,10 @@
     "prompt": {
       "title": "Assistent-Prompt",
       "description": "Der System-Prompt für direkte Bearbeitungen des Sprachassistenten. Fällt auf den integrierten Standard zurück."
-    }
+    },
+    "shortcutMissingTitle": "Kein Tastenkürzel festgelegt",
+    "shortcutMissingDescription": "Legen Sie ein Tastenkürzel fest, um den Sprachassistenten in jeder App zu starten.",
+    "shortcutMissingAction": "Tastenkürzel festlegen"
   },
   "agentMode": {
     "settings": {

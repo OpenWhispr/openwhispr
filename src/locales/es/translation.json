@@ -1851,7 +1851,8 @@
     "remove": "Eliminar atajo",
     "addAnother": "Añadir otro atajo",
     "duplicate": "Ya añadido",
-    "singleModifierNeedsRightSide": "{{key}} por sí sola no puede ser un atajo. Pulsa {{alternative}} o añade una segunda tecla."
+    "singleModifierNeedsRightSide": "{{key}} por sí sola no puede ser un atajo. Pulsa {{alternative}} o añade una segunda tecla.",
+    "altGrNeedsNoOtherKey": "AltGr no se puede combinar con otra tecla. Usa AltGr sola u otra tecla modificadora."
   },
   "languageSelector": {
     "noLanguagesFound": "No se encontraron idiomas",
@@ -5877,7 +5878,10 @@
     "prompt": {
       "title": "Prompt del asistente",
       "description": "El prompt del sistema utilizado para las ediciones directas del asistente de voz. Vuelve al valor predeterminado integrado."
-    }
+    },
+    "shortcutMissingTitle": "Sin atajo configurado",
+    "shortcutMissingDescription": "Configura un atajo del asistente de voz para activarlo desde cualquier aplicación.",
+    "shortcutMissingAction": "Configurar atajo"
   },
   "agentMode": {
     "settings": {

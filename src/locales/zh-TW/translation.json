@@ -1799,7 +1799,8 @@
     "remove": "移除快捷鍵",
     "addAnother": "新增其他快捷鍵",
     "duplicate": "已新增",
-    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快捷鍵。請按 {{alternative}}，或再加一個按鍵。"
+    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快捷鍵。請按 {{alternative}}，或再加一個按鍵。",
+    "altGrNeedsNoOtherKey": "AltGr 無法與其他按鍵組合。請單獨使用 AltGr，或改用其他修飾鍵。"
   },
   "languageSelector": {
     "noLanguagesFound": "找不到語言",
@@ -5801,7 +5802,10 @@
     "prompt": {
       "title": "助理提示詞",
       "description": "用於語音助理內嵌編輯的系統提示詞。留空時會回復為內建預設值。"
-    }
+    },
+    "shortcutMissingTitle": "尚未設定快捷鍵",
+    "shortcutMissingDescription": "設定語音助理快捷鍵，以便在任何應用程式中觸發。",
+    "shortcutMissingAction": "設定快捷鍵"
   },
   "agentMode": {
     "settings": {

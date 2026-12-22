@@ -1799,7 +1799,8 @@
     "remove": "移除快捷键",
     "addAnother": "添加其他快捷键",
     "duplicate": "已添加",
-    "singleModifierNeedsRightSide": "{{key}} 单独不能作为快捷键。请按 {{alternative}}，或再加一个按键。"
+    "singleModifierNeedsRightSide": "{{key}} 单独不能作为快捷键。请按 {{alternative}}，或再加一个按键。",
+    "altGrNeedsNoOtherKey": "AltGr 不能与其他按键组合。请单独使用 AltGr，或改用其他修饰键。"
   },
   "languageSelector": {
     "noLanguagesFound": "未找到匹配的语言",
@@ -5801,7 +5802,10 @@
     "prompt": {
       "title": "助手提示词",
       "description": "用于语音助手内联编辑的系统提示词。留空时使用内置默认值。"
-    }
+    },
+    "shortcutMissingTitle": "未设置快捷键",
+    "shortcutMissingDescription": "设置语音助手快捷键，以便在任意应用中触发。",
+    "shortcutMissingAction": "设置快捷键"
   },
   "agentMode": {
     "settings": {
