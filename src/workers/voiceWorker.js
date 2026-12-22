@@ -19,6 +19,8 @@ const { speechProfileKey } = require("../helpers/voiceConversationConfig");
 const VAD_SAMPLE_RATE = 16000;
 const FALLBACK_SILENCE_SECONDS = 0.5;
 const PRE_ROLL_SAMPLES = Math.round(VAD_SAMPLE_RATE * 0.3);
+// Already in the ring by the time Silero confirms the end of speech.
+const POST_ROLL_SAMPLES = Math.round(VAD_SAMPLE_RATE * 0.1);
 // Holds a whole multi-segment turn so its pre-roll survives; also the classifier's 8 s.
 const MIC_RING_SAMPLES = VAD_SAMPLE_RATE * 30;
 
@@ -284,6 +286,8 @@ function applyTurnActions(actions) {
           turnStartSample: action.turnStartSample,
           samples: action.samples,
           preRollSamples: PRE_ROLL_SAMPLES,
+          speechEndSample: action.speechEndSample,
+          postRollSamples: POST_ROLL_SAMPLES,
         }),
         endpoint: {
           reason: action.reason,
@@ -319,7 +323,7 @@ async function readMicFrame(samples, generation) {
       })
     );
   }
-  applyTurnActions(endpointer.advance(micRing.totalSamples));
+  applyTurnActions(endpointer.advance(micRing.totalSamples, activeVad.hasPendingSpeech()));
 }
 
 function feedVad({ samples }) {

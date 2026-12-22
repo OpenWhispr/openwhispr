@@ -12,6 +12,8 @@ const DEFAULT_FRAME_WIDTH = 1280;
 const DEFAULT_FRAME_HEIGHT = 800;
 const SESSION_ROTATE_AGE_MS = Math.round(8.5 * 60 * 1000);
 const CONNECT_TIMEOUT_MS = 12_000;
+// At 16 kHz, hold at most two seconds of new microphone input during a handoff.
+const MAX_RESUME_AUDIO_BYTES = 2 * 16000 * 2;
 const SUBPROTOCOL_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 function redactUrlSecrets(message) {
@@ -484,6 +486,12 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     this._sessionAbort = null;
     this._turnAbort = null;
     this._messageQueue = Promise.resolve();
+    this._resumeAudio = null;
+    this._connectionGeneration = 0;
+  }
+
+  get resuming() {
+    return this._resumeAudio !== null;
   }
 
   get isSessionRotationDue() {
@@ -508,26 +516,26 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     }
   }
 
-  async connect({
-    apiKey,
-    accessToken,
-    gatewayUrl,
-    protocols,
-    allowLoopbackGateway,
-    model = DEFAULT_LIVE_MULTIMODAL_MODEL,
-    mode = "control",
-    platform,
-    scopedApp = null,
-    voiceName = "Puck",
-    connectTimeoutMs = CONNECT_TIMEOUT_MS,
-  } = {}) {
+  async connect(options = {}, resumeHandle = null) {
+    const {
+      apiKey,
+      accessToken,
+      gatewayUrl,
+      protocols,
+      allowLoopbackGateway,
+      model = DEFAULT_LIVE_MULTIMODAL_MODEL,
+      mode = "control",
+      platform,
+      scopedApp = null,
+      voiceName = "Puck",
+      connectTimeoutMs = CONNECT_TIMEOUT_MS,
+    } = options;
     if (!this.canStream()) throw new Error("Screen sharing disabled");
     if (mode === "assist") {
       throw new Error("Multimodal live desktop control requires non-Assist mode");
     }
-    if (this.ws) {
-      await this.disconnect();
-    }
+    if (this.ws) void this.disconnect();
+    const generation = ++this._connectionGeneration;
 
     const validProtocols = validateSubprotocols(protocols);
     const { url, headers } = buildMultimodalLiveConnection({
@@ -556,6 +564,36 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     const socket = this.createSocket(url, validProtocols, wsOptions);
     this.ws = socket;
 
+    // Handles live only inside this socket's callbacks. Never resume a stale
+    // desktop action or reconnect after consent, owner or mode changes.
+    let handle = null;
+    let draining = false;
+    let turnOpen = false;
+    let pendingTools = 0;
+    const canResume = () =>
+      handle &&
+      !turnOpen &&
+      !pendingTools &&
+      this.connected &&
+      this.ws === socket &&
+      this.mode === mode &&
+      this.scopedApp === scopedApp &&
+      this.canStream();
+    const resume = () => {
+      if (!canResume()) return false;
+      const nextHandle = handle;
+      void this.disconnect();
+      this._resumeAudio = { packets: [], bytes: 0 };
+      const reopening = this.connect(options, nextHandle);
+      const nextGeneration = this._connectionGeneration;
+      reopening.catch(() => {
+        if (nextGeneration !== this._connectionGeneration) return;
+        this._resumeAudio = null;
+        this.emit("close", { code: 1006, reason: "resume_failed" });
+      });
+      return true;
+    };
+
     await new Promise((resolve, reject) => {
       let settled = false;
       const timer = setTimeout(() => {
@@ -581,6 +619,8 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
         this._sendJsonOnSocket(socket, {
           setup: {
             model,
+            contextWindowCompression: { slidingWindow: {} },
+            sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: {
@@ -607,6 +647,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
           return;
         }
 
+        if (!msg || typeof msg !== "object") return;
         if (!settled && msg.setupComplete !== undefined) {
           settled = true;
           clearTimeout(timer);
@@ -616,11 +657,33 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
           }
           this.connected = true;
           this.startedAt = this.now();
+          const audio = this._resumeAudio;
+          this._resumeAudio = null;
+          for (const packet of audio?.packets ?? []) this._sendJsonOnSocket(socket, packet);
           this._attachObserverStream();
           resolve();
           return;
         }
 
+        if (!this.connected) return;
+        if (msg.toolCall) pendingTools++;
+        if (msg.toolCall || msg.serverContent) {
+          handle = null;
+          turnOpen = !msg.serverContent?.turnComplete;
+        }
+        if (msg.goAway) draining = true;
+        const update = msg.sessionResumptionUpdate;
+        if (update) {
+          // The server cannot see an outstanding local confirmation. Never
+          // checkpoint a turn before all its desktop work is settled.
+          handle =
+            !pendingTools &&
+            !turnOpen &&
+            update.resumable === true &&
+            typeof update.newHandle === "string"
+              ? update.newHandle
+              : null;
+        }
         // Pre-emptively abort in-flight tool batch on barge-in or tool cancellation before queueing
         if (msg.serverContent?.interrupted || msg.toolCallCancellation) {
           this.interruptTurn();
@@ -629,10 +692,21 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
         const signal = this._turnAbort.signal;
         const observation = this.lastObservation;
         this._messageQueue = this._messageQueue
-          .then(() => this._handleServerMessage(msg, socket, signal, observation))
+          .then(async () => {
+            try {
+              await this._handleServerMessage(msg, socket, signal, observation);
+            } finally {
+              if (msg.toolCall) pendingTools--;
+            }
+          })
           .catch((err) => {
             this.emit("error", new Error(redactUrlSecrets(err?.message || String(err))));
           });
+        if (handle && (draining || this.isSessionRotationDue)) {
+          this._messageQueue = this._messageQueue.then(() => {
+            if (generation === this._connectionGeneration) resume();
+          });
+        }
       };
 
       const onError = (err) => {
@@ -643,7 +717,8 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
           reject(safeErr);
           return;
         }
-        this.emit("error", safeErr);
+        // ws follows a transport error with close, which may resume this session.
+        if (!handle || turnOpen) this.emit("error", safeErr);
       };
 
       const onClose = (code, reasonBuf) => {
@@ -651,6 +726,16 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
           Buffer.isBuffer(reasonBuf) ? reasonBuf.toString("utf8") : String(reasonBuf || "")
         );
         if (this.ws !== socket) return;
+        if ((code === 1006 || code === 1012 || (draining && code === 1000)) && canResume()) {
+          // Deliver queued audio and turn_complete before retiring this socket.
+          this._messageQueue = this._messageQueue.then(() => {
+            if (this.ws === socket && !resume()) {
+              void this.disconnect();
+              this.emit("close", { code, reason });
+            }
+          });
+          return;
+        }
         this._detachObserverStream();
         this._turnAbort?.abort();
         this._sessionAbort?.abort();
@@ -664,7 +749,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
           reject(new Error(`Multimodal live socket closed before setup (${code})`));
           return;
         }
-        this.emit("close", { code, reason });
+        if (!this.resuming) this.emit("close", { code, reason });
       };
 
       socket.on("open", onOpen);
@@ -685,7 +770,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
         socket.removeListener?.("close", onClose);
       };
     }).catch(async (error) => {
-      if (this.ws === socket) await this.disconnect();
+      if (this.ws === socket) await this.disconnect(false);
       throw error;
     });
 
@@ -693,6 +778,7 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
   }
 
   interruptTurn(reason = "live_interrupted") {
+    if (this.resuming) this._resumeAudio = { packets: [], bytes: 0 };
     this._rotateTurnAbort();
     // Signal cancellation immediately, even when the queue is waiting on native
     // input or a confirmation. New calls must also wait for input to stop.
@@ -745,20 +831,32 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
   }
 
   sendAudioPcm16(pcmBuffer, sampleRate = 16000) {
-    if (!this.connected || !pcmBuffer) return false;
+    if ((!this.connected && !this.resuming) || !pcmBuffer || !this.canStream()) return false;
     const base64 = Buffer.isBuffer(pcmBuffer)
       ? pcmBuffer.toString("base64")
       : Buffer.from(pcmBuffer).toString("base64");
     if (!base64) return false;
 
-    return this._sendJson({
+    const packet = {
       realtimeInput: {
         audio: {
           mimeType: `audio/pcm;rate=${sampleRate}`,
           data: base64,
         },
       },
-    });
+    };
+    if (this._resumeAudio) {
+      if (this._resumeAudio.bytes + pcmBuffer.byteLength > MAX_RESUME_AUDIO_BYTES) {
+        // Sending only a prefix could drop a spoken correction or cancellation.
+        void this.disconnect();
+        this.emit("close", { code: 1006, reason: "resume_audio_overflow" });
+        return false;
+      }
+      this._resumeAudio.bytes += pcmBuffer.byteLength;
+      this._resumeAudio.packets.push(packet);
+      return true;
+    }
+    return this._sendJson(packet);
   }
 
   sendMaskedFrame(frame, { force = false } = {}) {
@@ -1114,7 +1212,9 @@ class MultimodalLiveDesktopTransport extends EventEmitter {
     return { ok: false, reason: "unsupported_tool" };
   }
 
-  async disconnect() {
+  async disconnect(invalidate = true) {
+    if (invalidate) this._connectionGeneration++;
+    this._resumeAudio = null;
     this.lastObservation = null;
     this._detachObserverStream();
     this.connected = false;

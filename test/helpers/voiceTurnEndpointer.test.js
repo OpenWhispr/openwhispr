@@ -73,6 +73,47 @@ test("a complete prediction commits the turn with every segment joined", () => {
   assert.equal(commit.commitSample, ms(3230));
 });
 
+test("a sentence followed by a breath and another clause stays a single turn", () => {
+  const endpointer = createTurnEndpointer({ smartTurn: true });
+  const [first] = endpointer.onSegment({ ...segment(0, 2300), nowSample: ms(2500) });
+  assert.deepEqual(
+    endpointer.onPrediction({ requestId: first.requestId, probability: 0.99, nowSample: ms(2555) }),
+    []
+  );
+  assert.deepEqual(endpointer.advance(ms(2700)), []);
+  // Silero saw the first positive frame but still needs 150 ms to confirm speech.
+  assert.deepEqual(endpointer.advance(ms(2820), true), []);
+  endpointer.onSpeechStart();
+  assert.deepEqual(endpointer.advance(ms(3100)), []);
+  const [second] = endpointer.onSegment({ ...segment(2700, 1300), nowSample: ms(4200) });
+  const [commit] = endpointer.onPrediction({
+    requestId: second.requestId,
+    probability: 0.99,
+    nowSample: ms(4255),
+  });
+  assert.equal(commit.turnStartSample, 0);
+  assert.equal(commit.speechEndSample, ms(4000));
+});
+
+test("the sentence wait is bounded, drops on reset and never delays a held reply", () => {
+  const endpointer = createTurnEndpointer({ smartTurn: true });
+  function predict(quick = false) {
+    const [action] = endpointer.onSegment({ ...segment(0, 2300), nowSample: ms(2500), quick });
+    return endpointer.onPrediction({
+      requestId: action.requestId,
+      probability: 0.99,
+      nowSample: ms(2555),
+    });
+  }
+  assert.deepEqual(predict(), []);
+  assert.equal(endpointer.advance(ms(2760))[0].reason, "smart-turn");
+  assert.deepEqual(endpointer.advance(ms(3200)), []);
+  predict();
+  endpointer.reset();
+  assert.deepEqual(endpointer.advance(ms(3300)), []);
+  assert.equal(predict(true)[0].reason, "smart-turn");
+});
+
 test("the classifier window for a later pause starts at the first segment of the turn", () => {
   const endpointer = createTurnEndpointer({ smartTurn: true });
   endpointer.onSegment({ ...segment(1000, 800), nowSample: ms(2000) });
@@ -190,6 +231,20 @@ test("withPreRoll returns the turn alone when the ring no longer holds the pre-r
     preRollSamples: 3,
   });
   assert.deepEqual(Array.from(audio), [100]);
+});
+
+test("the recognizer gets the pause between clauses and the already captured word ending", () => {
+  const ring = createSampleRing(32);
+  ring.push(Float32Array.from([9, 8, 1, 2, 0, 0, 3, 4, 5, 0, 7]));
+  const audio = withPreRoll({
+    ring,
+    turnStartSample: 2,
+    samples: new Float32Array([1, 2, 3, 4]),
+    preRollSamples: 1,
+    speechEndSample: 8,
+    postRollSamples: 2,
+  });
+  assert.deepEqual(Array.from(audio), [8, 1, 2, 0, 0, 3, 4, 5, 0]);
 });
 
 test("the sample ring returns absolute-indexed slices across the wrap point", () => {

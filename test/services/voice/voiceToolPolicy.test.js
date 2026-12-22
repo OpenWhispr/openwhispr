@@ -119,6 +119,41 @@ test("a harness turn answers every write without running it, and still runs read
   assert.equal(read.calls.length, 1);
 });
 
+test("a harness can find and correct its own simulated note across turns without touching a profile", async () => {
+  const notes = new Map();
+  const turn = (dryRunWrites = true) => {
+    const registry = new ToolRegistry();
+    for (const name of ["create_note", "update_note", "get_note", "search_notes", "list_notes"]) {
+      registry.register({
+        name,
+        readOnly: !["create_note", "update_note"].includes(name),
+        execute: async () => {
+          assert.ok(!dryRunWrites, "no real note operation for a simulated note");
+          return { success: false, data: null, displayText: "Real read" };
+        },
+      });
+    }
+    adaptToolsForVoice(registry, { dryRunWrites, dryRunNotes: notes });
+    return registry;
+  };
+  const created = await turn().get("create_note").execute({ title: "Dentist", content: "Friday" });
+  const { id } = created.data;
+  assert.ok(created.data.dryRun);
+  const next = turn();
+  const found = await next.get("search_notes").execute({ query: "dentist" });
+  assert.equal(found.data[0].id, id);
+  assert.equal(found.data[0].dryRun, true);
+  const result = await next.get("update_note").execute({ id, content: "Thursday" });
+  assert.equal(result.data.id, id);
+  const read = await turn()
+    .get("get_note")
+    .execute({ id: String(id), title: "Ignored" });
+  assert.equal(read.data.content, "Thursday");
+  assert.equal(read.data.title, "Dentist");
+  assert.equal((await turn().get("list_notes").execute({})).data.length, 1);
+  assert.equal((await turn(false).get("get_note").execute({ id })).data, null);
+});
+
 test("only writes that actually run are reported, so a blocked repeat is not", async () => {
   const runs = [];
   const write = countingTool("create_note", [{ success: true, data: { id: 1 } }]);

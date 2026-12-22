@@ -990,7 +990,7 @@ function registerDesktopAgentIpc({
       return { ok: false, reason: "unauthorized" };
     }
     const reason = request?.reason || "aborted";
-    if (liveTransport.connected && liveTransport.interruptTurn) {
+    if ((liveTransport.connected || liveTransport.resuming) && liveTransport.interruptTurn) {
       return liveTransport.interruptTurn(reason);
     }
     return abortWork(reason);
@@ -1396,7 +1396,10 @@ function registerDesktopAgentIpc({
       forceDisconnectLiveTransport();
       return { ok: false, reason: killswitch.stopped ? "killswitch_active" : "live_disabled" };
     }
-    if (!liveTransport.connected || event.sender !== liveSessionSender) {
+    if (
+      (!liveTransport.connected && !liveTransport.resuming) ||
+      event.sender !== liveSessionSender
+    ) {
       return { ok: false, reason: "not_connected" };
     }
     const pcmBuf =

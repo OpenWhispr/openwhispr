@@ -423,7 +423,7 @@ export function getSpokenReplyRule(
     "This request was spoken in a live voice call, and your reply will be read aloud.",
     hasTools
       ? SPOKEN_TOOL_RULE
-      : "You have no tools. Never guess calendar events, live information or private data. If the answer requires information you lack, say so briefly.",
+      : "You have no tools. Never guess calendar events, live information or private data. If an action is unavailable, say exactly what you couldn't do. Answer the latest question directly without repeating limitations from earlier turns.",
     SPOKEN_REPLY_RULE,
     ...(typedAtCaret ? [] : [SPOKEN_REPLY_NO_DRAFT]),
     SPOKEN_REPLY_FORMAT,

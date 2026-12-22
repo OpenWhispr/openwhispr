@@ -4369,15 +4369,19 @@ class IPCHandlers {
       return this.deleteNoteInternal(id);
     });
 
-    ipcMain.handle("db-search-notes", async (event, query, limit, spaceId, folderId, spaceIds) => {
-      return this.databaseManager.searchNotes(
-        query,
-        limit,
-        spaceId,
-        folderId,
-        spaceIdsArgument(spaceIds)
-      );
-    });
+    ipcMain.handle(
+      "db-search-notes",
+      async (event, query, limit, spaceId, folderId, spaceIds, titleOnly) => {
+        return this.databaseManager.searchNotes(
+          query,
+          limit,
+          spaceId,
+          folderId,
+          spaceIdsArgument(spaceIds),
+          titleOnly === true
+        );
+      }
+    );
 
     ipcMain.handle(
       "db-semantic-search-notes",

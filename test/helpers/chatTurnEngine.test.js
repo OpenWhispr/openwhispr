@@ -676,22 +676,157 @@ test("standalone assistant calculations skip library retrieval but note question
   });
   const requests = [];
   t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
-    requests.push(messages.at(-1).content);
+    requests.push(
+      messages
+        .slice(1)
+        .map((message) => message.content)
+        .join(" ")
+    );
     yield { type: "content", text: "Answer" };
   });
   const fromNotes = "What is 2 plus 3 in my planning notes?";
-  for (const question of ["What is 2 plus 3?", "12 × 4", fromNotes]) {
+  for (const question of [
+    "What is 2 plus 3?",
+    "12 × 4",
+    "What’s seven times eight?",
+    "What is 2 - 3?",
+    "What is 2-3?",
+    "12 / 4",
+    "What's twenty-three plus eleven, please?",
+    "Twenty-three.",
+    fromNotes,
+  ]) {
     await fixture.engine.send(question, [
       { id: "u1", role: "user", content: "What is the capital of Japan?" },
       { id: "a1", role: "assistant", content: "Tokyo." },
       { id: "u2", role: "user", content: question },
     ]);
   }
-  assert.deepEqual(queries, [fromNotes]);
+  assert.deepEqual(queries, ["Twenty-three.", fromNotes]);
   assert.match(requests[0], /What is 2 plus 3/);
-  assert.doesNotMatch(requests[0], /LIBRARY_MARKER/);
-  assert.doesNotMatch(requests[1], /LIBRARY_MARKER/);
-  assert.match(requests[2], /LIBRARY_MARKER/);
+  for (const request of requests.slice(0, -2)) {
+    assert.doesNotMatch(request, /LIBRARY_MARKER|Tokyo/);
+  }
+  assert.match(requests.at(-2), /LIBRARY_MARKER/);
+  assert.match(requests.at(-1), /LIBRARY_MARKER/);
+  assert.match(requests.at(-1), /Tokyo/);
+
+  for (const [prompt, reply] of [
+    ["Which day?", "12/4"],
+    ["What was the score?", "3-2."],
+  ]) {
+    await fixture.engine.send(reply, [
+      { id: "u1", role: "user", content: "Help me fill in the form." },
+      { id: "a1", role: "assistant", content: prompt },
+      { id: "u2", role: "user", content: reply },
+    ]);
+    assert.ok(requests.at(-1).includes(prompt), reply);
+  }
+
+  await fixture.engine.send("Now add eleven to that number.", [
+    { id: "u1", role: "user", content: "What is seven times eight?" },
+    { id: "a1", role: "assistant", content: "Fifty-six." },
+    { id: "u2", role: "user", content: "Now add eleven to that number." },
+  ]);
+  assert.match(requests.at(-1), /Fifty-six/);
+});
+
+test("a tool-free call gives specific limits without speaking or pasting guesses", async (t) => {
+  const note = { id: 3, space_id: 1, title: "Meeting", content: "NOTE_EVIDENCE" };
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query) => (query.includes("meeting") ? [note] : []),
+      getNote: async () => note,
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const requests = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    requests.push(messages.at(-1).content);
+    yield { type: "content", text: "Model answer" };
+  });
+  const history = [];
+  const speak = async (text, expected) => {
+    const spoken = [];
+    const outcomes = [];
+    const delivered = [];
+    history.push({ id: crypto.randomUUID(), role: "user", content: text });
+    await fixture.engine.send(text, history, {
+      plainTextResponse: true,
+      onComplete: (r) => delivered.push(r.onlyRead),
+      voice: {
+        replyLanguage: "en",
+        speech: {
+          onText: (line) => spoken.push(line),
+          onEnd: (status) => outcomes.push(status),
+        },
+      },
+    });
+    const reply = fixture.messages().at(-1);
+    history.push(reply);
+    assert.match(reply.content, expected, text);
+    assert.deepEqual(spoken, [reply.content]);
+    assert.deepEqual(outcomes, ["complete"]);
+    assert.equal(fixture.writes.at(-1), reply.content);
+    assert.deepEqual(delivered, [false]);
+  };
+  for (const [text, expected] of [
+    ["What's on my calendar tomorrow?", /calendar/i],
+    ["When am I free on Thursday afternoon?", /calendar/i],
+    ["What is my next meeting?", /calendar/i],
+    ["Find my notes about quarterly revenue.", /matching note/i],
+    ["Make a note to call the dentist on Friday.", /notes/i],
+    ["Actually, make that Thursday instead.", /notes/i],
+    ["Please, make a note to call Eric.", /notes/i],
+    ["Add a note to call Eric.", /notes/i],
+    ["Add Kubernetes to my dictionary.", /dictionary/i],
+    ["Copy hello to my clipboard.", /clipboard/i],
+    ["Read back my standup snippet.", /snippet/i],
+    ["readback my standup snippet", /snippet/i],
+    ["What's the latest news on Artemis?", /web/i],
+    ["What's the weather in Tokyo right now?", /web/i],
+    ["What’s the weather like in Berlin?", /web/i],
+    ["What's the weather in my city?", /web/i],
+    ["What's in the news today?", /web/i],
+    ["What is the current stock price of Apple?", /web/i],
+    ["Thanks, that's all for now.", /welcome/i],
+  ]) {
+    await speak(text, expected);
+  }
+  assert.deepEqual(requests, []);
+  for (const text of [
+    "Write a poem about the weather.",
+    "What is a weather forecast?",
+    "What is the temperature in Fahrenheit if it is 20 degrees Celsius?",
+    "What is the forecast for our project?",
+    "Thanks, can you explain that?",
+    "What affects the weather?",
+    "What is breaking news coverage?",
+    "Am I free to quote this?",
+    "What is the weather usually like in summer?",
+    "What is the latest news in my notes?",
+    "How do I connect my calendar?",
+    "What is the capital of Australia?",
+  ]) {
+    await speak(text, /Model answer/);
+  }
+  assert.equal(requests.length, 12);
+  await speak("Find my notes about the meeting.", /Model answer/);
+  assert.match(requests.at(-1), /NOTE_EVIDENCE/);
+
+  // A larger tool-capable local model can make a genuine query.
+  useSettingsStore.setState({ dictationAgentModel: "qwen3-8b" });
+  await speak("What's on my calendar tomorrow?", /Model answer/);
+  assert.match(requests.at(-1), /calendar tomorrow/);
 });
 
 test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is callable and include active_window context", async (t) => {
@@ -912,6 +1047,109 @@ test("BYOK chat sends desktop crops only to the selected Cloud vision service an
   ]);
   assert.deepEqual(uploads, ["CROP_IMAGE"]);
   assert.deepEqual(attached, []);
+});
+
+test("a spoken title lookup and correction reuse one verified local note without replaying its text", async (t) => {
+  const note = { id: 12, space_id: 1, title: "Testing plan", content: "PRIVATE_BODY" };
+  const queries = [];
+  const reads = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", allowInteractions: true },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      getNote: async (id) => {
+        reads.push(id);
+        return note;
+      },
+      searchNotes: async (...args) => {
+        queries.push(args);
+        return [note];
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+  const requests = [];
+  let nextCall;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (messages, config) {
+    requests.push({ messages, voice: config.voice });
+    if (nextCall) {
+      const call = nextCall;
+      nextCall = undefined;
+      yield { type: "tool_calls", calls: [call] };
+      const result = await config.executeToolCall(call.name, call.arguments, call.id);
+      yield { type: "tool_result", callId: call.id, toolName: call.name, ...result };
+    }
+    yield { type: "content", text: "Done." };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const voice = { replyLanguage: "en", speech: { onText() {}, onEnd() {}, onToolCalls() {} } };
+  const user = (content) => ({ id: content, role: "user", content });
+  const first = user("Find my note with testing in the title.");
+  const lookup = async () => {
+    nextCall = { id: "search", name: "search_notes", arguments: '{"query":"testing"}' };
+    await fixture.engine.send(first.content, [first], { voice });
+    // Reclaiming a conversation re-decodes stored metadata under the existing UI id.
+    return structuredClone(fixture.messages().at(-1));
+  };
+  const send = async (text, prior, options = { voice }) => {
+    await fixture.engine.send(text, [first, prior, user(text)], options);
+    return JSON.stringify(requests.at(-1).messages);
+  };
+  const edit = "Append blue bicycle to that title.";
+  const correction = await send(edit, await lookup());
+  assert.deepEqual(queries, [["testing", 5, null, null, [1], true]]);
+  assert.match(correction, /note ID 12/);
+  assert.doesNotMatch(correction, /Testing plan|PRIVATE_BODY/);
+  assert.deepEqual(reads.splice(0), [12]);
+  assert.equal(requests.at(-1).voice, true);
+  assert.doesNotMatch(await send("Add eleven to that number.", await lookup()), /note ID 12/);
+  assert.doesNotMatch(
+    await send(edit, { ...(await lookup()), id: "another-window" }),
+    /note ID 12/
+  );
+  assert.doesNotMatch(await send(edit, await lookup(), {}), /note ID 12/);
+  assert.equal(requests.at(-1).voice, false);
+  const ambiguous = await lookup();
+  ambiguous.toolCalls[0].metadata.push({ id: 14, title: "Another result" });
+  assert.doesNotMatch(await send(edit, ambiguous), /note ID 12/);
+  // list_notes returns model-facing JSON without stored metadata. A single
+  // search hit is no longer a unique target after a list of unknown size.
+  const listed = await lookup();
+  listed.toolCalls.push({ id: "list", name: "list_notes", status: "completed", arguments: "{}" });
+  assert.doesNotMatch(await send(edit, listed), /note ID 12/);
+  assert.deepEqual(reads, []);
+  const beforeTrash = await lookup();
+  note.deleted_at = "today";
+  assert.doesNotMatch(await send(edit, beforeTrash), /note ID 12/);
+  assert.deepEqual(reads.splice(0), [12]);
+  delete note.deleted_at;
+  const beforeRename = await lookup();
+  note.title = "Renamed";
+  assert.doesNotMatch(await send(edit, beforeRename), /note ID 12/);
+  assert.deepEqual(reads.splice(0), [12]);
+  const beforeMove = await lookup();
+  note.space_id = 4;
+  assert.doesNotMatch(await send(edit, beforeMove), /note ID 12/);
+  assert.deepEqual(reads, [12]);
+
+  const harness = { voice: { ...voice, dryRunWrites: true, dryRunNotes: new Map() } };
+  const create = user("Make a note to call the dentist on Friday.");
+  nextCall = {
+    id: "create",
+    name: "create_note",
+    arguments: '{"title":"Dentist","content":"Friday"}',
+  };
+  await fixture.engine.send(create.content, [create], harness);
+  const created = structuredClone(fixture.messages().at(-1));
+  const followUp = user("Actually, make that Thursday instead.");
+  await fixture.engine.send(followUp.content, [create, created, followUp], harness);
+  assert.match(requests.at(-1).messages.at(-1).content, /note ID 900000001/);
 });
 
 test("calendar connection prompts stay available to the model but only connected tools count in voice scores", async (t) => {

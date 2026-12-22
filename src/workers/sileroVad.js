@@ -155,6 +155,7 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
   return {
     acceptWaveform,
     isDetected: () => start !== -1,
+    hasPendingSpeech: () => tempStart !== 0 && !triggered,
     isEmpty: () => segments.length === 0,
     front: () => segments[0],
     pop: () => void segments.shift(),

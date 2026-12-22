@@ -2,7 +2,6 @@ const STOP_UTTERANCES = new Set([
   "stop",
   "stop now",
   "stop it",
-  "cancel",
   "abort",
   "halt",
   "enough",
@@ -20,9 +19,7 @@ const STOP_UTTERANCES = new Set([
   "para",
   "detente",
   "basta",
-  "cancela",
   "fermati",
-  "annulla",
   "pare",
   "parar",
   "стоп",
@@ -37,17 +34,23 @@ const STOP_UTTERANCES = new Set([
   "멈춰",
   "그만",
   "रुको",
+  "रुकिए",
+  "ठहरो",
   "बस",
   "बंद करो",
 ]);
+const CANCEL_UTTERANCES = new Set(["cancel", "cancela", "annulla"]);
 
-/** @param {unknown} rawText */
-export function isVoiceStopCommand(rawText) {
+/**
+ * @param {unknown} rawText
+ * @param {{ cancelIsAnswer?: boolean }} [options]
+ */
+export function isVoiceStopCommand(rawText, { cancelIsAnswer = false } = {}) {
   if (typeof rawText !== "string") return false;
   const cleaned = rawText
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[!?.،,。！？\-–—]+/gu, " ")
+    .replace(/[!?.،,。！？।\-–—]+/gu, " ")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]+/g, "")
     .normalize("NFC")
@@ -59,5 +62,5 @@ export function isVoiceStopCommand(rawText) {
     .replace(/^please /u, "")
     .replace(/ (?:please|thanks|thank you)$/u, "")
     .replace(/\bthat(?:’s|s| is) enough$/u, "that's enough");
-  return STOP_UTTERANCES.has(command);
+  return STOP_UTTERANCES.has(command) || (!cancelIsAnswer && CANCEL_UTTERANCES.has(command));
 }

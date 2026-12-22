@@ -1043,6 +1043,130 @@ test("Linux desktop agent contract: binary resolution, electron-builder filter, 
   }
 });
 
+test("Live resumes on a clean checkpoint, with fresh observations and no audio replay", async () => {
+  for (const trigger of ["deadline", "goAway", "lost connection"]) {
+    const sockets = [];
+    let clock = 100;
+    const observer = createFakeObserver();
+    const transport = new MultimodalLiveDesktopTransport({
+      observer,
+      now: () => clock,
+      createSocket: () => {
+        const socket = new FakeWebSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    const start = transport.connect({ apiKey: "fixture", scopedApp: "org.example.Editor" });
+    const [first] = sockets;
+    first.open();
+    first.receiveJson({ setupComplete: {} });
+    await start;
+    assert.deepEqual(first.sent[0].setup.contextWindowCompression, { slidingWindow: {} });
+    assert.deepEqual(first.sent[0].setup.sessionResumption, {});
+    transport.sendAudioPcm16(Buffer.from([1, 2]));
+    transport.lastObservation = { observationId: "old" };
+    if (trigger === "deadline") clock += 9 * 60 * 1000;
+    if (trigger === "goAway") first.receiveJson({ goAway: { timeLeft: "10s" } });
+    first.receiveJson({ sessionResumptionUpdate: { resumable: false, newHandle: "unsafe" } });
+    assert.equal(sockets.length, 1);
+    first.receiveJson({ sessionResumptionUpdate: { resumable: true, newHandle: "safe" } });
+    if (trigger === "lost connection") first.close(1006);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(sockets.length, 2, trigger);
+    const next = sockets[1];
+    assert.equal(first.closed, true);
+    assert.equal(transport.lastObservation, null);
+    assert.equal(transport.sendAudioPcm16(Buffer.from([3, 4])), true);
+    next.open();
+    assert.equal(next.sent[0].setup.sessionResumption.handle, "safe");
+    assert.deepEqual(next.sent[0].setup.systemInstruction, first.sent[0].setup.systemInstruction);
+    next.receiveJson({ setupComplete: {} });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(next.sent.length, 2);
+    assert.equal(next.sent[1].realtimeInput.audio.data, "AwQ=");
+    assert.equal(observer.listenerCount("frame"), 1);
+    await transport.disconnect();
+    assert.equal(observer.listenerCount("frame"), 0);
+  }
+});
+
+const checkpoint = { sessionResumptionUpdate: { resumable: true, newHandle: "fixture-handle" } };
+
+test("Live delivers queued turn completion before resuming and never retries a policy close", async () => {
+  for (const code of [1000, 1006, 1012, 1008]) {
+    const first = new FakeWebSocket();
+    const second = new FakeWebSocket();
+    const events = [];
+    const transport = new MultimodalLiveDesktopTransport({
+      createSocket: () => (first.closed ? second : first),
+    });
+    transport.on("turn_complete", () => events.push("complete"));
+    transport.on("close", ({ code }) => events.push(code));
+    const start = transport.connect({ apiKey: "fixture" });
+    first.open();
+    first.receiveJson({ setupComplete: {} });
+    await start;
+    first.receiveJson({ serverContent: { turnComplete: true } });
+    first.receiveJson(checkpoint);
+    if (code === 1000 || code === 1008) first.receiveJson({ goAway: {} });
+    first.close(code);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (code === 1008) {
+      assert.equal(transport.ws, null);
+      assert.deepEqual(events, [code]);
+    } else {
+      assert.deepEqual(events, ["complete"]);
+      assert.equal(transport.ws, second);
+    }
+    await transport.disconnect();
+  }
+});
+
+test("Live drops handoff audio on interruption, lost consent, overflow or failed setup", async () => {
+  for (const reason of ["interrupted", "disabled", "overflow", "rejected"]) {
+    let allowed = true;
+    const sockets = [];
+    const closed = [];
+    const transport = new MultimodalLiveDesktopTransport({
+      canStream: () => allowed,
+      createSocket: () => {
+        const ws = new FakeWebSocket();
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    transport.on("close", ({ reason }) => closed.push(reason));
+    const start = transport.connect({ apiKey: "fixture" });
+    const [first] = sockets;
+    first.open();
+    first.receiveJson({ setupComplete: {} });
+    await start;
+    first.receiveJson(checkpoint);
+    first.close(1006);
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = sockets[1];
+    next.open();
+    assert.equal(transport.sendAudioPcm16(Buffer.alloc(320)), true);
+    if (reason === "interrupted") transport.interruptTurn();
+    if (reason === "disabled") allowed = false;
+    if (reason === "overflow") assert.equal(transport.sendAudioPcm16(Buffer.alloc(64000)), false);
+    if (reason === "rejected") next.close(1008);
+    next.receiveJson({ setupComplete: {} });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(next.sent.length, 1);
+    assert.equal(transport.resuming, false);
+    assert.equal(transport.connected, reason === "interrupted");
+    assert.deepEqual(
+      closed,
+      reason === "interrupted"
+        ? []
+        : [reason === "overflow" ? "resume_audio_overflow" : "resume_failed"]
+    );
+    await transport.disconnect();
+  }
+});
+
 test("Live disconnect settles a pending handshake and drops late setup messages", async () => {
   const socket = new FakeWebSocket();
   const transport = new MultimodalLiveDesktopTransport({ createSocket: () => socket });
@@ -1398,6 +1522,40 @@ test("Live stops at confirmation and discards sibling and queued calls after app
   assert.deepEqual(
     writes.map((step) => step.key),
     ["enter"]
+  );
+});
+
+test("Live never carries a pending approval to a resumed connection", async (t) => {
+  const { connect, socket, calls, live, writes, cards, confirm } = liveDesktop(t);
+  await connect();
+  socket.receiveJson(calls({ type: "key", key: "Enter" }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cards.length, 1);
+  socket.receiveJson({ serverContent: { turnComplete: true } });
+  socket.receiveJson(checkpoint);
+  socket.close(1006);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(live.ws, null);
+  assert.equal((await confirm()).ok, false);
+  assert.deepEqual(writes, []);
+});
+
+test("Live abort-execution clears microphone input during handoff", async (t) => {
+  const { connect, socket, live, invoke } = liveDesktop(t);
+  await connect();
+  const next = new FakeWebSocket();
+  live.createSocket = () => next;
+  socket.receiveJson(checkpoint);
+  socket.receiveJson({ goAway: {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  next.open();
+  assert.equal((await invoke("send-live-audio", { pcmBase64: "AQI=" })).ok, true);
+  await invoke("abort-execution", { reason: "voice_interrupted" });
+  assert.equal((await invoke("send-live-audio", { pcmBase64: "AwQ=" })).ok, true);
+  next.receiveJson({ setupComplete: {} });
+  assert.deepEqual(
+    next.sent.filter((p) => p.realtimeInput?.audio).map((p) => p.realtimeInput.audio.data),
+    ["AwQ="]
   );
 });
 

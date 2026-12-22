@@ -150,7 +150,7 @@ async function mountVoiceCall(t, { settings = {}, voiceState = true } = {}) {
         flush: () => calls.player.push("flush"),
         pause: () => calls.player.push("pause"),
         resume: () => calls.player.push("resume"),
-        isPlaying: () => false,
+        isPlaying: () => Boolean(state.playing),
         readLevel: () => 0,
         close: async () => {
           calls.playerCloses += 1;
@@ -228,7 +228,8 @@ async function mountVoiceCall(t, { settings = {}, voiceState = true } = {}) {
   function Harness() {
     hook.current = useVoiceCall({
       answersCard: (text, explicitStop) => state.answersCard(text, explicitStop),
-      onSpeechStart: () => {
+      onSpeechStart: (overQuestion) => {
+        calls.overQuestion = overQuestion;
         calls.speechStarts += 1;
       },
       onUserTurn: (turn) => calls.turns.push(turn),
@@ -785,6 +786,36 @@ test("a stop over a question suppresses its split tail but releases the hold for
   assert.equal(spokenTexts(calls).at(-1), "Friday it is.");
 });
 
+test("a question distinguishes spoken stop commands from No and Cancel in each call language", async (t) => {
+  const { calls, state, startListening, say } = await mountVoiceCall(t);
+  await startListening();
+  await say("Plan it", 100);
+  const replies = [];
+  state.answersCard = (text, stop) => {
+    replies.push([text, stop]);
+    return true;
+  };
+  const stops = ["Stop!", "Basta.", "Arrête !", "Stopp.", "रुको।", "रुकिए।", "बंद करो।"];
+  const answers = [
+    "No.",
+    "Cancel.",
+    "Cancela.",
+    "Non.",
+    "Annule.",
+    "Nein.",
+    "Abbrechen.",
+    "नहीं।",
+    "Stop the timer.",
+  ];
+  for (const text of [...stops, ...answers]) await say(text, 2000 + replies.length * 2000);
+  assert.deepEqual(replies, [
+    ...stops.map((text) => [text, true]),
+    ...answers.map((text) => [text, false]),
+  ]);
+  assert.equal(calls.dropped, 0);
+  assert.equal(calls.turns.length, 1);
+});
+
 test("stopping a finished approval announcement before its audio starts frees the next turn", async (t) => {
   const { state, act, startListening, say, lastTurn, pending } = await mountVoiceCall(t);
   await startListening();
@@ -1097,6 +1128,10 @@ test("an answer said over a question's read-out keeps its usual turn end", async
   await act(() => hook.current.announce({ question }));
 
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 0 }));
+  assert.equal(calls.overQuestion, false, "an announcement still synthesizing cannot overlap");
+  state.playing = true;
+  await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 500 }));
+  assert.equal(calls.overQuestion, true);
   assert.deepEqual(calls.held, [], 'its opening ("Well.") isn\'t cut at its first pause');
   for (const next of pending.speak) next.resolve();
 });

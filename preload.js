@@ -385,8 +385,8 @@ const fullElectronApi = {
   exportTranscript: (noteId, format, options) =>
     ipcRenderer.invoke("export-transcript", noteId, format, options),
   exportDictionary: (words) => ipcRenderer.invoke("export-dictionary", words),
-  searchNotes: (query, limit, spaceId, folderId, spaceIds) =>
-    ipcRenderer.invoke("db-search-notes", query, limit, spaceId, folderId, spaceIds),
+  searchNotes: (query, limit, spaceId, folderId, spaceIds, titleOnly) =>
+    ipcRenderer.invoke("db-search-notes", query, limit, spaceId, folderId, spaceIds, titleOnly),
   semanticSearchNotes: (query, limit, spaceId, folderId, spaceIds) =>
     ipcRenderer.invoke("db-semantic-search-notes", query, limit, spaceId, folderId, spaceIds),
   updateNoteCloudId: (id, cloudId) => ipcRenderer.invoke("db-update-note-cloud-id", id, cloudId),

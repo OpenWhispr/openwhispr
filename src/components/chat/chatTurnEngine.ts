@@ -113,7 +113,13 @@ import {
 } from "../../services/tools/openDesktopTargetTool";
 import { getCachedPlatform } from "../../utils/platform";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
-import { adaptToolsForVoice } from "../../services/voice/voiceToolPolicy";
+import { previousVoiceNoteId } from "../../services/voice/voiceNotes";
+import { adaptToolsForVoice, type VoiceHarnessNotes } from "../../services/voice/voiceToolPolicy";
+import {
+  isNoteLookup,
+  isStandaloneCalculation,
+  toolFreeVoiceReply,
+} from "../../services/voice/voiceRequests";
 import type { SpokenLanguage } from "../../services/voice/types";
 import type { SharedDictionaryWord } from "../../services/tools/dictionaryTool";
 import { setSharedWordsHidden } from "../../services/sharedDictionaryActions";
@@ -199,9 +205,6 @@ const CONNECTOR_CONNECTION_TARGETS = ["gmail", "slack", "linear", "github", "sal
 const CONNECT_INTENT_RE = /(?:connect|reconnect|integrat|oauth|conect|connexion|verbind|कनेक्ट)/iu;
 const DESKTOP_VOICE_ACTION_RE =
   /\b(?:open|launch|start|switch|focus|click|tap|press|type|scroll|drag|select|search|find|close|minimize|maximize|window|tab|button|menu|field|screen|app|calculator|textedit|settings|finder|explorer|browser|chrome|safari)\b/iu;
-// Only self-contained calculations. A qualifier such as "in my notes" needs normal retrieval.
-const STANDALONE_CALCULATION_RE =
-  /^(?:(?:what(?: is|['’]s)|calculate|how much is)\s+)?\d+(?:[.,]\d+)?\s*(?:[+×÷*]|plus|minus|times|divided by|multiplied by)\s*\d+(?:[.,]\d+)?[?.!]?$/iu;
 const NOTE_OR_MEETING_VOICE_RE =
   /(?:\b(?:notes?|meetings?|transcripts?|standups?|discussed|decided|action items?|summary|summarize)\b|नोट|मीटिंग|notas?|reuni[oó]n|réunion|notizen|besprechung)/iu;
 
@@ -488,6 +491,7 @@ export interface SendToAIOptions {
     replyLanguage: SpokenLanguage | null;
     speech: TurnSpeechObserver;
     dryRunWrites?: boolean;
+    dryRunNotes?: VoiceHarnessNotes;
     interrupts?: boolean;
     /** False once the call dropped the request (End, a stop word) while its message was saved. */
     isCurrent?: () => boolean;
@@ -542,6 +546,9 @@ export function createChatTurnEngine(
   sink: ChatTurnSink
 ): ChatTurnEngine {
   let current: TurnControl | null = null;
+  // Reclaiming the conversation decodes fresh tool metadata but keeps the
+  // on-screen reply UUID. A new window or another device gets a different UUID.
+  let lastVoiceReply: { id: string; conversationId?: number; finishedAt?: number } | undefined;
   // Sends started, and stops issued: a send still waiting for its conversation
   // gives way to a newer send, and doesn't start after a stop.
   let latestSend = 0;
@@ -986,6 +993,11 @@ export function createChatTurnEngine(
       const connectorPlan = hasConnectorPlan(getUsageState(), readIsSubscribed());
       const connectorsAvailable =
         allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
+      const voiceTitleLookup =
+        Boolean(speech) &&
+        supportsTools &&
+        /\bnotes?\b/iu.test(userText) &&
+        /\b(?:titles?|titled|named|called)\b/iu.test(userText);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
       let draftsSendFromGmail = false;
@@ -1052,6 +1064,7 @@ export function createChatTurnEngine(
             (!managedAnthropic || isHostedProcessingAllowed(policy)) && settings.cloudBackupEnabled,
           calendarConnected,
           searchScope: scope,
+          preferNoteTitles: voiceTitleLookup,
           scopeSpaceIds,
           protectNotes,
           getWriteGuard,
@@ -1160,6 +1173,7 @@ export function createChatTurnEngine(
         if (options?.voice) {
           adaptToolsForVoice(registry, {
             dryRunWrites: options.voice.dryRunWrites,
+            dryRunNotes: options.voice.dryRunNotes,
             onWriteRun: options.voice.speech.onWriteRun,
           });
         }
@@ -1299,12 +1313,51 @@ export function createChatTurnEngine(
         Boolean(options?.voice) &&
         DESKTOP_VOICE_ACTION_RE.test(userText) &&
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
+      const standaloneCalculation =
+        inferenceScope === "dictationAgent" && isStandaloneCalculation(userText);
+      const toolFreeVoice =
+        options?.voice &&
+        (!options.voice.replyLanguage || options.voice.replyLanguage === "en") &&
+        !supportsTools &&
+        !options.selectedContext &&
+        !requestedAttachment &&
+        !groundingNote &&
+        !turnOptions.noteContext &&
+        !skillBlocks.length;
+      let toolFreeReply = toolFreeVoice
+        ? toolFreeVoiceReply(userText, allMessages.at(-2)?.content)
+        : undefined;
+      const previous = allMessages.at(-2);
+      const priorNoteId =
+        options?.voice &&
+        lastVoiceReply &&
+        previous?.id === lastVoiceReply.id &&
+        previous.turn?.finishedAt === lastVoiceReply.finishedAt &&
+        options.conversationId === lastVoiceReply.conversationId &&
+        !scope &&
+        !groundingNote &&
+        !turnOptions.noteContext &&
+        !options.selectedContext &&
+        !requestedAttachment &&
+        registry?.get("update_note") &&
+        registry.get("get_note")
+          ? await previousVoiceNoteId(
+              userText,
+              previous,
+              { spaceIds: scopeSpaceIds, protectNotes },
+              options.voice.dryRunWrites ? options.voice.dryRunNotes : undefined
+            )
+          : undefined;
       const skipAutomaticRag =
+        (voiceTitleLookup && Boolean(registry?.get("search_notes"))) ||
+        priorNoteId !== undefined ||
         Boolean(groundingNote) ||
+        Boolean(toolFreeReply) ||
+        standaloneCalculation ||
         isDesktopVoiceCommand ||
         (inferenceScope === "dictationAgent" &&
-          (STANDALONE_CALCULATION_RE.test(userText.trim()) ||
-            (Boolean(requestedAttachment) && Boolean(registry?.get("search_notes")))));
+          Boolean(requestedAttachment) &&
+          Boolean(registry?.get("search_notes")));
       const [ragContext, attendeesContext] = await Promise.all([
         skipAutomaticRag ? "" : buildRAGContext(userText, scopeSpaceIds, scope, protectNotes),
         connectorsOffered
@@ -1312,6 +1365,10 @@ export function createChatTurnEngine(
           : "",
       ]);
       if (cancelled()) return;
+      // A tool-free model can still answer from matching local snippets.
+      if (toolFreeVoice && !ragContext && isNoteLookup(userText)) {
+        toolFreeReply = "I couldn't find a matching note in the available context.";
+      }
       // A transcript too long for the model is read through get_note, except
       // by whole-note actions, which work from the complete source.
       const maxTranscriptTokens =
@@ -1384,14 +1441,16 @@ export function createChatTurnEngine(
       const talkedOver = options?.voice?.interrupts
         ? roles.lastIndexOf("user", roles.length - 2)
         : -1;
-      const asked = options?.voice
-        ? allMessages.filter(
-            (message, i) =>
-              message.role !== "user" ||
-              i === talkedOver ||
-              !(stoppedBeforeReply(allMessages[i + 1]) || allMessages[i + 1]?.role === "user")
-          )
-        : allMessages;
+      const asked = standaloneCalculation
+        ? allMessages.slice(-1)
+        : options?.voice
+          ? allMessages.filter(
+              (message, i) =>
+                message.role !== "user" ||
+                i === talkedOver ||
+                !(stoppedBeforeReply(allMessages[i + 1]) || allMessages[i + 1]?.role === "user")
+            )
+          : allMessages;
       const requestIndex = asked.map((message) => message.role).lastIndexOf("user");
       const history: HistoryMessage[] = toHistoryMessages(
         requestText
@@ -1426,11 +1485,15 @@ export function createChatTurnEngine(
       }
       // The time and the matching notes change with every message, so they
       // ride on it: the system prompt, tools and earlier turns stay cacheable.
+      const noteReference =
+        priorNoteId === undefined
+          ? ""
+          : `\nThe preceding reply referred to note ID ${priorNoteId}. For a correction to that note, read it with get_note first to verify the target, then use update_note. Do not create a replacement.`;
       transformLastUserMessage(history, (message) =>
         typeof message.content === "string"
           ? {
               ...message,
-              content: `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}`,
+              content: `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}${noteReference}`,
             }
           : message
       );
@@ -1478,7 +1541,9 @@ export function createChatTurnEngine(
           elementContext;
       }
       if (options?.plainTextResponse) {
-        const allowToolActions = Boolean(options.voice);
+        const allowToolActions = Boolean(
+          options.voice && offeredTools?.some((tool) => !tool.readOnly)
+        );
         systemPrompt = appendPlainTextResponseSuffix(
           systemPrompt,
           requireCaretDisposition,
@@ -1834,12 +1899,19 @@ export function createChatTurnEngine(
           else finishStopped();
           return;
         }
-        let stream: AsyncGenerator<AgentStreamChunk>;
+        let stream: AsyncGenerator<AgentStreamChunk> | AgentStreamChunk[];
         // Each call's own step text on the AI SDK path, whose tool results
         // carry only the model-facing output (the cloud path yields it).
         const toolDisplayTexts = new Map<string, string>();
 
-        if (isCloudAgent) {
+        if (toolFreeReply) {
+          // Use the normal speech and persistence path. A tool limitation is
+          // never text to insert into another application.
+          stream = [
+            { type: "content", text: toolFreeReply },
+            { type: "done", finishReason: "stop" },
+          ];
+        } else if (isCloudAgent) {
           const executeToolCall = registry
             ? async (name: string, argsJson: string, toolCallId: string) => {
                 const tool = registry.get(name);
@@ -1884,6 +1956,7 @@ export function createChatTurnEngine(
             llmMessages,
             {
               systemPrompt,
+              voice: Boolean(speech),
               tools: offeredTools?.map((t) => ({
                 name: t.name,
                 description: t.description,
@@ -2056,6 +2129,14 @@ export function createChatTurnEngine(
           status: stepLimitReached ? "step_limit" : "complete",
           ...(unbackedClaim ? { unbackedClaim: true } : {}),
         };
+        lastVoiceReply =
+          speech && turn.status === "complete" && !unbackedClaim
+            ? {
+                id: assistantId,
+                conversationId: options?.conversationId,
+                finishedAt: turn.finishedAt,
+              }
+            : undefined;
         flushContentNow();
         setMessages((prev) =>
           prev.map((m) => (m.id === assistantId ? { ...m, isStreaming: false } : m))
@@ -2071,6 +2152,7 @@ export function createChatTurnEngine(
             // A rendered answer (a Salesforce briefing) is Markdown with
             // citations, made to be read here, never typed into another app.
             onlyRead:
+              !toolFreeReply &&
               renderedAnswers.size === 0 &&
               !stepLimitReached &&
               !unbackedClaim &&

@@ -110,5 +110,10 @@ test("isVoiceStopCommand recognizes whole-utterance stops across languages witho
   assert.equal(isVoiceStopCommand("Arrête !"), true);
   assert.equal(isVoiceStopCommand("止めて"), true);
   assert.equal(isVoiceStopCommand("रुको"), true);
+  assert.equal(isVoiceStopCommand("बंद करो।"), true);
+  for (const cancel of ["Cancel.", "Cancela", "Annulla!"]) {
+    assert.equal(isVoiceStopCommand(cancel), true);
+    assert.equal(isVoiceStopCommand(cancel, { cancelIsAnswer: true }), false);
+  }
   assert.equal(isVoiceStopCommand("stop the background build script"), false);
 });

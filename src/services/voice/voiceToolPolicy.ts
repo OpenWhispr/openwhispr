@@ -131,7 +131,40 @@ function guardRepeats(tool: ToolDefinition): ToolDefinition {
   };
 }
 
+export type VoiceHarnessNotes = Map<number, { id: number; title: string; content: string }>;
+
+// Keep simulated creations readable by subsequent turns in this harness call.
+function harnessNoteResult(
+  notes: VoiceHarnessNotes,
+  name: string,
+  args: Record<string, unknown>
+): ToolResult | undefined {
+  if (name === "search_notes" || name === "list_notes") {
+    if (!notes.size || args.space || args.folder) return;
+    const query = String(args.query ?? "").toLowerCase();
+    const matches = [...notes.values()].filter((note) =>
+      (note.title + " " + note.content).toLowerCase().includes(query)
+    );
+    if (matches.length)
+      return { ...DRY_RUN_RESULT, data: matches.map((note) => ({ ...note, dryRun: true })) };
+    return;
+  }
+  if (name !== "create_note" && name !== "get_note" && name !== "update_note") return;
+  const id = name === "create_note" ? 900_000_001 + notes.size : Number(args.id);
+  const prior = notes.get(id);
+  if (name !== "create_note" && !prior) return;
+  if (name === "get_note") return { ...DRY_RUN_RESULT, data: { ...prior, dryRun: true } };
+  const note = {
+    id,
+    title: typeof args.title === "string" ? args.title : (prior?.title ?? ""),
+    content: typeof args.content === "string" ? args.content : (prior?.content ?? ""),
+  };
+  notes.set(id, note);
+  return { ...DRY_RUN_RESULT, data: { ...note, dryRun: true } };
+}
+
 interface VoiceToolOptions {
+  dryRunNotes?: VoiceHarnessNotes;
   /** The harness: every write answers with a canned success instead of running. */
   dryRunWrites?: boolean;
   /** Hears each write that runs; a repeat the guard blocks never runs. */
@@ -146,16 +179,21 @@ interface VoiceToolOptions {
  */
 export function adaptToolsForVoice(
   registry: ToolRegistry,
-  { dryRunWrites = false, onWriteRun }: VoiceToolOptions = {}
+  { dryRunWrites = false, dryRunNotes, onWriteRun }: VoiceToolOptions = {}
 ): void {
   for (const original of registry.getAll()) {
     let tool = original;
-    if (!tool.readOnly && dryRunWrites) {
+    if (dryRunWrites) {
       const inner = tool;
       tool = {
         ...inner,
-        execute: async (args, context) =>
-          isReadOnlyDesktopCall(inner.name, args) ? inner.execute(args, context) : DRY_RUN_RESULT,
+        execute: async (args, context) => {
+          const simulated = dryRunNotes && harnessNoteResult(dryRunNotes, inner.name, args);
+          if (simulated) return simulated;
+          return inner.readOnly || isReadOnlyDesktopCall(inner.name, args)
+            ? inner.execute(args, context)
+            : DRY_RUN_RESULT;
+        },
       };
     }
     if (!tool.readOnly && onWriteRun) {

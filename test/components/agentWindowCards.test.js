@@ -2454,6 +2454,40 @@ test("a spoken stop silences a question without submitting it or losing the next
   assert.deepEqual(results, [{ status: "answered", answers: { deadline: "No" } }]);
 });
 
+test("a lone word over the question read-out asks for a repeat before a free-text answer", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({ busy: true, messages: [user, reply([askUser])] });
+  const results = await view.ask("c1", TEXT_QUESTION);
+  await view.settle();
+  const { options } = globalThis.__call;
+  await React.act(async () => options.onSpeechStart(true));
+  await React.act(async () => {
+    assert.equal(options.answersCard("Glow.", false), true);
+  });
+  assert.deepEqual(results, []);
+  assert.match(view.host.textContent, /Answer this question again/);
+  await React.act(async () => options.onSpeechStart(false));
+  await React.act(async () => options.answersCard("Friday", false));
+  await view.settle();
+  assert.deepEqual(results, [{ status: "answered", answers: { deadline: "Friday" } }]);
+});
+
+test("an explicit option can be spoken over a question read-out", async (t) => {
+  const view = await mountWindow(t);
+  await React.act(async () => view.main.handlers.open({ layout: "typing" }));
+  await React.act(async () => view.button("Start Voice Agent").click());
+  await view.chat({ busy: true, messages: [user, reply([askUser])] });
+  const results = await view.ask("c1", QUESTION);
+  await view.settle();
+  const { options } = globalThis.__call;
+  await React.act(async () => options.onSpeechStart(true));
+  await React.act(async () => options.answersCard("Speed.", false));
+  await view.settle();
+  assert.deepEqual(results, [{ status: "answered", answers: { goal: "Speed." } }]);
+});
+
 test("a call's answers spoken back to back answer a question stack in turn", async (t) => {
   const view = await mountWindow(t);
   await React.act(async () => view.main.handlers.open({ layout: "typing" }));

@@ -443,6 +443,44 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   assert.equal(stoppedSessions.at(-1), 94);
   assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
 
+  let lateFailure;
+  happyWindow.electronAPI.desktopAgent.sendLiveAudio = () =>
+    new Promise((resolve) => {
+      lateFailure = resolve;
+    });
+  await act(async () => {
+    await latestHook.start({ liveMultimodal: { mode: "control" } });
+  });
+  const stalePort = audioStats.workletPorts.at(-1);
+  await act(async () => {
+    stalePort.onmessage({ data: frameA });
+    stalePort.onmessage({ data: frameB });
+    await latestHook.setMicMuted(true);
+    await latestHook.setMicMuted(false);
+    lateFailure({ ok: false });
+  });
+  assert.equal(latestHook.session, "active");
+  await act(async () => latestHook.end());
+
+  for (const failure of ["refused", "rejected"]) {
+    happyWindow.electronAPI.desktopAgent.sendLiveAudio = async () => {
+      if (failure === "rejected") throw new Error("connection lost");
+      return { ok: false, reason: "not_connected" };
+    };
+    await act(async () => {
+      assert.equal(await latestHook.start({ liveMultimodal: { mode: "control" } }), true);
+    });
+    const failingPort = audioStats.workletPorts.at(-1);
+    await act(async () => {
+      failingPort.onmessage({ data: frameA });
+      failingPort.onmessage({ data: frameB });
+    });
+    assert.equal(ended.at(-1), "worker");
+    assert.equal(latestHook.session, "off");
+    assert.equal(liveListeners.size, 0);
+    assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+  }
+
   for (const reason of [
     "live_disabled",
     "session_cancelled",

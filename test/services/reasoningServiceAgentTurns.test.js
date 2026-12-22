@@ -699,6 +699,142 @@ test("the cloud loop keeps a step's text for the next step and flags a throwing 
   assert.deepEqual(chunks.at(-1), { type: "done", finishReason: "stop" });
 });
 
+test("stalled voice lookups stop offering search and list but keep read and edit tools", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const names = ["search_notes", "list_notes", "get_note", "update_note"];
+  const tools = names.map((name) => ({ name, description: name, parameters: {} }));
+  for (const voice of [true, false]) {
+    for (const rows of [[], [{ id: 12, title: "A" }]]) {
+      const calls = [];
+      const output = collect(
+        reasoningService.processTextStreamingCloud([{ role: "user", content: "Edit that note" }], {
+          systemPrompt: "Answer.",
+          voice,
+          tools,
+          executeToolCall: async (name) => {
+            calls.push(name);
+            return {
+              data: JSON.stringify(name === "list_notes" ? { notes: rows } : rows),
+              displayText: "Lookup",
+            };
+          },
+        })
+      );
+      const step = async (name) => {
+        await settle();
+        bridge.step([{ type: "tool_call", id: `c${calls.length}`, name, arguments: "{}" }]);
+      };
+      if (rows.length) await step("search_notes");
+      await step("list_notes");
+      await step("search_notes");
+      await settle();
+      const options = bridge.startCalls.at(-1)[2];
+      assert.deepEqual(
+        options.tools.map((tool) => tool.name),
+        voice ? ["get_note", "update_note"] : names
+      );
+      if (voice) assert.match(options.systemPrompt, /no new notes/i);
+      await step("get_note");
+      await step("update_note");
+      await settle();
+      bridge.step([{ type: "content", text: "Done." }]);
+      assert.equal((await output).at(-1).finishReason, "stop");
+      assert.deepEqual(calls.slice(-2), ["get_note", "update_note"]);
+    }
+  }
+});
+
+test("a provider repeating a withdrawn search cannot run it and gets one tool-free answer", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  let calls = 0;
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Find my note." }], {
+      systemPrompt: "Answer.",
+      tools: [{ name: "search_notes", description: "Search", parameters: {} }],
+      voice: true,
+      executeToolCall: async () => {
+        calls++;
+        return { data: "[]", displayText: "No notes." };
+      },
+    })
+  );
+  for (let i = 1; i <= 3; i++) {
+    await settle();
+    bridge.step([{ type: "tool_call", name: "search_notes", id: String(i), arguments: "{}" }]);
+  }
+  await settle();
+  assert.equal(calls, 2);
+  assert.equal(bridge.startCalls.at(-1)[2].tools, undefined);
+  bridge.step([{ type: "content", text: "Which title should I search for?" }]);
+  assert.equal((await output).at(-2).text, "Which title should I search for?");
+});
+
+test("answering a clarification reopens voice note search with the new information", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const tools = ["search_notes", "ask_user"].map((name) => ({
+    name,
+    description: name,
+    parameters: {},
+  }));
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Edit my notes." }], {
+      systemPrompt: "Answer.",
+      tools,
+      voice: true,
+      executeToolCall: async (name) =>
+        name === "ask_user"
+          ? {
+              data: '{"status":"answered"}',
+              metadata: { status: "answered" },
+              displayText: "Answered",
+            }
+          : { data: "[]", displayText: "No matches." },
+    })
+  );
+  const calls = ["search_notes", "search_notes", "ask_user", "search_notes"];
+  for (const [index, name] of calls.entries()) {
+    await settle();
+    const options = bridge.startCalls.at(-1)[2];
+    if (index === 2) assert.equal(options.tools.length, 1);
+    else {
+      assert.deepEqual(options.tools, tools);
+      assert.equal(options.systemPrompt, "Answer.");
+    }
+    bridge.step([{ type: "tool_call", id: String(index), name, arguments: "{}" }]);
+  }
+  await settle();
+  bridge.step([{ type: "content", text: "I couldn't find the note." }]);
+  assert.equal((await output).at(-1).finishReason, "stop");
+});
+
+test("new note results keep a multi-document voice search running", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const tools = [{ name: "search_notes", description: "Search", parameters: {} }];
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Compare the notes." }], {
+      systemPrompt: "Answer.",
+      tools,
+      voice: true,
+      executeToolCall: async (_, __, id) => ({
+        data: JSON.stringify([{ id: Number(id) }]),
+        displayText: "Found",
+      }),
+    })
+  );
+  for (let i = 1; i <= 6; i++) {
+    await settle();
+    assert.deepEqual(bridge.startCalls.at(-1)[2].tools, tools);
+    bridge.step([{ type: "tool_call", name: "search_notes", id: String(i), arguments: "{}" }]);
+  }
+  await settle();
+  bridge.step([{ type: "content", text: "Six notes." }]);
+  assert.equal((await output).at(-1).finishReason, "stop");
+});
+
 test("a cloud run whose every step calls a tool answers once more, without tools", async (t) => {
   const { STEP_LIMIT_NOTE } = await import("../../src/config/prompts.ts");
   const bridge = cloudBridge();

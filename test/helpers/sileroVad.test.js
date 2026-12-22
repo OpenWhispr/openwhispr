@@ -36,6 +36,20 @@ test("a burst shorter than the minimum speech time is not speech", async () => {
   assert.equal(detector.isEmpty(), true);
 });
 
+test("a potential speech onset clears on noise, reset or confirmation", async () => {
+  const detector = scripted([0.9, 0, ...repeat(0.9, 10)]);
+  await feed(detector, 1);
+  assert.equal(detector.hasPendingSpeech(), true);
+  await feed(detector, 1);
+  assert.equal(detector.hasPendingSpeech(), false);
+  await feed(detector, 1);
+  detector.reset();
+  assert.equal(detector.hasPendingSpeech(), false);
+  await feed(detector, 7);
+  assert.equal(detector.isDetected(), true);
+  assert.equal(detector.hasPendingSpeech(), false);
+});
+
 test("speech is detected, then ends as one segment after the minimum silence", async () => {
   const detector = scripted([...repeat(0, 20), ...repeat(0.9, 30), ...repeat(0, 20)]);
   await feed(detector, 40);

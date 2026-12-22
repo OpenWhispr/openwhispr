@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSettings, useSettingsStore } from "../../stores/settingsStore";
 import { resolveChatStreamingInference } from "../../helpers/dictationAgentInference.js";
+import { isVoiceStopCommand } from "../../helpers/desktop/voiceStop.mjs";
 import { resolvePreferredMicrophone } from "../../helpers/microphoneSelection";
 import logger from "../../utils/logger";
 import { createSpeechChunker } from "../../services/voice/speechChunker";
@@ -89,7 +90,7 @@ interface UseVoiceCallOptions {
    */
   answersCard: (text: string, explicitStop: boolean) => boolean;
   /** The user started speaking (not in the harness): a turn may follow. */
-  onSpeechStart: () => void;
+  onSpeechStart: (overQuestion: boolean) => void;
   /** A finished spoken turn that starts a request. */
   onUserTurn: (turn: VoiceCallTurn) => void;
   /** The reply being spoken was dropped (barge-in or Stop): its turn should stop too. */
@@ -842,12 +843,19 @@ export function useVoiceCall({
             if (livePendingFramesRef.current.length >= 2) {
               const batch = livePendingFramesRef.current;
               livePendingFramesRef.current = [];
-              void window.electronAPI?.desktopAgent
-                ?.sendLiveAudio?.({
+              const desktop = window.electronAPI?.desktopAgent;
+              if (!desktop?.sendLiveAudio) return endOnItsOwn("worker");
+              void desktop
+                .sendLiveAudio({
                   pcmBase64: float32FramesToPcm16Base64(batch),
                   sampleRate: 16000,
                 })
-                .catch(() => {});
+                .catch(() => ({ ok: false }))
+                .then(({ ok }) => {
+                  // A dropped batch could clip a command. A late failure from
+                  // an earlier microphone must not end its replacement.
+                  if (!ok && activeRef.current && micRef.current === mic) endOnItsOwn("worker");
+                });
             }
           } else {
             api?.sendMic(frame);
@@ -1010,7 +1018,11 @@ export function useVoiceCall({
           clearTimeout(pendingFillerRef.current.timer);
           pendingFillerRef.current.timer = null;
         }
-        if (!harnessRef.current) callbacksRef.current.onSpeechStart();
+        if (!harnessRef.current) {
+          callbacksRef.current.onSpeechStart(
+            askingRef.current && Boolean(playerRef.current?.isPlaying())
+          );
+        }
         if (utteranceRef.current && !heldForSpeechRef.current) {
           // Held, the reply still reads as speaking: Stop and Esc stop it meanwhile.
           holdForSpeech(true);
@@ -1034,8 +1046,7 @@ export function useVoiceCall({
         }
         // "No" and "Cancel" can be valid choices. An explicit stop silences the
         // read-out without putting the command or its trailing words in the answer.
-        const explicitStop =
-          /\b(?:stop|enough)\b/iu.test(event.text) && interruptionKind(event.text) === "stop";
+        const explicitStop = isVoiceStopCommand(event.text, { cancelIsAnswer: true });
         spokenStopAtRef.current = null;
         // The harness's scripted lines are separate requests, never answers to a card.
         if (!harnessRef.current && callbacksRef.current.answersCard(event.text, explicitStop)) {

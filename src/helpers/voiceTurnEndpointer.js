@@ -9,6 +9,10 @@ const SAMPLE_RATE = 16000;
 const SMART_TURN_CONTEXT_MS = 8000;
 const PRE_ROLL_MS = 500;
 const QUICK_TURN_MS = 1000;
+// The classifier confidently ends a sentence even when the next one follows
+// after a natural breath. Leave that gap for longer clauses, never for stops.
+const SENTENCE_MS = 1500;
+const SENTENCE_PAUSE_MS = 450;
 
 const speechLength = (segments) => segments.reduce((sum, entry) => sum + entry.samples.length, 0);
 
@@ -41,11 +45,14 @@ function createTurnEndpointer({
   let lastSpeechEndSample = 0;
   let nextRequestId = 1;
   let awaitingRequestId = null;
+  let allowContinuation = false;
+  let awaitingContinuation = false;
 
   const reset = () => {
     segments = [];
     speaking = false;
     awaitingRequestId = null;
+    awaitingContinuation = false;
   };
 
   const commit = (reason, commitSample) => {
@@ -64,6 +71,7 @@ function createTurnEndpointer({
   return {
     onSpeechStart() {
       speaking = true;
+      awaitingContinuation = false;
       // Whatever the classifier says about the shorter turn no longer applies.
       awaitingRequestId = null;
       return [];
@@ -78,6 +86,8 @@ function createTurnEndpointer({
         return commit("silence", nowSample);
       }
       if (speechLength(segments) >= maxTurnSamples) return commit("max-turn", nowSample);
+      allowContinuation = !quick && samples.length >= toSamples(SENTENCE_MS);
+      awaitingContinuation = false;
       awaitingRequestId = nextRequestId++;
       const turnStart = Math.max(0, segments[0].startSample - preRollSamples);
       return [
@@ -93,14 +103,20 @@ function createTurnEndpointer({
     onPrediction({ requestId, probability, nowSample }) {
       if (requestId !== awaitingRequestId || speaking || segments.length === 0) return [];
       awaitingRequestId = null;
-      if (probability === null || probability === undefined) return [];
-      return probability > threshold ? commit("smart-turn", nowSample) : [];
+      if (!(probability > threshold)) return [];
+      if (!allowContinuation) return commit("smart-turn", nowSample);
+      awaitingContinuation = true;
+      return [];
     },
 
-    advance(nowSample) {
+    advance(nowSample, pendingSpeech = false) {
       if (segments.length === 0 || speaking) return [];
-      if (nowSample - lastSpeechEndSample < maxSilenceSamples) return [];
-      return commit("max-silence", nowSample);
+      const silence = nowSample - lastSpeechEndSample;
+      if (silence >= maxSilenceSamples) return commit("max-silence", nowSample);
+      if (awaitingContinuation && !pendingSpeech && silence >= toSamples(SENTENCE_PAUSE_MS)) {
+        return commit("smart-turn", nowSample);
+      }
+      return [];
     },
 
     reset,
@@ -145,7 +161,21 @@ function createSampleRing(capacity) {
  * mangles a first word with no lead-in, so the committed turn gets the mic
  * audio from just before it. Offline: 300 ms cut WER 2.3% -> 1.4%.
  */
-function withPreRoll({ ring, turnStartSample, samples, preRollSamples }) {
+function withPreRoll({
+  ring,
+  turnStartSample,
+  samples,
+  preRollSamples,
+  speechEndSample,
+  postRollSamples = 0,
+}) {
+  // Preserve the pause between segments and any quiet final consonant. A
+  // very long turn can outlive the ring, so keep the VAD segments as fallback.
+  if (speechEndSample !== undefined) {
+    const end = Math.min(speechEndSample + postRollSamples, ring.totalSamples);
+    const audio = ring.slice(turnStartSample - preRollSamples, end);
+    if (audio.length >= end - turnStartSample) return audio;
+  }
   const preRoll = ring.slice(turnStartSample - preRollSamples, turnStartSample);
   if (preRoll.length === 0) return samples;
   const audio = new Float32Array(preRoll.length + samples.length);

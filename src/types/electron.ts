@@ -2640,7 +2640,8 @@ declare global {
         limit?: number,
         spaceId?: number | null,
         folderId?: number | null,
-        spaceIds?: number[] | null
+        spaceIds?: number[] | null,
+        titleOnly?: boolean
       ) => Promise<NoteItem[]>;
       // spaceIds: the spaces the assistant may read; an empty list reads nothing.
       semanticSearchNotes: (

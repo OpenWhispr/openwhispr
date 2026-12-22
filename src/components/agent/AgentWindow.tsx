@@ -48,7 +48,7 @@ import {
   useConnectorApprovalStore,
 } from "../../stores/connectorApprovalStore";
 import { approvalCardFields } from "../../utils/approvalCardFields";
-import { spokenCardReply } from "../../utils/spokenCardReply";
+import { ambiguousOverlappingAnswer, spokenCardReply } from "../../utils/spokenCardReply";
 import { editSelectedText } from "../../services/editSelectedText";
 import { getSelectionCaptureDisposition } from "../../helpers/selectionEditing";
 import { markdownToPlainText } from "../../helpers/markdownToPlainText";
@@ -78,6 +78,7 @@ import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import { captureScreenNow } from "../../services/tools/lookAtScreenTool";
 import type { ChatImageAttachment, Message } from "../chat/types";
 import type { SendToAIOptions } from "../chat/chatTurnEngine";
+import type { VoiceHarnessNotes } from "../../services/voice/voiceToolPolicy";
 import { unsentForkContext, type AgentSelectionContext } from "../../utils/agentSelectionContext";
 import { getCachedPlatform } from "../../utils/platform";
 import type { AgentWindowCommand, AgentWindowLayout } from "../../types/electron";
@@ -1176,7 +1177,9 @@ export default function AgentWindow() {
   const callCaretRef = useRef<{ sessionId: Promise<string | null>; done: boolean } | null>(null);
   // The question card a call's words were spoken to, read when the speech began.
   // "none" means speech began before any question card was shown; null means no speech-start seen.
-  const callQuestionRef = useRef<{ key: string; step: number | undefined } | "none" | null>(null);
+  const callQuestionRef = useRef<
+    { key: string; step: number | undefined; overQuestion: boolean } | "none" | null
+  >(null);
   // Latest spoken turn ID that actually passed the dangling-clause hold and dispatched.
   const dispatchedCallTurnIdRef = useRef<string | null>(null);
   const releaseCallCaret = useCallback(() => {
@@ -1192,6 +1195,8 @@ export default function AgentWindow() {
     });
     callCaretRef.current = read;
   }, [releaseCallCaret]);
+
+  const harnessNotes = useRef<VoiceHarnessNotes | undefined>(undefined);
 
   // A spoken turn of a call: sent into the chat on screen with what the next
   // request carries, and answered for speech. A turn still running (talked
@@ -1410,6 +1415,7 @@ export default function AgentWindow() {
             replyLanguage,
             speech,
             dryRunWrites,
+            dryRunNotes: dryRunWrites ? harnessNotes.current : undefined,
             interrupts: interrupts && !activeJoinedRequest,
             isCurrent,
           },
@@ -1457,28 +1463,40 @@ export default function AgentWindow() {
         return false;
       }
       if (card.interaction !== "questions") return false;
-      if (useAgentInteractionStore.getState().entries[card.key]?.state !== "pending") return false;
+      const entry = useAgentInteractionStore.getState().entries[card.key];
+      if (entry?.state !== "pending" || entry.payload.kind !== "questions") return false;
       if (explicitStop) return true;
       // The card moved on while the user spoke (a pick on it, or another card in
       // its place): the words were for the one before, so the one on screen is asked again.
       // Words that started before any question card appeared belong to barge-in, not the new card.
       const spokenTo = callQuestionRef.current;
       if (spokenTo === "none") return false;
-      if (spokenTo && (spokenTo.key !== card.key || spokenTo.step !== questionStep(card.key))) {
+      if (
+        spokenTo &&
+        (spokenTo.key !== card.key ||
+          spokenTo.step !== entry.step ||
+          (spokenTo.overQuestion &&
+            ambiguousOverlappingAnswer(text, entry.payload.questions[entry.step])))
+      ) {
         dispatch({ type: "notice", notice: "agentWindow.notices.answerAgain" });
         return true;
       }
       const applied = answerWithText(card.key, text, { append: true });
       if (!applied) return false;
       // Moved on by this answer, not by the user: words already on their way go to the next question.
-      if (spokenTo) callQuestionRef.current = { key: card.key, step: questionStep(card.key) };
+      if (spokenTo)
+        callQuestionRef.current = {
+          key: card.key,
+          step: questionStep(card.key),
+          overQuestion: false,
+        };
       return true;
     },
-    onSpeechStart: () => {
+    onSpeechStart: (overQuestion) => {
       const card = pendingCardRef.current;
       callQuestionRef.current =
         card?.interaction === "questions"
-          ? { key: card.key, step: questionStep(card.key) }
+          ? { key: card.key, step: questionStep(card.key), overQuestion }
           : "none";
       readCallCaret();
     },
@@ -1790,6 +1808,7 @@ export default function AgentWindow() {
   const { harnessAvailable } = voiceCall;
   const startHarnessRef = useRef(() => {});
   startHarnessRef.current = () => {
+    harnessNotes.current = new Map();
     dispatch({ type: "show", layout: "pill", input: "voice" });
     dispatch({ type: "startCall" });
     void voiceCall.start({ harness: true });
