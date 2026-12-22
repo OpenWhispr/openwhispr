@@ -170,6 +170,9 @@ async function runConfigure({
       ...runtime,
       paths: ttsConfig.supertonic,
       numThreads: ttsConfig.numThreads,
+      // Snapshot the queue after each inference step. New microphone frames
+      // arriving during the drain can wait until the next step.
+      drainMic: () => vadQueue,
     });
     numSteps = steps;
     const vadConfig = await loadSmartTurn(smartTurnConfig, requestedVadConfig);
