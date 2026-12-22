@@ -71,6 +71,10 @@ async function createAIModel(
     case "corti":
       // Corti's gateway is Chat Completions-compatible, not the OpenAI Responses API.
       return createOpenAI({ apiKey, baseURL: API_ENDPOINTS.CORTI_MODELS_BASE }).chat(model);
+    case "scaleway":
+      // Scaleway's base URL carries the optional project ID,
+      // else the key's default project is billed.
+      return createOpenAI({ apiKey, baseURL: baseURL || API_ENDPOINTS.SCALEWAY_BASE }).chat(model);
     case "custom":
       // Custom OpenAI-compatible servers implement Chat Completions, not the Responses API.
       // One model instance answers one turn, so its session header is that turn's.

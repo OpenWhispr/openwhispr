@@ -3389,6 +3389,7 @@ class AudioManager {
       gemini: ["geminiApiKey"],
       elevenlabs: ["elevenlabsApiKey"],
       cohere: ["cohereApiKey"],
+      scaleway: ["scalewayApiKey"],
       groq: ["groqApiKey"],
       xai: ["xaiApiKey"],
       assemblyai: ["assemblyaiApiKey"],
@@ -3527,6 +3528,17 @@ class AudioManager {
       if (!apiKey?.trim()) {
         throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
           provider: "Cohere",
+          surface: "transcription",
+        });
+      }
+    } else if (provider === "scaleway") {
+      apiKey = s.scalewayApiKey;
+      if (!apiKey?.trim()) {
+        apiKey = await window.electronAPI.getScalewayKey?.();
+      }
+      if (!apiKey?.trim()) {
+        throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
+          provider: "Scaleway",
           surface: "transcription",
         });
       }

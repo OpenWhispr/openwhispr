@@ -1218,6 +1218,11 @@
       "environment": "データリージョン",
       "tenant": "テナント"
     },
+    "scaleway": {
+      "projectId": "プロジェクト ID（任意）",
+      "projectIdPlaceholder": "デフォルトのプロジェクト",
+      "projectIdHint": "空欄の場合は API キーのデフォルトプロジェクトが使われます。"
+    },
     "tinfoil": {
       "transportNote": "Tinfoil はストリーミングに Voxtral Mini 4B を、バッチ処理に Voxtral Small 24B を使用します。",
       "docsLink": "ドキュメントを見る"
@@ -3963,7 +3968,8 @@
         "openrouter_cohere_transcribe_2_nano": "Cohere の高速・軽量な多言語文字起こし",
         "openrouter_microsoft_mai_transcribe_2_5": "Microsoft の高精度な多言語文字起こし",
         "openrouter_x_ai_grok_stt_2_0": "xAI の高速かつ高精度な音声認識",
-        "openrouter_qwen_audio_3_1_asr_flash": "Qwen の高速な多言語音声認識"
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen の高速な多言語音声認識",
+        "scaleway_whisper_large_v3": "Large v3 モデル、高速かつ高精度"
       },
       "cloud": {
         "openai_gpt_5_2": "強力な推論モデル",
@@ -4023,7 +4029,19 @@
         "anthropic_claude_fable_5_2": "Anthropic 最高性能モデル、Mythos クラス（1M コンテキスト）",
         "gemini_gemini_4_carbon": "Google の最先端推論モデル（1M コンテキスト）",
         "gemini_gemini_4_neon": "高度なコーディングと推論向けの最先端 Gemini 4（1M コンテキスト）",
-        "gemini_gemini_4_hydrogen": "日常のコーディングとエージェント作業向けの高速・高効率 Gemini 4（1M コンテキスト）"
+        "gemini_gemini_4_hydrogen": "日常のコーディングとエージェント作業向けの高速・高効率 Gemini 4（1M コンテキスト）",
+        "scaleway_llama_3_3_70b_instruct": "Meta の多言語インストラクションモデル、128K コンテキスト",
+        "scaleway_qwen3_235b_a22b_instruct_2507": "推論過程を出力せずに回答する大型 Qwen モデル、250K コンテキスト",
+        "scaleway_mistral_small_3_2_24b_instruct_2506": "高速で効率的な Mistral モデル、128K コンテキスト",
+        "scaleway_gpt_oss_120b": "OpenAI のオープンウェイト推論モデル、128K コンテキスト",
+        "scaleway_qwen3_5_397b_a17b": "Qwen 最大の推論モデル、250K コンテキスト",
+        "scaleway_gemma_4_26b_a4b_it": "Google の Gemma 4 MoE、4B アクティブパラメータ、256K コンテキスト",
+        "scaleway_qwen3_6_35b_a3b": "推論を任意で使える効率的な Qwen MoE、256K コンテキスト",
+        "scaleway_mistral_medium_3_5_128b": "推論を任意で使える Mistral のフロンティアモデル、256K コンテキスト",
+        "scaleway_glm_5_3": "Zhipu のエージェント型推論モデル、256K コンテキスト",
+        "scaleway_deepseek_v4_flash_0731": "推論を任意で使える高速な DeepSeek モデル、256K コンテキスト",
+        "scaleway_qwen3_8_27b": "推論を任意で使えるコンパクトな Qwen モデル、256K コンテキスト",
+        "scaleway_deepseek_v4_1_flash_1214": "推論を任意で使える最新の高速 DeepSeek モデル、256K コンテキスト"
       },
       "enterprise": {
         "bedrock_claude_fable_5": "複雑なアシスタント作業向けの前世代 Mythos クラス Claude モデル。",

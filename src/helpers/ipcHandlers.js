@@ -12074,7 +12074,9 @@ class IPCHandlers {
                     ? this.environmentManager.getGroqKey()
                     : route.auth.keyRef === "openrouter"
                       ? this.environmentManager.getOpenrouterKey()
-                      : this.environmentManager.getOpenAIKey();
+                      : route.auth.keyRef === "scaleway"
+                        ? this.environmentManager.getScalewayKey()
+                        : this.environmentManager.getOpenAIKey();
           if (!apiKey && provider !== "custom") {
             throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
               provider: transcriptionProviderName(provider),
@@ -19442,6 +19444,7 @@ class IPCHandlers {
           language,
           environment,
           tenant,
+          scalewayProjectId,
           transcriptionMode,
           remoteTranscriptionUrl,
           remoteTranscriptionModel,
@@ -19477,6 +19480,7 @@ class IPCHandlers {
                 cloudTranscriptionBaseUrl: baseUrl,
                 cortiEnvironment: environment,
                 cortiTenant: tenant,
+                scalewayProjectId,
               },
               providers: transcriptionProviderBaseUrls(),
               managed,

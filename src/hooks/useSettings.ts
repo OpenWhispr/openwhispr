@@ -125,6 +125,7 @@ export interface ApiKeySettings {
   zoomScribeApiKey: string;
   elevenlabsApiKey: string;
   cohereApiKey: string;
+  scalewayApiKey: string;
   customTranscriptionApiKey: string;
   cleanupCustomApiKey: string;
 }

@@ -429,6 +429,7 @@ const CLOUD_PROVIDER_TABS = [
   { id: "assemblyai", name: "AssemblyAI" },
   { id: "elevenlabs", name: "ElevenLabs" },
   { id: "cohere", name: "Cohere" },
+  { id: "scaleway", name: "Scaleway" },
   { id: "openrouter", name: "OpenRouter" },
   { id: "zoom", name: "Zoom Scribe" },
   { id: "custom", name: "Custom" },
@@ -468,11 +469,15 @@ interface ProviderCredentialField {
     | "assemblyaiApiKey"
     | "elevenlabsApiKey"
     | "cohereApiKey"
+    | "scalewayApiKey"
+    | "scalewayProjectId"
     | "openrouterApiKey"
     | "zoomScribeApiKey";
   input: "secret" | "text" | "select";
   labelKey?: string;
   placeholder?: string;
+  placeholderKey?: string;
+  hintKey?: string;
   options?: Array<{ value: string; label: string }>;
 }
 
@@ -545,6 +550,19 @@ const PROVIDER_CREDENTIALS: Record<
   cohere: {
     consoleUrl: "https://dashboard.cohere.com/api-keys",
     fields: [{ key: "cohereApiKey", input: "secret" }],
+  },
+  scaleway: {
+    consoleUrl: "https://console.scaleway.com/iam/api-keys",
+    fields: [
+      { key: "scalewayApiKey", input: "secret" },
+      {
+        key: "scalewayProjectId",
+        input: "text",
+        labelKey: "transcription.scaleway.projectId",
+        placeholderKey: "transcription.scaleway.projectIdPlaceholder",
+        hintKey: "transcription.scaleway.projectIdHint",
+      },
+    ],
   },
   openrouter: {
     consoleUrl: "https://openrouter.ai/keys",
@@ -727,6 +745,10 @@ export default function TranscriptionModelPicker({
   const setElevenlabsApiKey = useSettingsStore((s) => s.setElevenlabsApiKey);
   const cohereApiKey = useSettingsStore((s) => s.cohereApiKey);
   const setCohereApiKey = useSettingsStore((s) => s.setCohereApiKey);
+  const scalewayApiKey = useSettingsStore((s) => s.scalewayApiKey);
+  const setScalewayApiKey = useSettingsStore((s) => s.setScalewayApiKey);
+  const scalewayProjectId = useSettingsStore((s) => s.scalewayProjectId);
+  const setScalewayProjectId = useSettingsStore((s) => s.setScalewayProjectId);
   const openrouterApiKey = useSettingsStore((s) => s.openrouterApiKey);
   const setOpenrouterApiKey = useSettingsStore((s) => s.setOpenrouterApiKey);
   const setZoomScribeApiKey = useSettingsStore((s) => s.setZoomScribeApiKey);
@@ -1709,6 +1731,8 @@ export default function TranscriptionModelPicker({
     assemblyaiApiKey: keyDraft.value("assemblyaiApiKey", assemblyaiApiKey),
     elevenlabsApiKey: keyDraft.value("elevenlabsApiKey", elevenlabsApiKey),
     cohereApiKey: keyDraft.value("cohereApiKey", cohereApiKey),
+    scalewayApiKey: keyDraft.value("scalewayApiKey", scalewayApiKey),
+    scalewayProjectId: keyDraft.value("scalewayProjectId", scalewayProjectId),
     openrouterApiKey: keyDraft.value("openrouterApiKey", openrouterApiKey),
     zoomScribeApiKey: keyDraft.value("zoomScribeApiKey", zoomScribeApiKey),
   };
@@ -1729,6 +1753,8 @@ export default function TranscriptionModelPicker({
     assemblyaiApiKey: setAssemblyaiApiKey,
     elevenlabsApiKey: setElevenlabsApiKey,
     cohereApiKey: setCohereApiKey,
+    scalewayApiKey: setScalewayApiKey,
+    scalewayProjectId: setScalewayProjectId,
     openrouterApiKey: setOpenrouterApiKey,
     zoomScribeApiKey: setZoomScribeApiKey,
   };
@@ -1787,9 +1813,16 @@ export default function TranscriptionModelPicker({
             provider: displayedCloudProvider,
             apiKey: providerKey,
             model: panelModel,
+            // Scaleway's optional project goes into the checked URL, as in every request.
+            ...(displayedCloudProvider === "scaleway"
+              ? { projectId: credentialValues.scalewayProjectId }
+              : {}),
           },
           ready: Boolean(providerKey.trim()),
-          typed: providerKey,
+          typed:
+            displayedCloudProvider === "scaleway"
+              ? `${providerKey}\n${credentialValues.scalewayProjectId}`
+              : providerKey,
           context: [panelModel],
         };
   const delayMs = useTypingPause({
@@ -2350,11 +2383,16 @@ export default function TranscriptionModelPicker({
                             placeholder={
                               field.input === "secret"
                                 ? t("apiKeyInput.placeholder")
-                                : field.placeholder
+                                : field.placeholderKey
+                                  ? t(field.placeholderKey)
+                                  : field.placeholder
                             }
                             autoComplete="off"
                             spellCheck={false}
                           />
+                        )}
+                        {field.hintKey && (
+                          <p className="text-xs text-secondary">{t(field.hintKey)}</p>
                         )}
                       </div>
                     );

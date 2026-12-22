@@ -1218,6 +1218,11 @@
       "environment": "Región de datos",
       "tenant": "Tenant"
     },
+    "scaleway": {
+      "projectId": "ID del proyecto (opcional)",
+      "projectIdPlaceholder": "Proyecto predeterminado",
+      "projectIdHint": "Déjalo vacío para usar el proyecto predeterminado de tu clave de API."
+    },
     "tinfoil": {
       "transportNote": "Tinfoil transmite con Voxtral Mini 4B y procesa por lotes con Voxtral Small 24B.",
       "docsLink": "Ver la documentación"
@@ -4017,7 +4022,8 @@
         "openrouter_cohere_transcribe_2_nano": "Transcripción multilingüe rápida y ligera de Cohere",
         "openrouter_microsoft_mai_transcribe_2_5": "Transcripción multilingüe de alta precisión de Microsoft",
         "openrouter_x_ai_grok_stt_2_0": "Reconocimiento de voz rápido y preciso de xAI",
-        "openrouter_qwen_audio_3_1_asr_flash": "Reconocimiento de voz multilingüe rápido de Qwen"
+        "openrouter_qwen_audio_3_1_asr_flash": "Reconocimiento de voz multilingüe rápido de Qwen",
+        "scaleway_whisper_large_v3": "Reconocimiento de voz de alta precisión"
       },
       "cloud": {
         "openai_gpt_5_2": "Modelo fuerte de razonamiento",
@@ -4077,7 +4083,19 @@
         "anthropic_claude_fable_5_2": "El modelo más capaz de Anthropic, clase Mythos, contexto de 1M",
         "gemini_gemini_4_carbon": "Modelo de razonamiento de frontera de Google, contexto de 1M",
         "gemini_gemini_4_neon": "Gemini 4 de frontera para código y razonamiento complejos, contexto de 1M",
-        "gemini_gemini_4_hydrogen": "Gemini 4 rápido y eficiente para código y agentes cotidianos, contexto de 1M"
+        "gemini_gemini_4_hydrogen": "Gemini 4 rápido y eficiente para código y agentes cotidianos, contexto de 1M",
+        "scaleway_llama_3_3_70b_instruct": "Modelo de instrucciones multilingüe de Meta, contexto de 128K",
+        "scaleway_qwen3_235b_a22b_instruct_2507": "Modelo Qwen grande que responde sin traza de razonamiento, contexto de 250K",
+        "scaleway_mistral_small_3_2_24b_instruct_2506": "Modelo de Mistral rápido y eficiente, contexto de 128K",
+        "scaleway_gpt_oss_120b": "Modelo de razonamiento de pesos abiertos de OpenAI, contexto de 128K",
+        "scaleway_qwen3_5_397b_a17b": "El mayor modelo de razonamiento de Qwen, contexto de 250K",
+        "scaleway_gemma_4_26b_a4b_it": "Gemma 4 MoE de Google, 4B parámetros activos, contexto 256K",
+        "scaleway_qwen3_6_35b_a3b": "MoE de Qwen eficiente con razonamiento opcional, contexto de 256K",
+        "scaleway_mistral_medium_3_5_128b": "Modelo de frontera de Mistral con razonamiento opcional, contexto de 256K",
+        "scaleway_glm_5_3": "Modelo de razonamiento agéntico de Zhipu, contexto de 256K",
+        "scaleway_deepseek_v4_flash_0731": "Modelo DeepSeek rápido con razonamiento opcional, contexto de 256K",
+        "scaleway_qwen3_8_27b": "Modelo Qwen compacto con razonamiento opcional, contexto de 256K",
+        "scaleway_deepseek_v4_1_flash_1214": "El modelo DeepSeek rápido más reciente con razonamiento opcional, contexto de 256K"
       },
       "enterprise": {
         "bedrock_claude_fable_5": "Modelo Claude anterior de clase Mythos para tareas complejas del Asistente.",

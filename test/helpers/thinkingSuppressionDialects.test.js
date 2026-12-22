@@ -264,3 +264,16 @@ test("cerebras hosts are strict like groq: family effort only, no chat_template_
   suppressThinking(unknown, "cerebras", "llama-4-maverick");
   assert.deepEqual(unknown, {});
 });
+
+test("scaleway gets reasoning_effort only: the family floor, else none", async () => {
+  const { suppressThinking } = await load();
+
+  const gptOss = {};
+  suppressThinking(gptOss, "scaleway", "gpt-oss-120b");
+  assert.deepEqual(gptOss, { reasoning_effort: "low" });
+
+  const deepseek = {};
+  suppressThinking(deepseek, "scaleway", "deepseek-v4.1-flash-1214");
+  assert.deepEqual(deepseek, { reasoning_effort: "none" });
+  assert.ok(!("chat_template_kwargs" in deepseek), "only the effort field is sent");
+});

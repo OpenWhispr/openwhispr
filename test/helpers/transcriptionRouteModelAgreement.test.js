@@ -54,6 +54,18 @@ test("every shipping registry model resolves to itself or a compatible batch mod
   }
 });
 
+test("Scaleway's catalog IDs resolve to the API IDs they stand for", async () => {
+  const { resolveByokModel } = await load();
+  const provider = registry.transcriptionProviders.find((p) => p.id === "scaleway");
+  assert.ok(provider, "registry is missing provider scaleway");
+  for (const model of provider.models) {
+    assert.ok(model.id.startsWith("scaleway-"), `${model.id} needs the scaleway- prefix`);
+    assert.equal(resolveByokModel("scaleway", model.id), model.id.slice("scaleway-".length));
+  }
+  assert.equal(resolveByokModel("scaleway", ""), "whisper-large-v3");
+  assert.equal(resolveByokModel("scaleway", "gpt-transcribe"), "whisper-large-v3");
+});
+
 test("GPT-Live-Transcribe is selectable for BYOK dictation and Note Recording and uses GPT-Transcribe for batch retry", async () => {
   const { resolveByokModel } = await load();
   const { buildStreamingSessionOptions, isOpenAiRealtimeSelection, resolveStreamingProviderName } =

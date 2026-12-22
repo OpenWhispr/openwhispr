@@ -139,9 +139,17 @@ export const API_ENDPOINTS = {
   GROQ_BASE: "https://api.groq.com/openai/v1",
   CORTI_MODELS_BASE: "https://ai.eu.corti.app/v1",
   OPENROUTER_BASE: "https://openrouter.ai/api/v1",
+  SCALEWAY_BASE: "https://api.scaleway.ai/v1",
   TRANSCRIPTION_BASE: DEFAULT_TRANSCRIPTION_BASE,
   TRANSCRIPTION: buildApiUrl(DEFAULT_TRANSCRIPTION_BASE, "/audio/transcriptions"),
 } as const;
+
+// Scaleway bills requests to the key's default project unless the URL names
+// another one (https://api.scaleway.ai/<project_id>/v1), so the ID is optional.
+export function scalewayBaseUrl(projectId?: string | null): string {
+  const id = (projectId || "").trim();
+  return id ? `https://api.scaleway.ai/${encodeURIComponent(id)}/v1` : API_ENDPOINTS.SCALEWAY_BASE;
+}
 
 export const API_VERSIONS = {
   ANTHROPIC: "2023-06-01",

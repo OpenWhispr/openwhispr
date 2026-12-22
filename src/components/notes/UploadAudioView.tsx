@@ -315,6 +315,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       assemblyaiApiKey: settings.assemblyaiApiKey,
       elevenlabsApiKey: settings.elevenlabsApiKey,
       cohereApiKey: settings.cohereApiKey,
+      scalewayApiKey: settings.scalewayApiKey,
       openrouterApiKey: settings.openrouterApiKey,
       zoomScribeApiKey: settings.zoomScribeApiKey,
       customTranscriptionApiKey: settings.customTranscriptionApiKey,
@@ -332,6 +333,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     assemblyaiApiKey,
     elevenlabsApiKey,
     cohereApiKey,
+    scalewayApiKey,
     openrouterApiKey,
     zoomScribeApiKey,
     customTranscriptionApiKey,
@@ -373,6 +375,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const cortiClientSecret = useSettingsStore((s) => s.cortiClientSecret);
   const cortiEnvironment = useSettingsStore((s) => s.cortiEnvironment);
   const cortiTenant = useSettingsStore((s) => s.cortiTenant);
+  const scalewayProjectId = useSettingsStore((s) => s.scalewayProjectId);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
   const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
   const managedNoteFormatting = useManagedScopeResolution("noteFormatting", enterpriseSetupMode);
@@ -555,6 +558,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                 assemblyaiApiKey,
                 elevenlabsApiKey,
                 cohereApiKey,
+                scalewayApiKey,
                 openrouterApiKey,
                 zoomScribeApiKey,
                 customTranscriptionApiKey,
@@ -616,6 +620,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     assemblyaiApiKey,
     elevenlabsApiKey,
     cohereApiKey,
+    scalewayApiKey,
     openrouterApiKey,
     zoomScribeApiKey,
     customTranscriptionApiKey,
@@ -672,6 +677,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     language: getBaseLanguageCode(preferredLanguage) || "",
     cortiEnvironment,
     cortiTenant,
+    scalewayProjectId,
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,

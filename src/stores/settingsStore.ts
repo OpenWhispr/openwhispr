@@ -1644,6 +1644,7 @@ export interface SettingsState
   setZoomScribeApiKey: (key: string) => void;
   setElevenlabsApiKey: (key: string) => void;
   setCohereApiKey: (key: string) => void;
+  setScalewayApiKey: (key: string) => void;
   setCustomTranscriptionApiKey: (key: string) => void;
   setCleanupCustomApiKey: (key: string) => void;
 
@@ -1659,6 +1660,10 @@ export interface SettingsState
   cortiTenant: string;
   setCortiEnvironment: (value: string) => void;
   setCortiTenant: (value: string) => void;
+
+  // Scaleway (BYOK): an optional project ID, empty for the key's default project
+  scalewayProjectId: string;
+  setScalewayProjectId: (value: string) => void;
 
   // Enterprise providers
   enterpriseSetupMode: EnterpriseSetupMode;
@@ -1942,6 +1947,7 @@ const SECRET_IPC_SAVERS = {
   zoomScribe: "saveZoomScribeKey",
   elevenlabs: "saveElevenlabsKey",
   cohere: "saveCohereKey",
+  scaleway: "saveScalewayKey",
   customTranscription: "saveCustomTranscriptionKey",
   selfHostedSttHeaders: "saveSelfHostedSttHeaders",
   cleanupCustom: "saveCleanupCustomKey",
@@ -2019,6 +2025,7 @@ const STALE_SECRET_LOCALSTORAGE_KEYS = [
   "zoomScribeApiKey",
   "elevenlabsApiKey",
   "cohereApiKey",
+  "scalewayApiKey",
   "customTranscriptionApiKey",
   "selfHostedSttHeaders",
   "customReasoningApiKey",
@@ -2125,6 +2132,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ),
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
+  scalewayProjectId: readString("scalewayProjectId", ""),
   customDictionary: readStringArray("customDictionary", []),
   sharedDictionaryHints: readPersistedSharedHints(),
   snippets: (() => {
@@ -2161,6 +2169,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   zoomScribeApiKey: "",
   elevenlabsApiKey: "",
   cohereApiKey: "",
+  scalewayApiKey: "",
   customTranscriptionApiKey: "",
   cleanupCustomApiKey: "",
 
@@ -2932,6 +2941,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setZoomScribeApiKey: createSecretSetter("zoomScribeApiKey", "zoomScribe"),
   setElevenlabsApiKey: createSecretSetter("elevenlabsApiKey", "elevenlabs"),
   setCohereApiKey: createSecretSetter("cohereApiKey", "cohere"),
+  setScalewayApiKey: createSecretSetter("scalewayApiKey", "scaleway"),
+  setScalewayProjectId: createStringSetter("scalewayProjectId"),
   setCustomTranscriptionApiKey: createSecretSetter(
     "customTranscriptionApiKey",
     "customTranscription"
@@ -3545,6 +3556,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (keys.zoomScribeApiKey !== undefined) s.setZoomScribeApiKey(keys.zoomScribeApiKey);
     if (keys.elevenlabsApiKey !== undefined) s.setElevenlabsApiKey(keys.elevenlabsApiKey);
     if (keys.cohereApiKey !== undefined) s.setCohereApiKey(keys.cohereApiKey);
+    if (keys.scalewayApiKey !== undefined) s.setScalewayApiKey(keys.scalewayApiKey);
     if (keys.customTranscriptionApiKey !== undefined)
       s.setCustomTranscriptionApiKey(keys.customTranscriptionApiKey);
     if (keys.cleanupCustomApiKey !== undefined) s.setCleanupCustomApiKey(keys.cleanupCustomApiKey);
@@ -5009,6 +5021,7 @@ export async function initializeSettings(): Promise<void> {
         zoomScribe,
         elevenlabs,
         cohere,
+        scaleway,
       ] = await Promise.all([
         window.electronAPI.getOpenAIKey?.(),
         window.electronAPI.getAnthropicKey?.(),
@@ -5040,6 +5053,7 @@ export async function initializeSettings(): Promise<void> {
         window.electronAPI.getZoomScribeKey?.(),
         window.electronAPI.getElevenlabsKey?.(),
         window.electronAPI.getCohereKey?.(),
+        window.electronAPI.getScalewayKey?.(),
       ]);
 
       const unmigratedKeys = new Set<string>();
@@ -5088,6 +5102,7 @@ export async function initializeSettings(): Promise<void> {
         zoomScribeApiKey: zoomScribe || "",
         elevenlabsApiKey: elevenlabs || "",
         cohereApiKey: cohere || "",
+        scalewayApiKey: scaleway || "",
       };
       const canApplyHydratedSecret = (key: string) => {
         if (ownsSecret(key)) return true;

@@ -958,6 +958,7 @@ export default function ControlPanel({
           }),
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
+          scalewayProjectId: s.scalewayProjectId,
           parakeetModel: s.parakeetModel,
           cohereModel: s.cohereModel,
           whisperModel: s.whisperModel,

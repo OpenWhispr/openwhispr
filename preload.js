@@ -20,6 +20,7 @@ const BYOK_KEY_BRIDGES = [
   { base: "zoom-scribe", get: "getZoomScribeKey", save: "saveZoomScribeKey" },
   { base: "elevenlabs", get: "getElevenlabsKey", save: "saveElevenlabsKey" },
   { base: "cohere", get: "getCohereKey", save: "saveCohereKey" },
+  { base: "scaleway", get: "getScalewayKey", save: "saveScalewayKey" },
   {
     base: "note-formatting-custom",
     get: "getNoteFormattingCustomKey",

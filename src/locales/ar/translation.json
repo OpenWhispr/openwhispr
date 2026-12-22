@@ -350,7 +350,8 @@
         "openrouter_cohere_transcribe_2_nano": "تفريغ سريع وخفيف متعدد اللغات من Cohere",
         "openrouter_microsoft_mai_transcribe_2_5": "تفريغ عالي الدقة متعدد اللغات من Microsoft",
         "openrouter_x_ai_grok_stt_2_0": "تعرف سريع ودقيق على الكلام من xAI",
-        "openrouter_qwen_audio_3_1_asr_flash": "تعرف سريع متعدد اللغات على الكلام من Qwen"
+        "openrouter_qwen_audio_3_1_asr_flash": "تعرف سريع متعدد اللغات على الكلام من Qwen",
+        "scaleway_whisper_large_v3": "تعرف على الكلام بدقة عالية"
       },
       "cloud": {
         "openai_gpt_5_2": "نموذج استنتاج قوي",
@@ -410,7 +411,19 @@
         "anthropic_claude_fable_5_2": "أقوى نموذج من Anthropic من فئة Mythos، بسياق 1M",
         "gemini_gemini_4_carbon": "نموذج الاستدلال الرائد من Google، بسياق 1M",
         "gemini_gemini_4_neon": "نموذج Gemini 4 الرائد للبرمجة والاستدلال المعقد، بسياق 1M",
-        "gemini_gemini_4_hydrogen": "نموذج Gemini 4 سريع وفعّال للبرمجة والوكلاء اليوميين، بسياق 1M"
+        "gemini_gemini_4_hydrogen": "نموذج Gemini 4 سريع وفعّال للبرمجة والوكلاء اليوميين، بسياق 1M",
+        "scaleway_llama_3_3_70b_instruct": "نموذج تعليمات متعدد اللغات من Meta، سياق 128K",
+        "scaleway_qwen3_235b_a22b_instruct_2507": "نموذج Qwen كبير يجيب دون مسار استنتاج، سياق 250K",
+        "scaleway_mistral_small_3_2_24b_instruct_2506": "نموذج Mistral سريع وفعّال، سياق 128K",
+        "scaleway_gpt_oss_120b": "نموذج الاستنتاج مفتوح الأوزان من OpenAI، سياق 128K",
+        "scaleway_qwen3_5_397b_a17b": "أكبر نموذج استنتاج من Qwen، سياق 250K",
+        "scaleway_gemma_4_26b_a4b_it": "نموذج Gemma 4 MoE من Google، بمعلمات نشطة 4B، سياق 256K",
+        "scaleway_qwen3_6_35b_a3b": "نموذج Qwen MoE فعّال مع استنتاج اختياري، سياق 256K",
+        "scaleway_mistral_medium_3_5_128b": "النموذج المتقدم من Mistral مع استنتاج اختياري، سياق 256K",
+        "scaleway_glm_5_3": "نموذج استنتاج وكيلي من Zhipu، سياق 256K",
+        "scaleway_deepseek_v4_flash_0731": "نموذج DeepSeek سريع مع استنتاج اختياري، سياق 256K",
+        "scaleway_qwen3_8_27b": "نموذج Qwen مدمج مع استنتاج اختياري، سياق 256K",
+        "scaleway_deepseek_v4_1_flash_1214": "أحدث نموذج DeepSeek سريع مع استنتاج اختياري، سياق 256K"
       },
       "enterprise": {
         "bedrock_claude_fable_5": "نموذج Claude السابق من فئة Mythos لمهام المساعد المعقدة.",
@@ -7557,6 +7570,11 @@
       "apiKey": "مفتاح API",
       "environment": "منطقة البيانات",
       "tenant": "المستأجر"
+    },
+    "scaleway": {
+      "projectId": "معرّف المشروع (اختياري)",
+      "projectIdPlaceholder": "المشروع الافتراضي",
+      "projectIdHint": "اتركه فارغًا لاستخدام المشروع الافتراضي لمفتاح API الخاص بك."
     },
     "tinfoil": {
       "transportNote": "يستخدم Tinfoil نموذج Voxtral Mini 4B للتفريغ المباشر (البث)، ونموذج Voxtral Small 24B للمعالجة الدفعية.",
