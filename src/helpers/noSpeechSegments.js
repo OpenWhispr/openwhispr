@@ -1,3 +1,5 @@
+import { usesOnlyPromptWords } from "../utils/dictionaryEchoFilter.js";
+
 // Drops the segments a cloud Whisper decoder itself would have skipped as
 // silence, so a quiet stretch it filled with training-data boilerplate ("Thank
 // you for watching!", "Sous-titres par…", #462) isn't pasted. Reads the
@@ -10,71 +12,50 @@
 // speech, which keeps a good logprob, stays.
 const NO_SPEECH_THRESHOLD = 0.6;
 const LOGPROB_THRESHOLD = -1.0;
-// A prompt can depress no_speech_prob on a short trailing silence (#3876).
-// Relax the threshold only for the final remaining segment after kept speech,
-// when its logprob is low and its no-speech score is elevated, and its shape
-// is short or sparse.
-const PROMPTED_TRAILING_NO_SPEECH_THRESHOLD = 0.3;
-const PROMPTED_TRAILING_MAX_DURATION_SEC = 1.0;
-const PROMPTED_TRAILING_MAX_COMPRESSION_RATIO = 0.6;
-const PROMPTED_TRAILING_FALLBACK_COMPRESSION_RATIO = 0.5;
+// Not Whisper's: a prompt can depress no_speech_prob on trailing silence, so the
+// decoder's own check misses a stray "S." there (#3876). A prompted request gets
+// a lower bar for its last segment, when that is both brief and tiny. Text this
+// short doesn't compress, so the ratio only measures its size: under 0.6 is about
+// 11 UTF-8 bytes. Longer made-up phrases are kept, since they could be speech.
+const PROMPTED_TAIL_NO_SPEECH_THRESHOLD = 0.3;
+const PROMPTED_TAIL_MAX_DURATION_SEC = 1.0;
+const PROMPTED_TAIL_MAX_COMPRESSION_RATIO = 0.6;
 
-const isLowConfidenceSegment = (segment, minNoSpeechProb) =>
+const isLowConfidenceSegment = (segment, noSpeechThreshold) =>
   Number.isFinite(segment?.no_speech_prob) &&
   Number.isFinite(segment?.avg_logprob) &&
-  segment.no_speech_prob > minNoSpeechProb &&
+  segment.no_speech_prob > noSpeechThreshold &&
   segment.avg_logprob <= LOGPROB_THRESHOLD;
 
 const isNoSpeechSegment = (segment) => isLowConfidenceSegment(segment, NO_SPEECH_THRESHOLD);
 
-const isShortTrailingSegment = (segment) => {
-  const hasTiming = segment?.start !== undefined || segment?.end !== undefined;
-  const hasCompressionRatio = segment?.compression_ratio !== undefined;
-  if (hasTiming) {
-    if (
-      !Number.isFinite(segment.start) ||
-      !Number.isFinite(segment.end) ||
-      segment.end <= segment.start ||
-      segment.end - segment.start > PROMPTED_TRAILING_MAX_DURATION_SEC
-    )
-      return false;
-    if (!hasCompressionRatio) return true;
-    return (
-      Number.isFinite(segment.compression_ratio) &&
-      segment.compression_ratio > 0 &&
-      segment.compression_ratio < PROMPTED_TRAILING_MAX_COMPRESSION_RATIO
-    );
-  }
-  return (
-    hasCompressionRatio &&
-    Number.isFinite(segment.compression_ratio) &&
-    segment.compression_ratio > 0 &&
-    segment.compression_ratio < PROMPTED_TRAILING_FALLBACK_COMPRESSION_RATIO
-  );
-};
-
-const isPromptedTrailingNoSpeechSegment = (segment) =>
-  isLowConfidenceSegment(segment, PROMPTED_TRAILING_NO_SPEECH_THRESHOLD) &&
-  isShortTrailingSegment(segment);
+// A tail of prompt words is a dictionary name, or the end of a recited prompt
+// that the echo checks only recognize whole.
+const isPromptedNoSpeechTail = (segment, prompt) =>
+  isLowConfidenceSegment(segment, PROMPTED_TAIL_NO_SPEECH_THRESHOLD) &&
+  segment.end - segment.start <= PROMPTED_TAIL_MAX_DURATION_SEC &&
+  segment.compression_ratio < PROMPTED_TAIL_MAX_COMPRESSION_RATIO &&
+  !usesOnlyPromptWords(segment.text, prompt);
 
 // Returns the transcript without no-speech segments, or the response's text
 // unchanged when there is nothing to drop or the segments can't be trusted to
 // rebuild it (they must hold every character of the text, whitespace aside).
-export function dropNoSpeechSegments(result, options) {
-  const hasPrompt = Boolean(options?.hasPrompt);
+// `prompt` is the one the request carried, if any.
+export function dropNoSpeechSegments(result, { prompt } = {}) {
   const text = result?.text;
   const segments = result?.segments;
   if (typeof text !== "string" || !Array.isArray(segments) || !segments.length) return text;
   const dropped = segments.map(isNoSpeechSegment);
-  if (hasPrompt) {
-    const kept = dropped.filter((isDropped) => !isDropped).length;
-    let lastKeptIndex = segments.length - 1;
-    while (lastKeptIndex >= 0 && dropped[lastKeptIndex]) lastKeptIndex--;
-    if (kept > 1 && isPromptedTrailingNoSpeechSegment(segments[lastKeptIndex])) {
-      dropped[lastKeptIndex] = true;
+  if (prompt) {
+    // Whisper can return blank segments, which are neither speech nor a tail.
+    const hasKeptText = (segment, index) =>
+      !dropped[index] && typeof segment?.text === "string" && segment.text.trim() !== "";
+    const tail = segments.findLastIndex(hasKeptText);
+    if (segments.findIndex(hasKeptText) < tail && isPromptedNoSpeechTail(segments[tail], prompt)) {
+      dropped[tail] = true;
     }
   }
-  if (!dropped.some(Boolean)) return text;
+  if (!dropped.includes(true)) return text;
 
   // Segment strings can omit spaces or normalize paragraphs. Match their
   // non-whitespace characters in order, but copy kept spans from the original.

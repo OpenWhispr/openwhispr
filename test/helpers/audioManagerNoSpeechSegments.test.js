@@ -85,17 +85,22 @@ const promptedHallucination = {
   ],
 };
 
-test("groq drops a prompted trailing hallucination", async (t) => {
-  const manager = await loadManager(t, { provider: "groq", model: "whisper-large-v3" });
-  manager.getWhisperPrompt = () => "custom dictionary";
-  const requests = mockTranscription(t, promptedHallucination);
+for (const { provider, model } of [
+  { provider: "groq", model: "whisper-large-v3" },
+  { provider: "openai", model: "whisper-1" },
+]) {
+  test(`${provider} drops a prompted trailing hallucination`, async (t) => {
+    const manager = await loadManager(t, { provider, model });
+    manager.getWhisperPrompt = () => "custom dictionary";
+    const requests = mockTranscription(t, promptedHallucination);
 
-  const result = await manager.processWithOpenAIAPI(audio());
+    const result = await manager.processWithOpenAIAPI(audio());
 
-  assert.equal(requests[0].fields.prompt, "custom dictionary");
-  assert.equal(result.text, "Send the report.");
-  assert.equal(result.rawText, "Send the report.");
-});
+    assert.equal(requests[0].fields.prompt, "custom dictionary");
+    assert.equal(result.text, "Send the report.");
+    assert.equal(result.rawText, "Send the report.");
+  });
+}
 
 test("groq keeps the same trailing segment without a prompt", async (t) => {
   const manager = await loadManager(t, { provider: "groq", model: "whisper-large-v3" });
