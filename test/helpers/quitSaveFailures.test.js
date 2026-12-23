@@ -183,6 +183,42 @@ test("a failing save never replaces an edit synced before its failure is known",
   closedOnlyAfterSaving(app, TEXT, "typed on another device");
 });
 
+test("an edit whose copy failed too never replaces a newer save", async (t) => {
+  const app = await openApp(t);
+  if (!app) return;
+  const [note] = app.notes;
+  await app.show(note);
+  await app.type(note, TEXT);
+  app.write = (name) => {
+    if (name !== "getNote") throw new Error("SQLITE_FULL");
+  };
+  await app.pause();
+  app.db().updateNote(note.id, { content: "typed on another device" });
+  await app.show(note);
+  app.write = () => {};
+  await app.type(note, "typed on another device, then here");
+  await app.pause();
+  await app.quit();
+  await app.timeOut();
+  closedOnlyAfterSaving(app, TEXT, "typed on another device, then here");
+});
+
+test("a failed save never replaces an edit that arrived while it was being typed", async (t) => {
+  const app = await openApp(t);
+  if (!app) return;
+  const [note] = app.notes;
+  await app.show(note);
+  await app.type(note, TEXT);
+  app.db().updateNote(note.id, { content: "typed on another device" });
+  await app.show(note);
+  app.write = failOn("updateNote");
+  await app.pause();
+  app.write = () => {};
+  await app.quit();
+  await app.timeOut();
+  closedOnlyAfterSaving(app, TEXT, "typed on another device");
+});
+
 test("Reset app data restarts without asking about the notes it erased", async (t) => {
   const app = await openApp(t);
   if (!app) return;

@@ -18,7 +18,7 @@ interface UnsavedWrite {
   readonly send: SendNoteWrite<unknown>;
   readonly copy: (write: PendingNoteWrite) => Promise<boolean>;
   state: "saving" | "failed" | "retrying";
-  /** The note as its editor last had it from the store when the save was sent. */
+  /** The note as its editor had it from the store when these edits began. */
   readonly opened: StoredText | null;
   /** The note changed elsewhere since, so its editor doesn't show these edits: they get a copy. */
   apart?: boolean;
@@ -123,7 +123,8 @@ function retry(entry: UnsavedWrite): void {
     if (!unsaved.has(entry)) return { result: null, kept: true };
     if (note === undefined) return { result: null, kept: false };
     const write = { noteId, updates: entry.updates };
-    const changed = note && !note.deleted_at && changedSince(entry, note);
+    // Once apart, always: a later save of the note holds the newer text, not these edits.
+    const changed = note && !note.deleted_at && (entry.apart || changedSince(entry, note));
     return changed ? { result: null, kept: await entry.copy(write) } : entry.send(write);
   };
   // A failure is kept again, and saveNoteEdits reports it.

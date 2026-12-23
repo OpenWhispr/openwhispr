@@ -337,6 +337,8 @@ export default function PersonalNotesView({
   // The open note's last stored row and the account it was opened under: where a copy goes, and
   // for whom, should the note vanish before a save lands (see rescueLostNoteWrite).
   const openNoteRowRef = useRef<NoteItem | null>(null);
+  // The row its pending edits were typed on, which an update arriving meanwhile doesn't move.
+  const editedNoteRowRef = useRef<NoteItem | null>(null);
   const draftOwnerRef = useRef<{ noteId: number; accountId: string | null } | null>(null);
   // One copy per vanished note, so its later saves land in that copy.
   const lostNoteCopiesRef = useRef(new Map<number, Promise<NoteItem | null>>());
@@ -501,7 +503,7 @@ export default function PersonalNotesView({
   const writePendingSave = useCallback(
     (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
       const context = lostNoteContext(write.noteId);
-      const opened = openNoteRowRef.current;
+      const opened = editedNoteRowRef.current;
       return sendNoteWrite(
         write,
         opened?.id === write.noteId ? opened : null,
@@ -845,6 +847,7 @@ export default function PersonalNotesView({
       transitionToNote(activeNote, "switch");
       // After the transition, which reads the previous note's row for its saves.
       openNoteRowRef.current = activeNote;
+      editedNoteRowRef.current = activeNote;
       return;
     }
 
@@ -853,6 +856,7 @@ export default function PersonalNotesView({
       pendingDocumentRef.current?.noteId === activeNote.id ||
       pendingEnhancedRef.current?.noteId === activeNote.id;
     if (!hasPendingLocalSave) {
+      editedNoteRowRef.current = activeNote;
       // External update (e.g. AI chat tool) — replace the complete draft only
       // when it has no local save pending.
       commitDraft(draftFromNote(activeNote));
