@@ -5,7 +5,9 @@ const os = require("node:os");
 const path = require("node:path");
 
 const modulePath = require.resolve("../../src/helpers/safeTempDir");
-const posixOnly = { skip: process.platform === "win32" };
+const posixOnly = {
+  skip: process.platform === "win32" && "Windows temp is already private to the user",
+};
 const modeOf = (dir) => fs.lstatSync(dir).mode & 0o777;
 
 // A freshly loaded module (nothing cached) whose system temp dir has the given mode.

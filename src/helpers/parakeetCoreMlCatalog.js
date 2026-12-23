@@ -1,5 +1,8 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+
+const MINIMUM_COREML_DARWIN_MAJOR = 23; // macOS 14 Sonoma
 
 // CoreML/ANE Parakeet & Orukeet artifact descriptors for macOS Apple Silicon (arm64).
 // Kept separate from model-registry/registry/parakeet.json so older app versions'
@@ -89,8 +92,17 @@ const COREML_MODEL_CATALOG = {
   },
 };
 
-function isAppleSiliconMac(platform = process.platform, arch = process.arch) {
-  return platform === "darwin" && arch === "arm64";
+function isAppleSiliconMac(
+  platform = process.platform,
+  arch = process.arch,
+  darwinRelease = platform === process.platform && platform === "darwin" ? os.release() : undefined
+) {
+  if (platform !== "darwin" || arch !== "arm64") return false;
+  if (typeof darwinRelease === "string" && darwinRelease.length > 0) {
+    const major = Number.parseInt(darwinRelease.split(".")[0], 10);
+    if (Number.isFinite(major) && major < MINIMUM_COREML_DARWIN_MAJOR) return false;
+  }
+  return true;
 }
 
 function getCoreMlModelSpec(modelName) {

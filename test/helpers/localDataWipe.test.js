@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const Module = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
+const { dirLinkType } = require("./harness/symlinks.js");
 const { DatabaseSync } = require("node:sqlite");
 const {
   CACHE_ENTRIES,
@@ -430,7 +431,12 @@ test("invalid device policy still preserves AuditLogPath during a workspace-remo
 
 test(
   "unreadable mirrored note preserves database and retries cleanly once readable",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "Windows has no POSIX file modes"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   async () => {
     const vault = path.join(root, "VaultLocked");
     const noteText = "---\nid: 9\ntitle: Locked\n---\n\nbody\n";
@@ -453,29 +459,25 @@ test(
   }
 );
 
-test(
-  "unwritable wipe record rejects and logs incomplete",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
-  async () => {
-    fs.mkdirSync(roots.userData, { recursive: true });
-    // Pre-create local-data-wipe.json.tmp as a directory so writeFileSync fails.
-    fs.mkdirSync(path.join(roots.userData, "local-data-wipe.json.tmp"));
-    await assert.rejects(
-      () =>
-        launch({
-          readDevicePolicy: async () => ({
-            status: "valid",
-            managed: true,
-            wipeLocalDataOnLaunch: "tok-unwritable",
-            wipeLocalDataIncludesModels: false,
-          }),
+test("unwritable wipe record rejects and logs incomplete", async () => {
+  fs.mkdirSync(roots.userData, { recursive: true });
+  // Pre-create local-data-wipe.json.tmp as a directory so writeFileSync fails.
+  fs.mkdirSync(path.join(roots.userData, "local-data-wipe.json.tmp"));
+  await assert.rejects(
+    () =>
+      launch({
+        readDevicePolicy: async () => ({
+          status: "valid",
+          managed: true,
+          wipeLocalDataOnLaunch: "tok-unwritable",
+          wipeLocalDataIncludesModels: false,
         }),
-      (err) => err.errors?.some((e) => e.startsWith("wipe record:"))
-    );
-    const events = readAuditLines(path.join(roots.userData, "audit"));
-    assert.equal(events.at(-1).reason, "incomplete");
-  }
-);
+      }),
+    (err) => err.errors?.some((e) => e.startsWith("wipe record:"))
+  );
+  const events = readAuditLines(path.join(roots.userData, "audit"));
+  assert.equal(events.at(-1).reason, "incomplete");
+});
 
 test("damaged wipe record is repaired so future MDM tokens still wipe", async () => {
   seed(path.join(roots.userData, "local-data-wipe.json"), "{not-valid-json");
@@ -630,90 +632,87 @@ test("unplugged external notes drive deletes DB and logs incomplete instead of c
   assert.equal(events.at(-1).reason, "incomplete");
 });
 
-test(
-  "symlinked store unlinks the link, logs incomplete, and keeps incomplete across a retry",
-  { skip: process.platform === "win32" },
-  async () => {
-    const outside = path.join(root, "outside-notes");
-    seed(path.join(outside, "secret.md"), "stay");
-    fs.mkdirSync(roots.userData, { recursive: true });
-    fs.symlinkSync(outside, path.join(roots.userData, "notes"));
-    requestWorkspaceRemovalWipe(roots.userData, {
-      workspaceId: "ws-1",
-      removedAt: "2026-11-20T00:00:00.000Z",
+test("symlinked store unlinks the link, logs incomplete, and keeps incomplete across a retry", async () => {
+  const outside = path.join(root, "outside-notes");
+  seed(path.join(outside, "secret.md"), "stay");
+  fs.mkdirSync(roots.userData, { recursive: true });
+  fs.symlinkSync(outside, path.join(roots.userData, "notes"), dirLinkType);
+  requestWorkspaceRemovalWipe(roots.userData, {
+    workspaceId: "ws-1",
+    removedAt: "2026-11-20T00:00:00.000Z",
+  });
+
+  // Launch 1 unlinks the symlink without touching outside, and fails on browser data.
+  await assert.rejects(() =>
+    launch({
+      clearBrowserData: async () => {
+        throw new Error("storage busy");
+      },
+    })
+  );
+  assert.equal(exists(roots.userData, "notes"), false);
+  assert.equal(exists(outside, "secret.md"), true);
+
+  // Launch 2 succeeds and still marks the audit event incomplete even though the link is gone.
+  assert.equal(await launch(), true);
+  const reasons = readAuditLines(path.join(roots.userData, "audit")).map((e) => e.reason);
+  assert.deepEqual(reasons, ["incomplete", "incomplete"]);
+
+  // A later clean wipe logs complete again.
+  requestWorkspaceRemovalWipe(roots.userData, {
+    workspaceId: "ws-2",
+    removedAt: "2026-12-01T00:00:00.000Z",
+  });
+  assert.equal(await launch(), true);
+  assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
+});
+
+test("retiring an incomplete MDM wipe token clears stale retry and leftBehind flags", async () => {
+  const outside = path.join(root, "outside-store");
+  seed(path.join(outside, "stay.md"), "stay");
+  fs.mkdirSync(roots.userData, { recursive: true });
+  fs.symlinkSync(outside, path.join(roots.userData, "notes"), dirLinkType);
+  seed(path.join(roots.userData, "transcriptions.db"), "corrupt-not-sqlite");
+
+  const withToken = (token) =>
+    launch({
+      readDevicePolicy: async () =>
+        token
+          ? { status: "valid", managed: true, wipeLocalDataOnLaunch: token }
+          : { status: "absent", managed: false },
     });
 
-    // Launch 1 unlinks the symlink without touching outside, and fails on browser data.
-    await assert.rejects(() =>
-      launch({
-        clearBrowserData: async () => {
-          throw new Error("storage busy");
-        },
-      })
-    );
-    assert.equal(exists(roots.userData, "notes"), false);
-    assert.equal(exists(outside, "secret.md"), true);
+  // Launch 1 fails on corrupt DB (persists notesRetried + leftBehind from the unlinked symlink).
+  await assert.rejects(() => withToken("tok-1"));
+  const persisted = JSON.parse(
+    fs.readFileSync(path.join(roots.userData, "local-data-wipe.json"), "utf8")
+  );
+  assert.deepEqual([persisted.notesRetried, persisted.leftBehind], [true, true]);
 
-    // Launch 2 succeeds and still marks the audit event incomplete even though the link is gone.
-    assert.equal(await launch(), true);
-    const reasons = readAuditLines(path.join(roots.userData, "audit")).map((e) => e.reason);
-    assert.deepEqual(reasons, ["incomplete", "incomplete"]);
+  // IT retires the token: the stale flags are cleared.
+  assert.equal(await withToken(null), false);
+  const cleared = JSON.parse(
+    fs.readFileSync(path.join(roots.userData, "local-data-wipe.json"), "utf8")
+  );
+  assert.equal(cleared.notesRetried, undefined);
+  assert.equal(cleared.leftBehind, undefined);
 
-    // A later clean wipe logs complete again.
-    requestWorkspaceRemovalWipe(roots.userData, {
-      workspaceId: "ws-2",
-      removedAt: "2026-12-01T00:00:00.000Z",
-    });
-    assert.equal(await launch(), true);
-    assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
-  }
-);
-
-test(
-  "retiring an incomplete MDM wipe token clears stale retry and leftBehind flags",
-  { skip: process.platform === "win32" },
-  async () => {
-    const outside = path.join(root, "outside-store");
-    seed(path.join(outside, "stay.md"), "stay");
-    fs.mkdirSync(roots.userData, { recursive: true });
-    fs.symlinkSync(outside, path.join(roots.userData, "notes"));
-    seed(path.join(roots.userData, "transcriptions.db"), "corrupt-not-sqlite");
-
-    const withToken = (token) =>
-      launch({
-        readDevicePolicy: async () =>
-          token
-            ? { status: "valid", managed: true, wipeLocalDataOnLaunch: token }
-            : { status: "absent", managed: false },
-      });
-
-    // Launch 1 fails on corrupt DB (persists notesRetried + leftBehind from the unlinked symlink).
-    await assert.rejects(() => withToken("tok-1"));
-    const persisted = JSON.parse(
-      fs.readFileSync(path.join(roots.userData, "local-data-wipe.json"), "utf8")
-    );
-    assert.deepEqual([persisted.notesRetried, persisted.leftBehind], [true, true]);
-
-    // IT retires the token: the stale flags are cleared.
-    assert.equal(await withToken(null), false);
-    const cleared = JSON.parse(
-      fs.readFileSync(path.join(roots.userData, "local-data-wipe.json"), "utf8")
-    );
-    assert.equal(cleared.notesRetried, undefined);
-    assert.equal(cleared.leftBehind, undefined);
-
-    // A future wipe starts fresh: gets its DB retry and logs complete once clean.
-    await assert.rejects(() => withToken("tok-2"));
-    assert.equal(exists(roots.userData, "transcriptions.db"), true);
-    fs.rmSync(path.join(roots.userData, "transcriptions.db"), { force: true });
-    assert.equal(await withToken("tok-2"), true);
-    assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
-  }
-);
+  // A future wipe starts fresh: gets its DB retry and logs complete once clean.
+  await assert.rejects(() => withToken("tok-2"));
+  assert.equal(exists(roots.userData, "transcriptions.db"), true);
+  fs.rmSync(path.join(roots.userData, "transcriptions.db"), { force: true });
+  assert.equal(await withToken("tok-2"), true);
+  assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
+});
 
 test(
   "unplugged drive paired with a retried note logs complete if reconnected before Launch 2",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "Windows has no POSIX file modes"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   async () => {
     const vault = path.join(root, "VaultBoth");
     const realMounts = path.join(fs.realpathSync(root), "Volumes");
@@ -949,7 +948,7 @@ function macosScript(stubs = {}) {
 
 test(
   "macOS MDM script cleans a home hermetically, refuses symlinks, and supports --include-models",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "the script runs in bash on macOS" },
   () => {
     const { home, tmp, sysTmp, securityLog, dataDir, run } = macosScript();
     const cacheDir = path.join(home, ".cache/openwhispr");
@@ -1017,7 +1016,7 @@ test(
 
 test(
   "macOS MDM script leaves a home alone while OpenWhispr won't quit",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "the script runs in bash on macOS" },
   () => {
     const { home, dataDir, run } = macosScript({ pkill: "exit 0", pgrep: "exit 0", sleep: "" });
     const result = run([home]);
@@ -1029,7 +1028,12 @@ test(
 
 test(
   "macOS MDM script reports a folder it can't read",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "the script runs in bash on macOS"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   () => {
     const { home, dataDir, run } = macosScript();
     fs.chmodSync(dataDir, 0o300);
@@ -1045,7 +1049,12 @@ test(
 
 test(
   "macOS MDM script fails on a symlinked or unreadable temp folder",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "the script runs in bash on macOS"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   () => {
     const outside = path.join(root, "outside-tmp");
     seed(path.join(outside, "ow-stay.wav"), "stay");
@@ -1070,7 +1079,12 @@ test(
 
 test(
   "macOS MDM script run as root skips a home whose owner_uid cannot be read",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "the script runs in bash on macOS"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   () => {
     const source = fs.readFileSync(
       path.join(__dirname, "../../scripts/mdm/wipe-local-data-macos.sh"),
@@ -1088,7 +1102,12 @@ test(
 
 test(
   "macOS MDM script run as root removes everything as the home's owner",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "the script runs in bash on macOS"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   () => {
     const rootCalls = path.join(root, "calls-as-root.log");
     const userTmp = path.join(root, "fake-user-tmp");

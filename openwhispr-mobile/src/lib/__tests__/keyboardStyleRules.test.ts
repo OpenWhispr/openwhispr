@@ -1,4 +1,9 @@
+import { readFileSync } from 'fs';
+import path from 'path';
+
 import {
+  CUSTOM_STYLE_PRIORITY_INSTRUCTION,
+  KEEP_CUSTOM_STYLE_ADDRESS,
   MAX_CUSTOM_STYLE_LENGTH,
   MAX_STYLE_RULE_NAME_LENGTH,
   activeStyleLabel,
@@ -207,6 +212,9 @@ describe('keyboardStyleRules', () => {
     const cleanup = appendCustomStyleToTemplate('BASE', 'Use short bullets');
     expect(cleanup).toContain('BASE\n\nApply this style: Use short bullets. Restyle only;');
     expect(cleanup).toContain('This style overrides any instruction');
+    expect(cleanup).toContain(
+      'keeps each "you" form (such as du/Sie) as spoken unless this style asks for another.',
+    );
 
     const alreadyPunctuated = appendCustomStyleToTemplate('BASE', 'Keep it brief!');
     expect(alreadyPunctuated).toContain('Apply this style: Keep it brief! Restyle only;');
@@ -217,5 +225,21 @@ describe('keyboardStyleRules', () => {
     expect(rewriteCustomStyleSentence('Write like a senior engineer')).toContain(
       'Apply this style to the full rewritten text without shortening or omitting any content.',
     );
+  });
+
+  it('sends the same custom style sentences from the Swift keyboard and desktop', () => {
+    const root = path.resolve(__dirname, '../../../..');
+    const swift = readFileSync(
+      path.join(
+        root,
+        'openwhispr-mobile/plugins/keyboard-extension/ios/DirectDictationConfig.swift',
+      ),
+      'utf8',
+    );
+    const desktop = readFileSync(path.join(root, 'src/config/prompts/toneStyle.ts'), 'utf8');
+    for (const sentence of [CUSTOM_STYLE_PRIORITY_INSTRUCTION, KEEP_CUSTOM_STYLE_ADDRESS]) {
+      expect(swift).toContain(JSON.stringify(sentence));
+      expect(desktop.replace(/\\'/g, "'")).toContain(sentence);
+    }
   });
 });

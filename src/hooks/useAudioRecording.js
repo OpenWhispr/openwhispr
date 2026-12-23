@@ -25,6 +25,7 @@ import {
 } from "../helpers/transforms";
 import { runTransformOnText } from "../services/runTransform";
 import {
+  clearAccessibilitySkipped,
   isAccessibilitySkipped,
   isPastePermissionNoticeDismissed,
   dismissPastePermissionNotice,
@@ -1384,6 +1385,12 @@ export const useAudioRecording = (toast, options = {}) => {
             });
           };
 
+          const clearSkippedAccessibilityOnPasteSuccess = () => {
+            if (!isAccessibilitySkipped()) return;
+            clearAccessibilitySkipped();
+            clipboardNoticeShownRef.current = false;
+          };
+
           const pasteTranscript = async () => {
             const generation = dictationErrorGenerationRef.current;
             const pasteOutcome = await whilePasting(() =>
@@ -1392,7 +1399,9 @@ export const useAudioRecording = (toast, options = {}) => {
                 ...pasteOptions,
               })
             );
-            if (
+            if (pasteOutcome.pasted) {
+              clearSkippedAccessibilityOnPasteSuccess();
+            } else if (
               pasteOutcome.reason === "accessibility-missing" &&
               generation === dictationErrorGenerationRef.current &&
               !startLockRef.current &&
@@ -1518,6 +1527,7 @@ export const useAudioRecording = (toast, options = {}) => {
             // failed paste keeps the final flash so the transcript stays
             // visible somewhere.
             if (pasteSucceeded) {
+              clearSkippedAccessibilityOnPasteSuccess();
               window.electronAPI?.hideDictationPreview?.();
             }
             pasted = pasteSucceeded;
@@ -1742,7 +1752,13 @@ export const useAudioRecording = (toast, options = {}) => {
           return null;
         }
       });
-      if (outcome?.success) return;
+      if (outcome?.success) {
+        if (isAccessibilitySkipped()) {
+          clearAccessibilitySkipped();
+          clipboardNoticeShownRef.current = false;
+        }
+        return;
+      }
 
       let copied = false;
       try {

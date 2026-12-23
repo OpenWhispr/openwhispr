@@ -576,10 +576,14 @@ public class LivePCMStreamingModule: Module {
     stateLock.unlock()
 
     if let recordingPcm { writer?.append(recordingPcm) }
+    // Measured here so JS doesn't walk every sample of every frame.
+    let levels = PcmLevels.measure(streamPcm)
     sendEvent("pcm-frame", [
       "audio": streamPcm.base64EncodedString(),
       "frameNumber": number,
       "timestampMs": timestampMs,
+      "rms": levels.rms,
+      "peak": levels.peak,
     ])
     if resumed {
       // Capture is back: the interruption's background time is no longer needed.

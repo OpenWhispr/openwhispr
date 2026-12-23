@@ -458,9 +458,82 @@ test("Don't show again persists across hook remounts without changing clipboard 
   assert.equal(h.manager.saves, 1);
 });
 
+test("successful paste clears skipped Accessibility flags while failed paste preserves them", async (t) => {
+  const h = await clipboardFallback(t);
+  globalThis.window.localStorage.setItem("pastePermissionNoticeDismissed", "true");
+  let seenFallback = null;
+  let nextOutcome = { pasted: false, reason: "accessibility-missing" };
+  h.manager.safePaste = async (_text, options) => {
+    seenFallback = options.allowClipboardFallback;
+    return nextOutcome;
+  };
+
+  await h.complete();
+  assert.equal(seenFallback, true);
+  assert.equal(globalThis.window.localStorage.getItem("accessibilitySkipped"), "true");
+  assert.equal(globalThis.window.localStorage.getItem("pastePermissionNoticeDismissed"), "true");
+
+  nextOutcome = { pasted: true };
+  await h.complete();
+  assert.equal(seenFallback, true);
+  assert.equal(globalThis.window.localStorage.getItem("accessibilitySkipped"), null);
+  assert.equal(globalThis.window.localStorage.getItem("pastePermissionNoticeDismissed"), null);
+
+  await h.complete();
+  assert.equal(seenFallback, false);
+});
+
+test("successful selection edit and held-back retry both clear skipped Accessibility flags", async (t) => {
+  const h = await clipboardFallback(t);
+  globalThis.window.localStorage.setItem("pastePermissionNoticeDismissed", "true");
+
+  // Failed selection edit preserves skipped flags.
+  h.api.replaceSelectedText = async () => ({ success: false, code: "target_changed" });
+  await React.act(async () =>
+    h.manager.callbacks.onTranscriptionComplete({
+      success: true,
+      text: finalText,
+      source: "local",
+      selectionEdit: { sessionId: "session-1" },
+    })
+  );
+  assert.equal(globalThis.window.localStorage.getItem("accessibilitySkipped"), "true");
+
+  // Successful selection edit clears skipped flags.
+  h.api.replaceSelectedText = async () => ({ success: true });
+  await React.act(async () =>
+    h.manager.callbacks.onTranscriptionComplete({
+      success: true,
+      text: finalText,
+      source: "local",
+      selectionEdit: { sessionId: "session-2" },
+    })
+  );
+  assert.equal(globalThis.window.localStorage.getItem("accessibilitySkipped"), null);
+  assert.equal(globalThis.window.localStorage.getItem("pastePermissionNoticeDismissed"), null);
+
+  // Held-back paste retry succeeding clears skipped flags too.
+  globalThis.window.localStorage.setItem("accessibilitySkipped", "true");
+  globalThis.window.localStorage.setItem("pastePermissionNoticeDismissed", "true");
+  let pasteCalls = 0;
+  h.manager.safePaste = async () => {
+    pasteCalls += 1;
+    return pasteCalls === 1 ? { pasted: false, reason: "modifiers-held" } : { pasted: true };
+  };
+  await h.complete();
+  assert.equal(globalThis.window.localStorage.getItem("accessibilitySkipped"), "true");
+  const retryAction = h.toasts.at(-1).actions.find((action) => action.icon === "retry");
+  assert.ok(retryAction, "held-back paste card should offer Retry");
+  await React.act(async () => {
+    await retryAction.onClick();
+  });
+  assert.equal(globalThis.window.localStorage.getItem("accessibilitySkipped"), null);
+  assert.equal(globalThis.window.localStorage.getItem("pastePermissionNoticeDismissed"), null);
+});
+
 test("successful paste, auto-paste off, and unclassified no-ops never warn", async (t) => {
   const h = await clipboardFallback(t);
-  for (const outcome of [{ pasted: true }, { pasted: false }]) {
+  for (const outcome of [{ pasted: false }, { pasted: true }]) {
     h.manager.safePaste = async () => outcome;
     await h.complete();
     assert.equal(h.toasts.length, 0);

@@ -3284,7 +3284,14 @@ declare global {
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
         audioBlob: ArrayBuffer,
-        options?: { model?: string; language?: string }
+        options?: {
+          model?: string;
+          language?: string;
+          session?: string;
+          closeSession?: boolean;
+          cacheOnly?: boolean;
+          includeTimings?: boolean;
+        }
       ) => Promise<ParakeetTranscriptionResult>;
       checkParakeetInstallation: (
         verifyRuntime?: "offline" | "online"
@@ -4019,6 +4026,8 @@ declare global {
       cloudReason?: (
         text: string,
         opts: {
+          requestId?: string;
+          timeoutSeconds?: number;
           model?: string;
           agentName?: string;
           customDictionary?: string[];
@@ -4038,23 +4047,20 @@ declare global {
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        text?: string;
-        model?: string;
-        provider?: string;
-        promptMode?: string;
-        matchType?: string;
-        screenContextApplied?: boolean;
-        /** Managed cleanup can return the raw transcript after an empty model reply. */
-        cleanupApplied?: boolean;
-        error?: string;
-        code?: string;
-        status?: number;
-        messageKey?: string;
-        messageParams?: Record<string, string | number>;
-      }>;
-      cancelCloudReason?: () => void;
+      ) => Promise<
+        {
+          success: boolean;
+          text?: string;
+          model?: string;
+          provider?: string;
+          promptMode?: string;
+          matchType?: string;
+          screenContextApplied?: boolean;
+          /** Managed cleanup can return the raw transcript after an empty model reply. */
+          cleanupApplied?: boolean;
+        } & Partial<IpcErrorFields>
+      >;
+      cancelCloudReason?: (requestId?: string) => void;
       cloudStreamingUsage?: (
         text: string,
         audioDurationSeconds: number,

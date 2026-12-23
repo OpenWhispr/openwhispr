@@ -120,7 +120,7 @@ export async function extractWavRange(
   return destination;
 }
 
-/** Splits windows into pieces of at most maxMs and drops pieces shorter than minMs. */
+/** Drops scraps shorter than minMs unless the recorder flagged missing audible audio. */
 export function splitWindows(windows: AudioWindow[], maxMs: number, minMs: number): AudioWindow[] {
   const pieces: AudioWindow[] = [];
   // A non-positive step would never advance the loop.
@@ -129,7 +129,7 @@ export function splitWindows(windows: AudioWindow[], maxMs: number, minMs: numbe
     if (!Number.isFinite(window.startMs) || !Number.isFinite(window.endMs)) continue;
     for (let startMs = window.startMs; startMs < window.endMs; startMs += maxMs) {
       const endMs = Math.min(startMs + maxMs, window.endMs);
-      if (endMs - startMs >= minMs) pieces.push({ startMs, endMs });
+      if (window.replayTail || endMs - startMs >= minMs) pieces.push({ ...window, startMs, endMs });
     }
   }
   return pieces;
@@ -195,8 +195,8 @@ export async function splitWindowsAtSilence(
     let cursor = window.startMs;
     while (cursor < window.endMs) {
       if (window.endMs - cursor <= maxMs) {
-        if (window.endMs - cursor >= minMs) {
-          pieces.push({ startMs: cursor, endMs: window.endMs });
+        if (window.replayTail || window.endMs - cursor >= minMs) {
+          pieces.push({ ...window, startMs: cursor });
         }
         break;
       }

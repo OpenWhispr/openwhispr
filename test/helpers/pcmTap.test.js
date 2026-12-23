@@ -223,3 +223,80 @@ test("close discards the copy and releases the context", async (t) => {
   assert.equal(contexts[0].closed, 1);
   assert.equal(await tap.stop(), null);
 });
+
+test("onCheckpoint emits prefix WAVs at 17.5s and +14s and tags the final WAV with sessionId", async (t) => {
+  const { nodes } = installFakes(t);
+  const { PcmTap } = await load();
+  const checkpoints = [];
+  const { tap, clock } = await attachedTap(PcmTap, {
+    onCheckpoint: async (wavBuf, sessionId) => {
+      checkpoints.push({ bytes: wavBuf.byteLength, sessionId });
+      return { success: true };
+    },
+  });
+
+  const pushSeconds = (sec) => {
+    nodes[0].reply(Int16Array.from({ length: sec * 16000 }, () => 42).buffer);
+  };
+
+  pushSeconds(10);
+  await ready();
+  assert.equal(checkpoints.length, 0, "short dictations send zero checkpoints");
+
+  pushSeconds(8); // 18s >= 17.5s
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(checkpoints.length, 1);
+  assert.equal(checkpoints[0].bytes, 44 + 18 * 16000 * 2);
+
+  pushSeconds(14); // 32s >= 32s
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(checkpoints.length, 2);
+  assert.equal(checkpoints[1].sessionId, checkpoints[0].sessionId);
+
+  clock.now = 32000;
+  const finalWav = await tap.stop();
+  assert.equal(finalWav.sessionId, checkpoints[0].sessionId);
+});
+
+test("onCheckpoint disables further checkpoints and omits sessionId when backend reports skipped", async (t) => {
+  const { nodes } = installFakes(t);
+  const { PcmTap } = await load();
+  let calls = 0;
+  const { tap, clock } = await attachedTap(PcmTap, {
+    onCheckpoint: async () => {
+      calls += 1;
+      return { success: true, skipped: true };
+    },
+  });
+
+  nodes[0].reply(Int16Array.from({ length: 18 * 16000 }, () => 7).buffer);
+  await new Promise((r) => setTimeout(r, 10));
+  nodes[0].reply(Int16Array.from({ length: 20 * 16000 }, () => 7).buffer);
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(calls, 1);
+  clock.now = 38000;
+  const finalWav = await tap.stop();
+  assert.equal(finalWav.sessionId, undefined);
+});
+
+test("stop preserves sessionId even when an already-dispatched checkpoint is still in flight", async (t) => {
+  const { nodes } = installFakes(t);
+  const { PcmTap } = await load();
+  let resolveCheckpoint;
+  const { tap, clock } = await attachedTap(PcmTap, {
+    onCheckpoint: () =>
+      new Promise((resolve) => {
+        resolveCheckpoint = resolve;
+      }),
+  });
+
+  nodes[0].reply(Int16Array.from({ length: 18 * 16000 }, () => 11).buffer);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(typeof resolveCheckpoint, "function");
+
+  clock.now = 18000;
+  const finalWav = await tap.stop();
+  assert.match(finalWav.sessionId, /^tap-/);
+  resolveCheckpoint({ success: true });
+});

@@ -1799,7 +1799,8 @@
     "remove": "移除快捷鍵",
     "addAnother": "新增其他快捷鍵",
     "duplicate": "已新增",
-    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快捷鍵。請按 {{alternative}}，或再加一個按鍵。"
+    "singleModifierNeedsRightSide": "{{key}} 單獨無法作為快捷鍵。請按 {{alternative}}，或再加一個按鍵。",
+    "altGrNeedsNoOtherKey": "AltGr 無法與其他按鍵組合。請單獨使用 AltGr，或改用其他修飾鍵。"
   },
   "languageSelector": {
     "noLanguagesFound": "找不到語言",
@@ -5801,7 +5802,10 @@
     "prompt": {
       "title": "助理提示詞",
       "description": "用於語音助理內嵌編輯的系統提示詞。留空時會回復為內建預設值。"
-    }
+    },
+    "shortcutMissingTitle": "尚未設定快捷鍵",
+    "shortcutMissingDescription": "設定語音助理快捷鍵，以便在任何應用程式中觸發。",
+    "shortcutMissingAction": "設定快捷鍵"
   },
   "agentMode": {
     "settings": {
@@ -7905,6 +7909,7 @@
     "timeout": "{{provider}} 回應逾時。",
     "unreachable": "無法連線到 {{provider}}。請檢查你的網路連線。",
     "noResponse": "未能收到 {{provider}} 的回應。請檢查你的 API 金鑰和網路連線。",
+    "proxyFailed": "系統代理伺服器拒絕了連線。請檢查代理伺服器設定。",
     "unknown": "{{provider}} 回傳了意外的錯誤。",
     "keyMissing": "尚未為 {{provider}} 設定 API 金鑰。請在「設定 → 語言模型」中新增。",
     "credentialChanged": "轉寫完成前，{{provider}} API 金鑰已變更。請重試以使用新金鑰。",
@@ -7986,7 +7991,7 @@
       },
       "email": {
         "to": "收件者：莎拉",
-        "formal": "莎拉您好：\n\n感謝您今天撥冗。我會在週四前寄出更新後的提案。在那之前若有任何需要，請隨時告訴我。\n\n敬祝 順心",
+        "formal": "莎拉你好：\n\n感謝你今天撥冗。我會在週四前寄出更新後的提案。在那之前若有任何需要，請隨時告訴我。\n\n敬祝 順心",
         "casual": "莎拉你好：\n\n今天謝啦。週四前我把更新後的提案寄給你，之前有需要再跟我說。\n\n謝謝",
         "excited": "莎拉你好：\n\n非常感謝你今天抽空！週四前我會寄出更新後的提案。之前有任何需要都可以跟我說！\n\n謝謝"
       },

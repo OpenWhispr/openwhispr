@@ -97,9 +97,9 @@ test("a merge that puts back an earlier version is refused", () => {
   assert.throws(() => readPublicationDir(directory, trusted), /merge commit/);
 });
 
-const symlinks = process.platform === "win32" && "creating symlinks needs privileges on Windows";
+const { needsSymlinks } = require("../../test/helpers/harness/symlinks.js");
 
-test("a published version replaced by a symlink is refused", { skip: symlinks }, () => {
+test("a published version replaced by a symlink is refused", needsSymlinks, () => {
   const { directory, commit } = branch(2);
   const first = path.join(directory, "v2", "history", "1.json");
   fs.rmSync(first);
@@ -108,7 +108,7 @@ test("a published version replaced by a symlink is refused", { skip: symlinks },
   assert.throws(() => readPublicationDir(directory, trusted), /lost or changed a published/);
 });
 
-test("a manifest that is a symlink is refused", { skip: symlinks }, () => {
+test("a manifest that is a symlink is refused", needsSymlinks, () => {
   const { directory } = branch(2);
   const manifest = path.join(directory, "v2", "manifest.json");
   fs.rmSync(manifest);
