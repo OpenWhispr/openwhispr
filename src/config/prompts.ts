@@ -455,7 +455,7 @@ export function buildSpokenNoteQuestion(question: string, notes: string): string
     quotedLibraryNotes(notes),
     "",
     "Question: " + question,
-    'Answer the question in one sentence. If the answer is missing, reply only "The notes don’t say."',
+    'Answer briefly in the requested format. If the answer is missing, reply only "The notes don’t say."',
   ].join("\n");
 }
 

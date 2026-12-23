@@ -203,6 +203,22 @@ test("contextual terms stay with the user's history and notes", async () => {
   }
 });
 
+test("local note queries retain qualifications and exclude response formatting", async () => {
+  const { localNoteQuestion } = await import("../../../src/services/voice/voiceRequests.ts");
+  assert.equal(
+    localNoteQuestion("What color is the library door in my notes? Reply with the color only.")
+      ?.query,
+    "library door"
+  );
+  assert.equal(
+    localNoteQuestion("In my notes, what color is the library’s door?")?.query,
+    "library door"
+  );
+  const qualified = "According to my July notes, what color is the library door?";
+  assert.equal(localNoteQuestion(qualified)?.query, qualified);
+  assert.equal(localNoteQuestion("What color is the library door?"), undefined);
+});
+
 test("punctuation in a transcript does not hide a direct question about note evidence", async () => {
   const { isVoiceNoteQuestion, voiceNoteSubject } =
     await import("../../../src/services/voice/voiceRequests.ts");

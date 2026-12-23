@@ -847,6 +847,51 @@ test("offline voice asks for a missing spelling and answers the correction witho
   assert.match(prompts.at(-1).join(" "), /Pavo/);
 });
 
+test("offline assistant searches the note subject and preserves the user's response format", async (t) => {
+  const note = {
+    id: 7,
+    space_id: 1,
+    title: "Snippet",
+    content: "The orchard delivery is on Thursday at noon.",
+  };
+  const searches = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+    electronAPI: {
+      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
+      getPrivateSpaceId: async () => 1,
+      semanticSearchNotes: async (query, _limit, _space, _folder, spaceIds) => {
+        searches.push([query, spaceIds]);
+        return query === "orchard delivery" ? [note] : [];
+      },
+      getNote: async () => note,
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  const prompts = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    prompts.push(messages.at(-1).content);
+    yield { type: "content", text: "Thursday" };
+  });
+  const content =
+    "According to my notes, what day is the orchard delivery? Answer with the weekday only.";
+  for (const options of [
+    {},
+    { voice: { replyLanguage: "en", speech: { onText() {}, onEnd() {} } } },
+  ]) {
+    await fixture.engine.send(content, [{ id: "u", role: "user", content }], options);
+    assert.deepEqual(searches.at(-1), ["orchard delivery", [1]]);
+    assert.ok(prompts.at(-1).includes(note.content));
+    assert.ok(prompts.at(-1).includes(content));
+  }
+});
+
 test("offline questions use matching snippets without sending the clock as evidence", async (t) => {
   const notes = [
     { id: 7, space_id: 1, title: "Picnic", content: "Bring apples." },

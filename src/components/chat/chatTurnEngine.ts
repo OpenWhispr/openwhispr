@@ -131,10 +131,9 @@ import {
 import {
   isNoteLookup,
   isSnippetReadback,
-  isVoiceNoteQuestion,
+  localNoteQuestion,
   standaloneVoiceDefinition,
   toolFreeVoiceReply,
-  voiceNoteSubject,
 } from "../../services/voice/voiceRequests";
 import type { SpokenLanguage } from "../../services/voice/types";
 import type { SharedDictionaryWord } from "../../services/tools/dictionaryTool";
@@ -1336,13 +1335,13 @@ export function createChatTurnEngine(
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
       const standaloneCalculation =
         inferenceScope === "dictationAgent" && isStandaloneCalculation(userText);
-      const standaloneVoice =
-        options?.voice &&
-        !options.selectedContext &&
+      const standaloneInput =
+        !options?.selectedContext &&
         !requestedAttachment &&
         !groundingNote &&
         !turnOptions.noteContext &&
         !skillBlocks.length;
+      const standaloneVoice = options?.voice && standaloneInput;
       const toolFreeVoice =
         standaloneVoice &&
         !supportsTools &&
@@ -1420,20 +1419,33 @@ export function createChatTurnEngine(
         (inferenceScope === "dictationAgent" &&
           Boolean(requestedAttachment) &&
           Boolean(registry?.get("search_notes")));
+      const typedLocalRequest =
+        inferenceScope === "dictationAgent" &&
+        llmMode === "local" &&
+        !supportsTools &&
+        standaloneInput &&
+        !options?.voice &&
+        !options?.requestText &&
+        !scope;
+      const noteQuestion =
+        (simpleVoiceRequest || typedLocalRequest) && !options?.plainTextResponse
+          ? localNoteQuestion(userText)
+          : undefined;
+      const noteSubject = noteQuestion?.subject;
       const [excerpts, attendeesContext] = await Promise.all([
-        skipAutomaticRag ? [] : getRAGExcerpts(userText, scopeSpaceIds, scope, protectNotes),
+        skipAutomaticRag
+          ? []
+          : getRAGExcerpts(noteQuestion?.query ?? userText, scopeSpaceIds, scope, protectNotes),
         connectorsOffered
           ? buildNoteAttendeesContext(turnOptions.noteMeeting, draftsSendFromGmail)
           : "",
       ]);
       if (cancelled()) return;
       // A tool-free model can still answer from matching local snippets.
-      const spokenNoteQuestion =
-        simpleVoiceRequest && !options.plainTextResponse && isVoiceNoteQuestion(userText);
-      const noteSubject = spokenNoteQuestion ? voiceNoteSubject(userText) : undefined;
+      const focusedNoteQuestion = noteQuestion && (simpleVoiceRequest || !!noteSubject);
       const evidence = noteSubject ? selectSpokenNoteExcerpts(noteSubject, excerpts) : excerpts;
       const ragContext = evidence.map((excerpt) => JSON.stringify(excerpt)).join("\n\n");
-      if (toolFreeVoice && !ragContext && (isNoteLookup(userText) || spokenNoteQuestion)) {
+      if (!ragContext && (focusedNoteQuestion || (toolFreeVoice && isNoteLookup(userText)))) {
         toolFreeReply = excerpts.length
           ? "I couldn't verify that detail in the matching notes."
           : "I couldn't find a matching note in the available context.";
@@ -1573,7 +1585,7 @@ export function createChatTurnEngine(
             ? {
                 ...message,
                 content:
-                  spokenNoteQuestion && libraryContext
+                  focusedNoteQuestion && libraryContext
                     ? buildSpokenNoteQuestion(message.content, libraryContext)
                     : `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}${noteReference}`,
               }
