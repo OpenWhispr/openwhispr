@@ -165,6 +165,24 @@ test("a failed save never replaces what was typed or synced after it", async (t)
   assert.ok(!app.afterRestart().includes("older words"));
 });
 
+test("a failing save never replaces an edit synced before its failure is known", async (t) => {
+  const app = await openApp(t);
+  if (!app) return;
+  const [note] = app.notes;
+  await app.show(note);
+  await app.type(note, TEXT);
+  const held = deferred();
+  app.write = (name) => name === "updateNote" && held.promise;
+  await app.pause();
+  app.db().updateNote(note.id, { content: "typed on another device" });
+  app.write = () => {};
+  held.resolve({ answer: { success: false, error: "disk" } });
+  await app.settle();
+  await app.quit();
+  await app.timeOut();
+  closedOnlyAfterSaving(app, TEXT, "typed on another device");
+});
+
 test("Reset app data restarts without asking about the notes it erased", async (t) => {
   const app = await openApp(t);
   if (!app) return;

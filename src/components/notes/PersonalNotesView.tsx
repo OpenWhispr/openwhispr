@@ -126,6 +126,7 @@ import {
 } from "../../lib/noteEditorPendingSave";
 import {
   dropUnsavedNoteWrites,
+  hasFailedNoteWrite,
   sendNoteWrite,
   setNoteEditorFlush,
   withUnsavedEdits,
@@ -876,6 +877,16 @@ export default function PersonalNotesView({
     [commitDraft]
   );
 
+  // A note changed elsewhere while its save was failing: the draft takes the newer text, and the
+  // failed edits go to a copy.
+  const resyncDraftAfterFailure = useCallback(
+    (noteId: number) => {
+      const row = openNoteRowRef.current;
+      if (row && hasFailedNoteWrite(noteId)) resyncDraftAfterSave(noteId, row);
+    },
+    [resyncDraftAfterSave]
+  );
+
   const scheduleDocumentSave = useCallback(
     (
       snapshot: NoteEditorDraft,
@@ -901,7 +912,9 @@ export default function PersonalNotesView({
               updates: documentSaveUpdates(pending),
             });
             if (result?.success) resyncDraftAfterSave(pending.noteId, result.note);
+            else resyncDraftAfterFailure(pending.noteId);
           } catch (err) {
+            resyncDraftAfterFailure(pending.noteId);
             logger.warn("Failed to save note", { error: (err as Error).message }, "notes");
           } finally {
             setIsSaving(false);
@@ -910,7 +923,7 @@ export default function PersonalNotesView({
       };
       pendingDocumentRef.current = pending;
     },
-    [resyncDraftAfterSave, writePendingSave]
+    [resyncDraftAfterFailure, resyncDraftAfterSave, writePendingSave]
   );
 
   const scheduleEnhancedSave = useCallback(
@@ -933,7 +946,9 @@ export default function PersonalNotesView({
               updates: enhancedSaveUpdates(pending),
             });
             if (result?.success) resyncDraftAfterSave(pending.noteId, result.note);
+            else resyncDraftAfterFailure(pending.noteId);
           } catch (err) {
+            resyncDraftAfterFailure(pending.noteId);
             logger.warn(
               "Failed to save enhanced note content",
               { error: (err as Error).message },
@@ -946,7 +961,7 @@ export default function PersonalNotesView({
       };
       pendingEnhancedRef.current = pending;
     },
-    [resyncDraftAfterSave, writePendingSave]
+    [resyncDraftAfterFailure, resyncDraftAfterSave, writePendingSave]
   );
 
   const handleTitleChange = useCallback(

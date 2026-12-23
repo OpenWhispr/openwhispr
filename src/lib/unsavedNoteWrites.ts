@@ -17,11 +17,9 @@ interface UnsavedWrite {
   updates: PendingNoteUpdates;
   readonly send: SendNoteWrite<unknown>;
   readonly copy: (write: PendingNoteWrite) => Promise<boolean>;
-  failed: boolean;
+  state: "saving" | "failed" | "retrying";
   /** The note as its editor last had it from the store when the save was sent. */
   readonly opened: StoredText | null;
-  /** The note as stored when the save first failed, or as `opened` when it couldn't be read. */
-  stored?: StoredText;
   /** The note changed elsewhere since, so its editor doesn't show these edits: they get a copy. */
   apart?: boolean;
 }
@@ -31,6 +29,8 @@ type SendNoteWrite<T> = (write: PendingNoteWrite) => Promise<{ result: T; kept: 
 
 const unsaved = new Set<UnsavedWrite>();
 const running = new Set<Promise<unknown>>();
+// The text last saved from each note here, which the store may not have given its editor back yet.
+const lastSaved = new Map<number, PendingNoteUpdates>();
 let flushEditor: (() => void) | null = null;
 
 const readStored = async (noteId: number): Promise<NoteItem | null | undefined> => {
@@ -61,8 +61,7 @@ export function dropUnsavedNoteWrites(noteId: number, savedFields?: readonly str
   }
 }
 
-function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>, isRetry = false): Promise<T> {
-  entry.failed = false;
+function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>): Promise<T> {
   const attempt = async () => {
     let kept = false;
     try {
@@ -73,8 +72,7 @@ function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>, isRetry = false): P
       if (kept) {
         unsaved.delete(entry);
       } else {
-        if (!isRetry) entry.stored = (await readStored(entry.noteId)) ?? entry.opened ?? undefined;
-        entry.failed = true;
+        entry.state = "failed";
       }
     }
   };
@@ -90,19 +88,35 @@ export function sendNoteWrite<T>(
   copy: (write: PendingNoteWrite) => Promise<boolean>
 ): Promise<T> {
   dropUnsavedNoteWrites(write.noteId, Object.keys(write.updates));
-  const entry: UnsavedWrite = { ...write, opened, send, copy, failed: false };
+  const sendAndNote: SendNoteWrite<T> = async (current) => {
+    const sent = await send(current);
+    if (sent.kept) {
+      lastSaved.set(current.noteId, { ...lastSaved.get(current.noteId), ...current.updates });
+    }
+    return sent;
+  };
+  const entry: UnsavedWrite = { ...write, opened, send: sendAndNote, copy, state: "saving" };
   unsaved.add(entry);
-  return run(entry, send);
+  return run(entry, sendAndNote);
 }
 
 // A note changed since (another device's edit), or that may have been, keeps its text; these edits
 // go to a copy. A rename or a clear has no text for a copy, so not knowing doesn't stop it.
-const changedSince = ({ stored, updates }: UnsavedWrite, note: StoredText): boolean =>
-  stored
-    ? TEXT_FIELDS.some((field) => field in updates && (note[field] ?? "") !== (stored[field] ?? ""))
-    : carriesTypedText(updates);
+// Compared with what the editor had, never with a read made after the failure: that one may already
+// hold the other device's edit.
+function changedSince({ noteId, opened, updates }: UnsavedWrite, note: StoredText): boolean {
+  if (!opened) return carriesTypedText(updates);
+  // `updates` too: a save can be stored and still report a failure.
+  const known = [opened, updates, lastSaved.get(noteId) ?? {}];
+  return TEXT_FIELDS.some(
+    (field) =>
+      field in updates &&
+      !known.some((text) => field in text && (text[field] ?? "") === (note[field] ?? ""))
+  );
+}
 
 function retry(entry: UnsavedWrite): void {
+  entry.state = "retrying";
   const send: SendNoteWrite<unknown> = async ({ noteId }) => {
     const note = await readStored(noteId);
     // A newer save or a discard took these edits over during the read.
@@ -113,7 +127,7 @@ function retry(entry: UnsavedWrite): void {
     return changed ? { result: null, kept: await entry.copy(write) } : entry.send(write);
   };
   // A failure is kept again, and saveNoteEdits reports it.
-  void run(entry, send, true).catch(() => {});
+  void run(entry, send).catch(() => {});
 }
 
 /**
@@ -124,16 +138,23 @@ export function withUnsavedEdits(note: NoteItem): NoteItem {
   let shown = note;
   for (const entry of unsaved) {
     if (entry.noteId !== note.id || entry.apart) continue;
-    // A first attempt still under way has nothing to compare with yet.
-    if ((entry.stored || entry.failed) && changedSince(entry, note)) {
+    // A first attempt still under way may yet be stored.
+    if (entry.state !== "saving" && changedSince(entry, note)) {
       entry.apart = true;
-      if (entry.failed) retry(entry);
+      if (entry.state === "failed") retry(entry);
       continue;
     }
     const { clear_fields: _clears, ...edits } = entry.updates;
     shown = { ...shown, ...edits };
   }
   return shown;
+}
+
+/** Whether edits its editor shows failed to save, and aren't being tried again. */
+export function hasFailedNoteWrite(noteId: number): boolean {
+  return [...unsaved].some(
+    (entry) => entry.noteId === noteId && entry.state === "failed" && !entry.apart
+  );
 }
 
 /** The open editor's own pending edits; null when no editor is open. */
@@ -150,7 +171,7 @@ export async function saveNoteEdits(): Promise<boolean> {
       await Promise.allSettled(running);
       continue;
     }
-    const failed = [...unsaved].filter((entry) => entry.failed);
+    const failed = [...unsaved].filter((entry) => entry.state === "failed");
     if (failed.length === 0) return true;
     if (retried) return false;
     retried = true;
