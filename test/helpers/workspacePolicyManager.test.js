@@ -2125,6 +2125,55 @@ test("scheduled refresh upgrades null accountId to the bound account before firi
   assert.equal(removals[0].workspaceId, "ws-managed");
 });
 
+test("a throttled refresh once bound keeps the managed evidence its scheduled refresh needs", async (t) => {
+  const removals = [];
+  let validatedAccountId = "account-a";
+  let calls = 0;
+  const managed = validPolicy();
+  managed.data.managedBy = ["ws-managed"];
+  const answers = [
+    response(200, managed),
+    response(200, { data: { managed: false, policy: null, policyUpdatedAt: null } }),
+    response(401, {
+      code: "WORKSPACE_MEMBER_REMOVED",
+      workspaceId: "ws-managed",
+      removedAt: "2026-11-20T00:00:00.000Z",
+    }),
+  ];
+  const context = setup(async () => answers[calls++], {
+    getValidatedAccountId: () => validatedAccountId,
+    minimumAttemptIntervalMs: 50,
+    successfulRefreshMs: 60_000,
+    onWorkspaceRemoval: (r) => removals.push(r) > 0,
+  });
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  validatedAccountId = null;
+  context.tokenState.token = "token-b";
+  context.tokenState.generation = 2;
+  await context.manager.getPolicy({ expectedAuthGeneration: 2 });
+
+  // The account binds, and a refused caller's refresh is throttled into a scheduled one.
+  validatedAccountId = "account-a";
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 2,
+    refresh: true,
+  });
+  assert.equal(calls, 2);
+
+  for (let i = 0; i < 100 && calls < 3; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls, 3);
+  assert.deepEqual(
+    removals.map(({ accountId, workspaceId }) => [accountId, workspaceId]),
+    [["account-a", "ws-managed"]]
+  );
+});
+
 test("rotated bearer promotes a managed verdict without removals once bound, without rewriting on heldPolicy", async (t) => {
   let validatedAccountId = null;
   const context = setup(
