@@ -205,6 +205,45 @@ async function addToCopy(
   return result.note;
 }
 
+const sameText = (a: string | null | undefined, b: string | null | undefined) =>
+  (a ?? "") === (b ?? "");
+
+/**
+ * Later saves of a vanished note go on in its copy, while the text there is what the app last put
+ * in it. Null when it isn't: the user wrote in the copy, shared it with a team or deleted it.
+ */
+async function saveToCopy(
+  copyId: number,
+  { noteId, updates }: PendingNoteWrite
+): Promise<boolean | null> {
+  const api = window.electronAPI;
+  const row = await api.getNote(copyId).catch(() => undefined);
+  if (row === undefined) return false;
+  if (!row || row.deleted_at) return null;
+  if (getSpacesValue().find((space) => space.id === row.space_id)?.kind === "team") return null;
+  const lastStored = () => {
+    const copy = editCopies.get(noteId);
+    return copy?.note.id === copyId ? copy.stored : {};
+  };
+  const stored = lastStored();
+  const theirs = COPIED_FIELDS.filter(
+    (field) =>
+      field in updates &&
+      !sameText(row[field], stored[field]) &&
+      !sameText(row[field], updates[field])
+  );
+  if (theirs.some((field) => field !== "title")) return null;
+  // A copy the user renamed keeps its name.
+  const { title, ...text } = updates;
+  const write = theirs.includes("title") ? text : updates;
+  if (Object.keys(write).length === 0) return true;
+  const result = await api.updateNote(copyId, write).catch(() => null);
+  if (!result?.success) return false;
+  const { clear_fields: _clears, ...saved } = write;
+  editCopies.set(noteId, { note: result.note ?? row, stored: { ...lastStored(), ...saved } });
+  return true;
+}
+
 interface PersonalNotesViewProps {
   onOpenSettings?: (section: string) => void;
   meetingRecordingRequest?: {
@@ -413,27 +452,27 @@ export default function PersonalNotesView({
       // The note being recorded: the edits join the copy the recording goes on in.
       const recordingCopyId = await rescueRecordingNote(write.noteId);
       if (recordingCopyId != null && recordingCopyId !== write.noteId) {
-        const result = await api.updateNote(recordingCopyId, write.updates).catch(() => null);
-        if (!result?.success) {
+        const saved = await saveToCopy(recordingCopyId, write);
+        if (saved === false) {
           logger.warn("Failed to save edits to a recording's new note", { error }, "notes");
         }
-        return result?.success === true;
+        if (saved !== null) return saved;
       }
       const copies = lostNoteCopiesRef.current;
       const earlier = copies.get(write.noteId);
       const earlierCopy = earlier ? await earlier : null;
       if (earlierCopy) {
-        const result = await api.updateNote(earlierCopy.id, write.updates).catch(() => null);
-        if (!result?.success) {
+        const saved = await saveToCopy(earlierCopy.id, write);
+        if (saved === false) {
           logger.warn("Failed to save edits to a vanished note's copy", { error }, "notes");
         }
-        return result?.success === true;
+        if (saved !== null) return saved;
       }
       if (!carriesTypedText(write.updates)) {
         logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
         return true;
       }
-      // The first refusal, or the earlier copy failed: this write makes the copy.
+      // The first refusal, or the earlier copy failed or is the user's now: this write makes one.
       const attempt = copyLostNote(write, context);
       copies.set(write.noteId, attempt);
       const copy = await attempt;
