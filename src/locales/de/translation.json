@@ -4020,6 +4020,17 @@
     }
   },
   "models": {
+    "computerControl": {
+      "title": "Computersteuerung",
+      "hint": "Der Assistent nutzt Daten der Bedienungshilfen, um Steuerelemente zu bedienen. Zum Lesen von Screenshots ist ein Vision-Modell erforderlich.",
+      "unsupported": "Keine Computersteuerung",
+      "experimental": "Experimentelle Computersteuerung",
+      "capable": "Desktop-Werkzeuge verfügbar",
+      "memory": "Der geschätzte verfügbare Arbeitsspeicher reicht für keines der vorgeschlagenen Modelle aus.",
+      "unknown": "Der Arbeitsspeicher konnte nicht ermittelt werden. Prüfe vor dem Herunterladen die Speicherempfehlung.",
+      "slow": "Die lokale Steuerung kann auf diesem Computer langsam reagieren.",
+      "budget": "Etwa {{gb}} GB Arbeitsspeicher oder mehr empfohlen"
+    },
     "learnMore": "Mehr erfahren",
     "noneAvailable": "Keine Modelle verfügbar",
     "legacy": "Veraltet",
@@ -6651,6 +6662,13 @@
       }
     },
     "desktopModes": {
+      "modelUnsupported": "Dieses lokale Modell kann Fragen beantworten, aber den Computer nicht steuern.",
+      "modelExperimental": "Die Computersteuerung ist mit diesem lokalen Modell experimentell. Prüfe jede Aktion.",
+      "modelTools": "Dieses Modell kann Bedienungshilfen nutzen. Zum Lesen von Screenshots ist ein Vision-Modell erforderlich.",
+      "viewRecommendedModels": "Empfohlene Modelle anzeigen",
+      "modelUnavailable": "Nicht verfügbar",
+      "screenOff": "Die Computersteuerung benötigt den Bildschirmkontext. Prüfe diese Berechtigung in den Einstellungen des Sprachassistenten.",
+      "enableAssistantScreen": "Aktiviere für die Computersteuerung den Sprachassistenten und prüfe dann den Bildschirmkontext. Damit wechselst du vom Chat-Modell zum Modell des Sprachassistenten.",
       "menuTitle": "Desktop-Steuerungsmodus",
       "ariaLabel": "Desktop-Modus: {{mode}}",
       "assist": {

@@ -3926,6 +3926,17 @@
     }
   },
   "models": {
+    "computerControl": {
+      "title": "电脑控制",
+      "hint": "助手通过辅助功能数据操作控件。读取截图需要视觉模型。",
+      "unsupported": "不支持电脑控制",
+      "experimental": "电脑控制（实验性）",
+      "capable": "可使用桌面工具",
+      "memory": "根据估算，这台电脑的可用内存不足以运行任何推荐模型。",
+      "unknown": "无法读取内存容量。请在下载前查看建议的内存配置。",
+      "slow": "在这台电脑上使用本地模型控制电脑时，响应可能较慢。",
+      "budget": "建议配备约 {{gb}} GB 或更多内存"
+    },
     "learnMore": "了解更多",
     "noneAvailable": "没有可用的模型",
     "legacy": "旧版",
@@ -6281,6 +6292,13 @@
       }
     },
     "desktopModes": {
+      "modelUnsupported": "此本地模型可以回答问题，但无法控制电脑。",
+      "modelExperimental": "此本地模型的电脑控制功能尚处于实验阶段。请逐一检查每项操作。",
+      "modelTools": "此模型可以使用辅助功能工具。读取截图需要视觉模型。",
+      "viewRecommendedModels": "查看推荐模型",
+      "modelUnavailable": "不可用",
+      "screenOff": "控制电脑需要屏幕上下文。请在“语音助手”设置中检查共享权限。",
+      "enableAssistantScreen": "如需控制电脑，请先开启“语音助手”，再检查屏幕上下文设置。开启后将从聊天模型切换到语音助手模型。",
       "menuTitle": "桌面控制模式",
       "ariaLabel": "桌面模式：{{mode}}",
       "assist": {

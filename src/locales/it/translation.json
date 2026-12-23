@@ -3928,6 +3928,17 @@
     }
   },
   "models": {
+    "computerControl": {
+      "title": "Controllo del computer",
+      "hint": "L’assistente usa i dati di accessibilità per azionare i controlli. Per leggere gli screenshot serve un modello di visione.",
+      "unsupported": "Nessun controllo del computer",
+      "experimental": "Controllo sperimentale del computer",
+      "capable": "Strumenti desktop disponibili",
+      "memory": "La memoria disponibile stimata su questo computer non è sufficiente per nessuno dei modelli suggeriti.",
+      "unknown": "Impossibile determinare la quantità di memoria. Controlla la RAM consigliata prima del download.",
+      "slow": "Il controllo locale potrebbe rispondere lentamente su questo computer.",
+      "budget": "Si consigliano circa {{gb}} GB di RAM o più"
+    },
     "learnMore": "Scopri di più",
     "noneAvailable": "Nessun modello disponibile",
     "legacy": "Obsoleto",
@@ -6305,6 +6316,13 @@
       }
     },
     "desktopModes": {
+      "modelUnsupported": "Questo modello locale può rispondere alle domande, ma non può controllare il computer.",
+      "modelExperimental": "Il controllo del computer è sperimentale con questo modello locale. Verifica ogni azione.",
+      "modelTools": "Questo modello può usare gli strumenti di accessibilità. Per leggere gli screenshot serve un modello di visione.",
+      "viewRecommendedModels": "Vedi i modelli consigliati",
+      "modelUnavailable": "Non disponibile",
+      "screenOff": "Il controllo del computer richiede il contesto dello schermo. Verifica questa autorizzazione nelle impostazioni dell’Assistente vocale.",
+      "enableAssistantScreen": "Per controllare il computer, attiva l’Assistente vocale e poi verifica la condivisione del contesto dello schermo. Passerai dal modello di Chat a quello dell’Assistente vocale.",
       "menuTitle": "Modalità controllo desktop",
       "ariaLabel": "Modalità desktop: {{mode}}",
       "assist": {

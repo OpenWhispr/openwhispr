@@ -3980,6 +3980,17 @@
     }
   },
   "models": {
+    "computerControl": {
+      "title": "Control del equipo",
+      "hint": "El asistente usa datos de accesibilidad para manejar los controles. Para leer capturas de pantalla se necesita un modelo de visión.",
+      "unsupported": "Sin control del equipo",
+      "experimental": "Control experimental del equipo",
+      "capable": "Herramientas de escritorio disponibles",
+      "memory": "La memoria disponible estimada en este equipo no es suficiente para ninguno de los modelos sugeridos.",
+      "unknown": "No se pudo determinar la cantidad de memoria. Comprueba la RAM recomendada antes de descargar el modelo.",
+      "slow": "El control local puede responder con lentitud en este equipo.",
+      "budget": "Se recomiendan unos {{gb}} GB de RAM o más"
+    },
     "learnMore": "Más información",
     "noneAvailable": "No hay modelos disponibles",
     "legacy": "Heredado",
@@ -6357,6 +6368,13 @@
       }
     },
     "desktopModes": {
+      "modelUnsupported": "Este modelo local puede responder preguntas, pero no puede controlar el equipo.",
+      "modelExperimental": "El control del equipo es experimental con este modelo local. Revisa cada acción.",
+      "modelTools": "Este modelo puede usar herramientas de accesibilidad. Para leer capturas de pantalla se necesita un modelo de visión.",
+      "viewRecommendedModels": "Ver modelos recomendados",
+      "modelUnavailable": "No disponible",
+      "screenOff": "El control del equipo necesita el contexto de pantalla. Revisa este permiso en los ajustes del Asistente de voz.",
+      "enableAssistantScreen": "Para controlar el equipo, activa el Asistente de voz y luego revisa el permiso para compartir el contexto de pantalla. Así pasarás del modelo de Chat al del Asistente de voz.",
       "menuTitle": "Modo de control de escritorio",
       "ariaLabel": "Modo de escritorio: {{mode}}",
       "assist": {

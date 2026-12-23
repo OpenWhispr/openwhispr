@@ -3926,6 +3926,17 @@
     }
   },
   "models": {
+    "computerControl": {
+      "title": "電腦控制",
+      "hint": "助理會透過輔助使用資訊操作控制項。讀取螢幕截圖需要視覺模型。",
+      "unsupported": "不支援電腦控制",
+      "experimental": "電腦控制（實驗性功能）",
+      "capable": "可使用桌面工具",
+      "memory": "根據估算，這台電腦的可用記憶體不足以執行任何建議模型。",
+      "unknown": "無法讀取記憶體容量。請在下載前查看建議的記憶體容量。",
+      "slow": "在這台電腦上使用本機模型控制電腦時，反應可能較慢。",
+      "budget": "建議配備約 {{gb}} GB 以上的記憶體"
+    },
     "learnMore": "瞭解更多",
     "noneAvailable": "沒有可用的模型",
     "legacy": "舊版",
@@ -6281,6 +6292,13 @@
       }
     },
     "desktopModes": {
+      "modelUnsupported": "此本機模型可以回答問題，但無法控制電腦。",
+      "modelExperimental": "此本機模型的電腦控制功能仍在實驗階段。請逐一確認每項操作。",
+      "modelTools": "此模型可以使用輔助使用工具。讀取螢幕截圖需要視覺模型。",
+      "viewRecommendedModels": "查看建議模型",
+      "modelUnavailable": "無法使用",
+      "screenOff": "控制電腦需要分享螢幕內容。請在「語音助理」設定中確認這項權限。",
+      "enableAssistantScreen": "如要控制電腦，請先開啟「語音助理」，再確認螢幕內容分享設定。開啟後會從聊天模型切換為語音助理模型。",
       "menuTitle": "桌面控制模式",
       "ariaLabel": "桌面模式：{{mode}}",
       "assist": {

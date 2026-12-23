@@ -4028,6 +4028,17 @@
     }
   },
   "models": {
+    "computerControl": {
+      "title": "Contrôle de l’ordinateur",
+      "hint": "L’assistant utilise les données d’accessibilité pour actionner les commandes. Un modèle de vision est nécessaire pour lire les captures d’écran.",
+      "unsupported": "Pas de contrôle de l’ordinateur",
+      "experimental": "Contrôle expérimental de l’ordinateur",
+      "capable": "Outils de bureau disponibles",
+      "memory": "La mémoire disponible estimée sur cet ordinateur est insuffisante pour les modèles suggérés.",
+      "unknown": "Impossible de déterminer la quantité de mémoire. Vérifiez la mémoire vive recommandée avant le téléchargement.",
+      "slow": "Le contrôle local peut être lent sur cet ordinateur.",
+      "budget": "Environ {{gb}} Go de mémoire vive ou plus recommandés"
+    },
     "learnMore": "En savoir plus",
     "noneAvailable": "Aucun modèle disponible",
     "legacy": "Ancien",
@@ -6681,6 +6692,13 @@
       }
     },
     "desktopModes": {
+      "modelUnsupported": "Ce modèle local peut répondre aux questions, mais il ne peut pas contrôler l’ordinateur.",
+      "modelExperimental": "Le contrôle de l’ordinateur est expérimental avec ce modèle local. Vérifiez chaque action.",
+      "modelTools": "Ce modèle peut utiliser les outils d’accessibilité. Un modèle de vision est nécessaire pour lire les captures d’écran.",
+      "viewRecommendedModels": "Voir les modèles recommandés",
+      "modelUnavailable": "Indisponible",
+      "screenOff": "Le contrôle de l’ordinateur nécessite le contexte d’écran. Vérifiez cette autorisation dans les réglages de l’Assistant vocal.",
+      "enableAssistantScreen": "Pour contrôler l’ordinateur, activez l’Assistant vocal, puis vérifiez le partage du contexte d’écran. Vous passerez du modèle de Chat à celui de l’Assistant vocal.",
       "menuTitle": "Mode de contrôle du bureau",
       "ariaLabel": "Mode bureau : {{mode}}",
       "assist": {

@@ -4,8 +4,28 @@ const React = require("react");
 const { createRendererServer } = require("../lib/rendererTestHarness");
 const { mountAuditDom } = require("../lib/settingsAuditHarness");
 
-const small = { id: "qwen3.5-4b-q4_k_m", name: "Small", sizeBytes: 2871743520 };
-const large = { id: "ministral-3-8b-instruct-2512-q4_k_m", name: "Large", sizeBytes: 5550000000 };
+const small = { id: "qwen3.5-4b-q4_k_m", name: "Small", sizeBytes: 3013027808 };
+const large = { id: "ministral-3-8b-instruct-2512-q4_k_m", name: "Large", sizeBytes: 5198911904 };
+
+test("control memory suggestions account for the installed sizes of catalog models", async () => {
+  const { computerControlModels } = await import("../../src/models/computerControlModels.ts");
+  const catalog = require("../../src/models/modelRegistryData.json").localProviders.flatMap(
+    (p) => p.models
+  );
+  for (const [id, bytes] of [
+    [small.id, small.sizeBytes],
+    [large.id, large.sizeBytes],
+    ["qwen3.5-9b-q4_k_m", 6169341984],
+    ["gpt-oss-20b-mxfp4", 12109566624],
+  ]) {
+    const model = catalog.find((m) => m.id === id);
+    assert.equal(model.sizeBytes, bytes, id);
+    const minimum = 16 + Math.ceil((2 * (bytes - small.sizeBytes)) / 1024 ** 3);
+    const choices = (memoryGb) => computerControlModels([model], { platform: "win32", memoryGb });
+    assert.deepEqual(choices(minimum - 1), []);
+    assert.equal(choices(minimum)[0].model.id, id);
+  }
+});
 
 test("local desktop suggestions respect memory, drafts and explicit model capabilities", async () => {
   const { computerControlModels } = await import("../../src/models/computerControlModels.ts");
