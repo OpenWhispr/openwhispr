@@ -74,20 +74,27 @@ export function MeetingInProgressBar(): React.JSX.Element | null {
     router.navigate(MEETING_ROUTE);
   };
 
+  const runStop = (): void => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    session
+      .stop()
+      .catch((error: unknown): void => {
+        Sentry.captureException(error);
+      })
+      .finally(() => {
+        stoppingRef.current = false;
+      });
+  };
+
   const confirmStop = (): void => {
     if (stoppingRef.current) return;
-    confirmEndMeeting(() => {
-      if (stoppingRef.current) return;
-      stoppingRef.current = true;
-      session
-        .stop()
-        .catch((error: unknown): void => {
-          Sentry.captureException(error);
-        })
-        .finally(() => {
-          stoppingRef.current = false;
-        });
-    });
+    // Capture has already permanently stopped on a cloud error; don't ask "Keep recording".
+    if (session.path === 'cloud' && session.cloud.status === 'error') {
+      runStop();
+      return;
+    }
+    confirmEndMeeting(runStop);
   };
 
   return (

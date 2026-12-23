@@ -90,9 +90,12 @@ export function NoteRow({
               <View
                 testID={`note-row-status-${status}`}
                 style={{ borderCurve: 'continuous' }}
-                className={`shrink-0 rounded-full px-2 py-0.5 ${BADGE_TONES[badge.tone].box}`}
+                className={`max-w-[55%] shrink rounded-full px-2 py-0.5 ${BADGE_TONES[badge.tone].box}`}
               >
-                <Text className={`text-[11px] font-semibold ${BADGE_TONES[badge.tone].text}`}>
+                <Text
+                  numberOfLines={1}
+                  className={`text-[11px] font-semibold ${BADGE_TONES[badge.tone].text}`}
+                >
                   {badge.label}
                 </Text>
               </View>

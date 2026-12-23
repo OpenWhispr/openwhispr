@@ -10,13 +10,20 @@ export type ConflictVersion = {
   editedAt: string | null;
   title: string | null;
   content: string;
+  /** Generated notes / AI summary, previewed when raw content is empty. */
+  enhancedContent?: string | null;
   /** The server's version is a deletion. */
   deleted?: boolean;
 };
 
 function describeVersion(version: ConflictVersion): string {
   if (version.deleted) return 'Deleted';
-  return (version.content.trim() || version.title?.trim() || 'No text')
+  return (
+    version.content.trim() ||
+    version.enhancedContent?.trim() ||
+    version.title?.trim() ||
+    'No text'
+  )
     .replace(/\s+/g, ' ')
     .slice(0, PREVIEW_LENGTH);
 }
@@ -119,7 +126,7 @@ export function ConflictBanner({
             <Text className="text-[14px] font-medium text-label">Use server copy</Text>
           </Pressable>
         )}
-        {canUseServerCopy && (
+        {canUseServerCopy && !server?.deleted && (
           <Pressable
             onPress={onKeepBoth}
             accessibilityRole="button"

@@ -96,6 +96,8 @@ jest.mock('@/data', () => ({
     getTranscriptionStatus: jest.fn(() => 'idle'),
     setTranscriptionStatus: jest.fn(),
     setSummaryStatus: jest.fn(),
+    resolveConflictKeepBoth: jest.fn(),
+    resolveConflictUseServer: jest.fn(),
     getSegments: jest.fn(() => []),
     replaceSegments: jest.fn(),
     appendSegments: jest.fn(),
@@ -4435,7 +4437,7 @@ describe('summary status', () => {
     mockConfigState.config.autoGenerateNoteTitle = true;
     const meeting = {
       id: 7,
-      title: 'Meeting',
+      title: 'Untitled meeting',
       content: '',
       noteType: 'meeting',
       diarizationEnabled: 0,
@@ -4468,7 +4470,7 @@ describe('summary status', () => {
     mockConfigState.config.autoGenerateNoteTitle = true;
     (notesRepository.getNoteById as jest.Mock).mockReturnValue({
       id: 7,
-      title: 'Meeting',
+      title: 'Untitled meeting',
       content: '',
       noteType: 'meeting',
       diarizationEnabled: 0,
@@ -4645,5 +4647,81 @@ describe('summary status', () => {
     await summarySettled();
 
     expect(notesRepository.setSummaryStatus).not.toHaveBeenCalled();
+  });
+
+  it('marks summary failed when the model returns empty text instead of clearing status', async () => {
+    const summary = holdSummary();
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    summary.release('   ');
+    await summarySettled();
+
+    expect(statuses()).toEqual(['pending', 'running', 'failed']);
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: expect.anything() }),
+    );
+  });
+
+  it('keeps a user-typed title saved before auto-titling begins', async () => {
+    mockConfigState.config.autoGenerateNoteTitle = true;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Weekly sync with Dana',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ title: expect.anything() }),
+    );
+  });
+
+  it('does not write generated notes onto a note deleted while the summary ran', async () => {
+    const summary = holdSummary();
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      deletedAt: '2026-12-23T10:00:00.000Z',
+    });
+    summary.release('Late summary');
+    await summarySettled();
+
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: 'Late summary' }),
+    );
+  });
+
+  it('reloads folders when resolving a conflict with Keep both or Use server copy', () => {
+    const loadNotes = jest.fn();
+    const loadFolders = jest.fn();
+    useNotesStore.setState({ loadNotes, loadFolders });
+    (notesRepository.resolveConflictKeepBoth as jest.Mock).mockReturnValue(99);
+
+    expect(useNotesStore.getState().resolveConflictKeepBoth(7)).toBe(99);
+    expect(loadNotes).toHaveBeenCalledTimes(1);
+    expect(loadFolders).toHaveBeenCalledTimes(1);
+
+    useNotesStore.getState().resolveConflictUseServer(7);
+    expect(loadNotes).toHaveBeenCalledTimes(2);
+    expect(loadFolders).toHaveBeenCalledTimes(2);
   });
 });

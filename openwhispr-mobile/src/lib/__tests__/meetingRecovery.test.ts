@@ -19,6 +19,7 @@ import type { AppStateStatus } from 'react-native';
 import type { Note } from '@/data';
 import {
   MEETING_RESUME_MARKER_PREFIX,
+  MEETING_SUMMARY_RESUME_MARKER_PREFIX,
   STALE_RECORDING_MS,
   createForegroundBackfillResumer,
   createdBeforeRuntime,
@@ -78,6 +79,9 @@ function makeDeps(notes: Note[], initialStorage: Record<string, string> = {}): H
     }),
     finishNotes: jest.fn(async (id: number) => {
       calls.push(`finish:${id}`);
+    }),
+    markSummaryFailed: jest.fn((id: number) => {
+      calls.push(`summaryFailed:${id}`);
     }),
     repairRecording: jest.fn(async () => false),
     recordingUri: (id: number) => `file:///docs/meeting-${id}.wav`,
@@ -1455,11 +1459,28 @@ describe('recoverOrphanedMeetings with a summary the last process never finished
 
       await recoverOrphanedMeetings(deps);
 
-      expect(calls).toEqual(['active', 'finish:31']);
+      expect(calls).toEqual([
+        'active',
+        `set:${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`,
+        'finish:31',
+        `remove:${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`,
+      ]);
       expect(deps.markFailed).not.toHaveBeenCalled();
       expect(deps.resume).not.toHaveBeenCalled();
     },
   );
+
+  it('marks a summary failed instead of crash-looping when a prior recovery marker survived', async () => {
+    const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`;
+    const { deps, store, calls } = makeDeps([doneNote(31, 'running')], { [markerKey]: '1' });
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).not.toHaveBeenCalled();
+    expect(deps.markSummaryFailed).toHaveBeenCalledWith(31);
+    expect(store.has(markerKey)).toBe(false);
+    expect(calls).toContain('summaryFailed:31');
+  });
 
   it.each([null, 'failed', 'unknown'])(
     'leaves a done meeting whose summary status is %s alone',

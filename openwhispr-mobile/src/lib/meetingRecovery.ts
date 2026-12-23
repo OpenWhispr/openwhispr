@@ -34,6 +34,7 @@ import type { TranscriptionStatus } from '@/types';
 import { LivePCMStreaming } from '../../modules/live-pcm-streaming/src';
 
 export const MEETING_RESUME_MARKER_PREFIX = 'meetingResumeAttempted:';
+export const MEETING_SUMMARY_RESUME_MARKER_PREFIX = 'meetingSummaryResumeAttempted:';
 
 const RUNTIME_STARTED_AT_MS = Date.now();
 
@@ -80,6 +81,8 @@ export interface MeetingRecoveryDeps {
    * process never finished.
    */
   finishNotes(noteId: number): Promise<void>;
+  /** Marks a summary that crashed its recovery attempt as failed so the note offers Retry. */
+  markSummaryFailed?(noteId: number): void;
   /** Fixes the header of a recording cut off by a kill; false when it is missing or unusable. */
   repairRecording(uri: string): Promise<boolean>;
   recordingUri(noteId: number): string;
@@ -490,7 +493,15 @@ export async function recoverOrphanedMeetings(deps: MeetingRecoveryDeps): Promis
     // An on-device summary started in the background would be suspended.
     await deps.waitUntilActive();
     for (const note of unfinishedSummaries) {
+      const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}${note.id}`;
+      if (deps.storage.getItem(markerKey) != null) {
+        deps.storage.removeItem(markerKey);
+        deps.markSummaryFailed?.(note.id);
+        continue;
+      }
+      deps.storage.setItem(markerKey, '1');
       await attempt(deps, note.id, () => deps.finishNotes(note.id));
+      deps.storage.removeItem(markerKey);
     }
   }
 
@@ -700,6 +711,7 @@ type RecoveryRepository = Pick<
   | 'getSegments'
   | 'getSpeakers'
   | 'restoreMeetingRecordingPath'
+  | 'setSummaryStatus'
   | 'updateNoteMeta'
 >;
 
@@ -758,6 +770,10 @@ export function createMeetingRecoveryDeps(input: {
     hasTranscript: (noteId) => repository.getSegments(noteId).length > 0,
     keepTranscript: (noteId) => useNotesStore.getState().keepCloudMeetingTranscript(noteId),
     finishNotes: (noteId) => useNotesStore.getState().finishRecoveredMeetingNotes(noteId),
+    markSummaryFailed: (noteId) => {
+      repository.setSummaryStatus(noteId, 'failed');
+      useNotesStore.getState().loadNotes();
+    },
     resume: (noteId) =>
       useNotesStore
         .getState()

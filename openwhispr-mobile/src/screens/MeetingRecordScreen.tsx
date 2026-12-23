@@ -76,6 +76,12 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   const sessionRef = useRef<MeetingSession>(session);
   sessionRef.current = session;
   const confirmStop = useCallback((): void => {
+    const current = sessionRef.current;
+    // Capture has already permanently stopped on a cloud error; don't ask "Keep recording".
+    if (current.path === 'cloud' && current.cloud.status === 'error') {
+      current.stop().catch(Sentry.captureException);
+      return;
+    }
     confirmEndMeeting(() => {
       sessionRef.current.stop().catch(Sentry.captureException);
     });
@@ -149,7 +155,8 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   const processingStatus = useNotesStore((s) =>
     processingNoteId == null
       ? null
-      : (s.notes.find((note) => note.id === processingNoteId)?.transcriptionStatus ?? null),
+      : ((s.notes.find((note) => note.id === processingNoteId) ?? s.getNoteById?.(processingNoteId))
+          ?.transcriptionStatus ?? null),
   );
   const targetNote = useMemo(() => {
     const id = params.noteId ? Number(params.noteId) : NaN;

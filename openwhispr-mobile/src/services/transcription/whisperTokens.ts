@@ -10,11 +10,11 @@ import type { WhisperSegment } from '../../types';
  */
 export function markWordStarts(tokens: readonly WhisperSegment[]): WhisperSegment[] {
   const hasWordBoundaries = tokens.some(
-    (token, index) => (index > 0 && /^\s/.test(token.text)) || UNSPACED_SCRIPT.test(token.text),
+    (token) => /^\s/.test(token.text) || UNSPACED_SCRIPT.test(token.text),
   );
   if (!hasWordBoundaries) return [...tokens];
   return tokens.map((token, index) => ({
     ...token,
-    startsWord: index === 0 || /^\s/.test(token.text),
+    startsWord: index === 0 || /^\s/.test(token.text) || /\s$/.test(tokens[index - 1].text),
   }));
 }

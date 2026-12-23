@@ -866,6 +866,8 @@ export default function NoteEditorScreen({
       if (refreshed) {
         setTitle(refreshed.title);
         setContent(refreshed.content);
+        titleRef.current = refreshed.title;
+        contentRef.current = refreshed.content;
         const end = refreshed.content.length;
         setSelection({ start: end, end });
         originalTitleRef.current = refreshed.title;
@@ -930,6 +932,7 @@ export default function NoteEditorScreen({
       if (generatedTitle && isRegenerableNoteTitle(titleRef.current)) {
         updates.title = generatedTitle;
         setTitle(generatedTitle);
+        titleRef.current = generatedTitle;
         originalTitleRef.current = generatedTitle;
       }
       updateNote(noteId, updates);
@@ -1541,9 +1544,10 @@ export default function NoteEditorScreen({
   }, [isRetryingTranscript, note, retryMeetingTranscription]);
 
   const handleRetrySummary = useCallback(() => {
+    flushDraft();
     safeHaptics('medium');
     void retryMeetingSummary(noteId);
-  }, [noteId, retryMeetingSummary]);
+  }, [flushDraft, noteId, retryMeetingSummary]);
 
   const handleSpeakerPress = useCallback((block: TranscriptBlock) => {
     if (block.speakerId == null) return;
@@ -1786,13 +1790,19 @@ export default function NoteEditorScreen({
 
           {conflict && !isTranscriptInProgress ? (
             <ConflictBanner
-              mine={{ editedAt: note?.updatedAt ?? null, title, content }}
+              mine={{
+                editedAt: note?.updatedAt ?? null,
+                title,
+                content,
+                enhancedContent: note?.enhancedContent ?? null,
+              }}
               server={
                 conflict.conflictServerNote
                   ? {
                       editedAt: conflict.conflictServerNote.updated_at,
                       title: conflict.conflictServerNote.title,
                       content: conflict.conflictServerNote.content,
+                      enhancedContent: conflict.conflictServerNote.enhanced_content ?? null,
                       deleted: conflict.conflictServerNote.deleted_at != null,
                     }
                   : null

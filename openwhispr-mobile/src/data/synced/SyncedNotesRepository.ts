@@ -139,7 +139,7 @@ export class SyncedNotesRepository implements NotesRepository {
 
   resolveConflictKeepBoth(noteId: number): number | null {
     const copyId = this.local.resolveConflictKeepBoth(noteId);
-    requestSync('after-write');
+    if (copyId !== null) requestSync('after-write');
     return copyId;
   }
 

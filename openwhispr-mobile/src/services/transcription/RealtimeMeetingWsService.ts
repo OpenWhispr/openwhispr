@@ -532,7 +532,10 @@ export async function startRealtimeMeetingWs(
     onUtterance: (utterance) => {
       const meta = eventLeg ? legMeta.get(eventLeg) : undefined;
       // Read before the accounting below moves the leg's transcribed mark past this turn.
-      const delivered = meta ? withCommitTurnTiming(utterance, meta) : utterance;
+      const timed = meta ? withCommitTurnTiming(utterance, meta) : utterance;
+      const delivered = estimatedTimingItemIds.has(utterance.itemId)
+        ? { ...timed, timingEstimated: true }
+        : timed;
       if (meta) {
         // endMs is already on the capture clock: the leg offset was applied before the reducer.
         if (utterance.endMs !== null) {
@@ -1823,7 +1826,9 @@ export async function startRealtimeMeetingWs(
     } catch (error) {
       rotating = false;
       if (terminated) return;
-      if (transcriptionPolicyErrorFromApiError(error)) return goTerminal(error);
+      if (transcriptionPolicyErrorFromApiError(error) || isMeetingLimitError(error)) {
+        return goTerminal(error);
+      }
       // Keep using the old leg, if still live, while a reconnect tries again.
       return runReconnect();
     }

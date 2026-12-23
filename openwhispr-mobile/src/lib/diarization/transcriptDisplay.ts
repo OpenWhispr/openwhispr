@@ -97,6 +97,7 @@ export const SPEAKER_BLOCK_GAP_MS = 60_000;
 export const SPEAKER_BLOCK_MAX_MS = 90_000;
 
 const continuesSpeakerBlock = (previous: TranscriptBlock, segment: Segment): boolean =>
+  segment.startMs >= previous.startMs &&
   segment.startMs - previous.endMs < SPEAKER_BLOCK_GAP_MS &&
   segment.startMs - previous.startMs < SPEAKER_BLOCK_MAX_MS;
 

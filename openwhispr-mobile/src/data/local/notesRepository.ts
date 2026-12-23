@@ -689,10 +689,19 @@ export class LocalNotesRepository implements NotesRepository {
   }
 
   updateNote(id: number, updates: NoteUpdate): void {
+    // Writing generated notes or a nothing-to-summarize hash settles any prior summary failure.
+    const clearsSummaryStatus =
+      updates.enhancedContent !== undefined || updates.enhancedAtContentHash !== undefined;
     this.database
       .update(notes)
       // An edit is sent with the next sync, not held back by the wait an earlier failure set.
-      .set({ ...updates, pendingSync: 1, pushRetryAt: null, updatedAt: sql`datetime('now')` })
+      .set({
+        ...updates,
+        ...(clearsSummaryStatus ? { summaryStatus: null } : {}),
+        pendingSync: 1,
+        pushRetryAt: null,
+        updatedAt: sql`datetime('now')`,
+      })
       .where(eq(notes.id, id))
       .run();
   }
@@ -1143,6 +1152,7 @@ export class LocalNotesRepository implements NotesRepository {
       })
       .where(eq(notes.id, noteId))
       .run();
+    this.clearSyncState(pushRejectedKey(noteId));
   }
 
   resetRejectedNotePrivateWorkspace(pushed: Note): void {
@@ -1344,6 +1354,7 @@ export class LocalNotesRepository implements NotesRepository {
         participants: remote.participants ?? null,
         enhancedContent: remote.enhanced_content,
         enhancementPrompt: remote.enhancement_prompt,
+        ...(remote.enhanced_content?.trim() ? { summaryStatus: null } : {}),
         clientNoteId: remote.client_note_id ?? local.clientNoteId,
         remoteId: remote.id,
         deletedAt: null,
@@ -1921,6 +1932,7 @@ export class LocalNotesRepository implements NotesRepository {
       })
       .where(eq(notes.id, localId))
       .run();
+    this.clearSyncState(pushRejectedKey(localId));
   }
 
   clearNoteRemoteId(localId: number): void {

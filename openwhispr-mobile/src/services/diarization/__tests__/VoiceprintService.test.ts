@@ -709,4 +709,72 @@ describe('identifyNoteSpeakers', () => {
     expect(calls.updateSpeaker).toEqual([]);
     expect(result).toEqual({ decisions: [], updatedSpeakerIds: [] });
   });
+
+  it('does not auto-label a second speaker with a profile already owned by a locked speaker', () => {
+    const { deps, calls } = makeIdentificationDeps({
+      profiles: [profile({ id: 10, displayName: 'Alice', embedding: [1, 0] })],
+      speakers: [
+        speaker({
+          id: 100,
+          speakerLabel: 'speaker_0',
+          displayName: 'Alice',
+          profileId: 10,
+          speakerStatus: 'locked',
+          speakerLocked: 1,
+          speakerLockSource: 'user',
+        }),
+        speaker({ id: 101, speakerLabel: 'speaker_1', displayName: 'Speaker 2' }),
+      ],
+    });
+
+    const result = identifyNoteSpeakers(7, { speaker_0: [0.8, 0.6], speaker_1: [1, 0] }, deps);
+
+    expect(calls.updateSpeaker).toEqual([
+      [
+        101,
+        {
+          displayName: 'Alice',
+          speakerStatus: 'suggested',
+          speakerLocked: 0,
+          speakerLockSource: null,
+          profileId: 10,
+        },
+      ],
+    ]);
+    expect(result.decisions.find((d) => d.speakerId === 101)?.decision).toBe('suggest');
+  });
+
+  it('does not let a locked speaker with another identity downgrade an unlocked speaker', () => {
+    const { deps, calls } = makeIdentificationDeps({
+      profiles: [profile({ id: 10, displayName: 'Alice', embedding: [1, 0] })],
+      speakers: [
+        speaker({
+          id: 100,
+          speakerLabel: 'speaker_0',
+          displayName: 'Bob',
+          profileId: null,
+          speakerStatus: 'locked',
+          speakerLocked: 1,
+          speakerLockSource: 'user',
+        }),
+        speaker({ id: 101, speakerLabel: 'speaker_1', displayName: 'Speaker 2' }),
+      ],
+    });
+
+    const result = identifyNoteSpeakers(7, { speaker_0: [1, 0], speaker_1: [0.95, 0.31] }, deps);
+
+    expect(calls.updateSpeaker).toEqual([
+      [
+        101,
+        {
+          displayName: 'Alice',
+          speakerStatus: 'confirmed',
+          speakerLocked: 0,
+          speakerLockSource: null,
+          profileId: 10,
+        },
+      ],
+    ]);
+    expect(result.decisions.find((d) => d.speakerId === 101)?.decision).toBe('auto');
+  });
 });

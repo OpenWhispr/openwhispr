@@ -259,6 +259,7 @@ export function useCloudMeeting({
     const isLive = (): boolean => isCurrent() && !stoppedRef.current;
     // A refused start: the meeting ends at once and none of its recording is kept.
     const failStart = (e: unknown): void => {
+      if (isMeetingLimitError(e)) onPlanLimitReachedRef.current?.();
       const failure = meetingStartFailureFrom(e);
       notifyCaptureEnded(failure);
       setError(failure.message);
@@ -314,7 +315,9 @@ export function useCloudMeeting({
             trimmedTextsRef.current.set(utterance.itemId, decision.text);
           }
           const cleanUtterance =
-            decision.action === 'trim' ? { ...utterance, text: decision.text } : utterance;
+            decision.action === 'trim'
+              ? { ...utterance, text: decision.text, timingEstimated: true }
+              : utterance;
           const index = utteranceCountRef.current;
           utteranceCountRef.current += 1;
           setUtterances((prev) => [...prev, cleanUtterance]);

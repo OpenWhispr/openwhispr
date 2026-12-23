@@ -15,6 +15,7 @@ jest.mock('@/data', () => ({
 }));
 
 const mockNotesState = {
+  notes: [] as Note[],
   transcriptRevision: 0,
   isMeetingAwaitingConnection: jest.fn(async (_noteId: number) => false),
 };
@@ -87,5 +88,24 @@ describe('useNoteRowExtras', () => {
     expect(result.current.awaitingConnectionIds.size).toBe(0);
     await act(async () => {});
     expect(result.current.awaitingConnectionIds.size).toBe(0);
+  });
+
+  it('re-checks waiting status when the store reloads notes with the same failed ids', async () => {
+    const failed = [note({ id: 5, transcriptionStatus: 'failed' })];
+    mockNotesState.notes = failed;
+    mockNotesState.isMeetingAwaitingConnection.mockResolvedValueOnce(false);
+    const { result, rerender } = renderHook(
+      ({ notes }: { notes: Note[] }) => useNoteRowExtras(notes),
+      { initialProps: { notes: failed } },
+    );
+    await act(async () => {});
+    expect([...result.current.awaitingConnectionIds]).toEqual([]);
+
+    mockNotesState.isMeetingAwaitingConnection.mockResolvedValueOnce(true);
+    const reloaded = [note({ id: 5, transcriptionStatus: 'failed' })];
+    mockNotesState.notes = reloaded;
+    rerender({ notes: reloaded });
+    await act(async () => {});
+    expect([...result.current.awaitingConnectionIds]).toEqual([5]);
   });
 });

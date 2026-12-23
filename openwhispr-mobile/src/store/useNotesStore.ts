@@ -440,7 +440,8 @@ const autoGenerateMeetingNotes = async (
 
   // Recorded so the editor says so, and a later pass over the same material doesn't ask again.
   const recordNothingToSummarize = () => {
-    if (notesRepository.getNoteById(noteId)?.enhancedContent?.trim()) return;
+    const latest = notesRepository.getNoteById(noteId);
+    if (!latest || latest.deletedAt || latest.enhancedContent?.trim()) return;
     notesRepository.updateNote(noteId, { enhancedAtContentHash: nothingToSummarize });
   };
 
@@ -470,9 +471,13 @@ const autoGenerateMeetingNotes = async (
       recordNothingToSummarize();
       return;
     }
-    // The user may have run an action or written notes while these were generated.
-    if (!generatedText.trim() || notesRepository.getNoteById(noteId)?.enhancedContent?.trim()) {
+    // The user may have run an action, written notes, or deleted the note while this ran.
+    const latest = notesRepository.getNoteById(noteId);
+    if (!latest || latest.deletedAt || latest.enhancedContent?.trim()) {
       return;
+    }
+    if (!generatedText.trim()) {
+      throw new Error('The model returned no text. Please try again.');
     }
     notesRepository.updateNote(noteId, {
       enhancedContent: generatedText,
@@ -494,6 +499,7 @@ const autoGenerateMeetingNotes = async (
       },
     });
     writeGeneratedText(result.text);
+    useNotesStore.getState().loadNotes();
   };
 
   const captureError = (error: unknown) => {
@@ -509,21 +515,18 @@ const autoGenerateMeetingNotes = async (
         readiness,
         signedIn,
         onEnableLocal: async () => {
-          try {
-            await autoGenerateMeetingNotes(noteId, fence);
-          } catch (error) {
-            captureError(error);
-          }
+          await startMeetingSummary(noteId, fence, { serialized: true });
         },
-        onUseCloudOnce: signedIn
-          ? async () => {
-              try {
-                await generateCloudOnce();
-              } catch (error) {
-                captureError(error);
+        onUseCloudOnce:
+          signedIn && notesMode !== 'local'
+            ? async () => {
+                try {
+                  await generateCloudOnce();
+                } catch (error) {
+                  captureError(error);
+                }
               }
-            }
-          : undefined,
+            : undefined,
       });
     }
     return;
@@ -552,11 +555,6 @@ const autoGenerateMeetingNotes = async (
 const finalizeMeetingNoteContent = async (
   noteId: number,
   fence: MeetingAccountFence = captureMeetingAccount(),
-  /**
-   * For a pass that runs once the note has been the user's for a while (audio transcribed after
-   * the meeting): the title is replaced only while it is still a placeholder.
-   */
-  { keepNamedTitle = false }: { keepNamedTitle?: boolean } = {},
 ): Promise<void> => {
   const currentNote = notesRepository.getNoteById(noteId);
   if (!currentNote || currentNote.deletedAt || currentNote.noteType !== 'meeting') return;
@@ -573,7 +571,7 @@ const finalizeMeetingNoteContent = async (
       !!currentNote?.calendarEventId &&
       currentTitle.length > 0 &&
       currentTitle !== DEFAULT_MEETING_TITLE;
-    const namedTitleBlocksAutoTitle = keepNamedTitle && !isRegenerableNoteTitle(currentTitle);
+    const namedTitleBlocksAutoTitle = !isRegenerableNoteTitle(currentTitle);
 
     if (!calendarTitleBlocksAutoTitle && !namedTitleBlocksAutoTitle) {
       const transcriptText = notesRepository
@@ -653,7 +651,7 @@ const backfillCloudMeeting = async (
       recordingUri,
       droppedWindows,
       createCloudPostPassDeps(preferredLanguage),
-      { shouldStop, language: preferredLanguage },
+      { shouldStop, language: preferredLanguage, languages: getPreferredTranscriptionLanguages() },
     );
     const eligiblePieces = splitWindows(droppedWindows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS);
     const eligibleMs = windowsMs(eligiblePieces);
@@ -800,10 +798,8 @@ const startMeetingSummary = (
   noteId: number,
   fence: MeetingAccountFence,
   {
-    keepNamedTitle = false,
     serialized = false,
   }: {
-    keepNamedTitle?: boolean;
     /** Waits its turn behind on-device pipelines: an on-device summary must not share memory with ASR. */
     serialized?: boolean;
   } = {},
@@ -815,9 +811,12 @@ const startMeetingSummary = (
   setMeetingSummaryStatus(noteId, 'pending');
   const run = async (): Promise<void> => {
     try {
-      if (!isLiveNote(noteId)) return;
+      if (!isLiveNote(noteId)) {
+        setMeetingSummaryStatus(noteId, null);
+        return;
+      }
       setMeetingSummaryStatus(noteId, 'running');
-      await finalizeMeetingNoteContent(noteId, fence, { keepNamedTitle });
+      await finalizeMeetingNoteContent(noteId, fence);
       setMeetingSummaryStatus(noteId, null);
     } catch (error) {
       Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
@@ -1366,6 +1365,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   resolveConflictUseServer: (noteId) => {
     notesRepository.resolveConflictUseServer(noteId);
     get().loadNotes();
+    get().loadFolders();
   },
 
   parkDraftConflict: (noteId, draft) => {
@@ -1377,6 +1377,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   resolveConflictKeepBoth: (noteId) => {
     const copyId = notesRepository.resolveConflictKeepBoth(noteId);
     get().loadNotes();
+    get().loadFolders();
     return copyId;
   },
 
@@ -1816,7 +1817,6 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         // Not waited for: the transcript is done, and the title and summary follow behind every
         // pipeline already queued.
         void startMeetingSummary(noteId, fence, {
-          keepNamedTitle: options.keepNamedTitle,
           serialized: true,
         });
       } finally {
@@ -1849,6 +1849,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
           if (!(await recordAwaitingConnection(noteId, captureMeetingAccount().accountId))) {
             throw new Error("You're offline. Try again once you're back online.");
           }
+          get().loadNotes();
           return 'waiting-for-connection';
         }
         await get().transcribeMeetingRecording(noteId, { keepNamedTitle: true });
@@ -2100,7 +2101,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     // A meeting stopped offline was titled and summarised from what was heard before the
     // outage, if at all. Outside the guard: this reads no audio and can take minutes on-device,
     // so it never holds up this note's next run.
-    await startMeetingSummary(noteId, fence, { keepNamedTitle: true });
+    await startMeetingSummary(noteId, fence);
   },
 
   transcribeMeetingRecording: async (noteId, options = {}) => {
@@ -2119,12 +2120,16 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       }
       let segments: CloudMeetingSegment[];
       let utteranceTimed: boolean;
+      let measuredSpeech: AudioWindow[] = [];
       try {
         if (!fence.isCurrent()) throw new Error('The account changed before the upload.');
-        ({ segments, utteranceTimed } = await transcribeRecordingToSegments(
-          recordingUri,
-          getPreferredTranscriptionLanguage(),
-        ));
+        ({
+          segments,
+          utteranceTimed,
+          measuredSpeech = [],
+        } = await transcribeRecordingToSegments(recordingUri, getPreferredTranscriptionLanguage(), {
+          languages: getPreferredTranscriptionLanguages(),
+        }));
       } catch (error) {
         Sentry.captureMessage('meeting-post-pass-whole-file-failed', {
           level: 'warning',
@@ -2152,13 +2157,14 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       await get().labelMeetingSpeakers(noteId, {
         utteranceTimed: utteranceTimed && segments.length > 0,
         fence,
+        measuredSpeech,
       });
       get().transitionStatus(noteId, 'done');
       if (transcript.some((segment) => segment.text?.trim())) {
         logTranscriptionCompleted({ source: 'meeting', provider: 'cloud' });
       }
       await get().discardMeetingRecording(noteId);
-      void startMeetingSummary(noteId, fence, { keepNamedTitle: options.keepNamedTitle });
+      void startMeetingSummary(noteId, fence);
     } finally {
       get().loadNotes();
     }
@@ -2356,12 +2362,16 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     );
   },
 
-  // A title the resume already generated, or one the user typed since, is kept.
+  // Serialized behind on-device pipelines so an on-device summary never shares RAM with ASR.
   finishRecoveredMeetingNotes: (noteId) =>
-    startMeetingSummary(noteId, captureMeetingAccount(), { keepNamedTitle: true }),
+    startMeetingSummary(noteId, captureMeetingAccount(), {
+      serialized: true,
+    }),
 
   retryMeetingSummary: (noteId) =>
-    startMeetingSummary(noteId, captureMeetingAccount(), { keepNamedTitle: true }),
+    startMeetingSummary(noteId, captureMeetingAccount(), {
+      serialized: true,
+    }),
 
   isDiarizerAvailable: async () => loadDiarizer().isAvailable(),
 

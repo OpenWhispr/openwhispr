@@ -70,10 +70,15 @@ export async function backfillDroppedAudio(
   windows: AudioWindow[],
   deps: PostPassDeps,
   /** Asked before each piece; true leaves that piece and the rest owed. */
-  options: { shouldStop?: () => boolean; language?: string } = {},
+  options: { shouldStop?: () => boolean; language?: string; languages?: readonly string[] } = {},
 ): Promise<BackfillResult> {
   const segments: CloudMeetingSegment[] = [];
-  const languages = options.language && options.language !== 'auto' ? [options.language] : [];
+  const languages =
+    options.languages && options.languages.length > 0
+      ? options.languages
+      : options.language && options.language !== 'auto'
+        ? [options.language]
+        : [];
   const pieces =
     deps.extract === extractWavRange
       ? await splitWindowsAtSilence(recordingUri, windows, BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)
@@ -274,16 +279,24 @@ export interface RecordingTranscript {
   segments: CloudMeetingSegment[];
   /** Each segment is a phrase the server timed, not a stretch of the recording holding several. */
   utteranceTimed: boolean;
+  /** Untrimmed utterance-timed spans the speaker pass may split at sentence boundaries. */
+  measuredSpeech?: AudioWindow[];
 }
 
 /** Transcribes a whole meeting recording through the cloud; rejects when the cloud can't be reached. */
 export async function transcribeRecordingToSegments(
   recordingUri: string,
   language: string | undefined,
+  options: { languages?: readonly string[] } = {},
 ): Promise<RecordingTranscript> {
   const response = await cloudTranscribe(recordingUri, language);
   if (!response) return { segments: [], utteranceTimed: false };
-  const languages = language && language !== 'auto' ? [language] : [];
+  const languages =
+    options.languages && options.languages.length > 0
+      ? options.languages
+      : language && language !== 'auto'
+        ? [language]
+        : [];
   const hasRawSegments = (response.segments ?? []).some(
     (seg) => typeof seg?.text === 'string' && seg.text.trim().length > 0,
   );
@@ -297,19 +310,31 @@ export async function transcribeRecordingToSegments(
         text: decision.text,
         startMs: segment.t0 * 10,
         endMs: Math.max(segment.t1, segment.t0) * 10,
+        measured: decision.action === 'keep',
       };
     })
     .filter(
-      (segment): segment is { text: string; startMs: number; endMs: number } => segment !== null,
+      (segment): segment is { text: string; startMs: number; endMs: number; measured: boolean } =>
+        segment !== null,
     );
   if (hasRawSegments) {
+    const utteranceTimed = response.segmentGranularity === 'utterance' && timed.length > 0;
     return {
-      segments: timed.map((segment, index) => ({
-        ...segment,
+      segments: timed.map(({ text, startMs, endMs }, index) => ({
+        text,
+        startMs,
+        endMs,
         speakerLabel: null,
         sortOrder: index,
       })),
-      utteranceTimed: response.segmentGranularity === 'utterance' && timed.length > 0,
+      utteranceTimed,
+      ...(utteranceTimed
+        ? {
+            measuredSpeech: timed
+              .filter((segment) => segment.measured)
+              .map(({ startMs, endMs }) => ({ startMs, endMs })),
+          }
+        : {}),
     };
   }
   const decision = evaluateMeetingTranscript(response.text, { languages });

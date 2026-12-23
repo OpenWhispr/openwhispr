@@ -506,6 +506,10 @@ describe('cloud transcription of a recording', () => {
         { text: 'Yes.', startMs: 3000, endMs: 3400, speakerLabel: null, sortOrder: 1 },
       ],
       utteranceTimed: true,
+      measuredSpeech: [
+        { startMs: 1000, endMs: 2500 },
+        { startMs: 3000, endMs: 3400 },
+      ],
     });
 
     mockTranscribe.mockResolvedValue({
@@ -527,6 +531,28 @@ describe('cloud transcription of a recording', () => {
     await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
       segments: [{ text: 'Short.', startMs: 0, endMs: 5000, speakerLabel: null, sortOrder: 0 }],
       utteranceTimed: false,
+    });
+  });
+
+  it('drops wrong-script fragments using all spoken languages when multi-language is configured', async () => {
+    mockTranscribe.mockResolvedValue({
+      text: 'はい Let us ship.',
+      duration: 0,
+      provider: 'cloud',
+      segmentGranularity: 'utterance',
+      segments: [
+        { text: 'はい', t0: 0, t1: 100 },
+        { text: 'Let us ship.', t0: 150, t1: 300 },
+      ],
+    });
+    await expect(
+      transcribeRecordingToSegments(RECORDING, undefined, { languages: ['en', 'es'] }),
+    ).resolves.toEqual({
+      segments: [
+        { text: 'Let us ship.', startMs: 1500, endMs: 3000, speakerLabel: null, sortOrder: 0 },
+      ],
+      utteranceTimed: true,
+      measuredSpeech: [{ startMs: 1500, endMs: 3000 }],
     });
   });
 

@@ -940,3 +940,51 @@ describe('LocalNotesRepository.parkDraftConflict', () => {
     expect(noteRow(db, local.id)).toEqual(before);
   });
 });
+
+describe('LocalNotesRepository — summaryStatus & pushRejected cleanup', () => {
+  it('clears summaryStatus when enhancedContent or enhancedAtContentHash is written', () => {
+    const { repo, db } = createMemoryRepository();
+    const first = repo.createNote('Meeting 1', '');
+    repo.setSummaryStatus(first.id, 'failed');
+    repo.updateNote(first.id, { enhancedContent: 'Manual summary' });
+    expect(noteRow(db, first.id).summaryStatus).toBeNull();
+
+    const second = repo.createNote('Meeting 2', '');
+    repo.setSummaryStatus(second.id, 'failed');
+    repo.updateNote(second.id, { enhancedAtContentHash: 'nothing-to-summarize:abc' });
+    expect(noteRow(db, second.id).summaryStatus).toBeNull();
+  });
+
+  it('clears summaryStatus when a remote pull brings enhanced_content', () => {
+    const { repo, db } = createMemoryRepository();
+    const local = repo.createNote('Meeting', '');
+    repo.markNotePushed(repo.getNoteById(local.id)!, 'remote-note-1', '2026-08-24T09:00:00.000Z');
+    repo.setSummaryStatus(local.id, 'failed');
+
+    repo.applyRemoteNote(
+      remoteNote({
+        id: 'remote-note-1',
+        enhanced_content: 'Desktop summary',
+        updated_at: '2026-08-24T12:00:00.000Z',
+      }),
+      noFolder,
+    );
+
+    expect(noteRow(db, local.id).summaryStatus).toBeNull();
+  });
+
+  it('clears push-rejected state on setNotePrivacy and forkNoteToPrivate', () => {
+    const { repo } = createMemoryRepository();
+    const first = repo.createNote('First', 'Body');
+    repo.dropNotePushAttempt(first.id);
+    expect(repo.isNotePushRejected(first.id)).toBe(true);
+    repo.setNotePrivacy(first.id, false);
+    expect(repo.isNotePushRejected(first.id)).toBe(false);
+
+    const second = repo.createNote('Second', 'Body');
+    repo.dropNotePushAttempt(second.id);
+    expect(repo.isNotePushRejected(second.id)).toBe(true);
+    repo.forkNoteToPrivate(second.id);
+    expect(repo.isNotePushRejected(second.id)).toBe(false);
+  });
+});

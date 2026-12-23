@@ -774,6 +774,31 @@ describe('MeetingRecordScreen — Stop asks first', () => {
       expect(mockSession.stop).not.toHaveBeenCalled();
     });
   });
+
+  it('ends immediately without asking when a cloud recording is already in error', () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockSession = createSession({
+      phase: 'cloud-recording',
+      path: 'cloud',
+      noteId: 5,
+      capturing: false,
+      cloud: {
+        status: 'error',
+        error: 'Disconnected',
+        startFailure: null,
+        utterances: [],
+        partialText: '',
+        liveSinceMs: 1000,
+        recording: false,
+      },
+    });
+    render(<MeetingRecordScreen />);
+    pressStop('cloud');
+
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(mockSession.stop).toHaveBeenCalledTimes(1);
+    alertSpy.mockRestore();
+  });
 });
 
 describe('processing stages', () => {
@@ -819,6 +844,16 @@ describe('processing stages', () => {
     const view = render(<Harness />);
     expect(view.getByTestId('meeting-processing-stage').props.children).toBe(
       'Preparing meeting notes…',
+    );
+  });
+
+  it('reads processing stages via getNoteById when the note is outside the active folder list', () => {
+    mockNotesState.notes = [];
+    mockNotesState.getNoteById.mockReturnValue({ id: 42, transcriptionStatus: 'diarizing' });
+    mockSession = createSession({ phase: 'processing', path: 'local', noteId: 42 });
+    const view = render(<Harness />);
+    expect(view.getByTestId('meeting-processing-stage').props.children).toBe(
+      'Identifying speakers…',
     );
   });
 });

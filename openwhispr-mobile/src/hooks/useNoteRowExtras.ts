@@ -13,6 +13,7 @@ const NO_IDS: ReadonlySet<number> = new Set();
 
 /** What a notes list shows on its rows that the note rows themselves don't carry. */
 export function useNoteRowExtras(notes: Note[]): NoteRowExtras {
+  const storeNotes = useNotesStore((s) => s.notes);
   const transcriptRevision = useNotesStore((s) => s.transcriptRevision);
   const isMeetingAwaitingConnection = useNotesStore((s) => s.isMeetingAwaitingConnection);
 
@@ -54,7 +55,7 @@ export function useNoteRowExtras(notes: Note[]): NoteRowExtras {
     return () => {
       cancelled = true;
     };
-  }, [failedIdsKey, isMeetingAwaitingConnection]);
+  }, [failedIdsKey, storeNotes, isMeetingAwaitingConnection]);
 
   return {
     pushRejectedIds,

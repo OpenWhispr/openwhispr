@@ -643,15 +643,30 @@ export const identifyNoteSpeakers = (
 
   const { onlyProfileId } = options;
 
-  // One profile names one speaker: when two of the note's speakers match it, the closer voice
-  // takes the name and the other is only offered it.
+  // One profile names one speaker: locked owners keep theirs, and among unlocked speakers
+  // matching the same profile, the closer voice takes the name and the other is only offered it.
+  const lockedProfileIds = new Set<number>();
+  for (const speaker of speakers) {
+    if (speaker.speakerLocked === 1 && speaker.profileId !== null) {
+      lockedProfileIds.add(speaker.profileId);
+    }
+  }
   const namedLabelByProfile = new Map<number, string>();
-  for (const { speakerLabel } of speakers) {
-    const match = matchesByLabel[speakerLabel];
+  for (const speaker of speakers) {
+    if (speaker.speakerLocked === 1) continue;
+    const match = matchesByLabel[speaker.speakerLabel];
     if (match?.decision !== 'auto' || match.profileId === null) continue;
+    if (lockedProfileIds.has(match.profileId)) continue;
+    if (
+      onlyProfileId !== undefined &&
+      (match.profileId !== onlyProfileId ||
+        (speaker.profileId !== null && profilesById.has(speaker.profileId)))
+    ) {
+      continue;
+    }
     const namedLabel = namedLabelByProfile.get(match.profileId);
     if (namedLabel === undefined || match.score > matchesByLabel[namedLabel].score) {
-      namedLabelByProfile.set(match.profileId, speakerLabel);
+      namedLabelByProfile.set(match.profileId, speaker.speakerLabel);
     }
   }
 
@@ -661,7 +676,9 @@ export const identifyNoteSpeakers = (
     const sharesProfile =
       found.decision === 'auto' &&
       found.profileId !== null &&
-      namedLabelByProfile.get(found.profileId) !== speaker.speakerLabel;
+      speaker.speakerLocked !== 1 &&
+      (lockedProfileIds.has(found.profileId) ||
+        namedLabelByProfile.get(found.profileId) !== speaker.speakerLabel);
     const match: VoiceprintMatch = sharesProfile ? { ...found, decision: 'suggest' } : found;
     if (
       onlyProfileId !== undefined &&

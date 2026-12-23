@@ -47,5 +47,10 @@ describe('markWordStarts', () => {
 
   it('drops tokens that are only whitespace', () => {
     expect(joined(' Hi', ' ', ' there')).toBe('Hi there');
+    expect(joined('Hi', ' ', 'there')).toBe('Hi there');
+  });
+
+  it('reassembles a single-word BPE utterance whose first token starts with a space', () => {
+    expect(joined(' Un', 'believ', 'able', '.')).toBe('Unbelievable.');
   });
 });
