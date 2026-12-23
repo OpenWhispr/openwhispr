@@ -2711,9 +2711,10 @@ async function startApp() {
     if (isWindows) {
       nativeKeyManager.once("startup-failed", async () => {
         if (windowManager.isQuitting || !isLiveWindow(windowManager.mainWindow)) return;
-        try {
+        const recover = async () => {
           await dropUnsupportedStartupHold();
           const hotkey = hotkeyManager.useWindowsDictationTapFallback();
+          hotkeyManager.dropUnavailableWindowsListenerSlots();
           const notice = {
             reason: "startup_failed",
             hotkey,
@@ -2727,6 +2728,9 @@ async function startApp() {
               browserWindow.webContents.send("windows-ptt-unavailable", notice);
             }
           }
+        };
+        try {
+          await (hotkeyManager.runExclusive ? hotkeyManager.runExclusive(recover) : recover());
         } catch (error) {
           debugLogger.warn("[Push-to-Talk] Windows hotkey fallback failed", {
             error: error.message,

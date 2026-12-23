@@ -1,5 +1,5 @@
-import { dictionaryWordKey } from "./dictionaryWordKey";
-export { dictionaryWordKey } from "./dictionaryWordKey";
+import { dictionaryWordKey } from "./dictionaryWordKey.js";
+export { dictionaryWordKey } from "./dictionaryWordKey.js";
 import type { SharedHintWords } from "./sharedDictionaryHints";
 
 export interface Snippet {
