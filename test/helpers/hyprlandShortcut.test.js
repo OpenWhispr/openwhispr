@@ -639,7 +639,12 @@ test(
 for (const filename of ["hyprland.lua", "openwhispr-binds.lua"]) {
   test(
     `reports and recovers from a non-writable symlink target directory for ${filename}`,
-    { skip: process.platform === "win32" || process.getuid?.() === 0 },
+    {
+      skip:
+        process.platform === "win32"
+          ? "Windows has no POSIX file modes"
+          : process.getuid?.() === 0 && "root ignores file modes",
+    },
     withTempHyprConfig(async (configDir) => {
       const targetDir = path.join(configDir, "dotfiles");
       fs.mkdirSync(targetDir, { recursive: true });

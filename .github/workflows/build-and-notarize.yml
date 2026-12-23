@@ -97,6 +97,45 @@ jobs:
           # a skipped DB test here means the rebuild step above is gone: fail instead
           REQUIRE_DB_TESTS: "1"
 
+  test-windows:
+    # Left out of Desktop CI's needs, so a failure here shows on the PR without blocking it.
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Apply dependency patches
+        run: npm run apply:patches
+      - name: Cache better-sqlite3 for the runner's node
+        id: sqlite-cache
+        uses: actions/cache@v6
+        with:
+          path: node_modules/better-sqlite3/build/Release
+          key: windows-node24-better-sqlite3-${{ hashFiles('package-lock.json') }}
+      - name: Build better-sqlite3 for the runner's node
+        if: steps.sqlite-cache.outputs.cache-hit != 'true'
+        run: npm rebuild better-sqlite3
+      - name: Run tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+        run: npm test
+        env:
+          # See the test job for what these three do
+          NODE_OPTIONS: --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          ELECTRON_OVERRIDE_DIST_PATH: ${{ runner.temp }}
+          REQUIRE_DB_TESTS: "1"
+
   build-linux:
     # Surface packaging failures while tests run; Desktop CI still requires both.
     needs: changes
