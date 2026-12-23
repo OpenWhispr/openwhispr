@@ -942,13 +942,16 @@ export class TranscriptionService {
       texts.forEach((chunkText, index) => {
         const { startMs, durationMs } = chunkBounds[index];
         const offsetCs = Math.round(startMs / 10);
+        const maxChunkCs = Math.max(0, Math.round(durationMs / 10));
         const subSegments = chunkSegments[index];
         if (subSegments && subSegments.length > 0) {
           for (const seg of subSegments) {
+            const clampedT0 = Math.min(maxChunkCs, Math.max(0, seg.t0));
+            const clampedT1 = Math.min(maxChunkCs, Math.max(clampedT0, seg.t1));
             segments.push({
               text: seg.text,
-              t0: offsetCs + seg.t0,
-              t1: offsetCs + seg.t1,
+              t0: offsetCs + clampedT0,
+              t1: offsetCs + clampedT1,
             });
           }
           return;

@@ -254,6 +254,54 @@ describe('chunked transcription timing', (): void => {
     ]);
   });
 
+  it('clamps chunked sub-segment timestamps to each chunk duration', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///recording.wav',
+      size: 8 * 1024 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(AudioTools.splitToChunks).mockResolvedValue({
+      chunks: ['file:///c0.wav', 'file:///c1.wav'],
+      durationMs: 20_000,
+      bounds: [
+        { startMs: 0, durationMs: 10_000 },
+        { startMs: 10_000, durationMs: 10_000 },
+      ],
+    });
+    const bodyByChunk: Record<string, unknown> = {
+      'file:///c0.wav': {
+        text: 'First.',
+        segments: [{ text: 'First.', start: -0.5, end: 12.4 }],
+      },
+      'file:///c1.wav': {
+        text: 'Second.',
+        segments: [{ text: 'Second.', start: 1.0, end: 15.0 }],
+      },
+    };
+    jest.mocked(FileSystem.uploadAsync).mockImplementation(
+      async (_url, fileUri) =>
+        ({
+          status: 200,
+          body: JSON.stringify(bodyByChunk[fileUri]),
+          headers: {},
+          mimeType: null,
+        }) as Awaited<ReturnType<typeof FileSystem.uploadAsync>>,
+    );
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///recording.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+    });
+
+    expect(result.segments).toEqual([
+      { text: 'First.', t0: 0, t1: 1000 },
+      { text: 'Second.', t0: 1100, t1: 2000 },
+    ]);
+  });
+
   it.each([
     { status: 422, body: { error: 'No speech detected in audio', code: 'NO_SPEECH_DETECTED' } },
     { status: 400, body: { error: 'Bad audio' } },

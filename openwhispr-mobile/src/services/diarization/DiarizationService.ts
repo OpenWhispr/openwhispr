@@ -6,6 +6,7 @@ import {
   speakerLabelFor,
 } from '@/lib/diarization/diarizationBridge';
 import { mergeWordsWithSpeakers } from '@/lib/diarization/mergeSegments';
+import { endsWithSentence } from '@/lib/diarization/sentenceBoundaries';
 import { applyProvisional } from '@/lib/diarization/speakerState';
 import { evaluateMeetingTranscript } from '@/lib/notes/meetingHallucinationFilter';
 import { UNSPACED_SCRIPT } from '@/lib/unspacedScripts';
@@ -90,7 +91,6 @@ const UNDIARIZED_SENTENCE_PAUSE_MS = 600;
 const UNDIARIZED_MAX_SEGMENT_MS = 20_000;
 const UNDIARIZED_MAX_WORDS = 35;
 const UNDIARIZED_UTTERANCE_AVG_DURATION_MS = 1_500;
-const SENTENCE_END_PATTERN = /[.!?。！？]["')\]」』】]*$/;
 
 function isWordLevelSegments(
   segments: Array<{ text: string; startMs: number; endMs: number }>,
@@ -118,7 +118,7 @@ function isWordLevelSegments(
   );
   if (totalWords / segments.length > 2) return false;
 
-  const sentenceEndingCount = segments.filter((seg) => SENTENCE_END_PATTERN.test(seg.text)).length;
+  const sentenceEndingCount = segments.filter((seg) => endsWithSentence(seg.text)).length;
   if (sentenceEndingCount / segments.length > 0.5) return false;
 
   const avgDurationMs =
@@ -177,7 +177,7 @@ function buildUndiarizedSegments(
   for (const token of nonEmpty) {
     if (parts.length > 0) {
       const gapMs = token.startMs - segEndMs;
-      const prevEndsSentence = SENTENCE_END_PATTERN.test(parts[parts.length - 1]);
+      const prevEndsSentence = endsWithSentence(parts[parts.length - 1]);
       const spanMs = token.endMs - segStartMs;
       if (
         gapMs >= UNDIARIZED_PAUSE_BREAK_MS ||
