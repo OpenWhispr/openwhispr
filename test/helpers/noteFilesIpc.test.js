@@ -1421,6 +1421,30 @@ for (const transition of ["account switch", "scope sign-out", "token sign-out"])
   });
 }
 
+const QUIT_NULLS = [
+  "registryLoader",
+  "disposeRegistryIpc",
+  "wakeRewarmTimer",
+  "whisperManager",
+  "authBridgeServer",
+  "cliBridge",
+  "hotkeyManager",
+  "globeKeyManager",
+  "windowsKeyManager",
+  "linuxKeyManager",
+  "meetingDetectionEngine",
+  "googleCalendarManager",
+  "microsoftCalendarManager",
+  "appleCalendarManager",
+  "calendarReminderScheduler",
+  "audioTapManager",
+  "linuxPortalAudioManager",
+  "windowsLoopbackAudioManager",
+  "meetingAecManager",
+  "textEditMonitor",
+  "managedDevicePolicy",
+];
+
 function mockQuitRequire(closeMediaPlayer) {
   return (name) => {
     assert.equal(name, "./src/helpers/mediaPlayer", "unexpected shutdown dependency");
@@ -1460,6 +1484,10 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     let exited = false;
     let bodyAtExit;
     let auditCloses = 0;
+    let releaseSave;
+    const saveHeld = new Promise((resolve) => {
+      releaseSave = resolve;
+    });
     const closeMediaPlayer = t.mock.fn();
     const context = {
       require: mockQuitRequire(closeMediaPlayer),
@@ -1486,7 +1514,7 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
                   require("node:vm").runInNewContext(script, {
                     window: {
                       [quitHook]: async () => {
-                        await Promise.resolve();
+                        await saveHeld;
                         target.noteFiles.writeNote({
                           ...db.getNote(103),
                           content: `body from ${mode}`,
@@ -1499,37 +1527,15 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
           }
         : null,
       isLiveWindow: (window) => Boolean(window),
+      // A held save has to outlast the time limit's timer, so that one never fires here.
       setTimeout: (callback) => {
-        callback();
+        if (!quitHook) callback();
       },
       clearTimeout: () => {},
       globalShortcut: { unregisterAll: () => {} },
       clearPendingNoteDeepLink: () => {},
     };
-    for (const name of [
-      "registryLoader",
-      "disposeRegistryIpc",
-      "wakeRewarmTimer",
-      "whisperManager",
-      "authBridgeServer",
-      "cliBridge",
-      "hotkeyManager",
-      "globeKeyManager",
-      "windowsKeyManager",
-      "linuxKeyManager",
-      "meetingDetectionEngine",
-      "googleCalendarManager",
-      "microsoftCalendarManager",
-      "appleCalendarManager",
-      "calendarReminderScheduler",
-      "audioTapManager",
-      "linuxPortalAudioManager",
-      "windowsLoopbackAudioManager",
-      "meetingAecManager",
-      "textEditMonitor",
-      "managedDevicePolicy",
-    ])
-      context[name] = null;
+    for (const name of QUIT_NULLS) context[name] = null;
     target._cleanupTextEditMonitor = () => {};
     require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
     callbacks.get("before-quit")({
@@ -1542,6 +1548,11 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     if (updating) assert.equal(auditCloses, 1);
     const recordsAtQuit = records;
     await settle();
+    if (quitHook) {
+      assert.equal(exited, false, "the app waits for the save");
+      releaseSave();
+      await settle();
+    }
     assert.equal(auditCloses, 1);
     assert.equal(closeMediaPlayer.mock.callCount(), 1);
     assert.equal(
@@ -1554,6 +1565,51 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     if (quitHook) assert.ok(bodyAtExit.endsWith(`body from ${mode}`));
   });
 }
+
+test("quit gives up on a page that never answers, and a second quit meanwhile changes nothing", async (t) => {
+  const source = readSource("main.js");
+  const listener = source.slice(
+    source.indexOf("  let isShuttingDown = false;"),
+    source.indexOf("\n}\n\nfunction performSyncTeardown")
+  );
+  const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
+  const callbacks = new Map();
+  const timers = [];
+  let exits = 0;
+  let prevented = 0;
+  const context = {
+    require: mockQuitRequire(t.mock.fn()),
+    app: { on: (event, callback) => callbacks.set(event, callback), exit: () => exits++ },
+    ipcHandlers: {
+      _noteFilesSync: { flushSync: () => {} },
+      _cleanupTextEditMonitor: () => {},
+    },
+    sidecarRegistry: { shutdownAll: async () => {} },
+    meetingAuditLog: { closeOpenSession: async () => {} },
+    updateManager: { isQuittingForUpdate: false, cleanup: () => {} },
+    windowManager: {
+      controlPanelWindow: { webContents: { executeJavaScript: () => new Promise(() => {}) } },
+    },
+    isLiveWindow: (window) => Boolean(window),
+    setTimeout: (callback, ms) => timers.push({ callback, ms }),
+    clearTimeout: () => {},
+    globalShortcut: { unregisterAll: () => {} },
+    clearPendingNoteDeepLink: () => {},
+  };
+  for (const name of QUIT_NULLS) context[name] = null;
+  require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
+  const quit = () => callbacks.get("before-quit")({ preventDefault: () => prevented++ });
+
+  quit();
+  await settle();
+  assert.equal(exits, 0);
+  // An unprevented quit would close the windows while the page is still saving.
+  quit();
+  assert.equal(prevented, 2);
+  for (const { callback, ms } of timers) if (ms <= 1500) callback();
+  await settle();
+  assert.equal(exits, 1);
+});
 
 test("before-quit stops in-flight meeting starts before closing the meeting audit log", async (t) => {
   const source = readSource("main.js");

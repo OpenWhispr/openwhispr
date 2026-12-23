@@ -170,7 +170,7 @@ test("quitting saves the edits still waiting, and resolves once they are written
   await React.act(async () =>
     globalThis.__editorProps.enhancement.onChange(NOTE.id, "Last summary")
   );
-  await window.savePendingNoteEdits();
+  await globalThis.window.savePendingNoteEdits();
   assert.deepEqual(saves(calls), [
     [
       "save",
@@ -179,6 +179,25 @@ test("quitting saves the edits still waiting, and resolves once they are written
     ],
   ]);
   assert.equal(written, 1);
+});
+
+// The delayed save may have just started, or be saving a vanished note's text as a copy.
+test("quitting waits for a save that is already running", async (t) => {
+  let finish;
+  const calls = await mountView(t, () => new Promise((resolve) => (finish = resolve)));
+
+  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Last words"));
+  await React.act(() => settle(1100));
+  assert.equal(saves(calls).length, 1, "the delayed save has started");
+  let done = false;
+  const quit = globalThis.window.savePendingNoteEdits().then(() => (done = true));
+  await settle(20);
+  assert.equal(done, false);
+  await React.act(async () => {
+    finish({ success: true });
+    await quit;
+  });
+  assert.equal(saves(calls).length, 1);
 });
 
 test("a reload or an update install saves the edits still waiting", async (t) => {

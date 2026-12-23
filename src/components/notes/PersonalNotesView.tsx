@@ -387,13 +387,21 @@ export default function PersonalNotesView({
     [copyLostNote, t, toast]
   );
 
+  // Saves sent but not finished, which a quit waits for.
+  const runningSavesRef = useRef(new Set<Promise<unknown>>());
+
   // Sends a save; one refused because its note is gone has its edits rescued.
   const writePendingSave = useCallback(
-    async (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
-      const context = lostNoteContext(write.noteId);
-      const result = await window.electronAPI.updateNote(write.noteId, write.updates);
-      if (result && !result.success) await rescueLostNoteWrite(write, context, result.error);
-      return result ?? null;
+    (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
+      const send = async () => {
+        const context = lostNoteContext(write.noteId);
+        const result = await window.electronAPI.updateNote(write.noteId, write.updates);
+        if (result && !result.success) await rescueLostNoteWrite(write, context, result.error);
+        return result ?? null;
+      };
+      const save = send().finally(() => runningSavesRef.current.delete(save));
+      runningSavesRef.current.add(save);
+      return save;
     },
     [lostNoteContext, rescueLostNoteWrite]
   );
@@ -866,8 +874,10 @@ export default function PersonalNotesView({
   }, [flushPendingSaves]);
 
   useEffect(() => {
-    const saveNow = () => flushPendingSaves("quit");
-    // Never return a value from this listener: Electron treats one as refusing the unload.
+    const saveNow = async () => {
+      await flushPendingSaves("quit");
+      await Promise.allSettled(runningSavesRef.current);
+    };
     const saveBeforeUnload = () => {
       void saveNow();
     };

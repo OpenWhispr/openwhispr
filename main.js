@@ -3076,7 +3076,11 @@ if (gotSingleInstanceLock) {
 
   let isShuttingDown = false;
   app.on("before-quit", (event) => {
-    if (isShuttingDown) return;
+    if (isShuttingDown) {
+      // Letting a second quit through would close the windows while the first still waits on them.
+      if (!updateManager?.isQuittingForUpdate) event.preventDefault();
+      return;
+    }
     isShuttingDown = true;
     managedDevicePolicy?.stop();
     if (updateManager && updateManager.isQuittingForUpdate) {
