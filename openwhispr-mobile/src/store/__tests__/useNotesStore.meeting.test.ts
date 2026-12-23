@@ -839,6 +839,32 @@ describe('meeting post-pass', () => {
     expect(sidecarWindows()).toBeNull();
   });
 
+  it('recovers both short gaps around a live word without transcribing it twice', async () => {
+    mockCloudTranscribe
+      .mockResolvedValueOnce({ text: 'Missing phrase.', provider: 'cloud' })
+      .mockResolvedValueOnce({ text: 'Final phrase.', provider: 'cloud' });
+    const result = await finalize(
+      {
+        utterances: [utterance('Intro.', 0, 1000), utterance('Middle.', 2000, 2500)],
+        droppedWindows: [
+          { startMs: 1000, endMs: 2000, replayTail: true },
+          { startMs: 2500, endMs: 3500, replayTail: true },
+        ],
+      },
+      3.5,
+    );
+
+    expect(mockExtractWavRange.mock.calls).toEqual([
+      [RECORDING, 1000, 2000],
+      [RECORDING, 2500, 3500],
+    ]);
+    expect(savedTexts(1)).toEqual(['Intro.', 'Missing phrase.', 'Middle.', 'Final phrase.']);
+    expect(result.owedMs).toBe(0);
+    expect(status).toBe('done');
+    expect(filesOnDisk.has(RECORDING)).toBe(false);
+    expect(sidecarWindows()).toBeNull();
+  });
+
   it('keeps the live transcript when the backfill throws', async () => {
     jest
       .spyOn(meetingPostPass, 'backfillDroppedAudio')

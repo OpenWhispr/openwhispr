@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
-import { Alert, TextInput, View } from 'react-native';
+import { Alert, ScrollView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight, useNavigation } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,9 +16,9 @@ import {
   type MeetingSession,
   type MeetingStartInput,
 } from '@/components/notes/MeetingSessionProvider';
+import { RecordingNotesCard } from '@/components/notes/RecordingNotesCard';
 import { SpeakerCountPrompt } from '@/components/notes/SpeakerCountPrompt';
 import { BRAND } from '@/config/colors';
-import { useThemePalette } from '@/hooks/useThemePalette';
 import { calendarRepository } from '@/data/calendarRepository';
 import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
@@ -106,7 +106,6 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
         ? 'starting'
         : localPhase;
 
-  const { palette } = useThemePalette();
   const navigation = useNavigation();
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
@@ -497,7 +496,12 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     return (
       <View className="flex-1 bg-systemBackground">
         <View className="flex-1 px-6" style={[readableColumn, { paddingTop: headerHeight }]}>
-          <View className="items-center pb-2 pt-4">
+          <ScrollView
+            className="grow-0"
+            alwaysBounceVertical={false}
+            scrollsToTop={false}
+            contentContainerClassName="items-center pb-2 pt-4"
+          >
             <View className="mb-3 flex-row items-center gap-2">
               <View
                 className={`h-2 w-2 rounded-full ${capturing ? 'bg-systemRed' : 'bg-tertiaryLabel'}`}
@@ -507,6 +511,8 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
               </Text>
             </View>
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
               className="text-[60px] font-semibold leading-none tracking-tight text-label"
               style={{ fontVariant: ['tabular-nums'] }}
             >
@@ -517,7 +523,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
                 The microphone was interrupted. Trying to resume…
               </Text>
             )}
-            <View className="mt-5 flex-row gap-2">
+            <View className="mt-5 flex-row flex-wrap justify-center gap-2">
               <View
                 className="rounded-full border border-separator bg-secondarySystemGroupedBackground px-3 py-1.5"
                 style={{ borderCurve: 'continuous' }}
@@ -531,26 +537,13 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
                 <Text className="text-[12px] font-semibold text-secondaryLabel">On-device</Text>
               </View>
             </View>
-          </View>
-          <View
-            className="mb-4 mt-6 flex-1 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
-            style={{ borderCurve: 'continuous' }}
-          >
-            <View className="mb-2 flex-row items-center justify-between">
-              <Text className="text-[15px] font-semibold text-label">Meeting notes</Text>
-              <Text className="text-[12px] font-medium text-tertiaryLabel">Draft</Text>
-            </View>
-            <TextInput
-              testID="meeting-raw-notes"
-              value={session.rawNotes}
-              onChangeText={session.setRawNotes}
-              placeholder="Jot decisions, follow-ups, or context while recording..."
-              placeholderTextColor={palette.textTertiary}
-              multiline
-              textAlignVertical="top"
-              className="flex-1 text-[16px] leading-6 text-label"
-            />
-          </View>
+          </ScrollView>
+          <RecordingNotesCard
+            className="mb-4 mt-6"
+            value={session.rawNotes}
+            onChangeText={session.setRawNotes}
+            keyboardVisible={keyboardHeight > 0}
+          />
           {session.requestPauseNotifications && keyboardHeight === 0 ? (
             <CapturePausedPermissionBanner onContinue={session.requestPauseNotifications} />
           ) : null}

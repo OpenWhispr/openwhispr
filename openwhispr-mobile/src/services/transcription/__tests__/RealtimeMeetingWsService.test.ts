@@ -470,11 +470,60 @@ describe('startRealtimeMeetingWs — org policy refusal', () => {
       );
       expect(leg1.didCommit()).toBe(false);
       expect(leg1.closed).toBe(true);
-      expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 1000 }]);
+      expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 1000, replayTail: true }]);
       await session.stop();
       expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
       expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
       expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('waits for every earlier rotation after a refusal and ignores replies after close', async () => {
+      setDebugRotationMs(500);
+      try {
+        const onUtterance = jest.fn();
+        const { session, leg1 } = await boot({ onUtterance }, { recordingUri, sampleRate: 100 });
+        await flushMicro();
+        const rotate = async () => {
+          emitFrame(new Array(200).fill(7));
+          await jest.advanceTimersByTimeAsync(500);
+          const next = lastLeg();
+          next.open();
+          await flushMicro();
+          return next;
+        };
+        const leg2 = await rotate();
+        const leg3 = await rotate();
+        const queuedReply = leg3.onmessage;
+        (api.post as jest.Mock).mockRejectedValue(meetingRefusal());
+        await jest.advanceTimersByTimeAsync(500);
+        expect(leg3.closed).toBe(true);
+        expect(leg3.didCommit()).toBe(false);
+
+        const stopped = session.stop();
+        expect(session.stop()).toBe(stopped);
+        const progress = track(stopped);
+        leg1.emit(committed('first'));
+        leg1.emit(completed('first', 'Earlier'));
+        await flushMicro();
+        expect(leg1.closed).toBe(true);
+        expect(progress.done()).toBe(false);
+
+        const queuedFinal = leg2.onmessage;
+        leg2.emit(committed('second'));
+        leg2.emit(completed('second', 'Later'));
+        await stopped;
+        expect(leg2.closed).toBe(true);
+        expect(jest.getTimerCount()).toBe(0);
+
+        queuedReply?.({ data: JSON.stringify(completed('third', 'Refused leg')) });
+        queuedFinal?.({ data: JSON.stringify(completed('late', 'Late reply')) });
+        expect(session.utterances().map((u) => u.text)).toEqual(['Earlier', 'Later']);
+        expect(onUtterance).toHaveBeenCalledTimes(2);
+        expect(session.droppedWindows()).toEqual([]);
+        expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+      } finally {
+        setDebugRotationMs(null);
+      }
     });
 
     it('stops capture when the org refuses a token after the meeting connected', async () => {
@@ -592,7 +641,7 @@ describe('startRealtimeMeetingWs — a recorded meeting whose live stream ends',
 
     // Evicted from the buffer, then still held at Stop: everything after the refusal, no gap.
     expect(session.capturedMs()).toBe(31_000);
-    expect(session.droppedWindows()).toEqual([{ startMs: 1000, endMs: 31_000 }]);
+    expect(session.droppedWindows()).toEqual([{ startMs: 1000, endMs: 31_000, replayTail: true }]);
     expect(session.utterances().map((u) => u.text)).toEqual(['first second']);
     expect(callbacks.onClose).not.toHaveBeenCalled();
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
@@ -620,7 +669,7 @@ describe('startRealtimeMeetingWs — a recorded meeting whose live stream ends',
     expect(LivePCMStreaming.stop).not.toHaveBeenCalled();
 
     await session.stop();
-    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 3000 }]);
+    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 3000, replayTail: true }]);
     expect(callbacks.onClose).not.toHaveBeenCalled();
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
   });
@@ -654,6 +703,30 @@ describe('startRealtimeMeetingWs — a recorded meeting whose live stream ends',
 
     await session.stop();
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a retiring rotation when the writer then fails', async () => {
+    const { session, leg1 } = await boot({}, { sampleRate: 100, recordingUri });
+    await flushMicro();
+    emitFrame(SECOND);
+    (api.post as jest.Mock)
+      .mockRejectedValueOnce(new Error('rotate token failed'))
+      .mockRejectedValueOnce(unauthorized());
+    await advanceToRotation();
+    expect(leg1.didCommit()).toBe(true);
+    failRecording();
+    expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+
+    const stopped = session.stop();
+    const progress = track(stopped);
+    await flushMicro();
+    expect(progress.done()).toBe(false);
+    leg1.emit(committed('last'));
+    leg1.emit(completed('last', 'Final words'));
+    await stopped;
+    expect(session.utterances().map((u) => u.text)).toEqual(['Final words']);
+    expect(session.droppedWindows()).toEqual([]);
+    expect(leg1.closed).toBe(true);
   });
 
   it('stops capture when the stream ends after the recording already failed', async () => {
@@ -995,6 +1068,41 @@ describe('startRealtimeMeetingWs — rotation', () => {
 
     // The swap cleared the caption even though no completed event arrived.
     expect(onPartial).toHaveBeenLastCalledWith('', '');
+  });
+
+  it('includes the retiring leg when a rotation callback stops the session', async () => {
+    const onPartial = jest.fn();
+    const { session, leg1 } = await boot({ onPartial });
+    onPartial.mockImplementationOnce(() => session.stop());
+    await advanceToRotation();
+    const leg2 = lastLeg();
+    leg2.open();
+    await flushMicro();
+    expect(leg2.didCommit()).toBe(true);
+    const stopped = session.stop();
+    const progress = track(stopped);
+    leg2.emit(commitEmpty);
+    await flushMicro();
+    expect(progress.done()).toBe(false);
+    leg1.emit(committed('last'));
+    leg1.emit(completed('last', 'Previous leg'));
+    await stopped;
+    expect(session.utterances().map((u) => u.text)).toEqual(['Previous leg']);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('ignores a queued message from a rotation that opened as Stop took over', async () => {
+    const { session, leg1 } = await boot();
+    await advanceToRotation();
+    const next = lastLeg();
+    next.open();
+    const queued = next.onmessage;
+    const stopped = session.stop();
+    leg1.emit(commitEmpty);
+    await stopped;
+    expect(next.closed).toBe(true);
+    queued?.({ data: JSON.stringify(completed('late', 'Late reply')) });
+    expect(session.utterances()).toEqual([]);
   });
 
   it('routes PCM to exactly one leg across the seam', async () => {
@@ -1934,7 +2042,7 @@ describe('startRealtimeMeetingWs — a meeting that starts offline', () => {
     await session.stop();
 
     expect(session.capturedMs()).toBe(30_000);
-    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 30_000 }]);
+    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 30_000, replayTail: true }]);
     expect(session.utterances()).toEqual([]);
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
@@ -2010,7 +2118,7 @@ describe('startRealtimeMeetingWs — a meeting that starts offline', () => {
     await session.stop();
 
     // Never streamed: the whole capture is read from the file.
-    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 5000 }]);
+    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 5000, replayTail: true }]);
     expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
     expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
   });
@@ -2040,7 +2148,7 @@ describe('startRealtimeMeetingWs — a meeting that starts offline', () => {
     });
     leg.emit(completed('a', 'hello'));
     expect(session.utterances().map((u) => u.startMs)).toEqual([6_000]);
-    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 5_000 }]);
+    expect(session.droppedWindows()).toEqual([{ startMs: 0, endMs: 5_000, replayTail: true }]);
 
     // From here it is an ordinary session: new audio goes straight to the leg.
     emitFrame(SECOND);
@@ -4288,7 +4396,7 @@ describe('reconnect replay and Stop at audio boundaries', () => {
   async function replay(
     provider: 'gemini' | 'openai-realtime',
     levels: (number | { rms: number; peak: number })[],
-    earlierWord = false,
+    beforeDrop?: 'word' | 'wordAndGap',
   ) {
     if (provider === 'gemini') {
       (api.post as jest.Mock).mockResolvedValue({
@@ -4319,11 +4427,15 @@ describe('reconnect replay and Stop at audio boundaries', () => {
     };
     await flushMicro();
     const first = await open();
-    if (earlierWord) {
+    if (beforeDrop) {
       emitFrame(new Array(48000).fill(7));
       await jest.advanceTimersByTimeAsync(FLUSH_MS);
       complete(first, 'Before', 0, 1000);
       expect(session.utterances()).toHaveLength(1);
+      if (beforeDrop === 'wordAndGap') {
+        emitFrame(new Array(48000).fill(7));
+        await jest.advanceTimersByTimeAsync(FLUSH_MS);
+      }
     }
     ageLeg();
     first.serverClose(1006);
@@ -4349,7 +4461,7 @@ describe('reconnect replay and Stop at audio boundaries', () => {
     'drains a quiet last word on %s',
     async (provider) => {
       const levels = [...Array(17).fill(0), 150, 150, 150];
-      const { session, leg, final } = await replay(provider, levels, true);
+      const { session, leg, final } = await replay(provider, levels, 'word');
       const stopped = session.stop();
       expect(leg.closed).toBe(false);
       if (provider === 'gemini') {
@@ -4467,7 +4579,7 @@ describe('reconnect replay and Stop at audio boundaries', () => {
   });
 
   it('preserves a short reconnect word when Stop times out without a reply', async () => {
-    const { session } = await replay('openai-realtime', [600, 600, 600], true);
+    const { session } = await replay('openai-realtime', [600, 600, 600], 'word');
     const stopped = session.stop();
     await jest.advanceTimersByTimeAsync(STOP_FLUSH_TIMEOUT_MS);
     await stopped;
@@ -4496,6 +4608,181 @@ describe('reconnect replay and Stop at audio boundaries', () => {
       ]);
     },
   );
+
+  it('keeps the short second Gemini reply when Stop follows a two-second replay', async () => {
+    const { session, leg, final } = await replay('gemini', [
+      ...Array(10).fill(1800),
+      0,
+      ...Array(3).fill(2000),
+      ...Array(6).fill(0),
+    ]);
+    const stopped = session.stop();
+    final('First part', 0, 1000);
+    expect(leg.closed).toBe(false);
+    final('Yes', 1100, 1400);
+    expect(leg.closed).toBe(true);
+    await stopped;
+    expect(session.utterances().map((u) => u.text)).toEqual(['First part', 'Yes']);
+    expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it('waits for a live Gemini reply even when the pause falls inside a microphone frame', async () => {
+    const { session, leg, final } = await replay('gemini', Array(10).fill(1800));
+    final('First part', 0, 1000);
+    // A 50 ms pause and the start of "Yes" share the first 100 ms frame. Every
+    // frame clears the gateway threshold and the word ends within the last one.
+    for (const rms of [0.021, 0.047, 0.035, 0.016, 0.007]) {
+      emitFrame(new Array(4800).fill(0), { rms, peak: rms * 3 });
+      await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    }
+    const stopped = session.stop();
+    leg.onmessage?.({
+      data: JSON.stringify({
+        serverContent: { interimInputTranscription: { text: 'Yeah' }, generationComplete: true },
+      }),
+    });
+    expect(leg.closed).toBe(false);
+    expect(session.utterances().map((u) => u.text)).toEqual(['First part']);
+    final('Yes', 1050, 1480);
+    expect(leg.closed).toBe(true);
+    await stopped;
+    expect(session.utterances().map((u) => u.text)).toEqual(['First part', 'Yes']);
+    expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it('keeps an unanswered short Gemini reply eligible for file recovery', async () => {
+    const { session, leg, final } = await replay('gemini', [1800, 1800, 0, 2000, 2000]);
+    const stopped = session.stop();
+    final('First part', 0, 200);
+    expect(leg.closed).toBe(false);
+    await jest.advanceTimersByTimeAsync(5500);
+    await stopped;
+    expect(splitWindows(session.droppedWindows(), BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)).toEqual([
+      expect.objectContaining({ startMs: 200, endMs: 500 }),
+    ]);
+  });
+
+  it('ignores an isolated click mixed with a confirmed Gemini turn', async () => {
+    const { session, leg, final } = await replay('gemini', []);
+    emitFrame(new Array(24000).fill(7));
+    emitFrame(new Array(4800).fill(0));
+    emitFrame(new Array(960).fill(0), { rms: 0.0107, peak: 0.0107 });
+    emitFrame(new Array(4800).fill(0));
+    const stopped = session.stop();
+    final('Last word', 0, 500);
+    expect(leg.closed).toBe(true);
+    await stopped;
+    expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it('recognizes a short reply made of adjacent 20 ms Gemini frames', async () => {
+    const { session, leg, final } = await replay('gemini', [1800, 1800, 0]);
+    for (let frame = 0; frame < 5; frame++) {
+      emitFrame(new Array(960).fill(7));
+      await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    }
+    const stopped = session.stop();
+    final('First part', 0, 200);
+    expect(leg.closed).toBe(false);
+    final('Yes', 300, 400);
+    await stopped;
+    expect(session.droppedWindows()).toEqual([]);
+  });
+
+  it.each(['openai-realtime', 'gemini'] as const)(
+    'recovers both missing words around a credited half-second on %s',
+    async (provider) => {
+      const { session, leg, final } = await replay(provider, Array(15).fill(2000), 'wordAndGap');
+      final('Middle', 0, 500);
+      leg.readyState = 3;
+      leg.onerror?.();
+      leg.serverClose(1006);
+      await session.stop();
+      expect(session.utterances().map((u) => u.text)).toEqual(['Before', 'Middle']);
+      expect(splitWindows(session.droppedWindows(), BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)).toEqual([
+        expect.objectContaining({ startMs: 1000, endMs: 2000 }),
+        expect.objectContaining({ startMs: 2500, endMs: 3500 }),
+      ]);
+    },
+  );
+
+  it.each(['openai-realtime', 'gemini'] as const)(
+    'recovers the audible first second evicted during a 21-second reconnect on %s',
+    async (provider) => {
+      const { session, leg, final } = await replay(provider, Array(210).fill(2000), 'word');
+      final('After', 0, 20000);
+      leg.serverClose(1006);
+      await session.stop();
+      expect(session.utterances().map((u) => u.text)).toEqual(['Before', 'After']);
+      expect(splitWindows(session.droppedWindows(), BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)).toEqual([
+        expect.objectContaining({ startMs: 1000, endMs: 2000 }),
+      ]);
+    },
+  );
+
+  it.each(['openai-realtime', 'gemini'] as const)(
+    'recovers an audible second when Stop arrives before %s reconnects',
+    async (provider) => {
+      const { session, leg } = await replay(provider, [], 'word');
+      ageLeg();
+      leg.serverClose(1006);
+      await flushMicro();
+      emitFrame(new Array(48000).fill(7));
+      await session.stop();
+      expect(session.utterances().map((u) => u.text)).toEqual(['Before']);
+      expect(splitWindows(session.droppedWindows(), BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)).toEqual([
+        expect.objectContaining({ startMs: 1000, endMs: 2000 }),
+      ]);
+    },
+  );
+
+  it('keeps the cutoff for silence on both sides of a disconnect', async () => {
+    const { session, leg } = await replay('openai-realtime', [], 'word');
+    emitFrame(new Array(24000).fill(0));
+    await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    ageLeg();
+    leg.serverClose(1006);
+    await flushMicro();
+    emitFrame(new Array(24000).fill(0));
+    await session.stop();
+    expect(session.droppedWindows()).toEqual([{ startMs: 1000, endMs: 2000 }]);
+    expect(splitWindows(session.droppedWindows(), BACKFILL_CHUNK_MS, BACKFILL_MIN_MS)).toEqual([]);
+  });
+
+  it('accounts for an older Gemini turn before Stop resolves after a rotation refusal', async () => {
+    const { session, leg, final } = await replay('gemini', Array(10).fill(1600));
+    final('Before', 0, 1000);
+    for (let frame = 0; frame < 3; frame++) {
+      emitFrame(new Array(48000).fill(7));
+      await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    }
+    const rotate = (ws: FakeWebSocket) => ws.onmessage?.({ data: JSON.stringify({ goAway: {} }) });
+    rotate(leg);
+    await flushMicro();
+    const replacement = lastLeg();
+    replacement.open();
+    replacement.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+    await flushMicro();
+    expect(replacement).not.toBe(leg);
+    expect(leg.closed).toBe(false);
+    (api.post as jest.Mock).mockRejectedValue(
+      Object.assign(new Error('Denied'), {
+        status: 403,
+        code: 'POLICY_MEETING_RECORDING_DISABLED',
+      }),
+    );
+    rotate(replacement);
+    await flushMicro();
+    expect(LivePCMStreaming.stop).toHaveBeenCalledTimes(1);
+    const snapshot = session
+      .stop()
+      .then(() => ({ windows: session.droppedWindows(), closed: leg.closed }));
+    await jest.advanceTimersByTimeAsync(5501);
+    expect(await snapshot).toEqual({
+      windows: [expect.objectContaining({ startMs: 1000, endMs: 4000 })],
+      closed: true,
+    });
+  });
 
   it('keeps the original retry deadline when the early connectivity check is stale', async () => {
     jest.spyOn(Math, 'random').mockReturnValue(0.999999);

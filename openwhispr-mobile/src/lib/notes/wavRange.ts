@@ -120,7 +120,7 @@ export async function extractWavRange(
   return destination;
 }
 
-/** Drops scraps shorter than minMs unless a failed replay left a known unsent tail. */
+/** Drops scraps shorter than minMs unless the recorder flagged missing audible audio. */
 export function splitWindows(windows: AudioWindow[], maxMs: number, minMs: number): AudioWindow[] {
   const pieces: AudioWindow[] = [];
   // A non-positive step would never advance the loop.

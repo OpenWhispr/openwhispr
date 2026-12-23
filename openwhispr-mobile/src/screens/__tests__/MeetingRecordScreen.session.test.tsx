@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, DeviceEventEmitter } from 'react-native';
 import type { RealtimeCallbacks } from '@/services/transcription/realtimeEvents';
 import {
   MeetingSessionProvider,
@@ -92,8 +92,14 @@ jest.mock('@/lib/meetingCaptureTelemetry', () => ({
   reportMeetingFinished: jest.fn(),
   reportSessionEnded: jest.fn(),
 }));
+const mockGetNoteById = jest.fn();
 jest.mock('@/data', () => ({
-  notesRepository: { updateNoteMeta: jest.fn(), getNoteById: jest.fn() },
+  notesRepository: {
+    updateNoteMeta: jest.fn(),
+    getNoteById: (id: number) => mockGetNoteById(id),
+    getTranscriptionStatus: () => 'recording',
+    getSegments: () => [],
+  },
 }));
 const mockDeleteFile = jest.fn();
 jest.mock('expo-file-system/legacy', () => ({
@@ -125,7 +131,6 @@ jest.mock('expo-router/react-navigation', () => ({
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-jest.mock('@/hooks/useKeyboardHeight', () => ({ useKeyboardHeight: () => 0 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/Button', () => ({
   Button: ({ onPress, children }: { onPress: () => void; children: unknown }) =>
@@ -197,8 +202,14 @@ beforeEach(() => {
   mockDeleteFile.mockResolvedValue(undefined);
   mockNotesState.finalizeCloudMeeting.mockResolvedValue({ owedMs: 0 });
   mockNotesState.notes = [];
+  mockGetNoteById.mockImplementation(() => mockNotesState.notes[0]);
   mockNotesState.createMeetingNote.mockImplementation(() => {
-    const note = { id: 42, content: '', transcriptionStatus: 'recording' };
+    const note = {
+      id: 42,
+      title: 'Untitled meeting',
+      content: '',
+      transcriptionStatus: 'recording',
+    };
     mockNotesState.notes = [note];
     return note;
   });
@@ -279,6 +290,37 @@ describe('MeetingRecordScreen with the real session', () => {
     expect(mockRequestNotifications).not.toHaveBeenCalled();
   });
 
+  it.each(['local', 'cloud'])('keeps %s notes and Stop available while typing', async (path) => {
+    render(<App />);
+    await act(async () => {
+      if (path === 'local') await session.startLocal({ context: null });
+      else session.startCloud({ context: null });
+    });
+    if (path === 'cloud') fireEvent.press(screen.getByTestId('meeting-tab-notes'));
+    expect(continueButton()).toBeTruthy();
+    const field = screen.getByTestId('meeting-raw-notes');
+
+    act(() => {
+      DeviceEventEmitter.emit('keyboardWillChangeFrame', { endCoordinates: { height: 291 } });
+    });
+    expect(screen.queryByText('Continue')).toBeNull();
+    expect(screen.getByText('Stop')).toBeTruthy();
+    expect(screen.getByTestId('meeting-raw-notes')).toBe(field);
+    fireEvent.changeText(field, 'Decisions');
+
+    act(() => {
+      DeviceEventEmitter.emit('keyboardWillHide', {});
+    });
+    expect(continueButton()).toBeTruthy();
+    expect(screen.getByDisplayValue('Decisions')).toBe(field);
+    expect(mockRequestNotifications).not.toHaveBeenCalled();
+    expect(mockGetNotificationStatus).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.press(screen.getByText('Stop'));
+    });
+    expect(mockNotesState.updateNote).toHaveBeenCalledWith(42, { content: 'Decisions' });
+  });
+
   it('a pending permission read cannot offer Continue after an external Stop', async () => {
     let resolveStatus = (): void => {};
     mockGetNotificationStatus.mockReturnValueOnce(
@@ -326,6 +368,32 @@ describe('MeetingRecordScreen with the real session', () => {
     expect(mockRequestNotifications).not.toHaveBeenCalled();
     expect(screen.queryByText('Continue')).toBeNull();
     expect(screen.getByText('Stop')).toBeTruthy();
+  });
+
+  it('keeps an edited title when a delayed policy refusal arrives off screen', async () => {
+    render(<App />);
+    await act(async () => {
+      session.startCloud({ context: null });
+    });
+    act(() => mockCallbacks.onReconnecting?.());
+    act(() => setScreenShown(false));
+    mockGetNoteById.mockReturnValueOnce({ ...mockNotesState.notes[0], title: 'Launch review' });
+    // A different folder is open. The visible notes no longer include this meeting.
+    mockNotesState.notes = [];
+    await act(async () => {
+      mockCallbacks.onStreamEnded?.({
+        error: new Error('Recording disabled by your organization'),
+        capturing: false,
+        refusedStart: true,
+      });
+      mockCallbacks.onClose?.();
+    });
+    expect(session.phase).toBe('idle');
+    expect(mockDeleteFile).toHaveBeenCalledWith('file:///docs/meeting-audio/42.wav');
+    expect(mockNotesState.deleteNote).not.toHaveBeenCalled();
+    expect(mockNotesState.transitionStatus).toHaveBeenCalledWith(42, 'failed');
+    expect(mockNotesState.finalizeCloudMeeting).not.toHaveBeenCalled();
+    expect(mockNotesState.updateNote).not.toHaveBeenCalled();
   });
 
   it('a policy refusal invalidates Continue and wins over Stop before React renders', async () => {

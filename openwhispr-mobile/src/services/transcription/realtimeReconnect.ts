@@ -94,7 +94,7 @@ export function pcm16Samples(pcm: Buffer): Int16Array {
 export interface AudioWindow {
   startMs: number;
   endMs: number;
-  /** Replay audio without a transcript. Recover it even if only a short final frame is missing. */
+  /** Persisted recovery flag for audible losses, including audio that never reached replay. */
   replayTail?: true;
 }
 
@@ -102,13 +102,12 @@ export interface AudioWindow {
 // the socket between two drops is cheaper to transcribe twice than to cut around.
 const AUDIO_WINDOW_JOIN_MS = 1000;
 
-/** Join nearby gaps except across audio successfully sent during replay. */
+/** Keep confirmed words between distinct audible losses out of the recovery upload. */
 export function mergeAudioWindows(windows: AudioWindow[]): AudioWindow[] {
   const sorted = [...windows].sort((a, b) => a.startMs - b.startMs);
   const merged: AudioWindow[] = [];
   for (const window of sorted) {
     const last = merged[merged.length - 1];
-    // A gap before an unsent replay tail can contain a successfully transcribed frame.
     const joinMs = window.replayTail || last?.replayTail ? 0 : AUDIO_WINDOW_JOIN_MS;
     if (last && (window.startMs <= last.endMs || window.startMs - last.endMs < joinMs)) {
       last.endMs = Math.max(last.endMs, window.endMs);
@@ -126,7 +125,7 @@ export function mergeAudioWindows(windows: AudioWindow[]): AudioWindow[] {
  * chunk sat on the capture clock; `drain` empties it.
  */
 export class PcmRingBuffer {
-  private chunks: { chunk: Buffer; startMs: number }[] = [];
+  private chunks: { chunk: Buffer; startMs: number; audible: boolean }[] = [];
   private bytes = 0;
   private dropped = 0;
   private windows: AudioWindow[] = [];
@@ -138,15 +137,15 @@ export class PcmRingBuffer {
   ) {}
 
   /** `startMs` is where the chunk begins on the capture clock. */
-  push(chunk: Buffer, startMs: number): void {
-    this.chunks.push({ chunk, startMs });
+  push(chunk: Buffer, startMs: number, audible = false): void {
+    this.chunks.push({ chunk, startMs, audible });
     this.bytes += chunk.length;
     // Keep the most recent chunk so a single oversized frame can't empty the buffer.
     while (this.bytes > this.maxBytes && this.chunks.length > 1) {
-      const evicted = this.chunks.shift() as { chunk: Buffer; startMs: number };
+      const evicted = this.chunks.shift()!;
       this.bytes -= evicted.chunk.length;
       this.dropped += evicted.chunk.length;
-      this.recordDrop(evicted.startMs, evicted.chunk.length);
+      this.recordDrop(evicted.startMs, evicted.chunk.length, evicted.audible);
     }
   }
 
@@ -161,6 +160,10 @@ export class PcmRingBuffer {
     return this.bytes;
   }
 
+  get hasAudibleAudio(): boolean {
+    return this.chunks.some((entry) => entry.audible);
+  }
+
   /** Bytes pushed out past the cap over the buffer's life; drains don't count. */
   get droppedBytes(): number {
     return this.dropped;
@@ -171,16 +174,17 @@ export class PcmRingBuffer {
     return this.windows.map((window) => ({ ...window }));
   }
 
-  private recordDrop(startMs: number, length: number): void {
+  private recordDrop(startMs: number, length: number, audible: boolean): void {
     // Rounded up so a window never stops short of the audio it lost.
     const endMs = startMs + Math.ceil(pcmBytesToMs(length, this.sampleRate));
     const last = this.windows[this.windows.length - 1];
     // Evictions run oldest first and back to back, so a long outage stays one window.
     if (last && startMs <= last.endMs) {
       last.endMs = Math.max(last.endMs, endMs);
+      if (audible) last.replayTail = true;
       return;
     }
-    this.windows.push({ startMs, endMs });
+    this.windows.push({ startMs, endMs, ...(audible ? { replayTail: true } : {}) });
   }
 }
 

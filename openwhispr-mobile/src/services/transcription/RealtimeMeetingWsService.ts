@@ -67,6 +67,8 @@ const GEMINI_SAMPLE_RATE = 16000;
 // Exceeds the gateway's 4 s settle ceiling (Vertex + Azure MAI) so stop drains complete cleanly.
 const GEMINI_STOP_FLUSH_TIMEOUT_MS = 5500;
 const GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS = 500;
+// An isolated 20 ms click can share a loud batch with a confirmed word.
+const GEMINI_MIN_REPLY_MS = 40;
 // Matches the companion gateway's mic silence gate (server.mjs) so ambient tail noise in
 // [0.002, 0.005) RMS does not ignore a terminal generationComplete on Stop.
 const MEETING_MIC_SILENCE_RMS_THRESHOLD = 0.005;
@@ -601,13 +603,13 @@ export async function startRealtimeMeetingWs(
   // transcribing. The ring records its own evictions. Only failed sends also count toward
   // droppedMs; the abandoned and dead-leg stretches don't, since that figure drives the
   // partial-recording alert and this audio is recovered from the file.
-  const lostWindows: AudioWindow[] = [];
+  let lostWindows: AudioWindow[] = [];
   // Merged as it grows, so a flaky stretch can't add an entry per flush tick.
-  const addLostWindow = (window: AudioWindow): void => {
-    if (window.endMs <= window.startMs) return;
-    const merged = mergeAudioWindows([...lostWindows, window]);
-    lostWindows.length = 0;
-    lostWindows.push(...merged);
+  const addLostWindow = (startMs: number, endMs: number, audible: boolean): void => {
+    if (endMs <= startMs) return;
+    const window: AudioWindow = { startMs, endMs };
+    if (audible) window.replayTail = true;
+    lostWindows = mergeAudioWindows([...lostWindows, window]);
   };
   // The ring always holds the newest audio captured, back to back, so this is where it starts.
   const ringStartMs = (): number => bytesToMs(capturedBytes - pcmRing.byteLength);
@@ -624,16 +626,18 @@ export async function startRealtimeMeetingWs(
     timeline: LegCaptureTimeline;
     sentUpToMs: number;
     transcribedUpToMs: number;
-    replayAudibleThroughMs: number;
+    recoverableThroughMs: number;
     commitSentUpToMs: number | null;
     commitTurnDone: boolean;
     ended: boolean;
     // Positions in the leg's own audio, in bytes: what was sent, the end of the last
-    // audible chunk, the end of the last gateway-threshold speech chunk, the server's
+    // audible chunk, the last gateway-threshold speech chunk, the server's
     // last known cut, and the end VAD gave for the open turn.
     sentBytes: number;
     audibleThroughBytes: number;
+    gatewaySpeechFrameStartBytes: number;
     gatewaySpeechThroughBytes: number;
+    gatewaySpeechRunBytes: number;
     committedThroughBytes: number;
     speechStoppedAtBytes: number | null;
     // Client-side silence suppression state (hangover + 300 ms onset pre-roll).
@@ -655,11 +659,11 @@ export async function startRealtimeMeetingWs(
   }
   const legMeta = new WeakMap<WebSocketLike, LegMeta>();
 
-  // Native sends can fail after send() returns. Keep short losses eligible for file
-  // recovery while they still overlap audible audio replayed when the leg opened.
+  // Native sends can fail after send() returns, on either side of a reconnect.
+  // Protect unconfirmed speech even when the next leg confirms a word close by.
   const addLegLoss = (meta: LegMeta | undefined, startMs: number, endMs: number): void => {
-    const replayTail = meta && startMs < meta.replayAudibleThroughMs && endMs > meta.offsetMs;
-    addLostWindow({ startMs, endMs, ...(replayTail ? { replayTail: true } : {}) });
+    const audible = !!meta && startMs < meta.recoverableThroughMs && endMs > meta.offsetMs;
+    addLostWindow(startMs, endMs, audible);
   };
 
   // A leg that ends without a clean drain loses whatever it was sent past its last completed
@@ -700,7 +704,6 @@ export async function startRealtimeMeetingWs(
   let recordingFailedSub: { remove(): void } | null = null;
   // The native writer gave up on the meeting's file (`recording-failed`).
   let recordingFailed = false;
-  let micStopped = false;
   let micStopPromise: Promise<void> | null = null;
   // Flips false on the first release so every exit path can call releaseLease safely.
   let leaseHeld = false;
@@ -747,18 +750,19 @@ export async function startRealtimeMeetingWs(
       callbacks.onAudioActivity({ startMs, endMs, rms: stats.rms, peak: stats.peak });
     }
     pendingChunkAudibility.set(buf, stats);
-    pcmRing.push(buf, startMs);
+    pcmRing.push(buf, startMs, !!opts.recordingUri && stats.audible);
   };
 
   // Audio left in the ring when the session ends never reaches a socket.
   const abandonRing = (): void => {
     if (pcmRing.byteLength === 0) return;
-    addLostWindow({ startMs: ringStartMs(), endMs: bytesToMsCeil(capturedBytes) });
+    addLostWindow(ringStartMs(), bytesToMsCeil(capturedBytes), pcmRing.hasAudibleAudio);
     pcmRing.drain();
   };
 
   const preRollMaxBytes = Math.ceil((SILENCE_GATE_PREROLL_MS * sampleRate * 2) / 1000);
   const frameMaxBytes = pcmFrameMaxBytes(sampleRate);
+  const minReplyBytes = Math.ceil((GEMINI_MIN_REPLY_MS * sampleRate * 2) / 1000);
 
   const flush = (isReplay = false): void => {
     const ws = currentWs;
@@ -773,26 +777,41 @@ export async function startRealtimeMeetingWs(
     // straddle two sends, so remember the last speech position in each successful prefix.
     let chunkEnd = meta?.preRollBytes ?? 0;
     const splitReplay = chunkEnd + merged.length > frameMaxBytes;
-    const useLiveRms = meta?.transport === 'gemini' && !isReplay && !splitReplay;
-    const prefixes: { audibleEnd: number; gatewayEnd: number }[] | null = splitReplay ? [] : null;
+    const gemini = meta?.transport === 'gemini';
+    const useLiveRms = gemini && !isReplay && !splitReplay;
+    const prefixes:
+      | { audibleEnd: number; gatewayStart: number | null; gatewayEnd: number }[]
+      | null = splitReplay ? [] : null;
     let lastAudibleEnd = 0;
+    let lastGatewayStart: number | null = null;
     let lastGatewayEnd = 0;
+    // Short adjacent frames can span two flushes. Silent pre-roll breaks the run.
+    let gatewayRunStart = chunkEnd > 0 ? chunkEnd : -(meta?.gatewaySpeechRunBytes ?? 0);
     let totalSamples = 0;
     let totalSumSquares = 0;
     for (const chunk of chunks) {
       const stats = pendingChunkAudibility.get(chunk) ?? computePcmStats(chunk);
-      const gatewaySpeech = stats.rms >= MEETING_MIC_SILENCE_RMS_THRESHOLD;
+      const gatewaySpeech = gemini && stats.rms >= MEETING_MIC_SILENCE_RMS_THRESHOLD;
       const chunkStart = chunkEnd;
       chunkEnd += chunk.length;
+      if (!gatewaySpeech) gatewayRunStart = chunkEnd;
+      // A speech frame shorter than the click filter needs adjacent speech to qualify.
       while (prefixes && (prefixes.length + 1) * frameMaxBytes < chunkEnd) {
         const cut = (prefixes.length + 1) * frameMaxBytes;
+        const gatewayStart = Math.min(chunkStart, cut - minReplyBytes);
         prefixes.push({
           audibleEnd: chunkStart < cut && stats.audible ? cut : lastAudibleEnd,
+          gatewayStart:
+            chunkStart < cut && gatewayStart >= gatewayRunStart ? gatewayStart : lastGatewayStart,
           gatewayEnd: chunkStart < cut && gatewaySpeech ? cut : lastGatewayEnd,
         });
       }
       if (stats.audible) lastAudibleEnd = chunkEnd;
-      if (gatewaySpeech) lastGatewayEnd = chunkEnd;
+      if (gatewaySpeech) {
+        const gatewayStart = Math.min(chunkStart, chunkEnd - minReplyBytes);
+        if (gatewayStart >= gatewayRunStart) lastGatewayStart = gatewayStart;
+        lastGatewayEnd = chunkEnd;
+      }
       if (useLiveRms) {
         totalSamples += stats.sampleCount;
         totalSumSquares += stats.sumSquares;
@@ -811,10 +830,9 @@ export async function startRealtimeMeetingWs(
         meta.silentRunMs = 0;
       } else {
         meta.silentRunMs += pcmBytesToMs(merged.length, sampleRate);
-        const hasOpenSpeech =
-          meta.transport === 'gemini'
-            ? meta.geminiOpenTurn
-            : reducer.openSpeechItemIds(legItemPrefix(meta.legIndex)).length > 0;
+        const hasOpenSpeech = gemini
+          ? meta.geminiOpenTurn
+          : reducer.openSpeechItemIds(legItemPrefix(meta.legIndex)).length > 0;
         if (!hasOpenSpeech && meta.silentRunMs > SILENCE_GATE_HANGOVER_MS) {
           // Retain a short rolling pre-roll so the next word's onset is never clipped.
           meta.preRollChunks.push({ buf: merged, startMs });
@@ -843,7 +861,7 @@ export async function startRealtimeMeetingWs(
     try {
       // A reconnect's replay can be the whole ring, far more than one message should carry.
       for (const frame of splitPcm(payload, frameMaxBytes)) {
-        if (meta?.transport === 'gemini') {
+        if (gemini) {
           const outgoing = resamplePcm16To16k(frame, sampleRate, meta.resampleState);
           if (outgoing.length > 0) {
             ws.send(
@@ -873,28 +891,34 @@ export async function startRealtimeMeetingWs(
           const audibleEnd = prefix?.audibleEnd ?? lastAudibleEnd;
           const gatewayEnd = prefix?.gatewayEnd ?? lastGatewayEnd;
           if (audibleEnd) meta.audibleThroughBytes = payloadStartBytes + audibleEnd;
-          if (isReplay && audibleEnd) {
-            meta.replayAudibleThroughMs = bytesToMsCeil(
-              capturedBytes - payload.length + audibleEnd,
-            );
+          if (audibleEnd && (opts.recordingUri || isReplay)) {
+            meta.recoverableThroughMs = bytesToMsCeil(capturedBytes - payload.length + audibleEnd);
           }
-          if (meta.transport === 'gemini' && gatewayEnd) {
+          if (gemini && gatewayEnd) {
+            const gatewayStart = prefix ? prefix.gatewayStart : lastGatewayStart;
+            if (gatewayStart !== null) {
+              meta.gatewaySpeechFrameStartBytes = payloadStartBytes + gatewayStart;
+            }
             meta.gatewaySpeechThroughBytes = payloadStartBytes + gatewayEnd;
           }
         }
+      }
+      if (gemini) {
+        meta.gatewaySpeechRunBytes =
+          lastGatewayEnd === payload.length ? lastGatewayEnd - gatewayRunStart : 0;
       }
     } catch {
       // A sent prefix may still be transcribed. Only the unsent suffix needs backfill.
       const lostBytes = Math.min(remainingBytes, merged.length); // exclude silent pre-roll
       sendDroppedBytes += lostBytes;
-      addLostWindow({
-        startMs: bytesToMs(capturedBytes - lostBytes),
-        endMs: bytesToMsCeil(capturedBytes),
-        ...((isReplay || splitReplay) && lastAudibleEnd > payload.length - remainingBytes
-          ? { replayTail: true }
-          : {}),
-      });
-      if (meta?.transport === 'gemini') {
+      const lostSpeech = lastAudibleEnd > payload.length - remainingBytes;
+      addLostWindow(
+        bytesToMs(capturedBytes - lostBytes),
+        bytesToMsCeil(capturedBytes),
+        lostSpeech && (!!opts.recordingUri || isReplay || splitReplay),
+      );
+      if (gemini) {
+        meta.gatewaySpeechRunBytes = 0;
         meta.resampleState = { remainder: Buffer.alloc(0), prevSample: null };
       }
     }
@@ -1048,9 +1072,8 @@ export async function startRealtimeMeetingWs(
     releaseCaptureLease('meeting-cloud');
   };
 
-  const stopMic = (): Promise<void> => {
-    if (micStopped) return micStopPromise ?? Promise.resolve();
-    micStopped = true;
+  const stopMic = (): void => {
+    if (micStopPromise) return;
     frameSub?.remove();
     frameSub = null;
     captureSub?.remove();
@@ -1065,9 +1088,7 @@ export async function startRealtimeMeetingWs(
     } catch {
       nativeStop = Promise.resolve();
     }
-    const stopTask = nativeStop.catch(() => undefined).finally(releaseLease);
-    micStopPromise = stopTask;
-    return stopTask;
+    micStopPromise = nativeStop.catch(() => undefined).finally(releaseLease);
   };
 
   const clearTimers = (): void => {
@@ -1240,14 +1261,14 @@ export async function startRealtimeMeetingWs(
       const uncommittedGraceBytes = Math.round(
         (GEMINI_UNCOMMITTED_AUDIBLE_THRESHOLD_MS * sampleRate * 2) / 1000,
       );
-      const hasSubstantialUncommittedAudible =
+      // Allow for a word ending partway through a mic frame. A whole speech frame
+      // after a confirmed turn can be another reply, even inside the 500 ms grace.
+      const hasUncommittedSpeech =
+        (meta.committedThroughBytes > 0 &&
+          meta.gatewaySpeechFrameStartBytes >= meta.committedThroughBytes) ||
         meta.gatewaySpeechThroughBytes > meta.committedThroughBytes + uncommittedGraceBytes;
-      // Only promote speculative interim text when the leg is actually settling its terminal
-      // Stop/rotation drain without substantial uncommitted speech (>500 ms above the gateway's
-      // 0.005 RMS floor). Never promote on mid-meeting or intermediate cutover generationComplete
-      // events, which would double-emit or prematurely close the drain before the real final lands.
-      const settlingDrain =
-        meta.geminiStreamEndSent && hasDrainForWs && !hasSubstantialUncommittedAudible;
+      // Only promote interim text on terminal Stop/rotation, never a mid-meeting cutover.
+      const settlingDrain = meta.geminiStreamEndSent && hasDrainForWs && !hasUncommittedSpeech;
       if (settlingDrain) {
         if (meta.geminiInterimText.trim()) {
           emitGeminiFinalTurn(ws, meta, meta.geminiInterimText);
@@ -1425,6 +1446,8 @@ export async function startRealtimeMeetingWs(
         resolve(ws);
       };
       ws.onmessage = (e) => {
+        // Ignore queued native messages after a drain or an abandoned connection attempt.
+        if (meta.ended || ws.readyState !== WS_OPEN) return;
         if (!settled && creds.transport === 'gemini') {
           try {
             const msg = JSON.parse(e.data) as {
@@ -1493,13 +1516,15 @@ export async function startRealtimeMeetingWs(
       timeline: new LegCaptureTimeline(0),
       sentUpToMs: 0,
       transcribedUpToMs: 0,
-      replayAudibleThroughMs: 0,
+      recoverableThroughMs: 0,
       commitSentUpToMs: null,
       commitTurnDone: false,
       ended: false,
       sentBytes: 0,
       audibleThroughBytes: 0,
+      gatewaySpeechFrameStartBytes: 0,
       gatewaySpeechThroughBytes: 0,
+      gatewaySpeechRunBytes: 0,
       committedThroughBytes: 0,
       speechStoppedAtBytes: null,
       silentRunMs: 0,
@@ -1560,14 +1585,13 @@ export async function startRealtimeMeetingWs(
     }
     currentWs = ws;
     legStartedAt = Date.now();
-    // Rotation fires no reconnect callback, so this is the only signal that clears a
-    // lingering pre-swap partial caption.
-    callbacks.onPartial?.('', '');
     flush(true);
     if (previous && previous !== ws) {
       void finishLeg(previous);
     }
     scheduleRotation();
+    // Clear the pre-swap caption only after Stop can see both legs and the new timer.
+    callbacks.onPartial?.('', '');
   };
 
   let connectedOnce = false;
@@ -1609,6 +1633,7 @@ export async function startRealtimeMeetingWs(
       forgetLegTurns(ws);
       ws.onmessage = null;
       closeWs(ws);
+      settleDrains();
     }
     abandonRing();
     callbacks.onStreamEnded?.({
@@ -1822,25 +1847,22 @@ export async function startRealtimeMeetingWs(
   };
 
   const finishSession = async (): Promise<void> => {
-    // The mic goes first so nothing more is captured, then the held audio is sent and
-    // committed so the last turn is transcribed before the socket closes.
-    const micDone = stopMic();
-    clearTimers();
-    flush();
-    // Stopped while no socket was open (mid-reconnect): what the ring holds is lost to the stream.
-    abandonRing();
-    const ws = currentWs;
-    currentWs = null;
-    if (ws) void finishLeg(ws);
-    // Wait for both native capture/writer teardown and any retiring socket legs.
-    await Promise.all([micDone, ...drainPromises]);
+    if (!terminated) {
+      terminated = true;
+      // Stop capture first, then commit the last audio or account for it if disconnected.
+      teardownCapture();
+      flush();
+      abandonRing();
+      const ws = currentWs;
+      currentWs = null;
+      if (ws) void finishLeg(ws);
+    }
+    // After a terminal failure, older legs can still return text or time out and report loss.
+    await Promise.all([micStopPromise, ...drainPromises]);
   };
 
   const stop = (): Promise<void> => {
-    if (stopPromise) return stopPromise;
-    if (terminated) return micStopPromise ?? Promise.resolve();
-    terminated = true;
-    stopPromise = finishSession();
+    if (!stopPromise) stopPromise = finishSession();
     return stopPromise;
   };
 

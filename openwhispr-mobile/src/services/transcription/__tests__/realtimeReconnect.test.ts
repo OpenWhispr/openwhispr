@@ -90,6 +90,18 @@ describe('PcmRingBuffer', () => {
     expect(ring.droppedWindows).toEqual([{ startMs: 0, endMs: 2000 }]); // a drain drops nothing
   });
 
+  it('keeps the audibility of evicted frames separate from the retained audio', () => {
+    const ring = new PcmRingBuffer(200, 100);
+    ring.push(Buffer.alloc(100), 0);
+    ring.push(Buffer.alloc(100, 7), 500, true);
+    ring.push(Buffer.alloc(100), 1000);
+    expect(ring.droppedWindows).toEqual([{ startMs: 0, endMs: 500 }]);
+    expect(ring.hasAudibleAudio).toBe(true);
+    ring.push(Buffer.alloc(100), 1500);
+    expect(ring.droppedWindows).toEqual([{ startMs: 0, endMs: 1000, replayTail: true }]);
+    expect(ring.hasAudibleAudio).toBe(false);
+  });
+
   it('empties on drain so a subsequent drain returns nothing', () => {
     const ring = new PcmRingBuffer(100, sampleRate);
     ring.push(Buffer.from([9, 9]), 0);

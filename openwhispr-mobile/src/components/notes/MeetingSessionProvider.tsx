@@ -43,7 +43,6 @@ import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
 import { isAccountLink } from '@/sync/syncIdentity';
-import type { TranscriptionStatus } from '@/types';
 
 export interface MeetingStartInput {
   expectedSpeakerCount?: number;
@@ -146,14 +145,6 @@ export function MeetingSessionProvider({
   const finalizeCloudMeeting = useNotesStore((s) => s.finalizeCloudMeeting);
   const appendCloudMeetingUtterance = useNotesStore((s) => s.appendCloudMeetingUtterance);
 
-  // Mark an in-flight note failed when we abandon a recording (guarded: skip if already terminal,
-  // since processMeeting may have set 'failed' directly).
-  const markNoteFailed = (id: number): void => {
-    const status = useNotesStore.getState().notes.find((n) => n.id === id)?.transcriptionStatus;
-    if (status != null && canTransition(status as TranscriptionStatus, 'failed')) {
-      transitionStatus(id, 'failed');
-    }
-  };
   // The recorder's onError is built before `recording` exists; this is how it reaches the cancel.
   const cancelRecordingRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const recording = useAudioRecording({
@@ -562,7 +553,10 @@ export function MeetingSessionProvider({
   // never reused, so a write to a wiped row changes nothing.
   const failNoteSafely = (id: number): void => {
     try {
-      markNoteFailed(id);
+      // The visible folder or search results may no longer include this meeting.
+      if (canTransition(notesRepository.getTranscriptionStatus(id), 'failed')) {
+        transitionStatus(id, 'failed');
+      }
     } catch (markError) {
       Sentry.captureException(markError, {
         tags: { feature: 'meeting-session', operation: 'mark_note_failed' },
@@ -581,19 +575,15 @@ export function MeetingSessionProvider({
       failNoteSafely(id);
     }
   };
-  // Only called once the recorder has stopped and there is no audio to retry.
-  // A new, untouched placeholder can go. Anything the user or sync contributed stays.
-  const finishEmptyCapture = (
+  // A refused start can follow minutes of retries. Check the stored note as well as the draft:
+  // the editor and sync can both change the note while the meeting screen is closed.
+  const releaseUnrecordedNote = (
     id: number,
     existingNote: boolean,
-    fence: MeetingAccountFence | null,
-    generation: number,
+    reason: 'empty' | 'refused',
   ): void => {
-    if (!isCurrentGeneration(generation) || !isOwnAccount(fence)) {
-      failNoteSafely(id);
-      return;
-    }
     try {
+      if (reason === 'refused') saveRawNotesNow();
       const note = notesRepository.getNoteById(id);
       if (
         !note ||
@@ -618,16 +608,33 @@ export function MeetingSessionProvider({
         // The store refuses to delete the live note until the session lets go.
         returnToIdle();
         deleteNote(id);
+      } else if (reason === 'refused' && !existingNote && !note.calendarEventId) {
+        // As with a typed draft, keep the failed meeting without offering an audio retry.
+        failNoteSafely(id);
       } else {
         resetNoteToUnrecorded(id);
       }
-      alertMeetingStartFailed('Nothing was recorded. Tap Record meeting to try again.');
+      if (reason === 'empty') {
+        alertMeetingStartFailed('Nothing was recorded. Tap Record meeting to try again.');
+      }
     } catch (error) {
       Sentry.captureException(error, {
         tags: { feature: 'meeting-session', operation: 'finish_empty_capture' },
       });
       failNoteSafely(id);
     }
+  };
+  const finishEmptyCapture = (
+    id: number,
+    existingNote: boolean,
+    fence: MeetingAccountFence | null,
+    generation: number,
+  ): void => {
+    if (!isCurrentGeneration(generation) || !isOwnAccount(fence)) {
+      failNoteSafely(id);
+      return;
+    }
+    releaseUnrecordedNote(id, existingNote, 'empty');
   };
   // Reports a failed finish as a fixed message and a code: the error itself can carry a file path.
   const reportFinishFailure = (message: string, error: unknown): void => {
@@ -846,36 +853,14 @@ export function MeetingSessionProvider({
     handledStartFailureRef.current = failure;
     const id = noteIdRef.current;
     const fence = accountFenceRef.current;
-    const existingNote = existingNoteRef.current;
-    const isCalendarNote = id != null && !!notesRepository.getNoteById(id)?.calendarEventId;
-    const keepNote = existingNote || isCalendarNote || rawNotesRef.current.trim() !== '';
-    // Before the session lets go of the note: the debounce stops with the meeting.
-    if (keepNote) saveRawNotesNow();
-    // First, so the store no longer refuses to delete the live meeting's note.
-    returnToIdle();
-    if (id == null) return;
-    // An org refusal comes after capture began writing the meeting's file. None of it is kept,
-    // or the launch repair would link it to a kept note for a Retry the org refuses again.
-    FileSystem.deleteAsync(meetingRecordingUri(id), { idempotent: true }).catch(() => undefined);
-    // Another account's note is never deleted from here, and nothing about it is shown.
-    if ((existingNote || isCalendarNote) && isOwnAccount(fence)) {
-      // The note was there before the meeting (or linked to a calendar event): wait for a retry.
-      resetNoteToUnrecorded(id);
-    } else if (keepNote || !isOwnAccount(fence)) {
-      failNoteSafely(id);
-    } else {
-      try {
-        // A soft delete: sync drops a note that never reached the cloud without a request, and
-        // removes the cloud copy of one whose create went out while the start was failing.
-        deleteNote(id);
-      } catch (deleteError) {
-        Sentry.captureException(deleteError, {
-          tags: { feature: 'meeting-session', operation: 'delete_unstarted_note' },
-        });
-        failNoteSafely(id);
-      }
+    if (id != null) {
+      // Discard refused audio independently of the note, even if saving or reading it fails.
+      FileSystem.deleteAsync(meetingRecordingUri(id), { idempotent: true }).catch(() => undefined);
+      if (isOwnAccount(fence)) releaseUnrecordedNote(id, existingNoteRef.current, 'refused');
+      else failNoteSafely(id);
     }
-    if (!isOwnAccount(fence)) return;
+    returnToIdle();
+    if (id == null || !isOwnAccount(fence)) return;
     const notice = meetingStartFailureNotice(failure);
     if (notice.kind === 'mic-permission') showMicPermissionAlert();
     else alertMeetingStartFailed(notice.message);
