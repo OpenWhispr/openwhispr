@@ -56,6 +56,7 @@ const MOCKS = {
     export const wasNoteDeletedHere = () => false;
     export const createFolder = async () => ({ success: false });
     export const getNoteFromStore = () => note();
+    export const markNoteDeletedHere = () => () => {};
     export const markNoteEdited = () => {};`,
 };
 
@@ -187,7 +188,6 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
   const mainTimers = new Map();
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
-  const unload = new Set();
   let root;
   // Before the fake page's own teardown, which takes the window away.
   t.after(async () => {
@@ -203,8 +203,8 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     window: {
       electronAPI: api,
       setTimeout: (...args) => globalThis.setTimeout(...args),
-      addEventListener: (type, listener) => type === "beforeunload" && unload.add(listener),
-      removeEventListener: (type, listener) => type === "beforeunload" && unload.delete(listener),
+      addEventListener() {},
+      removeEventListener() {},
     },
   });
   globalThis.setTimeout = (callback, ms, ...args) => {
@@ -349,8 +349,14 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
         },
       },
     },
-    setTimeout: (callback) => mainTimers.set({}, callback),
-    clearTimeout() {},
+    setTimeout: (callback) => {
+      const key = {};
+      mainTimers.set(key, callback);
+      return key;
+    },
+    clearTimeout: (key) => {
+      mainTimers.delete(key);
+    },
     wakeRewarmTimer: null,
     isSavingBeforeQuit,
     updateManager: null,
@@ -444,7 +450,6 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
         await settle();
       }
     },
-    unload: () => [...unload].forEach((listener) => listener({ type: "beforeunload" })),
     /** Every note's stored text after the app is started again. */
     afterRestart() {
       if (db.db.open) db.db.close();
@@ -459,4 +464,4 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
   });
 }
 
-module.exports = { openApp, deferred, settle };
+module.exports = { openApp, deferred };

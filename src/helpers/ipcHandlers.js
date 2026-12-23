@@ -4375,7 +4375,8 @@ class IPCHandlers {
         transcript,
         writeGuard
       ) => {
-        if (isStaleNoteWrite(writeGuard)) return { success: false, error: "Account changed" };
+        if (isStaleNoteWrite(writeGuard))
+          return { success: false, code: "AUTH_CONTEXT_CHANGED", error: "Account changed" };
         const result = this.databaseManager.saveNote(
           title,
           content,
@@ -4427,7 +4428,7 @@ class IPCHandlers {
 
     ipcMain.handle("db-update-note", async (event, id, updates, options) => {
       if (isStaleNoteWrite(options?.writeGuard))
-        return { success: false, error: "Account changed" };
+        return { success: false, code: "AUTH_CONTEXT_CHANGED", error: "Account changed" };
       const result = this.databaseManager.updateNote(id, updates, options);
       if (result?.success && result?.note) {
         setImmediate(() => broadcastToWindows("note-updated", result.note));
@@ -5820,6 +5821,36 @@ class IPCHandlers {
     ipcMain.handle("broadcast-sync-event", (_, name, payload) => {
       broadcastToWindows("sync-event", { name, payload });
       return { success: true };
+    });
+
+    // Sync passes often run in the dictation overlay window while the note
+    // editor lives in the control panel. Flush the control panel's pending
+    // saves for this note before pull decides whether local edits exist.
+    ipcMain.handle("settle-note-saves", async (_, noteId) => {
+      const page = this.windowManager?.controlPanelWindow;
+      if (
+        !page ||
+        page.isDestroyed() ||
+        page.webContents.isCrashed() ||
+        page.webContents.isLoadingMainFrame()
+      ) {
+        return { hasFailed: false };
+      }
+      const arg = Number.isSafeInteger(noteId) ? String(noteId) : "";
+      let timer;
+      try {
+        const hasFailed = await Promise.race([
+          page.webContents.executeJavaScript(`window.settleNoteSaves?.(${arg})`).then(Boolean),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(false), 5000);
+          }),
+        ]);
+        return { hasFailed };
+      } catch {
+        return { hasFailed: false };
+      } finally {
+        clearTimeout(timer);
+      }
     });
 
     // Spaces sync
@@ -7329,11 +7360,7 @@ class IPCHandlers {
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
     const relaunch = async (expectedGeneration) => {
-      if (
-        expectedGeneration !== undefined &&
-        (generationChanged(expectedGeneration) || tokenStore.get())
-      )
-        return;
+      if (isStaleRelaunch(expectedGeneration)) return;
       if (process.env.NODE_ENV === "development") return app.quit();
       // Once Squirrel.Mac holds a downloaded update it installs it on this quit regardless
       // of any flag, so the updater owns that restart instead of racing app.relaunch().
@@ -7348,9 +7375,13 @@ class IPCHandlers {
       autoStart.scheduleRelaunch(this.oauthProtocol);
       app.quit();
     };
+    const isStaleRelaunch = (expectedGeneration) =>
+      expectedGeneration !== undefined &&
+      (generationChanged(expectedGeneration) || Boolean(tokenStore.get()));
     // Unsaved work is asked about before a relaunch is scheduled, which a quit called off would
     // leave behind.
     this.relaunchApp = async (expectedGeneration, { discard = false } = {}) => {
+      if (isStaleRelaunch(expectedGeneration)) return;
       const exit = () => relaunch(expectedGeneration);
       await (this.saveBeforeRelaunch ? this.saveBeforeRelaunch(exit, { discard }) : exit());
     };
@@ -7361,6 +7392,7 @@ class IPCHandlers {
     ipcMain.handle("cleanup-app", async (event, expectedGeneration) => {
       if (expectedGeneration !== undefined && !tokenStore.beginDeviceErase(expectedGeneration))
         return AUTH_CONTEXT_CHANGED;
+      this.isAppResetting = true;
       oauthDeepLinkGuard.clearPendingSignIn();
       const fs = require("fs");
       const os = require("os");

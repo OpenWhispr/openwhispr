@@ -10,6 +10,7 @@ const SAVE_SCRIPT =
 let confirming = null;
 // While an exit the save allowed is under way: it isn't held or asked about again.
 let leaving = false;
+let leaveEpoch = 0;
 
 // The quit may still be called off, so nothing may be torn down for it yet.
 const isSavingBeforeQuit = () => confirming !== null && !leaving;
@@ -45,7 +46,7 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
         }),
       ]);
     } catch (error) {
-      debugLogger.error("Saving before quit failed", { error: error.message });
+      debugLogger.error("Saving before quit failed", { error: error?.message ?? String(error) });
       // A page that closed or crashed meanwhile has nothing left to save.
       return pageToSave() ? "unsaved" : "saved";
     } finally {
@@ -53,12 +54,12 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
     }
   };
 
-  const quitAnyway = async (stayLabel) => {
+  const quitAnyway = async (stayLabel, detail = t("dialog.unsavedChanges.detail")) => {
     const options = {
       type: "warning",
       title: t("dialog.unsavedChanges.title"),
       message: t("dialog.unsavedChanges.message"),
-      detail: t("dialog.unsavedChanges.detail"),
+      detail,
       buttons: [stayLabel, t("dialog.unsavedChanges.quit")],
       defaultId: 0,
       cancelId: 0,
@@ -73,7 +74,9 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
       return response === 1;
     } catch (error) {
       // An app that can neither ask nor quit would have to be killed.
-      debugLogger.error("Could not ask about unsaved changes", { error: error.message });
+      debugLogger.error("Could not ask about unsaved changes", {
+        error: error?.message ?? String(error),
+      });
       return true;
     }
   };
@@ -94,7 +97,7 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
 
   return {
     /** Whether a quit starting now has to be held for the save. */
-    needed: () => !leaving && pageToSave() !== null,
+    needed: () => !leaving && (confirming !== null || pageToSave() !== null),
 
     lossAccepted: () => lossAccepted,
 
@@ -103,8 +106,11 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
      * isn't saved and the user keeps the app open. `discard` neither saves nor asks.
      */
     async leave(exit, { discard = false } = {}) {
+      if (leaving) return false;
+      if (!discard && confirming) return false;
+      const epoch = ++leaveEpoch;
       const answer = discard ? "accepted" : await confirm();
-      if (answer === "stay") return false;
+      if (answer === "stay" || leaving || epoch !== leaveEpoch) return false;
       leaving = true;
       lossAccepted = answer === "accepted";
       try {
@@ -118,7 +124,11 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
     /** What was typed or said during the shutdown, too late to keep the app open. */
     async finish(accepted) {
       let outcome = await save();
-      while (outcome !== "saved" && !accepted && !(await quitAnyway(t("common.retry")))) {
+      while (
+        outcome !== "saved" &&
+        !accepted &&
+        !(await quitAnyway(t("common.retry"), t("dialog.unsavedChanges.retryDetail")))
+      ) {
         outcome = await save();
       }
       if (outcome !== "saved") debugLogger.warn("Quit without its last changes", { outcome });

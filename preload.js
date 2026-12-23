@@ -531,6 +531,7 @@ const fullElectronApi = {
   ),
   emitSyncEvent: (name, payload) => ipcRenderer.invoke("broadcast-sync-event", name, payload),
   onSyncEvent: registerListener("sync-event", (callback) => (_event, data) => callback(data)),
+  settleNoteSaves: (noteId) => ipcRenderer.invoke("settle-note-saves", noteId),
 
   onActionCreated: registerListener(
     "action-created",

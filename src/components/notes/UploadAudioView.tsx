@@ -160,7 +160,12 @@ function parseBatchUrls(text: string): { valid: string[]; skipped: number } {
 }
 
 // Main's answers for an upload it stopped, on a sign-out or account switch included.
-const UPLOAD_CANCELLED_CODES = new Set(["UPLOAD_CANCELLED", "AUDIO_OPERATION_CANCELLED"]);
+const UPLOAD_CANCELLED_CODES = new Set([
+  "UPLOAD_CANCELLED",
+  "AUDIO_OPERATION_CANCELLED",
+  "AUTH_CONTEXT_CHANGED",
+  "TRANSCRIPTION_CANCELLED",
+]);
 
 interface UploadAudioViewProps {
   onNoteCreated?: (noteId: number, folderId: number | null) => void;
@@ -476,7 +481,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       if (urlDownloadActiveRef.current) {
         window.electronAPI.cancelUrlDownload();
       }
-      if (downloadedTempPathRef.current) {
+      if (downloadedTempPathRef.current && !activeRequestIdRef.current) {
         window.electronAPI.deleteTempFile(downloadedTempPathRef.current);
       }
     };
@@ -833,6 +838,18 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     });
   }, [t]);
 
+  const cancelOnAccountLeftRef = useRef<() => void>(() => {});
+  cancelOnAccountLeftRef.current = () => {
+    if (singleDownloadIdRef.current) {
+      window.electronAPI.cancelUrlDownload(singleDownloadIdRef.current);
+      singleDownloadIdRef.current = null;
+    }
+    cancelTranscription();
+  };
+  useEffect(() => {
+    return subscribeAccountLeft(() => cancelOnAccountLeftRef.current());
+  }, []);
+
   const handleTranscribe = async () => {
     if (!file || batch.isProcessing) return;
     const policy = usePolicyStore.getState();
@@ -862,10 +879,14 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     setDiarizationWarning(false);
 
     const fail = (message: string, code?: string) => {
+      if (UPLOAD_CANCELLED_CODES.has(code ?? "")) {
+        cancelTranscription();
+        return;
+      }
       setError(message);
       setState("error");
       // The page may have been left meanwhile, and its error went with it.
-      if (!mountedRef.current && !UPLOAD_CANCELLED_CODES.has(code ?? "")) {
+      if (!mountedRef.current) {
         toast({
           title: t("notes.upload.transcriptionFailed"),
           description: `${currentFile.name}: ${message}`,
@@ -958,9 +979,12 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
           writeGuard,
         });
         if (runId !== runIdRef.current) return;
-        // Refused only once the account that started the upload has left.
         if (!noteRes.success) {
-          cancelTranscription();
+          if (noteRes.code === "AUTH_CONTEXT_CHANGED" || noteRes.error === "Account changed") {
+            cancelTranscription();
+          } else {
+            fail(noteRes.error || t("notes.upload.transcriptionFailed"), noteRes.code);
+          }
           return;
         }
         if (noteRes.note) {

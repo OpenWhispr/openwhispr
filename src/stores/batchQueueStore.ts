@@ -321,6 +321,7 @@ export function processBatchQueue(
         writeGuard,
       });
 
+      if (run !== runId) return;
       if (noteRes.success && noteRes.note) {
         updateItem(item.id, {
           status: "done",
@@ -329,6 +330,9 @@ export function processBatchQueue(
           diarizationWarning: !!transcriptionResult.diarizationWarning,
           noteId: noteRes.note.id,
         });
+      } else if (noteRes.code === "AUTH_CONTEXT_CHANGED" || noteRes.error === "Account changed") {
+        abortRun();
+        clearBatchQueue();
       } else {
         updateItem(item.id, { status: "error", error: "batchSaveFailed" });
       }
@@ -350,31 +354,36 @@ export function processBatchQueue(
   };
 
   (async () => {
-    if (usesSarvamKey && personalSettings) {
-      // Pin the entire run before downloading the first file. Main owns the secret.
-      try {
-        transcription.sarvamKeyGeneration = await window.electronAPI.getSarvamKeyGeneration();
-      } catch (error) {
-        const first = useBatchQueueStore.getState().queue.find((item) => item.status === "queued");
-        if (first)
-          failItem(first.id, describeProviderError(error, i18n.t).description, error, true);
+    try {
+      if (usesSarvamKey && personalSettings) {
+        // Pin the entire run before downloading the first file. Main owns the secret.
+        try {
+          transcription.sarvamKeyGeneration = await window.electronAPI.getSarvamKeyGeneration();
+        } catch (error) {
+          const first = useBatchQueueStore
+            .getState()
+            .queue.find((item) => item.status === "queued");
+          if (first)
+            failItem(first.id, describeProviderError(error, i18n.t).description, error, true);
+        }
       }
-    }
-    const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
-    const processed = new Set<string>();
-    let next: QueueItem | undefined;
-    while (
-      run === runId &&
-      !retryRequired &&
-      (next = useBatchQueueStore
-        .getState()
-        .queue.find((i) => i.status === "queued" && !processed.has(i.id)))
-    ) {
-      processed.add(next.id);
-      await processItem(next, writeGuard);
-    }
-    if (run === runId) {
-      useBatchQueueStore.setState({ isProcessing: false });
+      const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
+      const processed = new Set<string>();
+      let next: QueueItem | undefined;
+      while (
+        run === runId &&
+        !retryRequired &&
+        (next = useBatchQueueStore
+          .getState()
+          .queue.find((i) => i.status === "queued" && !processed.has(i.id)))
+      ) {
+        processed.add(next.id);
+        await processItem(next, writeGuard);
+      }
+    } finally {
+      if (run === runId) {
+        useBatchQueueStore.setState({ isProcessing: false });
+      }
     }
   })();
 }

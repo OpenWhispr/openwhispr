@@ -83,12 +83,26 @@ test("a sign-in encrypted with a key that is gone reads as signed out and is lef
   assert.deepEqual(fs.readFileSync(file), saved);
 });
 
-// Reading it as signed out would start the sign-out cleanup over a keychain that is only locked.
-test("an encrypted sign-in is neither dropped nor rewritten while the keychain is away", (t) => {
+// While the keychain is locked, the encrypted token stays untouched on disk and is reported as
+// locked (never exposed as raw binary ciphertext in Authorization headers).
+test("an encrypted sign-in is neither dropped, rewritten, nor exposed as binary while the keychain is away", (t) => {
   const { file, launch } = setup(t);
   launch({ keychain: true }).set(TOKEN);
   const saved = fs.readFileSync(file);
-  assert.notEqual(launch({ keychain: false }).get(), null);
+  const lockedStore = launch({ keychain: false });
+  assert.equal(lockedStore.get(), null);
+  assert.equal(lockedStore.getState().locked, true);
+  assert.equal(lockedStore.beginDeviceErase(lockedStore.getState().generation), false);
   assert.deepEqual(fs.readFileSync(file), saved);
-  assert.equal(launch({ keychain: true }).get(), TOKEN);
+  const unlockedStore = launch({ keychain: true });
+  assert.equal(unlockedStore.get(), TOKEN);
+  assert.equal(unlockedStore.getState().locked, undefined);
+});
+
+test("a zero-byte auth-token.bin reads cleanly as signed out without decrypting", (t) => {
+  const { file, launch } = setup(t);
+  fs.writeFileSync(file, Buffer.alloc(0));
+  const store = launch({ keychain: true });
+  assert.equal(store.get(), null);
+  assert.equal(store.getState().locked, undefined);
 });

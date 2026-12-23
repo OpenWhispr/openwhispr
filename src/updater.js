@@ -15,10 +15,13 @@ class UpdateManager {
     this.updateDownloaded = false;
     this.lastUpdateInfo = null;
     this.isInstalling = false;
+    this._installPending = false;
     this.isDownloading = false;
     this.isQuittingForUpdate = false;
     this.handleBeforeQuitForUpdate = null;
     this.handleNativeUpdateDownloaded = null;
+    this.handleNativeUpdateError = null;
+    this.stagingError = null;
     this.handleBeforeQuit = null;
     this.eventListeners = [];
     this.updateCheckInterval = null;
@@ -187,12 +190,22 @@ class UpdateManager {
     const nativeUpdater = require("electron").autoUpdater;
     nativeUpdater.on("before-quit-for-update", this.handleBeforeQuitForUpdate);
     if (process.platform === "darwin") {
-      this.handleNativeUpdateDownloaded = () => this._notifyStatus();
+      this.handleNativeUpdateDownloaded = () => {
+        this.stagingError = null;
+        this._notifyStatus();
+      };
+      this.handleNativeUpdateError = (err) => {
+        this.stagingError = err instanceof Error ? err : new Error(String(err));
+      };
       nativeUpdater.on("update-downloaded", this.handleNativeUpdateDownloaded);
+      nativeUpdater.on("error", this.handleNativeUpdateError);
     } else {
+      const { isSavingBeforeQuit } = require("./helpers/quitSave");
       // main.js ends a quit with app.exit(), which skips will-quit but not the
       // quit event NSIS and AppImage install from.
-      this.handleBeforeQuit = () => this._syncInstallOnQuit({ quitting: true });
+      this.handleBeforeQuit = () => {
+        if (!isSavingBeforeQuit()) this._syncInstallOnQuit({ quitting: true });
+      };
       require("electron").app.on("before-quit", this.handleBeforeQuit);
     }
   }
@@ -317,6 +330,7 @@ class UpdateManager {
       }
 
       this.isDownloading = true;
+      this.stagingError = null;
       started = true;
       this.httpExecutor.resumeRequests();
       const epoch = this.workEpoch;
@@ -345,6 +359,13 @@ class UpdateManager {
   }
 
   async installUpdate() {
+    if (this._installPending || this.isInstalling) {
+      return {
+        success: false,
+        message: "Update installation already in progress",
+      };
+    }
+    this._installPending = true;
     try {
       if (process.env.NODE_ENV === "development") {
         return {
@@ -370,6 +391,8 @@ class UpdateManager {
       }
 
       await this._waitUntilStaged();
+      const postStageFailure = this._policyFailure();
+      if (postStageFailure) return postStageFailure;
       // Installing closes the windows without waiting for them, so their work is saved first.
       // The policy is read again: the user may have taken a while to answer.
       const install = () => this._policyFailure() ?? this._quitAndInstall();
@@ -384,6 +407,8 @@ class UpdateManager {
     } catch (error) {
       console.error("❌ Update installation error:", error);
       throw error;
+    } finally {
+      this._installPending = false;
     }
   }
 
@@ -392,6 +417,7 @@ class UpdateManager {
   // Only MacUpdater has this flag.
   _waitUntilStaged() {
     if (autoUpdater.squirrelDownloadedUpdate !== false) return undefined;
+    if (this.stagingError) return Promise.reject(this.stagingError);
     const nativeUpdater = require("electron").autoUpdater;
     return new Promise((resolve, reject) => {
       const done = (settle) => (value) => {
@@ -715,6 +741,10 @@ class UpdateManager {
         this.handleNativeUpdateDownloaded
       );
       this.handleNativeUpdateDownloaded = null;
+    }
+    if (this.handleNativeUpdateError) {
+      require("electron").autoUpdater.removeListener("error", this.handleNativeUpdateError);
+      this.handleNativeUpdateError = null;
     }
     if (this.handleBeforeQuit) {
       require("electron").app.removeListener("before-quit", this.handleBeforeQuit);

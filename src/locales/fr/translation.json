@@ -234,6 +234,7 @@
       "title": "Modifications non enregistrées",
       "message": "Certaines de vos dernières modifications ne sont pas enregistrées",
       "detail": "OpenWhispr n'a pas pu enregistrer vos dernières modifications de notes ou la transcription de la réunion. Gardez-le ouvert pour les copier en lieu sûr, ou quittez et perdez-les.",
+      "retryDetail": "OpenWhispr n'a pas pu enregistrer vos dernières modifications de notes ou la transcription de la réunion lors de la fermeture. Réessayez d'enregistrer, ou quittez et perdez-les.",
       "stay": "Garder OpenWhispr ouvert",
       "quit": "Quitter quand même"
     },

@@ -688,3 +688,95 @@ test("cleanup cancels a queued startup check", async (t) => {
   await flush();
   assert.equal(autoUpdater.checks, 0);
 });
+
+test("macOS installUpdate fails immediately when Squirrel.Mac errored before clicking Install", async () => {
+  const { manager, autoUpdater, nativeUpdater } = setup();
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+  autoUpdater.squirrelDownloadedUpdate = false;
+  nativeUpdater.emit("error", new Error("code signature invalid"));
+  await assert.rejects(() => manager.installUpdate(), /code signature invalid/);
+  assert.equal(autoUpdater.installs, 0);
+  manager.cleanup();
+  assert.equal(nativeUpdater.listenerCount("error"), 0);
+});
+
+test("macOS installUpdate re-checks policy after staging before prompting to save", async () => {
+  let saveCalled = 0;
+  const { manager, autoUpdater, nativeUpdater, setPolicy } = setup({
+    saveBeforeInstall: async (install) => {
+      saveCalled += 1;
+      return install();
+    },
+  });
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+  autoUpdater.squirrelDownloadedUpdate = false;
+
+  const installing = manager.installUpdate();
+  await flush();
+  setPolicy(managed("it_managed"));
+  autoUpdater.squirrelDownloadedUpdate = true;
+  nativeUpdater.emit("update-downloaded");
+
+  const result = await installing;
+  assert.equal(result.code, "UPDATES_MANAGED_BY_ORG");
+  assert.equal(saveCalled, 0, "does not prompt about unsaved work once IT policy blocks install");
+  assert.equal(autoUpdater.installs, 0);
+});
+
+test("concurrent installUpdate calls are rejected while staging or saving is pending", async () => {
+  let finishSave;
+  const { manager, autoUpdater } = setup({
+    saveBeforeInstall: async (install) => {
+      await new Promise((resolve) => (finishSave = resolve));
+      return install();
+    },
+  });
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+
+  const first = manager.installUpdate();
+  await flush();
+  const second = await manager.installUpdate();
+  assert.equal(second.success, false);
+  assert.match(second.message, /already in progress/i);
+
+  finishSave();
+  assert.equal((await first).success, true);
+  assert.equal(autoUpdater.installs, 1);
+});
+
+test("non-darwin before-quit does not mutate autoInstallOnAppQuit while quitSave is holding quit", async () => {
+  Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  const { createQuitSave } = require("../../src/helpers/quitSave");
+  const { manager, autoUpdater, app } = setup({ snapshot: managed("user_choice") });
+  await manager.refreshPolicy();
+  assert.equal(autoUpdater.autoInstallOnAppQuit, true);
+
+  // Invalidate policy momentarily while a quit is held for saving.
+  manager.invalidatePolicy();
+  let releaseSave;
+  const quitSave = createQuitSave({
+    getPage: () => ({
+      isVisible: () => true,
+      isMinimized: () => false,
+      webContents: {
+        isCrashed: () => false,
+        isLoadingMainFrame: () => false,
+        executeJavaScript: () => new Promise((resolve) => (releaseSave = resolve)),
+      },
+    }),
+    canSave: () => true,
+    showMessageBox: async () => ({ response: 0 }),
+    t: (k) => k,
+    onStay: () => {},
+  });
+
+  const leaving = quitSave.leave(() => true);
+  await flush();
+  app.emit("before-quit");
+  assert.equal(autoUpdater.autoInstallOnAppQuit, true, "held quit must not flip autoInstallOnAppQuit");
+  releaseSave(false);
+  await leaving;
+});

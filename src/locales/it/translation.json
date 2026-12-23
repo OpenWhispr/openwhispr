@@ -234,6 +234,7 @@
       "title": "Modifiche non salvate",
       "message": "Alcune delle tue ultime modifiche non sono state salvate",
       "detail": "OpenWhispr non è riuscito a salvare le ultime modifiche alle note o la trascrizione della riunione. Tienilo aperto per copiarle in un posto sicuro, oppure esci e perdile.",
+      "retryDetail": "OpenWhispr non è riuscito a salvare le ultime modifiche alle note o la trascrizione della riunione durante la chiusura. Riprova a salvare oppure esci perdendole.",
       "stay": "Tieni aperto OpenWhispr",
       "quit": "Esci comunque"
     },

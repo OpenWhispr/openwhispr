@@ -4,13 +4,21 @@ import {
   type PendingNoteUpdates,
   type PendingNoteWrite,
 } from "./noteEditorPendingSave";
-import { setNoteSaveSettler } from "./noteSaveSettling";
+import {
+  notifyLocalNoteDeleted,
+  registerLocalNoteDeleted,
+  registerUnsavedWritesReset,
+  runUnsavedWritesResets,
+  setNoteSaveSettler,
+} from "./noteSaveSettling";
+
+export { notifyLocalNoteDeleted, registerLocalNoteDeleted, registerUnsavedWritesReset };
 
 // Note saves sent but not known to be stored. One that fails is kept here, past the editor that
 // made it, shown again when its note is, and tried again at quit; a newer save of the same fields
 // replaces it.
 
-const TEXT_FIELDS = ["title", "content", "enhanced_content"] as const;
+export const TEXT_FIELDS = ["title", "content", "enhanced_content"] as const;
 type StoredText = Pick<NoteItem, (typeof TEXT_FIELDS)[number]>;
 
 interface UnsavedWrite {
@@ -26,13 +34,19 @@ interface UnsavedWrite {
 }
 
 /** `kept`: the text is stored, in the note or a copy of it, or the user deleted the note. */
-type SendNoteWrite<T> = (write: PendingNoteWrite) => Promise<{ result: T; kept: boolean }>;
+type SendNoteWrite<T> = (
+  write: PendingNoteWrite
+) => Promise<{ result: T; kept: boolean; storedOnNote?: boolean }>;
+
+type NoteEditorFlush = (noteId?: number, reason?: "quit" | "sync") => void;
+
+const SETTLE_LIMIT_MS = 5000;
 
 const unsaved = new Set<UnsavedWrite>();
-const running = new Set<Promise<unknown>>();
-// The text last saved from each note here, which the store may not have given its editor back yet.
+const running = new Map<Promise<unknown>, number>();
+// The text last saved to each note row here, which the store may not have given its editor back yet.
 const lastSaved = new Map<number, PendingNoteUpdates>();
-let flushEditor: (() => void) | null = null;
+let flushEditor: NoteEditorFlush | null = null;
 
 const readStored = async (noteId: number): Promise<NoteItem | null | undefined> => {
   try {
@@ -42,8 +56,24 @@ const readStored = async (noteId: number): Promise<NoteItem | null | undefined> 
   }
 };
 
+/** Clears all account-scoped in-memory note write tracking on sign-out or account switch. */
+export function resetUnsavedNoteWrites(): void {
+  unsaved.clear();
+  lastSaved.clear();
+  runUnsavedWritesResets();
+}
+
+export function recordNoteSaved(noteId: number, updates: PendingNoteUpdates): void {
+  lastSaved.set(noteId, { ...lastSaved.get(noteId), ...updates });
+}
+
+export function clearLastSavedNote(noteId: number): void {
+  lastSaved.delete(noteId);
+}
+
 /** A newer save, or a discard of the note's edits (no fields named), takes these over. */
 export function dropUnsavedNoteWrites(noteId: number, savedFields?: readonly string[]): void {
+  if (!savedFields) lastSaved.delete(noteId);
   const fields: readonly string[] = savedFields ?? TEXT_FIELDS;
   for (const entry of unsaved) {
     // A newer save holds only what its editor showed.
@@ -78,7 +108,7 @@ function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>): Promise<T> {
     }
   };
   const save = attempt().finally(() => running.delete(save));
-  running.add(save);
+  running.set(save, entry.noteId);
   return save;
 }
 
@@ -91,8 +121,8 @@ export function sendNoteWrite<T>(
   dropUnsavedNoteWrites(write.noteId, Object.keys(write.updates));
   const sendAndNote: SendNoteWrite<T> = async (current) => {
     const sent = await send(current);
-    if (sent.kept) {
-      lastSaved.set(current.noteId, { ...lastSaved.get(current.noteId), ...current.updates });
+    if (sent.storedOnNote ?? sent.kept) {
+      recordNoteSaved(current.noteId, current.updates);
     }
     return sent;
   };
@@ -101,6 +131,9 @@ export function sendNoteWrite<T>(
   return run(entry, sendAndNote);
 }
 
+const fieldValueOf = (text: Partial<PendingNoteUpdates>, field: (typeof TEXT_FIELDS)[number]) =>
+  field !== "title" && text.clear_fields?.includes(field) ? "" : (text[field] ?? "");
+
 // A note changed since (another device's edit), or that may have been, keeps its text; these edits
 // go to a copy. A rename or a clear has no text for a copy, so not knowing doesn't stop it.
 // Compared with what the editor had, never with a read made after the failure: that one may already
@@ -108,11 +141,11 @@ export function sendNoteWrite<T>(
 function changedSince({ noteId, opened, updates }: UnsavedWrite, note: StoredText): boolean {
   if (!opened) return carriesTypedText(updates);
   // `updates` too: a save can be stored and still report a failure.
-  const known = [opened, updates, lastSaved.get(noteId) ?? {}];
+  const known: Array<Partial<PendingNoteUpdates>> = [opened, updates, lastSaved.get(noteId) ?? {}];
   return TEXT_FIELDS.some(
     (field) =>
       field in updates &&
-      !known.some((text) => field in text && (text[field] ?? "") === (note[field] ?? ""))
+      !known.some((text) => field in text && fieldValueOf(text, field) === (note[field] ?? ""))
   );
 }
 
@@ -121,12 +154,14 @@ function retry(entry: UnsavedWrite): void {
   const send: SendNoteWrite<unknown> = async ({ noteId }) => {
     const note = await readStored(noteId);
     // A newer save or a discard took these edits over during the read.
-    if (!unsaved.has(entry)) return { result: null, kept: true };
-    if (note === undefined) return { result: null, kept: false };
+    if (!unsaved.has(entry)) return { result: null, kept: true, storedOnNote: false };
+    if (note === undefined) return { result: null, kept: false, storedOnNote: false };
     const write = { noteId, updates: entry.updates };
     // Once apart, always: a later save of the note holds the newer text, not these edits.
     const changed = note && !note.deleted_at && (entry.apart || changedSince(entry, note));
-    return changed ? { result: null, kept: await entry.copy(write) } : entry.send(write);
+    return changed
+      ? { result: null, kept: await entry.copy(write), storedOnNote: false }
+      : entry.send(write);
   };
   // A failure is kept again, and saveNoteEdits reports it.
   void run(entry, send).catch(() => {});
@@ -159,23 +194,99 @@ export function hasFailedNoteWrite(noteId: number): boolean {
   );
 }
 
+/** Whether a first-attempt save for this note is currently in flight. */
+export function hasSavingNoteWrite(noteId: number): boolean {
+  return [...unsaved].some(
+    (entry) => entry.noteId === noteId && entry.state === "saving" && !entry.apart
+  );
+}
+
+/** Whether any visible local write for this note is still in flight or waiting to retry. */
+export function hasActiveUnsavedWrites(noteId: number): boolean {
+  return [...unsaved].some((entry) => entry.noteId === noteId && !entry.apart);
+}
+
 /** The open editor's own pending edits; null when no editor is open. */
-export function setNoteEditorFlush(flush: (() => void) | null): void {
+export function setNoteEditorFlush(flush: NoteEditorFlush | null): void {
   flushEditor = flush;
 }
 
-setNoteSaveSettler(async () => {
-  flushEditor?.();
-  await Promise.allSettled(running);
-});
+const matchingRunning = (noteId?: number): Promise<unknown>[] => {
+  const pending: Promise<unknown>[] = [];
+  for (const [promise, id] of running) {
+    if (noteId == null || id === noteId) pending.push(promise);
+  }
+  return pending;
+};
+
+/** Awaits in-flight saves and retries failed writes for one note; false when any remain failed. */
+export async function flushNoteWrites(noteId: number): Promise<boolean> {
+  let retried = false;
+  for (;;) {
+    const active = matchingRunning(noteId);
+    if (active.length > 0) {
+      await Promise.allSettled(active);
+      continue;
+    }
+    const failed = [...unsaved].filter(
+      (entry) => entry.noteId === noteId && entry.state === "failed" && !entry.apart
+    );
+    if (failed.length === 0) return true;
+    if (retried) return false;
+    retried = true;
+    failed.forEach(retry);
+  }
+}
+
+/**
+ * Flushes pending edits and retries failed saves for one note (or all notes) before a sync pull.
+ * Bounded so a hung save never blocks sync indefinitely. Returns true if failed edits remain.
+ */
+export async function settleLocalNoteSaves(noteId?: number): Promise<boolean> {
+  flushEditor?.(noteId, "sync");
+  const work = async () => {
+    if (noteId != null) {
+      await flushNoteWrites(noteId);
+    } else {
+      let retried = false;
+      for (;;) {
+        const active = matchingRunning();
+        if (active.length > 0) {
+          await Promise.allSettled(active);
+          continue;
+        }
+        const failed = [...unsaved].filter((entry) => entry.state === "failed" && !entry.apart);
+        if (failed.length === 0 || retried) break;
+        retried = true;
+        failed.forEach(retry);
+      }
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SETTLE_LIMIT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return noteId != null
+    ? hasFailedNoteWrite(noteId)
+    : [...unsaved].some((entry) => entry.state === "failed" && !entry.apart);
+}
+
+setNoteSaveSettler(settleLocalNoteSaves);
 
 /** Saves every note edit, trying a failed one once more. False when one still isn't stored. */
 export async function saveNoteEdits(): Promise<boolean> {
   let retried = false;
   for (;;) {
-    flushEditor?.();
+    flushEditor?.(undefined, "quit");
     if (running.size > 0) {
-      await Promise.allSettled(running);
+      await Promise.allSettled(running.keys());
       continue;
     }
     const failed = [...unsaved].filter((entry) => entry.state === "failed");
@@ -199,4 +310,5 @@ if (typeof window !== "undefined") {
   });
   // Main calls this at quit: its before-quit ends in app.exit, which skips beforeunload.
   window.savePendingNoteEdits = saveNoteEdits;
+  window.settleNoteSaves = settleLocalNoteSaves;
 }

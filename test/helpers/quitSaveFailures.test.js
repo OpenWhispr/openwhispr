@@ -47,8 +47,7 @@ for (const [how, write] of [
     await app.type(note, TEXT);
     app.write = write;
     await app.quit();
-    await app.timeOut();
-    assert.ok(asked(app), "the user hears the edit isn't saved");
+    assert.ok(asked(app), "the user hears the edit isn't saved without waiting for timeout");
     assert.equal(app.exited, false, "and the app stays open");
     assert.equal(app.shown, 1, "with its window in front");
     assert.deepEqual(app.shutDown(), [], "with nothing of it shut down");
@@ -336,7 +335,6 @@ test("a vanished recording whose copy fails asks before closing", async (t) => {
   app.write = failOn("saveNote");
   app.vanish(note);
   await app.quit();
-  await app.timeOut();
   assert.ok(asked(app));
   assert.equal(app.exited, false);
 });
@@ -348,7 +346,6 @@ test("a live transcript that can't be saved asks before closing", async (t) => {
   await app.record(note, "spoken before quitting");
   app.write = failOn("updateNote");
   await app.quit();
-  await app.timeOut();
   assert.ok(asked(app));
   assert.equal(app.exited, false);
 });

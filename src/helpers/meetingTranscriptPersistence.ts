@@ -1,4 +1,96 @@
 import type { TranscriptSegment } from "../stores/meetingRecordingStore";
+import { parseTranscriptSegments } from "../utils/parseTranscriptSegments";
+
+export interface TranscriptLine {
+  readonly text: string;
+  readonly source?: string;
+  readonly timestamp?: number;
+}
+
+// Shorter text could be found inside another line by chance.
+const MIN_SPLIT_LINE_LENGTH = 40;
+// Epoch timestamps are >= 1e11 ms; diarized relative timestamps are small seconds values.
+const EPOCH_MS_THRESHOLD = 1e11;
+
+export const transcriptRowsOf = (transcript: string): TranscriptLine[] =>
+  transcript.startsWith("[") ? parseTranscriptSegments(transcript) : [{ text: transcript }];
+
+const withoutSpaces = (text: string) => text.replace(/\s+/g, "");
+
+const hasDifferentTimeUnits = (a: number | undefined, b: number | undefined): boolean =>
+  a == null || b == null || a >= EPOCH_MS_THRESHOLD !== b >= EPOCH_MS_THRESHOLD;
+
+/**
+ * Whether the stored transcript holds every line of the recorded one, whatever its speakers are
+ * now called. Handles split long lines and live epoch-ms vs diarized relative-seconds timestamps
+ * without letting short words match inside unrelated sentences.
+ */
+export function holdsTranscript(stored: string | null | undefined, recorded: string): boolean {
+  if (!stored) return false;
+  const rows = transcriptRowsOf(stored);
+  const usedExactIndices = new Set<number>();
+
+  return transcriptRowsOf(recorded).every((line) => {
+    const exactTimestampIdx = rows.findIndex(
+      (row, idx) =>
+        !usedExactIndices.has(idx) && row.text === line.text && row.timestamp === line.timestamp
+    );
+    if (exactTimestampIdx >= 0) {
+      usedExactIndices.add(exactTimestampIdx);
+      return true;
+    }
+
+    const lineText = withoutSpaces(line.text);
+    if (!lineText) return true;
+
+    const unitMismatchIdx = rows.findIndex(
+      (row, idx) =>
+        !usedExactIndices.has(idx) &&
+        hasDifferentTimeUnits(row.timestamp, line.timestamp) &&
+        withoutSpaces(row.text) === lineText
+    );
+    if (unitMismatchIdx >= 0) {
+      usedExactIndices.add(unitMismatchIdx);
+      return true;
+    }
+
+    return (
+      lineText.length >= MIN_SPLIT_LINE_LENGTH &&
+      rows
+        .filter((row) => row.source === line.source)
+        .map((row) => withoutSpaces(row.text))
+        .join("")
+        .includes(lineText)
+    );
+  });
+}
+
+/**
+ * Whether speaker-labelled diarization output holds every line of a recorded transcript.
+ * Short utterances require exact normalized segment matches (preserving multiplicity) so words
+ * like "no" or "ok" cannot falsely match inside longer words.
+ */
+export function labelledTranscriptHolds(
+  saved: readonly { text: string }[],
+  recorded: string
+): boolean {
+  const savedNormalized = saved.map((row) => withoutSpaces(row.text));
+  const combined = savedNormalized.join("");
+  const usedExactIndices = new Set<number>();
+
+  return transcriptRowsOf(recorded).every((line) => {
+    const lineText = withoutSpaces(line.text);
+    if (!lineText) return true;
+    const exactIdx = savedNormalized.findIndex(
+      (text, idx) => !usedExactIndices.has(idx) && text === lineText
+    );
+    if (exactIdx >= 0) {
+      usedExactIndices.add(exactIdx);
+      return true;
+    }
+    return lineText.length >= MIN_SPLIT_LINE_LENGTH && combined.includes(lineText);
+  });
+}
 
 // The final transcript is persisted from the store's stop path, not from a
 // notes-view effect: a recording can stop without the user driving it

@@ -105,6 +105,10 @@ export async function saveUploadNote({
     durationSeconds,
     segments
   );
+  // A guest who signs in meanwhile keeps their upload.
+  const effectiveGuard = writeGuard?.accountId
+    ? { ...writeGuard, allowTokenRotation: true }
+    : undefined;
   const res = await window.electronAPI.saveNote(
     title,
     "",
@@ -114,12 +118,15 @@ export async function saveUploadNote({
     folderId,
     null,
     transcript ?? JSON.stringify([{ text }]),
-    // A guest who signs in meanwhile keeps their upload.
-    writeGuard?.accountId ? { ...writeGuard, allowTokenRotation: true } : undefined
+    effectiveGuard
   );
   if (res.success && res.note && noteUpdates) {
     // Best-effort: a failed metadata write must not error a saved note.
-    await window.electronAPI.updateNote(res.note.id, noteUpdates).catch(() => {});
+    await (
+      effectiveGuard
+        ? window.electronAPI.updateNote(res.note.id, noteUpdates, { writeGuard: effectiveGuard })
+        : window.electronAPI.updateNote(res.note.id, noteUpdates)
+    ).catch(() => {});
   }
   return res;
 }
