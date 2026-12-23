@@ -1,7 +1,7 @@
 const { execFile } = require("child_process");
 const fs = require("fs");
 const os = require("os");
-const path = require("path");
+const path = require("path").posix;
 const { execBinaryJson, resolvePackagedBinary } = require("./nativeBinary");
 
 const MACOS_PACKAGE_EXTENSIONS = new Set([

@@ -823,6 +823,8 @@ test("LinuxAppCatalog and DesktopAppLauncher resolve XDG .desktop apps, user fol
   fs.mkdirSync(downloadsDir, { recursive: true });
 
   const firefoxBin = path.join(binDir, "firefox");
+  // Exec consumes backslash escapes even inside a quoted executable path.
+  const firefoxExec = firefoxBin.replaceAll("\\", "\\\\");
   fs.writeFileSync(firefoxBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   fs.writeFileSync(
     path.join(appsDir, "org.mozilla.firefox.desktop"),
@@ -831,7 +833,7 @@ test("LinuxAppCatalog and DesktopAppLauncher resolve XDG .desktop apps, user fol
       "Type=Application",
       "Name=Firefox Web Browser",
       "GenericName=Web Browser",
-      `Exec="${firefoxBin}" %u --new-window`,
+      `Exec="${firefoxExec}" %u --new-window`,
     ].join("\n")
   );
   fs.writeFileSync(
@@ -841,7 +843,7 @@ test("LinuxAppCatalog and DesktopAppLauncher resolve XDG .desktop apps, user fol
       "Type=Application",
       "Name=Hidden Utility",
       "NoDisplay=true",
-      `Exec=${firefoxBin}`,
+      `Exec="${firefoxExec}"`,
     ].join("\n")
   );
   fs.writeFileSync(
