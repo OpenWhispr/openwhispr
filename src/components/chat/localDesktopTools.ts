@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { ToolRegistry } from "../../services/tools/ToolRegistry";
+import { ToolRegistry, type ToolResult } from "../../services/tools/ToolRegistry";
 import { DESKTOP_ACTION_TOOL } from "../../services/tools/desktopActionTool";
 import { OPEN_DESKTOP_TARGET_TOOL } from "../../services/tools/openDesktopTargetTool";
+import type { DesktopObservationResult } from "../../types/desktopAgent";
 import { localDesktopRequest, type DesktopRequest } from "./actionClaims";
 
 const elementId = z.int().positive();
@@ -33,6 +34,47 @@ export function scopedDesktopCommand(text: string, app: string): DesktopRequest 
   );
   if (target.toLowerCase() === app.toLowerCase())
     return { kind: "type", app, field: type[2], text: type[1].slice(1, -1) };
+}
+
+// A failed action may have sent input. Only restore an attempt if the
+// observation precondition stopped the tool before it dispatched anything.
+function needsObservation(result: ToolResult): boolean {
+  return (
+    !result.success &&
+    result.data != null &&
+    typeof result.data === "object" &&
+    "reason" in result.data &&
+    result.data.reason === "observation_required"
+  );
+}
+
+// Only identify an explicit, unambiguous dismissal control. Never promote
+// arbitrary text from the app into instructions or choose a confirmation.
+export function dismissalHint(command: DesktopRequest, observation: DesktopObservationResult) {
+  if (
+    command.kind !== "click" ||
+    !command.dismiss ||
+    !command.app ||
+    command.app.toLowerCase() !== observation.frontmostApp?.toLowerCase()
+  )
+    return;
+  const buttons = observation.elements?.filter(
+    (el) => el.role === "Button" || el.role === "AXButton"
+  );
+  if (buttons?.length !== 1) return;
+  const [button] = buttons;
+  if (
+    button.enabled === false ||
+    !Number.isSafeInteger(button.id) ||
+    button.id < 1 ||
+    button.name?.toLowerCase() !== command.dismiss.toLowerCase()
+  )
+    return;
+  return (
+    "The only button matches the user's requested dismissal (elementId " +
+    button.id +
+    "). If it blocks the target, click it first and check the updated controls."
+  );
 }
 
 // Each extra schema adds to the cold CPU prompt. Reuse the live tools (including
@@ -99,7 +141,7 @@ export function scopedDesktopTools(
       .optional(),
   });
   let insertionAttempted = false;
-  let clickAttempted = false;
+  let clickAttempts = 0;
   tools.register({
     ...action,
     description: "Observe the selected background app or act on a numbered control.",
@@ -119,10 +161,19 @@ export function scopedDesktopTools(
       if (data?.action === "observe" && !step) return action.execute(data, context);
       if (data?.action === "act" && step) {
         if (step.type === "click" && command.kind === "click") {
-          // Never prompt a retry after an unverified second click.
-          const first = !clickAttempted;
-          clickAttempted = true;
+          // A retry after a silent or stalled click can activate an unrelated
+          // control on the next page. Reserve the step before awaiting IPC.
+          if (clickAttempts >= 2 || (clickAttempts === 1 && !pendingClick())) {
+            return {
+              success: false,
+              data: { reason: "click_limit" },
+              displayText:
+                "No further click is authorized. Stop and report only confirmed actions.",
+            };
+          }
+          const first = ++clickAttempts === 1;
           const result = await action.execute({ action: "act", steps: [step] }, context);
+          if (needsObservation(result)) clickAttempts--;
           const remaining = first && pendingClick();
           if (!remaining || !result.success || !result.data || typeof result.data !== "object")
             return result;
@@ -138,21 +189,12 @@ export function scopedDesktopTools(
           };
         }
         if (step.type === "type" && typing && step.text === command.text && !insertionAttempted) {
-          // A failed dispatch can still have inserted text. Only a missing
-          // observation is known to have stopped before any input was sent.
           insertionAttempted = true;
           const result = await action.execute(
             { action: "act", steps: [{ ...step, submit: false }] },
             context
           );
-          if (
-            !result.success &&
-            result.data &&
-            typeof result.data === "object" &&
-            "reason" in result.data &&
-            result.data.reason === "observation_required"
-          )
-            insertionAttempted = false;
+          if (needsObservation(result)) insertionAttempted = false;
           return result;
         }
       }

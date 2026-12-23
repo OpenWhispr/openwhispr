@@ -1172,18 +1172,27 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   let second = "Publish";
   let stalled = false;
   let finish = "tool_calls";
+  let dispatches = 0;
   const desktopAgent = {
     openTarget: async () => ({ ok: true, target: { displayName: "Editor", kind: "app" } }),
-    getObservation: async () => ({ ok: true, frontmostApp: "Editor", observationId: "first" }),
-    runPlan: async ({ steps, observationId }) => ({
+    getObservation: async () => ({
       ok: true,
-      status: "completed_batch",
-      executedSteps: steps,
-      observationId: "next",
-      clickedButton: { app: "Editor", name: observationId === "first" ? first : second },
-      afterAction: { activeApp: "Editor", elementCount: observationId === "first" ? 1 : 0 },
-      verification: { status: stalled && observationId === "next" ? "stalled" : "continue" },
+      frontmostApp: "Editor",
+      observationId: "first",
+      elements: [{ id: 3, role: "Button", name: first }],
     }),
+    runPlan: async ({ steps, observationId }) => {
+      dispatches++;
+      return {
+        ok: true,
+        status: "completed_batch",
+        executedSteps: steps,
+        observationId: "next",
+        clickedButton: { app: "Editor", name: observationId === "first" ? first : second },
+        afterAction: { activeApp: "Editor", elementCount: observationId === "first" ? 1 : 0 },
+        verification: { status: stalled && observationId === "next" ? "stalled" : "continue" },
+      };
+    },
   };
   const fixture = await setup(t, {
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
@@ -1258,9 +1267,24 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   await send(navigation, "I clicked “Review” and then “Publish”.", 3);
   assert.doesNotMatch(requests[0].messages[0].content, /dismissal control/);
   const recovery = "Click the Publish button in Editor. If a warning appears, dismiss it first.";
+  const { dismissalHint, scopedDesktopCommand } = await fixture.vite.ssrLoadModule(
+    "/components/chat/localDesktopTools.ts"
+  );
+  const command = scopedDesktopCommand(recovery, "Editor");
+  const dismiss = { role: "Button", name: "Dismiss", id: 3 };
+  for (const elements of [
+    [dismiss, { ...dismiss, id: 4 }],
+    [{ ...dismiss, name: "Allow" }],
+    [{ ...dismiss, enabled: false }],
+    [{ ...dismiss, role: "Edit" }],
+  ]) {
+    assert.equal(dismissalHint(command, { frontmostApp: "Editor", elements }), undefined);
+  }
+  assert.equal(dismissalHint(command, { frontmostApp: "Other", elements: [dismiss] }), undefined);
   first = "Dismiss";
   toolCalls.push(observe, click(3), click(1));
   await send(recovery, "I clicked “Dismiss” and then “Publish”.", 3);
+  assert.match(requests[1].messages.at(-1).content, /requested dismissal \(elementId 3\)/);
   assert.match(
     requests[0].messages[0].content,
     /dismissal control the user specified.*Never accept a confirmation/
@@ -1277,8 +1301,11 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   );
   failure = "I couldn't complete the task.";
   first = "Review";
+  dispatches = 0;
   toolCalls.push(observe, click(3), click(1));
   await send(recovery, failure, 4);
+  assert.equal(dispatches, 1, "a wrong first button cannot authorize a second click");
+  assert.doesNotMatch(requests[1].messages.at(-1).content, /requested dismissal/);
   second = "Close";
   toolCalls.push(observe, click(3), click(1));
   await send(navigation, failure, 4);
@@ -1311,6 +1338,10 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   toolCalls.push(observe, click(3), click(1));
   await send(navigation, "I clicked “Review”. " + warning, 4);
   assert.equal(JSON.parse(requests[3].messages.at(-1).content).remainingButton, undefined);
+  dispatches = 0;
+  toolCalls.push(observe, click(3), click(1), click(1));
+  await send(navigation, "I clicked “Review”. " + warning, 5);
+  assert.equal(dispatches, 2, "a stalled second click cannot be repeated");
 
   const typeRequest =
     'Type "Blue" into the Subject field in Editor. Do not submit it. Verify the text.';

@@ -180,7 +180,7 @@ import {
   requestedClickSequence,
 } from "./actionClaims";
 import { readCaretResponse } from "./caretResponse";
-import { scopedDesktopCommand, scopedDesktopTools } from "./localDesktopTools";
+import { dismissalHint, scopedDesktopCommand, scopedDesktopTools } from "./localDesktopTools";
 import type { ContainerScope } from "../../types/chat";
 import type { NoteAttendeesRequest } from "../../types/connectors";
 import type { ConversationClaim } from "./useChatPersistence";
@@ -1244,6 +1244,10 @@ export function createChatTurnEngine(
             registry.register(
               createDesktopActionTool({
                 ...desktopOptions,
+                observationHint: (obs) =>
+                  scopedCommand && !clickedButtons.length
+                    ? dismissalHint(scopedCommand, obs)
+                    : undefined,
                 onButtonClick: localControl ? (button) => clickedButtons.push(button) : undefined,
                 onVerifiedField: localControl
                   ? (field) => {

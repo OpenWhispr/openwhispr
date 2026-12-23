@@ -4,6 +4,7 @@ import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import type {
   DesktopAgentBridge,
   DesktopControlMode,
+  DesktopObservationResult,
   DesktopRect,
   DesktopRunPlanResult,
 } from "../../types/desktopAgent";
@@ -237,6 +238,7 @@ function modeInstruction(
 }
 
 export function createDesktopActionTool({
+  observationHint,
   onButtonClick,
   onVerifiedField,
   isAllowed = () => true,
@@ -250,6 +252,7 @@ export function createDesktopActionTool({
   isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || ""),
   describeCrop,
 }: {
+  observationHint?: (observation: DesktopObservationResult) => string | undefined;
   onButtonClick?: (button: NonNullable<DesktopRunPlanResult["clickedButton"]>) => void;
   onVerifiedField?: (field: NonNullable<DesktopRunPlanResult["verifiedField"]>) => void;
   isAllowed?: () => boolean;
@@ -497,6 +500,8 @@ export function createDesktopActionTool({
           `Active app: ${obs.frontmostApp || "unknown"}${obs.windowTitle ? ` — ${obs.windowTitle}` : ""}`,
           `Viewport: ${obs.frame?.width ?? "unknown"}x${obs.frame?.height ?? "unknown"}; focusedElementId: ${obs.focusedElementId ?? "none"}; elementCount: ${obs.elements?.length ?? 0}`,
         ];
+        const hint = observationHint?.(obs);
+        if (hint) headerLines.unshift(hint);
         if (preferredConnector) {
           headerLines.push(
             `Preferred connector: ${preferredConnector} — prefer using the connected "${preferredConnector}" tool instead of GUI clicking if it satisfies the request.`
