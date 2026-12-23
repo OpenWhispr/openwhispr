@@ -147,11 +147,7 @@ function HistoryView({
         )}
       </h2>
       {showWrappedBanner && (
-        <WrappedBanner
-          onOpen={openWrappedDialog}
-          onDismiss={dismissWrappedBanner}
-          paused={wrappedOpen}
-        />
+        <WrappedBanner onOpen={openWrappedDialog} onDismiss={dismissWrappedBanner} />
       )}
       {hasOpenedWrapped && (
         <Suspense fallback={null}>

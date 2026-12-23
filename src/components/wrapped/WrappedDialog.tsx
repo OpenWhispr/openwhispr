@@ -15,7 +15,6 @@ import { isArrowKey, logicalArrowKey } from "../../lib/arrowKeys";
 import { ArrowLeft, ArrowRight, RotateCcw, X } from "../icons";
 import { cn } from "../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
-import { blurBehindOverlays } from "../ui/overlayBlur";
 import { hasLayerAbove } from "../ui/useDismissGuard";
 import { useWindowActive } from "./useWindowActive";
 import WrappedSlideHero from "./WrappedSlideHero";
@@ -80,11 +79,18 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
 
   const decryptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const parallaxFrameRef = useRef<number | null>(null);
+  const pendingParallaxRef = useRef<{
+    clientX: number;
+    clientY: number;
+    target: HTMLDivElement;
+  } | null>(null);
   const celebratedRef = useRef(false);
   const stageBgRef = useRef<HTMLDivElement | null>(null);
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
   const isWindowActive = useWindowActive(open);
+  const isWindowActiveRef = useRef(isWindowActive);
+  isWindowActiveRef.current = isWindowActive;
 
   const slide: WrappedSlideConfig = WRAPPED_SLIDES[slideIndex];
   const palette = slide.palette;
@@ -157,6 +163,7 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
   }, [goToSlide]);
 
   const cancelParallaxFrame = useCallback(() => {
+    pendingParallaxRef.current = null;
     if (parallaxFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(parallaxFrameRef.current);
       parallaxFrameRef.current = null;
@@ -180,6 +187,12 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
     }
     resetInteractionState();
   }, [cancelParallaxFrame, clearDecryptTimer, open, resetInteractionState]);
+
+  useEffect(() => {
+    if (open && !isWindowActive) {
+      confetti.reset?.();
+    }
+  }, [isWindowActive, open]);
 
   useEffect(() => {
     return () => {
@@ -231,7 +244,7 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
     timers.push(
       setTimeout(() => {
         setRollingStat(null);
-        if (!celebratedRef.current) {
+        if (!celebratedRef.current && isWindowActiveRef.current) {
           celebratedRef.current = true;
           const colors = ["#D8FF4E", "#3BF5A4", "#2056DF", "#FF5E7E", "#FFFFFF"];
           void Promise.resolve(
@@ -287,27 +300,36 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [advance, goBack, isWaitingReveal, open, revealNow]);
 
+  const flushParallax = useCallback(() => {
+    parallaxFrameRef.current = null;
+    const pending = pendingParallaxRef.current;
+    pendingParallaxRef.current = null;
+    const el = stageBgRef.current;
+    if (!pending || !el || prefersReducedMotion()) return;
+    const rect = pending.target.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const px = ((pending.clientX - rect.left) / rect.width - 0.5) * 14;
+    const py = ((pending.clientY - rect.top) / rect.height - 0.5) * 14;
+    el.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+  }, []);
+
   const handleStageMouseMove = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      const el = stageBgRef.current;
-      if (!el || prefersReducedMotion()) return;
-      const rect = event.currentTarget.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const px = ((event.clientX - rect.left) / rect.width - 0.5) * 14;
-      const py = ((event.clientY - rect.top) / rect.height - 0.5) * 14;
+      if (!stageBgRef.current) return;
+      pendingParallaxRef.current = {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        target: event.currentTarget,
+      };
       if (typeof requestAnimationFrame !== "function") {
-        el.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+        flushParallax();
         return;
       }
-      cancelParallaxFrame();
-      parallaxFrameRef.current = requestAnimationFrame(() => {
-        parallaxFrameRef.current = null;
-        if (stageBgRef.current) {
-          stageBgRef.current.style.transform = `translate3d(${px}px, ${py}px, 0)`;
-        }
-      });
+      if (parallaxFrameRef.current === null) {
+        parallaxFrameRef.current = requestAnimationFrame(flushParallax);
+      }
     },
-    [cancelParallaxFrame]
+    [flushParallax]
   );
 
   const handleStageMouseLeave = useCallback(() => {
@@ -449,6 +471,7 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
         <DialogDescription className="sr-only">{t("wrapped.dialogDescription")}</DialogDescription>
 
         <div
+          data-wrapped-stage=""
           onMouseMove={handleStageMouseMove}
           onMouseLeave={handleStageMouseLeave}
           className={cn(
@@ -514,12 +537,9 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label={t("common.close")}
-              className={cn(
-                "flex h-7 w-7 items-center justify-center rounded-full opacity-85 transition-all hover:scale-105 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80",
-                blurBehindOverlays && "backdrop-blur-md"
-              )}
+              className="flex h-7 w-7 items-center justify-center rounded-full opacity-85 transition-all hover:scale-105 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               style={{
-                background: palette.darkText ? "rgba(0,0,0,0.12)" : "rgba(0,0,0,0.34)",
+                background: palette.darkText ? "rgba(0,0,0,0.14)" : "rgba(0,0,0,0.42)",
                 color: palette.darkText ? "#111115" : "#FFFFFF",
                 border: palette.darkText
                   ? "1px solid rgba(0,0,0,0.14)"
@@ -530,7 +550,7 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
             </button>
           </div>
 
-          {/* Full-bleed kinetic background layer with CSS-var parallax */}
+          {/* Full-bleed kinetic background layer with direct-transform parallax */}
           <div
             ref={stageBgRef}
             aria-hidden="true"
@@ -545,13 +565,13 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
             <div
               className="wrapped-orb-a absolute -top-28 -end-28 h-88 w-88 opacity-40"
               style={{
-                background: `radial-gradient(circle, ${palette.secondary} 0%, transparent 68%)`,
+                background: `radial-gradient(circle closest-side, ${palette.secondary} 0%, transparent 100%)`,
               }}
             />
             <div
               className="wrapped-orb-b absolute -bottom-32 -start-26 h-92 w-92 opacity-30"
               style={{
-                background: `radial-gradient(circle, ${palette.accent} 0%, transparent 68%)`,
+                background: `radial-gradient(circle closest-side, ${palette.accent} 0%, transparent 100%)`,
               }}
             />
             <div

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 function isDocumentActive(): boolean {
   if (typeof document === "undefined") return true;
@@ -13,13 +13,10 @@ function isDocumentActive(): boolean {
  * transitions prevents CSS animations from leaking CPU in hidden/unfocused windows.
  */
 export function useWindowActive(enabled = true): boolean {
-  const [active, setActive] = useState(() => (enabled ? isDocumentActive() : false));
+  const [active, setActive] = useState(() => isDocumentActive());
 
-  useEffect(() => {
-    if (!enabled) {
-      setActive(false);
-      return;
-    }
+  useLayoutEffect(() => {
+    if (!enabled) return;
 
     const sync = () => setActive(isDocumentActive());
     const onFocus = () => setActive(!document.hidden);

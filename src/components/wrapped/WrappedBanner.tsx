@@ -1,46 +1,20 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import logo from "../../assets/logo.svg";
 import { ArrowRight, X } from "../icons";
-import { cn } from "../lib/utils";
-import { useWindowActive } from "./useWindowActive";
 import "../../styles/wrapped.css";
 
 interface WrappedBannerProps {
   onOpen: () => void;
   onDismiss: () => void;
-  paused?: boolean;
 }
 
-function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBannerProps) {
+function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps) {
   const { t } = useTranslation();
-  const bannerRef = useRef<HTMLDivElement | null>(null);
-  const [isInViewport, setIsInViewport] = useState(true);
-  const isWindowActive = useWindowActive(!paused);
-
-  useEffect(() => {
-    const node = bannerRef.current;
-    if (!node || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry) setIsInViewport(entry.isIntersecting);
-      },
-      { threshold: 0 }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  const isBannerActive = !paused && isWindowActive && isInViewport;
 
   return (
     <div
-      ref={bannerRef}
-      className={cn(
-        "wrapped-banner relative mb-3 flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl border border-white/15 px-5 py-4 text-white shadow-sm sm:flex-nowrap",
-        !isBannerActive && "wrapped-paused"
-      )}
+      className="wrapped-banner relative mb-3 flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl border border-white/15 px-5 py-4 text-white shadow-sm sm:flex-nowrap"
       style={{
         backgroundImage: "linear-gradient(125deg, #121318 0%, #1B2142 52%, #2056DF 100%)",
         backgroundOrigin: "border-box",
@@ -55,7 +29,7 @@ function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBannerProps
         className="pointer-events-none absolute -top-24 end-4 h-64 w-64 rounded-full"
         style={{
           background:
-            "radial-gradient(circle, rgba(216, 255, 78, 0.24) 0%, rgba(216, 255, 78, 0.08) 38%, transparent 70%)",
+            "radial-gradient(circle closest-side, rgba(216, 255, 78, 0.24) 0%, rgba(216, 255, 78, 0.08) 54%, transparent 100%)",
         }}
         aria-hidden="true"
       />
@@ -63,7 +37,7 @@ function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBannerProps
         className="pointer-events-none absolute -bottom-24 start-8 h-60 w-60 rounded-full"
         style={{
           background:
-            "radial-gradient(circle, rgba(108, 80, 233, 0.28) 0%, rgba(108, 80, 233, 0.08) 40%, transparent 70%)",
+            "radial-gradient(circle closest-side, rgba(108, 80, 233, 0.28) 0%, rgba(108, 80, 233, 0.08) 56%, transparent 100%)",
         }}
         aria-hidden="true"
       />
