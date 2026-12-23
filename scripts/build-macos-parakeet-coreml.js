@@ -28,6 +28,8 @@ const packageDir = path.join(projectRoot, "resources", "macos-parakeet-coreml");
 const vendorFluidAudioDir = path.join(packageDir, ".vendor", "FluidAudio");
 const packageManifest = path.join(packageDir, "Package.swift");
 const mainSwift = path.join(packageDir, "Sources", "ParakeetCoreMLServer", "main.swift");
+const buildDir = path.join(packageDir, ".build");
+const manifestHashFile = path.join(buildDir, ".manifest.hash");
 const outputDir = path.join(projectRoot, "resources", "bin");
 const outputBinary = path.join(outputDir, "parakeet-coreml-darwin-arm64");
 const hashFile = path.join(outputDir, ".parakeet-coreml.arm64.hash");
@@ -73,6 +75,21 @@ function computeSourceHash() {
     }
   }
   return hash.digest("hex");
+}
+
+function computeManifestHash() {
+  return crypto
+    .createHash("sha256")
+    .update(FLUIDAUDIO_REVISION)
+    .update(fs.readFileSync(packageManifest, "utf8"))
+    .digest("hex");
+}
+
+function runSwiftBuild() {
+  return spawnSync("swift", ["build", "-c", "release", "--arch", "arm64"], {
+    cwd: packageDir,
+    stdio: "inherit",
+  });
 }
 
 function getGitRevision(dir) {
@@ -161,16 +178,30 @@ if (
 
 ensurePatchedFluidAudio();
 
+const manifestHash = computeManifestHash();
+const hadBuildDir = fs.existsSync(buildDir);
+const savedManifestHash = fs.existsSync(manifestHashFile)
+  ? fs.readFileSync(manifestHashFile, "utf8").trim()
+  : "";
+if (hadBuildDir && savedManifestHash !== manifestHash) {
+  log("Package manifest changed; clearing stale SwiftPM build cache...");
+  fs.rmSync(buildDir, { recursive: true, force: true });
+}
+
 log(`Building macOS arm64 CoreML Parakeet sidecar (FluidAudio ${FLUIDAUDIO_TAG})...`);
-const result = spawnSync("swift", ["build", "-c", "release", "--arch", "arm64"], {
-  cwd: packageDir,
-  stdio: "inherit",
-});
+let result = runSwiftBuild();
+if (result.status !== 0 && fs.existsSync(buildDir) && savedManifestHash === manifestHash) {
+  log("Retrying CoreML Parakeet build after cleaning SwiftPM cache...");
+  fs.rmSync(buildDir, { recursive: true, force: true });
+  result = runSwiftBuild();
+}
 
 if (result.status !== 0) {
   console.error("[parakeet-coreml] Failed to build parakeet-coreml-darwin-arm64.");
   process.exit(result.status ?? 1);
 }
+
+fs.writeFileSync(manifestHashFile, manifestHash);
 
 const builtBinary = path.join(
   packageDir,
