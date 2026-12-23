@@ -47,12 +47,11 @@ function get() {
     const file = tokenFile();
     if (!fs.existsSync(file)) return (cached = "");
     const buf = fs.readFileSync(file);
-    const plain = isPlainToken(buf);
     if (!secretCrypto.isAvailable()) {
-      cached = plain ? buf.toString("utf8") : "";
+      cached = buf.toString("utf8");
       return cached || null;
     }
-    const { value, needsReencrypt } = plain
+    const { value, needsReencrypt } = isPlainToken(buf)
       ? { value: buf.toString("utf8"), needsReencrypt: true }
       : secretCrypto.decrypt(buf);
     cached = value;
