@@ -4,6 +4,7 @@ import {
   type PendingNoteUpdates,
   type PendingNoteWrite,
 } from "./noteEditorPendingSave";
+import { setNoteSaveSettler } from "./noteSaveSettling";
 
 // Note saves sent but not known to be stored. One that fails is kept here, past the editor that
 // made it, shown again when its note is, and tried again at quit; a newer save of the same fields
@@ -163,11 +164,10 @@ export function setNoteEditorFlush(flush: (() => void) | null): void {
   flushEditor = flush;
 }
 
-/** Sends the open editor's pending edits, and waits for the saves under way. */
-export async function settleNoteSaves(): Promise<void> {
+setNoteSaveSettler(async () => {
   flushEditor?.();
   await Promise.allSettled(running);
-}
+});
 
 /** Saves every note edit, trying a failed one once more. False when one still isn't stored. */
 export async function saveNoteEdits(): Promise<boolean> {

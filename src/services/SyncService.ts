@@ -46,7 +46,7 @@ import {
 } from "../lib/teamSpacesCapability";
 import { readIsSubscribed, subscribeIsSubscribed } from "../lib/subscriptionFlag";
 import { readNoteConflictIds, readNoteConflicts } from "../lib/noteConflictRegistry";
-import { settleNoteSaves } from "../lib/unsavedNoteWrites";
+import { settleNoteSaves } from "../lib/noteSaveSettling";
 import { serverClockOffsetMs, serverTimeIso } from "../lib/serverClock";
 import { pendingLeaderboardLeaveDeservesPriority } from "../lib/pendingLeaderboardLeave";
 import { hasSharedDictionaryPlan } from "../lib/workspaceBilling";
