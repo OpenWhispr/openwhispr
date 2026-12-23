@@ -3250,7 +3250,12 @@ function captureRecordingOwner(noteId: number | null): Promise<void> {
     try {
       const api = window.electronAPI;
       const [guard, note] = await Promise.all([api?.getNoteWriteGuard?.(), api?.getNote?.(noteId)]);
-      if (useMeetingRecordingStore.getState().recordingNoteId !== noteId) return;
+      if (
+        recordingOwnerPromise !== promise ||
+        useMeetingRecordingStore.getState().recordingNoteId !== noteId
+      ) {
+        return;
+      }
       if (guard) recordingOwnerAccountId = guard.accountId;
       rememberRecordingNoteSpace(note);
     } catch {
@@ -3473,12 +3478,11 @@ async function writeTranscript(noteId: number, transcript: string): Promise<void
 // for the account the recording started under. A note revived meanwhile takes it as any save.
 async function keepTranscriptOfDeletedNote(noteId: number, transcript: string): Promise<void> {
   const api = window.electronAPI;
-  const guard = await api?.getNoteWriteGuard?.();
-  if (
-    !guard ||
-    recordingOwnerAccountId === undefined ||
-    guard.accountId !== recordingOwnerAccountId
-  ) {
+  const [guard, ownerAccountId] = await Promise.all([
+    api?.getNoteWriteGuard?.(),
+    resolveRecordingOwnerAccountId(),
+  ]);
+  if (!guard || ownerAccountId === undefined || guard.accountId !== ownerAccountId) {
     logger.warn("A deleted recording note's transcript wasn't kept", { noteId }, "meeting");
     return;
   }

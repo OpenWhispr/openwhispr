@@ -478,8 +478,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (urlDownloadActiveRef.current) {
-        window.electronAPI.cancelUrlDownload();
+      if (urlDownloadActiveRef.current && singleDownloadIdRef.current) {
+        window.electronAPI.cancelUrlDownload(singleDownloadIdRef.current);
       }
       if (downloadedTempPathRef.current && !activeRequestIdRef.current) {
         window.electronAPI.deleteTempFile(downloadedTempPathRef.current);
@@ -844,6 +844,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       window.electronAPI.cancelUrlDownload(singleDownloadIdRef.current);
       singleDownloadIdRef.current = null;
     }
+    urlDownloadActiveRef.current = false;
     cancelTranscription();
   };
   useEffect(() => {

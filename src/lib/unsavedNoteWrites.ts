@@ -126,16 +126,21 @@ export function sendNoteWrite<T>(
   copy: (write: PendingNoteWrite) => Promise<boolean>
 ): Promise<T> {
   dropUnsavedNoteWrites(write.noteId, Object.keys(write.updates));
-  const sendAndNote: SendNoteWrite<T> = async (current) => {
-    const sent = await send(current);
-    if (sent.storedOnNote ?? sent.kept) {
-      recordNoteSaved(current.noteId, current.updates);
-    }
-    return sent;
+  const entry: UnsavedWrite = {
+    ...write,
+    opened,
+    send: async (current) => {
+      const sent = await send(current);
+      if ((sent.storedOnNote ?? sent.kept) && unsaved.has(entry)) {
+        recordNoteSaved(current.noteId, current.updates);
+      }
+      return sent;
+    },
+    copy,
+    state: "saving",
   };
-  const entry: UnsavedWrite = { ...write, opened, send: sendAndNote, copy, state: "saving" };
   unsaved.add(entry);
-  return run(entry, sendAndNote);
+  return run(entry, entry.send as SendNoteWrite<T>);
 }
 
 const fieldValueOf = (text: Partial<PendingNoteUpdates>, field: (typeof TEXT_FIELDS)[number]) =>

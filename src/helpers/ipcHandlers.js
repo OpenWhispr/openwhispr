@@ -5849,7 +5849,11 @@ class IPCHandlers {
         ]);
         return { hasFailed };
       } catch {
-        return { hasFailed: false };
+        const live =
+          !page.isDestroyed() &&
+          !page.webContents.isCrashed() &&
+          !page.webContents.isLoadingMainFrame();
+        return { hasFailed: live };
       } finally {
         clearTimeout(timer);
       }
