@@ -219,6 +219,8 @@ function buildFakeThis() {
     _meetingMicStreaming: null,
     _meetingSystemStreaming: null,
     _activeEnterpriseAudioMeeting: false,
+    // With nothing unsaved, a restart goes ahead.
+    saveBeforeRelaunch: (exit) => exit(),
   };
   return new Proxy(target, {
     get: (value, property) => (property in value ? value[property] : anything()),

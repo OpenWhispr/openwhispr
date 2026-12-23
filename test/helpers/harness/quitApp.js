@@ -449,11 +449,12 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     afterRestart() {
       if (db.db.open) db.db.close();
       db = new DatabaseManager();
-      return db.db
+      const rows = db.db
         .prepare("SELECT content, enhanced_content, transcript FROM notes WHERE deleted_at IS NULL")
-        .all()
-        .map((row) => Object.values(row).filter(Boolean).join("\n"))
-        .join("\n");
+        .all();
+      // Windows won't delete the test's folder while a file in it is open.
+      db.db.close();
+      return rows.map((row) => Object.values(row).filter(Boolean).join("\n")).join("\n");
     },
   });
 }
