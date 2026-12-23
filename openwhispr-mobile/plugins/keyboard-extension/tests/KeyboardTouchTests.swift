@@ -535,10 +535,7 @@ private extension KeyboardViewController {
   }
   func touchTestRefreshPill() { refreshRecordButton() }
   func touchTestSetHostIsOwnApp(_ value: Bool) { hostIsOwnApp = value }
-  var touchTestPillTitle: String? {
-    recordButton.configuration?.title
-      ?? recordButton.configuration?.attributedTitle.map { String($0.characters) }
-  }
+  var touchTestPillTitle: String? { recordButton.configuration?.title }
   var touchTestPillOpensApp: Bool { pillOpensApp }
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
   var touchTestPillTouchDownActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchDown) ?? [] }
@@ -601,12 +598,18 @@ private extension KeyboardViewController {
     set { directOwner = newValue }
   }
   var touchTestOptionsButton: KeyButton { optionsButton }
+  var touchTestOptionsIndicatorShown: Bool { !optionsIndicatorDot.isHidden }
+  var touchTestPillAccessibilityLabel: String? { recordButton.accessibilityLabel }
   func touchTestRefreshOptions() { refreshOptionsButton() }
   /// What the options menu's deferred element hands UIKit each time the menu opens.
   func touchTestOptionsMenuElements() -> [UIMenuElement] { makeOptionsMenuElements() }
   /// What the Translate menu's Off and language actions run.
   func touchTestSelectTranslation(_ code: String?) {
     KeyboardHandoffProvider.shared.setTranslationTarget(code)
+    optionsSelectionDidChange()
+  }
+  func touchTestSelectStyleRule(_ ruleId: String?) {
+    KeyboardHandoffProvider.shared.setActiveStyleRule(ruleId)
     optionsSelectionDidChange()
   }
   /// The opener the dictation Link hands over; nil before its view has appeared.
@@ -698,6 +701,7 @@ private enum KeyboardTouchTests {
     KeyboardViewController.checkDirectAssistant(&checks)
     KeyboardViewController.checkDirectRuntimeLifecycle(&checks)
     checkOptionsButton(&checks)
+    checkActiveStyleRuleKeepsPlainPillTitle(&checks)
     checkTranslationSelectionRefreshesPill(&checks)
     checkKeyboardSettingsRefused(&checks)
     checkTypingHelp(&checks)
@@ -1945,6 +1949,68 @@ private func checkOptionsButton(_ checks: inout TouchChecks) {
   checks.check(
     "options button without Full Access: no menu, dimmed and locked",
     button.menu == nil && button.alpha < 1 && !button.isUserInteractionEnabled
+  )
+}
+
+/// An active custom style rule keeps the resting pill reading "Tap to speak" rather than
+/// appending the rule name, while the options button still reflects the active style.
+@MainActor
+private func checkActiveStyleRuleKeepsPlainPillTitle(_ checks: inout TouchChecks) {
+  TestEnvironment.reset()
+  defer { TestEnvironment.reset() }
+  guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+    checks.check("style rule pill: the App Group suite opens", false)
+    return
+  }
+  let keys = [
+    "keyboard_style_rules", "keyboard_active_style_rule_id",
+    "keyboard_tone_applicable", "keyboard_dictation_tone",
+    "keyboard_translation_target",
+  ]
+  let saved = keys.map { defaults.object(forKey: $0) }
+  defer {
+    for (key, value) in zip(keys, saved) {
+      if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+  }
+  defaults.set(
+    #"[{"id":"rule-whatsapp","name":"WhatsApp","subtitle":"Casual","mode":"custom","tone":null,"customStyle":"Keep it casual","language":null,"translationTarget":null,"translationLabel":null},{"id":"rule-raw","name":"Raw Notes","subtitle":"Raw","mode":"raw","tone":null,"customStyle":null,"language":null,"translationTarget":null,"translationLabel":null}]"#,
+    forKey: keys[0]
+  )
+  defaults.set("rule-whatsapp", forKey: keys[1])
+  defaults.set("1", forKey: keys[2])
+  defaults.set("default", forKey: keys[3])
+  defaults.removeObject(forKey: keys[4])
+
+  let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 375)
+  keyboard.touchTestRefreshPill()
+  keyboard.touchTestRefreshOptions()
+  checks.check(
+    "active custom rule: resting pill stays plain Tap to speak (got \(keyboard.touchTestPillTitle ?? "nil"))",
+    keyboard.touchTestPillTitle == "Tap to speak"
+  )
+  checks.check(
+    "active custom rule: pill accessibilityLabel stays Tap to speak (got \(keyboard.touchTestPillAccessibilityLabel ?? "nil"))",
+    keyboard.touchTestPillAccessibilityLabel == "Tap to speak"
+  )
+  checks.check(
+    "active custom rule: options button still shows style indicator and value (dot=\(keyboard.touchTestOptionsIndicatorShown), value=\(keyboard.touchTestOptionsButton.accessibilityValue ?? "nil"))",
+    keyboard.touchTestOptionsIndicatorShown
+      && keyboard.touchTestOptionsButton.accessibilityValue == "Style WhatsApp"
+  )
+
+  // Selecting a raw rule with tone locked still keeps the resting pill plain while showing the options indicator.
+  defaults.set("0", forKey: keys[2])
+  keyboard.touchTestSelectStyleRule("rule-raw")
+  checks.check(
+    "active raw rule with tone locked: resting pill stays plain Tap to speak (title=\(keyboard.touchTestPillTitle ?? "nil"), a11y=\(keyboard.touchTestPillAccessibilityLabel ?? "nil"))",
+    keyboard.touchTestPillTitle == "Tap to speak"
+      && keyboard.touchTestPillAccessibilityLabel == "Tap to speak"
+  )
+  checks.check(
+    "active raw rule with tone locked: options button still shows style indicator and value (dot=\(keyboard.touchTestOptionsIndicatorShown), value=\(keyboard.touchTestOptionsButton.accessibilityValue ?? "nil"))",
+    keyboard.touchTestOptionsIndicatorShown
+      && keyboard.touchTestOptionsButton.accessibilityValue == "Style Raw Notes"
   )
 }
 

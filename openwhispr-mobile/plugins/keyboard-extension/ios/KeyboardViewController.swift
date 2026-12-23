@@ -1197,7 +1197,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// for its place), not a take in progress, so suggestions may take its place while typing.
   private var isPillIdle = false
   private var pillTitle = ""
-  private var pillRuleTag: String?
   private var pillCompactWidthConstraint: NSLayoutConstraint?
   private var pillMinWidthConstraint: NSLayoutConstraint?
   private var recordLeadingWithAgentConstraint: NSLayoutConstraint?
@@ -3451,16 +3450,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func applyPillCompactness() {
     let compact = isStripCompact
     if var config = recordButton.configuration {
-      if compact {
-        config.attributedTitle = nil
-        config.title = nil
-      } else if let tag = pillRuleTag {
-        config.title = nil
-        config.attributedTitle = restingPillAttributedTitle(title: pillTitle, ruleTag: tag)
-      } else {
-        config.attributedTitle = nil
-        config.title = pillTitle
-      }
+      config.title = compact ? nil : pillTitle
       config.imagePadding = compact ? 0 : 7
       config.contentInsets = compact
         ? NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
@@ -3480,23 +3470,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshPillTouchReservation()
   }
 
-  private func restingPillAttributedTitle(title: String, ruleTag: String) -> AttributedString {
-    var result = AttributedString(title)
-    result.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-    var suffix = AttributedString(" \u{00B7} \(ruleTag)")
-    suffix.font = UIFont.systemFont(ofSize: 13, weight: .medium)
-    suffix.foregroundColor = (recordButton.configuration?.baseForegroundColor ?? .white).withAlphaComponent(0.75)
-    result.append(suffix)
-    return result
-  }
-
   private func fullPillWidth() -> CGFloat {
     let font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-    var titleWidth = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
-    if let tag = pillRuleTag {
-      let tagFont = UIFont.systemFont(ofSize: 13, weight: .medium)
-      titleWidth += ceil((" \u{00B7} \(tag)" as NSString).size(withAttributes: [.font: tagFont]).width)
-    }
+    let titleWidth = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
     let image = recordButton.configuration?.image.map { ceil($0.size.width) + 7 } ?? 0
     return Metrics.pillLeadingInset + image + titleWidth + 18
   }
@@ -3686,10 +3662,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let translation = provider.translationSection()
     let style = provider.styleSection()
     syncOptionsBadge(style: style, translation: translation)
-    let latestTag = currentRestingPillRuleTag()
-    if isRecordButtonAtRest && latestTag != pillRuleTag {
-      refreshRecordButton()
-    }
     let settings = UIAction(title: "Keyboard Settings…") { [weak self] _ in
       self?.openKeyboardSettings()
     }
@@ -3762,7 +3734,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return UIMenu(title: title, children: children)
   }
 
-  /// Selecting a style rule, tone, or translation target can change the pill tag, badge, and
+  /// Selecting a style rule, tone, or translation target can change the badge and
   /// direct path eligibility, so refresh both the options button and the resting pill.
   private func optionsSelectionDidChange() {
     refreshOptionsButton()
@@ -3844,26 +3816,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       optionsButton.setImage(Self.optionsIcon, for: .normal)
     }
     optionsButton.accessibilityValue = a11yParts.isEmpty ? nil : a11yParts.joined(separator: ", ")
-  }
-
-  private func currentRestingPillRule() -> (tag: String, fullName: String)? {
-    guard hasFullAccess else { return nil }
-    let style = KeyboardHandoffProvider.shared.styleSection()
-    guard let rule = style.effectiveActiveRule else { return nil }
-    let maxLen = (view.bounds.width > 0 && view.bounds.width < 390) ? 10 : 14
-    guard
-      let tag = KeyboardOptionsMenu.restingPillRuleTag(
-        for: rule,
-        toneApplicable: !style.toneLocked,
-        maxLength: maxLen
-      )
-    else { return nil }
-    let fullName = rule.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    return (tag: tag, fullName: fullName.isEmpty ? tag : fullName)
-  }
-
-  private func currentRestingPillRuleTag() -> String? {
-    currentRestingPillRule()?.tag
   }
 
   private func openKeyboardSettings(screen: String? = nil) {
@@ -4915,15 +4867,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // The keys were built against an estimated width (the screen's, before the first
       // layout); their touch targets reach a key's width across the gaps.
       refreshKeyTouchOutsets()
-    }
-    if metricsChanged || widthChanged {
-      if isRecordButtonAtRest {
-        let nextTag = currentRestingPillRuleTag()
-        if nextTag != pillRuleTag {
-          refreshRecordButton()
-        }
-      }
-      applyPillCompactness()
     }
   }
 
@@ -6148,18 +6091,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     config.baseForegroundColor = foreground
     config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: Metrics.pillLeadingInset, bottom: 8, trailing: 18)
     config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-    config.titleLineBreakMode = .byTruncatingTail
     config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
       var outgoing = incoming
-      if outgoing.font == nil {
-        outgoing.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-      }
+      outgoing.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
       return outgoing
     }
     recordButton.configuration = config
     pillTitle = title
-    let restingRule = (title == "Tap to speak") ? currentRestingPillRule() : nil
-    pillRuleTag = restingRule?.tag
     isPillIdle = title == "Tap to speak" || title == "Insert dictation"
     wantsProcessingCancel = showsProcessingCancel
     let wasSuggestionBarShown = isSuggestionBarShown
@@ -6189,7 +6127,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       processingDots.isHidden = true
     }
 
-    recordButton.accessibilityLabel = restingRule.map { "\(title), \($0.fullName)" } ?? title
+    recordButton.accessibilityLabel = title
     switch title {
     case _ where opensApp:
       recordButton.accessibilityHint = "Opens OpenWhispr to dictate"
