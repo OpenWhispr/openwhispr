@@ -361,5 +361,20 @@
       }
     ],
     "defaultModel": "mistralai/voxtral-mini-transcribe-3-0"
+  },
+  {
+    "id": "scaleway",
+    "name": "Scaleway",
+    "baseUrl": "https://api.scaleway.ai/v1",
+    "models": [
+      {
+        "id": "scaleway-whisper-large-v3",
+        "name": "Whisper Large v3",
+        "description": "High accuracy speech recognition",
+        "descriptionKey": "models.descriptions.transcription.scaleway_whisper_large_v3",
+        "minAppVersion": "1.12.7"
+      }
+    ],
+    "defaultModel": "scaleway-whisper-large-v3"
   }
 ]

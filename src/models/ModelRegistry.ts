@@ -408,6 +408,15 @@ export function getModelProvider(modelId: string): string {
     return "openrouter";
   }
 
+  // Scaleway lists some ids that another provider lists first (gpt-oss-120b,
+  // gemma-4-26b-a4b-it), so the first catalog match would name the wrong one.
+  if (
+    storedProvider === "scaleway" &&
+    REASONING_PROVIDERS.scaleway?.models.some((model) => model.value === modelId)
+  ) {
+    return "scaleway";
+  }
+
   if (isEnterpriseProvider(storedProvider)) {
     return storedProvider;
   }
@@ -580,6 +589,12 @@ export function getOpenAiApiConfig(modelId: string, provider?: string): OpenAiAp
   // Sampling params pass through to the upstream vendor, so a model the
   // registry knows rejects temperature (Claude Opus 4.7+, #1417) must keep it
   // omitted here too — OpenRouter forwards the 400 rather than stripping it.
+  // Scaleway serves open-weight models over Chat Completions, which take max_tokens and
+  // temperature whatever the id looks like (gpt-oss-120b would read as an OpenAI id).
+  if (provider === "scaleway") {
+    return { tokenParam: "max_tokens", supportsTemperature: true };
+  }
+
   if (provider === "openrouter" && modelId.includes("/")) {
     const upstream = getCloudModel(modelId, provider);
     return { tokenParam: "max_tokens", supportsTemperature: upstream?.supportsTemperature ?? true };

@@ -1254,6 +1254,11 @@
       "environment": "数据区域",
       "tenant": "租户"
     },
+    "scaleway": {
+      "projectId": "项目 ID（可选）",
+      "projectIdPlaceholder": "默认项目",
+      "projectIdHint": "留空则使用 API 密钥的默认项目。"
+    },
     "tinfoil": {
       "transportNote": "Tinfoil 流式转录使用 Voxtral Mini 4B，批量转录使用 Voxtral Small 24B。",
       "docsLink": "查看文档"
@@ -4006,7 +4011,8 @@
         "openrouter_cohere_transcribe_2_nano": "Cohere 的快速轻量多语言转录",
         "openrouter_microsoft_mai_transcribe_2_5": "Microsoft 的高精度多语言转录",
         "openrouter_x_ai_grok_stt_2_0": "xAI 的快速精准语音识别",
-        "openrouter_qwen_audio_3_1_asr_flash": "Qwen 的快速多语言语音识别"
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen 的快速多语言语音识别",
+        "scaleway_whisper_large_v3": "Large v3 模型，快速且精准"
       },
       "cloud": {
         "openai_gpt_5_2": "强大的推理模型",
@@ -4069,7 +4075,19 @@
         "anthropic_claude_fable_5_2": "Anthropic 最强模型，Mythos 级别，1M 上下文",
         "gemini_gemini_4_carbon": "Google 前沿推理模型，1M 上下文",
         "gemini_gemini_4_neon": "面向复杂编程与推理的前沿 Gemini 4，1M 上下文",
-        "gemini_gemini_4_hydrogen": "面向日常编程与智能体工作的快速高效 Gemini 4，1M 上下文"
+        "gemini_gemini_4_hydrogen": "面向日常编程与智能体工作的快速高效 Gemini 4，1M 上下文",
+        "scaleway_llama_3_3_70b_instruct": "Meta 的多语言指令模型，128K 上下文",
+        "scaleway_qwen3_235b_a22b_instruct_2507": "不输出推理过程的大型 Qwen 模型，250K 上下文",
+        "scaleway_mistral_small_3_2_24b_instruct_2506": "快速高效的 Mistral 模型，128K 上下文",
+        "scaleway_gpt_oss_120b": "OpenAI 的开放权重推理模型，128K 上下文",
+        "scaleway_qwen3_5_397b_a17b": "Qwen 最大的推理模型，250K 上下文",
+        "scaleway_gemma_4_26b_a4b_it": "Google Gemma 4 MoE，4B 活跃参数，256K 上下文",
+        "scaleway_qwen3_6_35b_a3b": "高效的 Qwen MoE 模型，可选推理，256K 上下文",
+        "scaleway_mistral_medium_3_5_128b": "Mistral 的前沿模型，可选推理，256K 上下文",
+        "scaleway_glm_5_3": "智谱的智能体推理模型，256K 上下文",
+        "scaleway_deepseek_v4_flash_0731": "快速的 DeepSeek 模型，可选推理，256K 上下文",
+        "scaleway_qwen3_8_27b": "紧凑的 Qwen 模型，可选推理，256K 上下文",
+        "scaleway_deepseek_v4_1_flash_1214": "最新的快速 DeepSeek 模型，可选推理，256K 上下文"
       },
       "enterprise": {
         "bedrock_claude_fable_5": "上一代面向复杂助手任务的 Mythos 级别 Claude 模型。",

@@ -1371,3 +1371,51 @@ test("an xAI transcription key passes on any model list", async () => {
   );
   assert.equal(reasoning.errorCode, "modelNotFound", "a chat model must still be checked");
 });
+
+test("Scaleway key check lists models under the optional project and strips the catalog prefix", async () => {
+  const request = resolveProviderRequest({ provider: "scaleway", apiKey: "scw-secret" });
+  assert.equal(request.endpoint, "https://api.scaleway.ai/v1/models");
+  assert.equal(request.headers.Authorization, "Bearer scw-secret");
+  assert.equal(request.redirect, "error");
+
+  const project = resolveProviderRequest({
+    provider: "scaleway",
+    apiKey: "scw-secret",
+    projectId: " 0f8a3c1e-2b4d-4e6f-8a1b-3c5d7e9f1a2b ",
+  });
+  assert.equal(
+    project.endpoint,
+    "https://api.scaleway.ai/0f8a3c1e-2b4d-4e6f-8a1b-3c5d7e9f1a2b/v1/models"
+  );
+
+  const listing = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ data: [{ id: "whisper-large-v3" }, { id: "gpt-oss-120b" }] }),
+  });
+  assert.deepEqual(
+    await testProviderConnection(
+      {
+        scope: "transcription",
+        provider: "scaleway",
+        apiKey: "scw-secret",
+        model: "scaleway-whisper-large-v3",
+      },
+      listing
+    ),
+    { success: true }
+  );
+  assert.deepEqual(
+    await testProviderConnection(
+      { scope: "reasoning", provider: "scaleway", apiKey: "scw-secret", model: "gpt-oss-120b" },
+      listing
+    ),
+    { success: true }
+  );
+
+  const rejected = await testProviderConnection({ provider: "scaleway", apiKey: "bad" }, async () =>
+    Response.json({ message: "authentication is denied" }, { status: 401 })
+  );
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.errorCode, "credentialsRejected");
+});

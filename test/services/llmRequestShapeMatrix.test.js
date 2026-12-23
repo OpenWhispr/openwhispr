@@ -47,6 +47,18 @@ const MATRIX = [
   ["tinfoil kimi-k3.1 notes pin high, below its max default", "tinfoil", "kimi-k3-1-pro", null, AGENT,
     { max_tokens: MAX_TOKENS, temperature: 0.3, reasoning_effort: "high" }],
 
+  // --- Scaleway (legacy shape; reasoning_effort only, no chat_template_kwargs) ---
+  ["scaleway gpt-oss cleanup pins the family's low effort", "scaleway", "gpt-oss-120b", null, CLEANUP,
+    { max_tokens: MAX_TOKENS, temperature: 0, reasoning_effort: "low" }],
+  ["scaleway gpt-oss suppression floors at low, never none", "scaleway", "gpt-oss-120b", null, CLEANUP_NO_THINK,
+    { max_tokens: MAX_TOKENS, temperature: 0, reasoning_effort: "low" }],
+  ["scaleway qwen suppression sends none", "scaleway", "qwen3.8-27b", null, CLEANUP_NO_THINK,
+    { max_tokens: MAX_TOKENS, temperature: 0, reasoning_effort: "none" }],
+  ["scaleway glm-5.3 notes pin high, below its max default", "scaleway", "glm-5.3", null, AGENT,
+    { max_tokens: MAX_TOKENS, temperature: 0.3, reasoning_effort: "high" }],
+  ["scaleway model without reasoning gets no reasoning params", "scaleway", "llama-3.3-70b-instruct", null, CLEANUP_NO_THINK,
+    { max_tokens: MAX_TOKENS, temperature: 0 }],
+
   // --- OpenAI / custom / OpenRouter (registry-driven shape) ---
   ["openai legacy model keeps max_tokens and temperature", "openai", "gpt-4o", null, CLEANUP,
     { max_tokens: MAX_TOKENS, temperature: 0 }],

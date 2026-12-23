@@ -16,9 +16,17 @@ import { applyThinkingSuppression, isThinkingSuppressed } from "./thinkingSuppre
  * `max_tokens`, always `temperature`. Groq's registry entries carry no
  * tokenParam and its ids don't match the OpenAI fallback heuristics; Tinfoil's
  * catalog is dynamic (models outside the registry must not fall through to
- * `max_completion_tokens`); local/lan are llama.cpp-style servers.
+ * `max_completion_tokens`); local/lan are llama.cpp-style servers. Scaleway's
+ * open-weight models take `max_tokens` and `temperature`.
  */
-const LEGACY_CHAT_COMPLETIONS_PROVIDERS = new Set(["local", "lan", "groq", "tinfoil", "corti"]);
+const LEGACY_CHAT_COMPLETIONS_PROVIDERS = new Set([
+  "local",
+  "lan",
+  "groq",
+  "tinfoil",
+  "corti",
+  "scaleway",
+]);
 
 /**
  * Single place that turns (model, provider, endpoint, config) into the

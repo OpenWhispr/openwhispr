@@ -110,6 +110,8 @@ export function useVoiceDraft({
       assemblyaiApiKey: state.assemblyaiApiKey,
       elevenlabsApiKey: state.elevenlabsApiKey,
       cohereApiKey: state.cohereApiKey,
+      scalewayApiKey: state.scalewayApiKey,
+      scalewayProjectId: state.scalewayProjectId,
       zoomScribeApiKey: state.zoomScribeApiKey,
       openrouterApiKey: state.openrouterApiKey,
       customTranscriptionApiKey: state.customTranscriptionApiKey,
@@ -131,6 +133,7 @@ export function useVoiceDraft({
     remoteTranscriptionModel,
     cortiEnvironment,
     cortiTenant,
+    scalewayProjectId,
   } = settings;
 
   const [status, setStatus] = useState<VoiceDraftStatus>("idle");
@@ -165,6 +168,7 @@ export function useVoiceDraft({
     language: getBaseLanguageCode(preferredLanguage) || "",
     cortiEnvironment,
     cortiTenant,
+    scalewayProjectId,
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,

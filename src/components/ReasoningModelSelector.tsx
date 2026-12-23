@@ -66,6 +66,7 @@ const CLOUD_PROVIDER_IDS = [
   OPENROUTER_TAB,
   "tinfoil",
   "corti",
+  "scaleway",
   "custom",
 ];
 
@@ -587,6 +588,10 @@ export default function ReasoningModelSelector({
   const setTinfoilApiKey = useSettingsStore((s) => s.setTinfoilApiKey);
   const cortiApiKey = useSettingsStore((s) => s.cortiApiKey);
   const setCortiApiKey = useSettingsStore((s) => s.setCortiApiKey);
+  const scalewayApiKey = useSettingsStore((s) => s.scalewayApiKey);
+  const setScalewayApiKey = useSettingsStore((s) => s.setScalewayApiKey);
+  const scalewayProjectId = useSettingsStore((s) => s.scalewayProjectId);
+  const setScalewayProjectId = useSettingsStore((s) => s.setScalewayProjectId);
   const defaultLocalProvider =
     scope === "dictationCleanup" && modelRegistry.getProvider(OPENWHISPR_TUNED_LOCAL_PROVIDER_ID)
       ? OPENWHISPR_TUNED_LOCAL_PROVIDER_ID
@@ -672,15 +677,22 @@ export default function ReasoningModelSelector({
       set: setCortiApiKey,
       url: "https://www.corti.ai/?utm_source=referral&utm_campaign=openwhispr",
     },
+    scaleway: {
+      value: scalewayApiKey,
+      set: setScalewayApiKey,
+      url: "https://console.scaleway.com/iam/api-keys",
+    },
   };
   const hostedKey = hostedKeys[displayedCloudProvider];
+  const isScaleway = displayedCloudProvider === "scaleway";
   const keyDraft = useCredentialDraft();
   const typedKey = keyDraft.value(displayedCloudProvider, hostedKey?.value ?? "");
   const editing = useFocusHold();
   // A tab that is only being browsed has no model of this panel's: the key alone is checked.
   const checkedModel = localReasoningProvider === displayedCloudProvider ? reasoningModel : "";
   const delayMs = useTypingPause({
-    typed: typedKey,
+    // The optional Scaleway project ID is typed too, so it waits for the same pause.
+    typed: isScaleway ? `${typedKey}\n${scalewayProjectId}` : typedKey,
     context: JSON.stringify([displayedCloudProvider, effectiveMode, visible, checkedModel]),
     held: editing.held,
   });
@@ -690,6 +702,7 @@ export default function ReasoningModelSelector({
       provider: displayedCloudProvider,
       apiKey: typedKey,
       model: checkedModel,
+      ...(isScaleway ? { projectId: scalewayProjectId } : {}),
     },
     // A hidden panel is not ready to ask; a shown one asks again, and the main process answers
     // a check it remembers at once.
@@ -954,6 +967,24 @@ export default function ReasoningModelSelector({
                         autoComplete="off"
                         spellCheck={false}
                       />
+                      {isScaleway && (
+                        <>
+                          <h4 className="pt-1 font-medium text-primary">
+                            {t("transcription.scaleway.projectId")}
+                          </h4>
+                          <ProviderCheckField
+                            aria-label={t("transcription.scaleway.projectId")}
+                            value={scalewayProjectId}
+                            onChange={(event) => setScalewayProjectId(event.target.value.trim())}
+                            placeholder={t("transcription.scaleway.projectIdPlaceholder")}
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                          <p className="text-xs text-secondary">
+                            {t("transcription.scaleway.projectIdHint")}
+                          </p>
+                        </>
+                      )}
                     </div>
                   )}
 

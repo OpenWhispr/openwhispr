@@ -1254,6 +1254,11 @@
       "environment": "資料區域",
       "tenant": "租戶"
     },
+    "scaleway": {
+      "projectId": "專案 ID（選填）",
+      "projectIdPlaceholder": "預設專案",
+      "projectIdHint": "留空則使用 API 金鑰的預設專案。"
+    },
     "tinfoil": {
       "transportNote": "Tinfoil 串流轉錄使用 Voxtral Mini 4B，批次轉錄使用 Voxtral Small 24B。",
       "docsLink": "查看文件"
@@ -4006,7 +4011,8 @@
         "openrouter_cohere_transcribe_2_nano": "Cohere 的快速輕量多語言轉錄",
         "openrouter_microsoft_mai_transcribe_2_5": "Microsoft 的高精準度多語言轉錄",
         "openrouter_x_ai_grok_stt_2_0": "xAI 的快速精準語音辨識",
-        "openrouter_qwen_audio_3_1_asr_flash": "Qwen 的快速多語言語音辨識"
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen 的快速多語言語音辨識",
+        "scaleway_whisper_large_v3": "Large v3 模型，快速且精準"
       },
       "cloud": {
         "openai_gpt_5_2": "強大的推理模型",
@@ -4069,7 +4075,19 @@
         "anthropic_claude_fable_5_2": "Anthropic 最強模型，Mythos 等級，1M 上下文",
         "gemini_gemini_4_carbon": "Google 前沿推理模型，1M 上下文",
         "gemini_gemini_4_neon": "適用於複雜程式設計與推理的前沿 Gemini 4，1M 上下文",
-        "gemini_gemini_4_hydrogen": "適用於日常程式設計與代理工作的快速高效 Gemini 4，1M 上下文"
+        "gemini_gemini_4_hydrogen": "適用於日常程式設計與代理工作的快速高效 Gemini 4，1M 上下文",
+        "scaleway_llama_3_3_70b_instruct": "Meta 的多語言指令模型，128K 上下文",
+        "scaleway_qwen3_235b_a22b_instruct_2507": "不輸出推理過程的大型 Qwen 模型，250K 上下文",
+        "scaleway_mistral_small_3_2_24b_instruct_2506": "快速高效的 Mistral 模型，128K 上下文",
+        "scaleway_gpt_oss_120b": "OpenAI 的開放權重推理模型，128K 上下文",
+        "scaleway_qwen3_5_397b_a17b": "Qwen 最大的推理模型，250K 上下文",
+        "scaleway_gemma_4_26b_a4b_it": "Google Gemma 4 MoE，4B 活躍參數，256K 上下文",
+        "scaleway_qwen3_6_35b_a3b": "高效的 Qwen MoE 模型，可選推理，256K 上下文",
+        "scaleway_mistral_medium_3_5_128b": "Mistral 的前沿模型，可選推理，256K 上下文",
+        "scaleway_glm_5_3": "智譜的智慧代理推理模型，256K 上下文",
+        "scaleway_deepseek_v4_flash_0731": "快速的 DeepSeek 模型，可選推理，256K 上下文",
+        "scaleway_qwen3_8_27b": "精巧的 Qwen 模型，可選推理，256K 上下文",
+        "scaleway_deepseek_v4_1_flash_1214": "最新的快速 DeepSeek 模型，可選推理，256K 上下文"
       },
       "enterprise": {
         "bedrock_claude_fable_5": "上一代適用於複雜助理任務的 Mythos 等級 Claude 模型。",

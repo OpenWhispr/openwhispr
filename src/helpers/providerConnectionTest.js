@@ -32,6 +32,16 @@ const ENDPOINTS = {
   // so a request without audio confirms the key without transcribing anything.
   cohere: "https://api.cohere.com/v2/audio/transcriptions",
 };
+// Scaleway's model list needs a key. A project ID, when set, goes in the path the way the app's
+// requests send it (scalewayBaseUrl in src/config/constants.ts), so a wrong one fails here too.
+function scalewayModelsEndpoint(projectId) {
+  const id = typeof projectId === "string" ? projectId.trim() : "";
+  return id
+    ? `https://api.scaleway.ai/${encodeURIComponent(id)}/v1/models`
+    : "https://api.scaleway.ai/v1/models";
+}
+// Scaleway's transcription IDs carry this prefix in the catalog only (see resolveByokModel).
+const SCALEWAY_MODEL_PREFIX = "scaleway-";
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";
 // Turns a made-up key away before embedding anything; a valid key pays for one token.
@@ -184,7 +194,12 @@ function resolveProviderRequest(config) {
   const provider = String(config?.provider || "").toLowerCase();
   const scope = String(config?.scope || "").toLowerCase();
   const apiKey = typeof config?.apiKey === "string" ? config.apiKey.trim() : "";
-  let endpoints = ENDPOINTS[provider] ? [ENDPOINTS[provider]] : [];
+  let endpoints =
+    provider === "scaleway"
+      ? [scalewayModelsEndpoint(config?.projectId)]
+      : ENDPOINTS[provider]
+        ? [ENDPOINTS[provider]]
+        : [];
   // A hosted provider's fixed endpoint never redirects. Following one would carry
   // x-api-key, x-goog-api-key or xi-api-key to whichever host it names (fetch drops
   // only Authorization across origins), so a redirect fails the check instead. Custom
@@ -571,10 +586,13 @@ async function testProviderConnection(
 
   // The app sends no model to xAI's /v1/stt, and /v1/models lists no speech model,
   // so the transcription check is the key alone (#3006).
+  const requestedModel = String(config?.model || "").trim();
   const model =
     provider === "xai" && config?.scope === "transcription"
       ? ""
-      : String(config?.model || "").trim();
+      : provider === "scaleway" && requestedModel.startsWith(SCALEWAY_MODEL_PREFIX)
+        ? requestedModel.slice(SCALEWAY_MODEL_PREFIX.length)
+        : requestedModel;
   let failure = null;
   let everyListMissing = true;
   for (const endpoint of request.endpoints) {

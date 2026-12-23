@@ -826,3 +826,39 @@ test("scheme-less custom and self-hosted transcription URLs resolve over https w
   });
   assert.equal(insecureAzure.transport, "error");
 });
+
+test("scaleway routes to its project's base and sends the model without its catalog prefix", async () => {
+  const route = await resolve({
+    cloudTranscriptionProvider: "scaleway",
+    cloudTranscriptionModel: "scaleway-whisper-large-v3",
+  });
+  assert.equal(route.transport, "http-batch");
+  assert.equal(route.provider, "scaleway");
+  assert.equal(route.endpoint, "https://api.scaleway.ai/v1/audio/transcriptions");
+  assert.equal(route.model, "whisper-large-v3", "the catalog prefix never reaches Scaleway");
+  assert.deepEqual(route.auth, { scheme: "bearer", keyRef: "scaleway" });
+  assert.equal(route.sizeCapBytes, 25 * 1024 * 1024);
+
+  const project = await resolve({
+    cloudTranscriptionProvider: "scaleway",
+    cloudTranscriptionModel: "scaleway-whisper-large-v3",
+    scalewayProjectId: " 0f8a3c1e-2b4d-4e6f-8a1b-3c5d7e9f1a2b ",
+  });
+  assert.equal(
+    project.endpoint,
+    "https://api.scaleway.ai/0f8a3c1e-2b4d-4e6f-8a1b-3c5d7e9f1a2b/v1/audio/transcriptions"
+  );
+
+  // A model not found in Scaleway's list returns the default.
+  const stale = await resolve({
+    cloudTranscriptionProvider: "scaleway",
+    cloudTranscriptionModel: "whisper-large-v3-turbo",
+  });
+  assert.equal(stale.model, "whisper-large-v3");
+  // A model Scaleway adds before this catalog lists it keeps its own ID.
+  const unlisted = await resolve({
+    cloudTranscriptionProvider: "scaleway",
+    cloudTranscriptionModel: "scaleway-voxtral-small-24b",
+  });
+  assert.equal(unlisted.model, "voxtral-small-24b");
+});

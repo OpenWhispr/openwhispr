@@ -29,6 +29,7 @@ import assemblyaiIcon from "@/assets/icons/providers/assemblyai.svg";
 // square icon slot. PNG because the mark is raster art.
 import zoomScribeIcon from "@/assets/icons/providers/zoom.png";
 import elevenlabsIcon from "@/assets/icons/providers/elevenlabs.svg";
+import scalewayIcon from "@/assets/icons/providers/scaleway.svg";
 
 export const PROVIDER_ICONS: Record<string, string> = {
   openwhispr: openwhisprIcon,
@@ -59,6 +60,7 @@ export const PROVIDER_ICONS: Record<string, string> = {
   assemblyai: assemblyaiIcon,
   zoom: zoomScribeIcon,
   elevenlabs: elevenlabsIcon,
+  scaleway: scalewayIcon
 };
 
 export function getProviderIcon(provider: string): string | undefined {

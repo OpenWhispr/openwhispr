@@ -84,6 +84,14 @@ export function suppressThinking(
     return;
   }
 
+  // Scaleway takes reasoning_effort on its reasoning models ("none" turns thinking off where
+  // the model allows it, and the family floor applies where it doesn't) and does not
+  // accept chat_template_kwargs, so only the effort is sent.
+  if (providerKey === "scaleway") {
+    requestBody.reasoning_effort = family?.reasoningEffort?.suppressValue ?? "none";
+    return;
+  }
+
   // DeepSeek's API rejects reasoning_effort "none" (its enum has no off value,
   // #1260); thinking: {type} is its native switch. Family facts don't apply —
   // deepseek models on other hosts (e.g. Tinfoil) accept the generic shape.

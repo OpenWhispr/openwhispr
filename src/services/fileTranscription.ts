@@ -72,6 +72,7 @@ export interface FileTranscriptionConfig {
   sarvamKeyGeneration?: number | null;
   cortiEnvironment?: string;
   cortiTenant?: string;
+  scalewayProjectId?: string;
   transcriptionMode?: string;
   remoteTranscriptionUrl?: string;
   remoteTranscriptionModel?: string;
@@ -91,6 +92,7 @@ export interface TranscriptionApiKeys {
   cohereApiKey: string;
   openrouterApiKey: string;
   zoomScribeApiKey?: string;
+  scalewayApiKey?: string;
   customTranscriptionApiKey?: string;
 }
 
@@ -122,6 +124,8 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
       return keys.openrouterApiKey;
     case "zoom":
       return keys.zoomScribeApiKey || "";
+    case "scaleway":
+      return keys.scalewayApiKey || "";
     case "custom":
       return keys.customTranscriptionApiKey || "";
     default:
@@ -147,6 +151,7 @@ export function resolveFileTranscriptionRoute(
       cloudTranscriptionBaseUrl: cfg.cloudTranscriptionBaseUrl,
       cortiEnvironment: cfg.cortiEnvironment,
       cortiTenant: cfg.cortiTenant,
+      scalewayProjectId: cfg.scalewayProjectId,
     },
     providers: getTranscriptionProviders(),
     managed,
@@ -270,6 +275,7 @@ export async function transcribeFile(
     }),
     environment: cfg.cortiEnvironment,
     tenant: cfg.cortiTenant,
+    scalewayProjectId: cfg.scalewayProjectId,
     transcriptionMode: cfg.transcriptionMode,
     remoteTranscriptionUrl: cfg.remoteTranscriptionUrl,
     remoteTranscriptionModel: cfg.remoteTranscriptionModel,

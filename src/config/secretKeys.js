@@ -108,6 +108,13 @@ const BYOK_API_KEYS = [
     save: "saveCohereKey",
     storeKey: "cohereApiKey",
   },
+  {
+    base: "scaleway",
+    env: "SCALEWAY_API_KEY",
+    get: "getScalewayKey",
+    save: "saveScalewayKey",
+    storeKey: "scalewayApiKey",
+  },
   // Per-scope Custom-endpoint keys. Dictation cleanup's counterpart predates
   // this manifest and keeps its bespoke accessors (CUSTOM_CLEANUP_API_KEY).
   {

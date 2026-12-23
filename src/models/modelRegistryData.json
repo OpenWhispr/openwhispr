@@ -1260,6 +1260,167 @@
           "supportsTemperature": true
         }
       ]
+    },
+    {
+      "id": "scaleway",
+      "name": "Scaleway",
+      "defaultModel": "qwen3.8-27b",
+      "models": [
+        {
+          "name": "Llama 3.3 70B",
+          "description": "Meta's multilingual instruction model, 128K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_llama_3_3_70b_instruct",
+          "minAppVersion": "1.12.7",
+          "id": "llama-3.3-70b-instruct"
+        },
+        {
+          "name": "Qwen3 235B A22B Instruct",
+          "description": "Large Qwen model that answers without a reasoning trace, 250K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_qwen3_235b_a22b_instruct_2507",
+          "minAppVersion": "1.12.7",
+          "id": "qwen3-235b-a22b-instruct-2507"
+        },
+        {
+          "name": "Mistral Small 3.2 24B",
+          "description": "Fast, efficient Mistral model, 128K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_mistral_small_3_2_24b_instruct_2506",
+          "minAppVersion": "1.12.7",
+          "id": "mistral-small-3.2-24b-instruct-2506",
+          "supportsVision": true
+        },
+        {
+          "name": "GPT-OSS 120B",
+          "description": "OpenAI's open-weight reasoning model, 128K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_gpt_oss_120b",
+          "minAppVersion": "1.12.7",
+          "id": "gpt-oss-120b",
+          "supportsThinking": true,
+          "tokenParam": "max_tokens",
+          "supportsTemperature": true
+        },
+        {
+          "name": "Qwen3.5 397B A17B",
+          "description": "Qwen's largest reasoning model, 250K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_qwen3_5_397b_a17b",
+          "minAppVersion": "1.12.7",
+          "id": "qwen3.5-397b-a17b",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "medium"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "Gemma 4 26B MoE",
+          "description": "Google's Gemma 4 MoE, 4B active params, 256K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_gemma_4_26b_a4b_it",
+          "minAppVersion": "1.12.7",
+          "id": "gemma-4-26b-a4b-it"
+        },
+        {
+          "name": "Qwen3.6 35B A3B",
+          "description": "Efficient Qwen MoE with optional reasoning, 256K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_qwen3_6_35b_a3b",
+          "minAppVersion": "1.12.7",
+          "id": "qwen3.6-35b-a3b",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "medium"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "Mistral Medium 3.5",
+          "description": "Mistral's frontier model with optional reasoning, 256K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_mistral_medium_3_5_128b",
+          "minAppVersion": "1.12.7",
+          "id": "mistral-medium-3.5-128b",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "high"
+            ],
+            "defaultValue": "high"
+          }
+        },
+        {
+          "name": "GLM-5.3",
+          "description": "Zhipu's agentic reasoning model, 256K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_glm_5_3",
+          "minAppVersion": "1.12.7",
+          "id": "glm-5.3",
+          "supportsThinking": true,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "low",
+              "high"
+            ],
+            "defaultValue": "high"
+          }
+        },
+        {
+          "name": "DeepSeek V4 Flash",
+          "description": "Fast DeepSeek model with optional reasoning, 256K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_deepseek_v4_flash_0731",
+          "minAppVersion": "1.12.7",
+          "id": "deepseek-v4-flash-0731",
+          "supportsThinking": true,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "low",
+              "high"
+            ],
+            "defaultValue": "high"
+          }
+        },
+        {
+          "name": "Qwen3.8 27B",
+          "description": "Compact Qwen model with optional reasoning, 256K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_qwen3_8_27b",
+          "minAppVersion": "1.12.7",
+          "id": "qwen3.8-27b",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "low",
+              "medium",
+              "xhigh"
+            ],
+            "defaultValue": "xhigh"
+          }
+        },
+        {
+          "name": "DeepSeek V4.1 Flash",
+          "description": "Latest fast DeepSeek model with optional reasoning, 256K context",
+          "descriptionKey": "models.descriptions.cloud.scaleway_deepseek_v4_1_flash_1214",
+          "minAppVersion": "1.12.7",
+          "id": "deepseek-v4.1-flash-1214",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "low",
+              "high"
+            ],
+            "defaultValue": "high"
+          }
+        }
+      ]
     }
   ],
   "enterpriseProviders": [
@@ -1779,6 +1940,21 @@
           "descriptionKey": "models.descriptions.transcription.openrouter_qwen_audio_3_1_asr_flash",
           "minAppVersion": "1.12.0",
           "id": "qwen/qwen-audio-3.1-asr-flash"
+        }
+      ]
+    },
+    {
+      "id": "scaleway",
+      "name": "Scaleway",
+      "defaultModel": "scaleway-whisper-large-v3",
+      "baseUrl": "https://api.scaleway.ai/v1",
+      "models": [
+        {
+          "name": "Whisper Large v3",
+          "description": "High accuracy speech recognition",
+          "descriptionKey": "models.descriptions.transcription.scaleway_whisper_large_v3",
+          "minAppVersion": "1.12.7",
+          "id": "scaleway-whisper-large-v3"
         }
       ]
     }

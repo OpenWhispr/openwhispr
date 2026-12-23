@@ -8,7 +8,13 @@ import {
 } from "../models/ModelRegistry";
 import { BaseReasoningService, ReasoningConfig } from "./BaseReasoningService";
 import { withRetry, createApiRetryStrategy, httpError } from "../utils/retry";
-import { API_ENDPOINTS, TOKEN_LIMITS, buildApiUrl, ensureV1Suffix } from "../config/constants";
+import {
+  API_ENDPOINTS,
+  TOKEN_LIMITS,
+  buildApiUrl,
+  ensureV1Suffix,
+  scalewayBaseUrl,
+} from "../config/constants";
 import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
@@ -117,6 +123,7 @@ const BYOK_STREAM_PROVIDERS = [
   "custom",
   "openrouter",
   "corti",
+  "scaleway",
 ] as const;
 
 type ByokStreamProvider = (typeof BYOK_STREAM_PROVIDERS)[number];
@@ -358,7 +365,15 @@ class ReasoningService extends BaseReasoningService {
 
   private async getApiKey(
     provider:
-      "openai" | "anthropic" | "gemini" | "groq" | "tinfoil" | "custom" | "openrouter" | "corti"
+      | "openai"
+      | "anthropic"
+      | "gemini"
+      | "groq"
+      | "tinfoil"
+      | "custom"
+      | "openrouter"
+      | "corti"
+      | "scaleway"
   ): Promise<string> {
     if (provider === "custom") {
       await waitForSecretPublication("cleanupCustomApiKey");
@@ -391,6 +406,7 @@ class ReasoningService extends BaseReasoningService {
         openrouter: () => window.electronAPI.getOpenrouterKey(),
         tinfoil: () => window.electronAPI.getTinfoilKey?.(),
         corti: () => window.electronAPI.getCortiKey?.(),
+        scaleway: () => window.electronAPI.getScalewayKey?.(),
       };
       apiKey = (await keyGetters[provider]()) ?? undefined;
       logger.logReasoning(`${provider.toUpperCase()}_KEY_FETCHED`, {
@@ -439,7 +455,9 @@ class ReasoningService extends BaseReasoningService {
         ? API_ENDPOINTS.OPENROUTER_BASE
         : providerKey === "custom"
           ? resolveConfiguredOpenAIBase(providerKey, config.baseUrl)
-          : undefined;
+          : providerKey === "scaleway"
+            ? scalewayBaseUrl(getSettings().scalewayProjectId)
+            : undefined;
     return { apiKey, baseURL };
   }
 
@@ -1379,6 +1397,16 @@ class ReasoningService extends BaseReasoningService {
             }
           : {}),
         ...(reasoningEffort && provider === "custom" ? { openai: { reasoningEffort } } : {}),
+        ...(provider === "scaleway" && (reasoningEffort || userSuppressesThinking)
+          ? {
+              openai: {
+                reasoningEffort:
+                  reasoningEffort ??
+                  getModelFamilyConstraints(model)?.reasoningEffort?.suppressValue ??
+                  "none",
+              },
+            }
+          : {}),
       };
       const hasProviderOptions = Object.keys(providerOptions).length > 0;
 
@@ -2129,6 +2157,7 @@ class ReasoningService extends BaseReasoningService {
         waitForSecretPublication("openrouterApiKey"),
         waitForSecretPublication("tinfoilApiKey"),
         waitForSecretPublication("cortiApiKey"),
+        waitForSecretPublication("scalewayApiKey"),
       ]);
       const openaiKey = await window.electronAPI?.getOpenAIKey?.();
       const anthropicKey = await window.electronAPI?.getAnthropicKey?.();
@@ -2137,6 +2166,7 @@ class ReasoningService extends BaseReasoningService {
       const openrouterKey = await window.electronAPI?.getOpenrouterKey?.();
       const tinfoilKey = await window.electronAPI?.getTinfoilKey?.();
       const cortiKey = await window.electronAPI?.getCortiKey?.();
+      const scalewayKey = await window.electronAPI?.getScalewayKey?.();
       const localAvailable = await window.electronAPI?.checkLocalReasoningAvailable?.();
 
       logger.logReasoning("API_KEY_CHECK", {
@@ -2147,6 +2177,7 @@ class ReasoningService extends BaseReasoningService {
         hasOpenrouter: !!openrouterKey,
         hasTinfoil: !!tinfoilKey,
         hasCorti: !!cortiKey,
+        hasScaleway: !!scalewayKey,
         hasLocal: !!localAvailable,
       });
 
@@ -2158,6 +2189,7 @@ class ReasoningService extends BaseReasoningService {
         openrouterKey ||
         tinfoilKey ||
         cortiKey ||
+        scalewayKey ||
         localAvailable
       );
     } catch (error) {

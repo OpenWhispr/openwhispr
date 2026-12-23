@@ -1256,6 +1256,11 @@
       "environment": "Регіон даних",
       "tenant": "Тенант"
     },
+    "scaleway": {
+      "projectId": "ID проєкту (необов'язково)",
+      "projectIdPlaceholder": "Проєкт за замовчуванням",
+      "projectIdHint": "Залиште порожнім, щоб використовувати проєкт за замовчуванням вашого API-ключа."
+    },
     "tinfoil": {
       "transportNote": "Tinfoil використовує Voxtral Mini 4B для потокового розпізнавання та Voxtral Small 24B для пакетної обробки.",
       "docsLink": "Читати документацію"
@@ -4206,7 +4211,8 @@
         "openrouter_cohere_transcribe_2_nano": "Швидке легке багатомовне розпізнавання від Cohere",
         "openrouter_microsoft_mai_transcribe_2_5": "Високоточне багатомовне розпізнавання від Microsoft",
         "openrouter_x_ai_grok_stt_2_0": "Швидке й точне розпізнавання мовлення від xAI",
-        "openrouter_qwen_audio_3_1_asr_flash": "Швидке багатомовне розпізнавання від Qwen"
+        "openrouter_qwen_audio_3_1_asr_flash": "Швидке багатомовне розпізнавання від Qwen",
+        "scaleway_whisper_large_v3": "Високоточне розпізнавання мовлення"
       },
       "cloud": {
         "openai_gpt_5_2": "Потужна модель для міркувань",
@@ -4269,7 +4275,19 @@
         "anthropic_claude_fable_5_2": "Найпотужніша модель Anthropic класу Mythos, контекст 1 млн токенів",
         "gemini_gemini_4_carbon": "Передова модель Google для міркувань, контекст 1 млн токенів",
         "gemini_gemini_4_neon": "Передова Gemini 4 для складного програмування й міркувань, контекст 1 млн токенів",
-        "gemini_gemini_4_hydrogen": "Швидка й ефективна Gemini 4 для щоденного програмування й агентної роботи, контекст 1 млн токенів"
+        "gemini_gemini_4_hydrogen": "Швидка й ефективна Gemini 4 для щоденного програмування й агентної роботи, контекст 1 млн токенів",
+        "scaleway_llama_3_3_70b_instruct": "Багатомовна інструктивна модель Meta, контекст 128K",
+        "scaleway_qwen3_235b_a22b_instruct_2507": "Велика модель Qwen, що відповідає без ланцюжка міркувань, контекст 250K",
+        "scaleway_mistral_small_3_2_24b_instruct_2506": "Швидка й ефективна модель Mistral, контекст 128K",
+        "scaleway_gpt_oss_120b": "Модель міркувань OpenAI з відкритими вагами, контекст 128K",
+        "scaleway_qwen3_5_397b_a17b": "Найбільша модель міркувань Qwen, контекст 250K",
+        "scaleway_gemma_4_26b_a4b_it": "Gemma 4 від Google з архітектурою MoE, 4 млрд активних параметрів, контекст 256 тис. токенів",
+        "scaleway_qwen3_6_35b_a3b": "Ефективна MoE-модель Qwen з необов'язковими міркуваннями, контекст 256K",
+        "scaleway_mistral_medium_3_5_128b": "Передова модель Mistral з необов'язковими міркуваннями, контекст 256K",
+        "scaleway_glm_5_3": "Агентна модель міркувань Zhipu, контекст 256K",
+        "scaleway_deepseek_v4_flash_0731": "Швидка модель DeepSeek з необов'язковими міркуваннями, контекст 256K",
+        "scaleway_qwen3_8_27b": "Компактна модель Qwen з необов'язковими міркуваннями, контекст 256K",
+        "scaleway_deepseek_v4_1_flash_1214": "Найновіша швидка модель DeepSeek з необов'язковими міркуваннями, контекст 256K"
       },
       "enterprise": {
         "bedrock_claude_fable_5": "Попередня модель Claude класу Mythos для складних завдань асистента.",

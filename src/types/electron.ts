@@ -2205,6 +2205,8 @@ declare global {
         clientSecret?: string;
         environment?: string;
         tenant?: string;
+        /** Scaleway only: the optional project the requests are billed to. */
+        projectId?: string;
       }) => Promise<{
         success: boolean;
         error?: string;
@@ -2438,6 +2440,7 @@ declare global {
           cloudTranscriptionBaseUrl?: string;
           cortiEnvironment?: string;
           cortiTenant?: string;
+          scalewayProjectId?: string;
           parakeetModel: string;
           cohereModel: string;
           whisperModel: string;
@@ -3728,6 +3731,9 @@ declare global {
       }) => Promise<ProxyTranscriptionResult<{ acceptedKeyterms: string[] }>>;
       getCohereKey?: () => Promise<string | null>;
       saveCohereKey?: (key: string) => Promise<SecretSaveResult>;
+
+      getScalewayKey?: () => Promise<string | null>;
+      saveScalewayKey?: (key: string) => Promise<SecretSaveResult>;
       proxyCohereTranscription?: (data: {
         audioBuffer: ArrayBuffer;
         model?: string;
@@ -4222,6 +4228,7 @@ declare global {
         language?: string;
         environment?: string;
         tenant?: string;
+        scalewayProjectId?: string;
         transcriptionMode?: string;
         remoteTranscriptionUrl?: string;
         remoteTranscriptionModel?: string;

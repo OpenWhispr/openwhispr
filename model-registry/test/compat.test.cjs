@@ -26,7 +26,8 @@ function olderReader(t) {
     .replace('require("./registrySelection.js")', `require(${JSON.stringify(path.join(dir, "registrySelection.js"))})`)
     .replace('require("zod")', `require(${JSON.stringify(require.resolve("zod"))})`);
   fs.writeFileSync(path.join(dir, "schema.cjs"), schema);
-  return { id: "older", dir, appVersion: "1.12.0", floor: seed };
+  // It bundles the seed, so it is at least the first release of the seed's newest provider.
+  return { id: "older", dir, appVersion: "1.12.7", floor: seed };
 }
 
 test("this repository's own reader accepts today's catalog", () => {

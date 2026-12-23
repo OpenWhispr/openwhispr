@@ -829,6 +829,7 @@ export function createChatTurnEngine(
           "tinfoil",
           "openrouter",
           "corti",
+          "scaleway",
         ].includes(llmConfig.provider);
       // The catalog's supportsTools decides; the size guess covers models without it.
       const localModelCanUseTool =

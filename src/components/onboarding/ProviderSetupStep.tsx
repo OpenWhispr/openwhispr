@@ -201,6 +201,8 @@ function providerCredential(provider: string, store: ReturnType<typeof useSettin
       return { value: store.elevenlabsApiKey, set: store.setElevenlabsApiKey };
     case "cohere":
       return { value: store.cohereApiKey, set: store.setCohereApiKey };
+    case "scaleway":
+      return { value: store.scalewayApiKey, set: store.setScalewayApiKey };
     default:
       return { value: "", set: (_value: string) => undefined };
   }
@@ -325,6 +327,8 @@ export function ByokProviderStep({
   const [draftCortiClientSecret, setDraftCortiClientSecret] = useState(
     seed.provider === "corti" ? store.cortiClientSecret : ""
   );
+  // Scaleway's optional project ID: blank bills the key's default project.
+  const [draftScalewayProjectId, setDraftScalewayProjectId] = useState(store.scalewayProjectId);
   const [endpointFocused, setEndpointFocused] = useState(false);
 
   // The card the saved setup picked goes on the session once, at mount (both deps are
@@ -421,12 +425,14 @@ export function ByokProviderStep({
     setDraftApiKey(providerCredential(providerId, store).value);
     setDraftCortiClientId(providerId === "corti" ? store.cortiClientId : "");
     setDraftCortiClientSecret(providerId === "corti" ? store.cortiClientSecret : "");
+    setDraftScalewayProjectId(store.scalewayProjectId);
   };
 
   const testingProvider = selfHosted ? "custom" : selectedProvider;
   const testingKey = draftApiKey;
   const testingBaseUrl = selfHosted ? draftBaseUrl : undefined;
   const isCortiTranscription = !assistant && !selfHosted && selectedProvider === "corti";
+  const isScaleway = !selfHosted && selectedProvider === "scaleway";
   // A provider counts only while policy still lists it: a policy that loads after mount
   // can remove the one this card opened on.
   const fieldsReady = selfHosted
@@ -451,6 +457,7 @@ export function ByokProviderStep({
       clientSecret: isCortiTranscription ? draftCortiClientSecret : undefined,
       environment: store.cortiEnvironment,
       tenant: store.cortiTenant,
+      projectId: isScaleway ? draftScalewayProjectId.trim() : undefined,
     },
     ready: fieldsReady,
     // A half-typed address may belong to someone else: nothing is sent while it is edited.
@@ -510,6 +517,7 @@ export function ByokProviderStep({
     } else {
       knownCredential.set(draftApiKey);
     }
+    if (isScaleway) store.setScalewayProjectId(draftScalewayProjectId.trim());
     if (!assistant) {
       store.setCloudTranscriptionForAllScopes({
         useLocalWhisper: false,
@@ -719,6 +727,21 @@ export function ByokProviderStep({
                 autoComplete="off"
                 spellCheck={false}
               />
+            )}
+            {isScaleway && (
+              <div>
+                <ProviderCheckField
+                  label={t("transcription.scaleway.projectId")}
+                  value={draftScalewayProjectId}
+                  onChange={(event) => setDraftScalewayProjectId(event.target.value)}
+                  placeholder={t("transcription.scaleway.projectIdPlaceholder")}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <p className="mt-1.5 text-xs text-[var(--onboarding-text-secondary)]">
+                  {t("transcription.scaleway.projectIdHint")}
+                </p>
+              </div>
             )}
           </>
         )}

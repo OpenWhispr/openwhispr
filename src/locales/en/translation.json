@@ -1254,6 +1254,11 @@
       "environment": "Data Region",
       "tenant": "Tenant"
     },
+    "scaleway": {
+      "projectId": "Project ID (optional)",
+      "projectIdPlaceholder": "Default project",
+      "projectIdHint": "Leave empty to use your API key's default project."
+    },
     "tinfoil": {
       "transportNote": "Tinfoil streams using Voxtral Mini 4B, and batches with Voxtral Small 24B.",
       "docsLink": "Read the docs"
@@ -4104,7 +4109,8 @@
         "openrouter_cohere_transcribe_2_nano": "Cohere's fast, lightweight multilingual transcription",
         "openrouter_microsoft_mai_transcribe_2_5": "Microsoft's high-accuracy multilingual transcription",
         "openrouter_x_ai_grok_stt_2_0": "xAI's fast, accurate speech recognition",
-        "openrouter_qwen_audio_3_1_asr_flash": "Qwen's fast multilingual speech recognition"
+        "openrouter_qwen_audio_3_1_asr_flash": "Qwen's fast multilingual speech recognition",
+        "scaleway_whisper_large_v3": "High accuracy speech recognition"
       },
       "cloud": {
         "openai_gpt_5_2": "Strong reasoning model",
@@ -4167,7 +4173,19 @@
         "anthropic_claude_fable_5_2": "Anthropic's most capable model, Mythos-class, 1M context",
         "gemini_gemini_4_carbon": "Google's frontier reasoning model, 1M context",
         "gemini_gemini_4_neon": "Frontier Gemini 4 for complex coding and reasoning, 1M context",
-        "gemini_gemini_4_hydrogen": "Fast, efficient Gemini 4 for everyday coding and agentic work, 1M context"
+        "gemini_gemini_4_hydrogen": "Fast, efficient Gemini 4 for everyday coding and agentic work, 1M context",
+        "scaleway_llama_3_3_70b_instruct": "Meta's multilingual instruction model, 128K context",
+        "scaleway_qwen3_235b_a22b_instruct_2507": "Large Qwen model that answers without a reasoning trace, 250K context",
+        "scaleway_mistral_small_3_2_24b_instruct_2506": "Fast, efficient Mistral model, 128K context",
+        "scaleway_gpt_oss_120b": "OpenAI's open-weight reasoning model, 128K context",
+        "scaleway_qwen3_5_397b_a17b": "Qwen's largest reasoning model, 250K context",
+        "scaleway_gemma_4_26b_a4b_it": "Google's Gemma 4 MoE, 4B active params, 256K context",
+        "scaleway_qwen3_6_35b_a3b": "Efficient Qwen MoE with optional reasoning, 256K context",
+        "scaleway_mistral_medium_3_5_128b": "Mistral's frontier model with optional reasoning, 256K context",
+        "scaleway_glm_5_3": "Zhipu's agentic reasoning model, 256K context",
+        "scaleway_deepseek_v4_flash_0731": "Fast DeepSeek model with optional reasoning, 256K context",
+        "scaleway_qwen3_8_27b": "Compact Qwen model with optional reasoning, 256K context",
+        "scaleway_deepseek_v4_1_flash_1214": "Latest fast DeepSeek model with optional reasoning, 256K context"
       },
       "enterprise": {
         "bedrock_claude_fable_5": "Previous Mythos-class Claude model for complex Assistant tasks.",

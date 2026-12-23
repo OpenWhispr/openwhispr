@@ -7,7 +7,12 @@
 // erasable TypeScript syntax only, explicit import extensions, no store imports.
 // Routes never carry secrets — `auth.keyRef` names the key slot the executor
 // resolves itself.
-import { API_ENDPOINTS, buildApiUrl, normalizeBaseUrl } from "../config/constants.ts";
+import {
+  API_ENDPOINTS,
+  buildApiUrl,
+  normalizeBaseUrl,
+  scalewayBaseUrl,
+} from "../config/constants.ts";
 import {
   getBaseLanguageCode,
   getHostedTranscriptionLanguageHint,
@@ -73,6 +78,11 @@ const OPENAI_COMPATIBLE_TRANSCRIPTION_BASES: Record<string, string> = {
   groq: API_ENDPOINTS.GROQ_BASE,
   openrouter: API_ENDPOINTS.OPENROUTER_BASE,
 };
+
+// Scaleway serves whisper-large-v3 under the same ID as Groq, and the catalog needs one
+// provider per transcription ID, so its entries carry this prefix. It is removed before
+// any request reaches Scaleway.
+const SCALEWAY_MODEL_PREFIX = "scaleway-";
 
 const CUSTOM_ENDPOINT_INVALID_MESSAGE_KEY =
   "hooks.audioRecording.errorDescriptions.customEndpointInvalid";
@@ -149,6 +159,7 @@ export interface TranscriptionRouteSettings {
   cloudTranscriptionBaseUrl?: string;
   cortiEnvironment?: string;
   cortiTenant?: string;
+  scalewayProjectId?: string;
   preferredLanguage?: string;
 }
 
@@ -214,7 +225,7 @@ export type TranscriptionRoute =
     }
   | {
       transport: "http-batch";
-      provider: "self-hosted" | "custom" | "openai" | "groq" | "openrouter";
+      provider: "self-hosted" | "custom" | "openai" | "groq" | "openrouter" | "scaleway";
       endpoint: string;
       model: string | null;
       auth: { scheme: "bearer" | "azure-api-key" | "none"; keyRef: string | null };
@@ -346,7 +357,11 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
         batchModel
       );
     }
-    if (replacement || listed) return selectedId;
+    if (replacement || listed) {
+      return provider === "scaleway" && selectedId.startsWith(SCALEWAY_MODEL_PREFIX)
+        ? selectedId.slice(SCALEWAY_MODEL_PREFIX.length)
+        : selectedId;
+    }
     const matchesProvider =
       (provider === "groq" && trimmed.startsWith("whisper-large-v3")) ||
       (provider === "openai" &&
@@ -370,8 +385,11 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
           trimmed.startsWith("assemblyai-stt-") ||
           trimmed.startsWith("slam-") ||
           trimmed === ASSEMBLYAI_DICTATION_MODEL)) ||
-      (provider === "zoom" && trimmed.startsWith("zoom-scribe-"));
-    if (matchesProvider) return trimmed;
+      (provider === "zoom" && trimmed.startsWith("zoom-scribe-")) ||
+      (provider === "scaleway" && trimmed.startsWith(SCALEWAY_MODEL_PREFIX));
+    if (matchesProvider) {
+      return provider === "scaleway" ? trimmed.slice(SCALEWAY_MODEL_PREFIX.length) : trimmed;
+    }
   }
   if (provider === "groq") return "whisper-large-v3-turbo";
   if (provider === "xai") return "grok-stt";
@@ -385,6 +403,7 @@ export function resolveByokModel(provider: string, configuredModel?: string): st
   if (provider === "assemblyai") return "universal-3-6-pro";
   if (provider === "openrouter") return "mistralai/voxtral-mini-transcribe-3-0";
   if (provider === "zoom") return ZOOM_SCRIBE_DEFAULT_MODEL;
+  if (provider === "scaleway") return "whisper-large-v3";
   return "gpt-transcribe";
 }
 
@@ -633,8 +652,14 @@ export function resolveTranscriptionRoute({
     );
   }
 
-  const compatibleBase = OPENAI_COMPATIBLE_TRANSCRIPTION_BASES[provider];
-  const resolvedProvider = compatibleBase ? (provider as "groq" | "openrouter") : "openai";
+  // Scaleway's base names the optional project the request is billed to.
+  const compatibleBase =
+    provider === "scaleway"
+      ? scalewayBaseUrl(s.scalewayProjectId)
+      : OPENAI_COMPATIBLE_TRANSCRIPTION_BASES[provider];
+  const resolvedProvider = compatibleBase
+    ? (provider as "groq" | "openrouter" | "scaleway")
+    : "openai";
   return {
     transport: "http-batch",
     provider: resolvedProvider,
