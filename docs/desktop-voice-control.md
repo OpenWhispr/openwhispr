@@ -8,6 +8,8 @@ Enable screen context in the Voice Assistant settings to share screenshots and a
 - **Control** sends input to the active desktop. Say “Stop” or press Escape twice to interrupt. Confirm sensitive actions in the approval card.
 - **Background** can target a specific running application. If the app disappears or the helper cannot safely insert text at the selection, the action stops. An app lock stays visible after changing modes and limits what the assistant can see until you remove it.
 
+The selected mode is kept on this device across restarts and account changes. An app lock is not.
+
 The chat model plans a batch of steps. The desktop runner checks the targets, applies deterministic risk rules, and returns observations to the chat model for follow-up. There is no separate risk-model request. A confirmation authorizes one action. If a routine has more steps after that action, the assistant reports an incomplete run. Check the application before requesting the remaining steps.
 
 ## Screen data and live calls

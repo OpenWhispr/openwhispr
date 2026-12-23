@@ -2833,6 +2833,8 @@ class IPCHandlers {
         this.databaseManager?.activeAccountId ??
         null,
       getGeminiApiKey: () => this.environmentManager?.getGeminiKey?.() || null,
+      getSavedMode: () => this.environmentManager?.getDesktopControlMode?.(),
+      saveMode: (mode) => this.environmentManager?.saveDesktopControlMode?.(mode),
       windowsKeyManager: this.windowsKeyManager,
     });
 

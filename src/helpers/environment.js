@@ -34,6 +34,7 @@ const PERSISTED_KEYS = [
   "MEETING_KEY",
   "ANNOTATE_KEY",
   "ACTIVATION_MODE",
+  "DESKTOP_CONTROL_MODE",
   "FLOATING_ICON_AUTO_HIDE",
   "PANEL_START_POSITION",
   "START_MINIMIZED",
@@ -579,6 +580,16 @@ class EnvironmentManager {
   saveActivationMode(mode) {
     const validMode = mode === "push" ? "push" : "tap";
     const result = this._saveKey("ACTIVATION_MODE", validMode);
+    this.saveAllKeysToEnvFile().catch(() => {});
+    return result;
+  }
+
+  getDesktopControlMode() {
+    return this._getKey("DESKTOP_CONTROL_MODE");
+  }
+
+  saveDesktopControlMode(mode) {
+    const result = this._saveKey("DESKTOP_CONTROL_MODE", mode);
     this.saveAllKeysToEnvFile().catch(() => {});
     return result;
   }
