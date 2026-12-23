@@ -809,7 +809,6 @@ function initializeCoreManagers() {
     saveBeforeInstall: quitSave.leave,
   });
   updateManager.setWindowManager(windowManager);
-  ipcHandlers.saveBeforeRelaunch = quitSave.leave;
   windowsKeyManager = new WindowsKeyManager();
   linuxKeyManager = new LinuxKeyManager();
   textEditMonitor = new TextEditMonitor();
@@ -901,6 +900,7 @@ function initializeCoreManagers() {
     oauthProtocolRegistered: protocolRegistered,
     oauthProtocol: OAUTH_PROTOCOL,
   });
+  ipcHandlers.saveBeforeRelaunch = quitSave.leave;
 }
 
 function registerSidecars() {
