@@ -1,10 +1,10 @@
-import logger from "./logger";
+import logger from "./logger.ts";
 import {
   createLexicalMatcher,
   foldCapitalIDot,
   SHARED_WORD_SEGMENTER,
   type LexicalMatcher,
-} from "./snippets";
+} from "./snippets.ts";
 
 const cleanupLabel =
   /^(?:Cleaned transcript:|\*\*Cleaned transcript:\*\*|\*\*Cleaned transcript\*\*:)$/i;

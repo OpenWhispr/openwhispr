@@ -19,6 +19,7 @@ const createSession = (overrides: Partial<MeetingSession> = {}): MeetingSession 
   expectedSpeakerCount: undefined,
   capturing: false,
   capturedSeconds: 0,
+  requestPauseNotifications: null,
   starting: false,
   cloud: {
     status: 'connecting',

@@ -92,6 +92,7 @@ export function useCloudMeeting({
   keyterms,
   recordingUri,
   onUtterance,
+  onCaptureEnded,
 }: {
   enabled: boolean;
   /**
@@ -105,6 +106,8 @@ export function useCloudMeeting({
   /** Where the capture module also writes the meeting's audio; none means no recording. */
   recordingUri?: string;
   onUtterance?: (utterance: RealtimeUtterance, index: number, capturedMs: number) => void;
+  /** A terminal event can race a user action before React renders the new status. */
+  onCaptureEnded?: (startFailure: MeetingStartFailure | null) => void;
 }): CloudMeeting {
   const [initial] = useState(() => initialCloudMeetingSession(Date.now()));
   const [started, setStarted] = useState(initial.started);
@@ -214,12 +217,20 @@ export function useCloudMeeting({
     recordingUriRef.current = recordingUri;
     setRecording(!!recordingUri);
     connectedRef.current = !recordingUri;
+    let recordingOnly = false;
+    let captureEnded = false;
+    const notifyCaptureEnded = (failure: MeetingStartFailure | null = null): void => {
+      if (captureEnded) return;
+      captureEnded = true;
+      onCaptureEnded?.(failure);
+    };
     // Attached before start: a file that can't be opened is reported before start resolves.
     // The generation check keeps an earlier session's late event off this one.
     failedSubRef.current?.remove();
     failedSubRef.current = addRecordingFailedListener(() => {
       if (generationRef.current !== generation) return;
       recordingFailedRef.current = true;
+      if (recordingOnly) notifyCaptureEnded();
       setRecording(false);
     });
     let endReported = false;
@@ -240,6 +251,7 @@ export function useCloudMeeting({
     // A refused start: the meeting ends at once and none of its recording is kept.
     const failStart = (e: unknown): void => {
       const failure = meetingStartFailureFrom(e);
+      notifyCaptureEnded(failure);
       setError(failure.message);
       setStartFailure(failure);
       setFailed(true);
@@ -306,6 +318,7 @@ export function useCloudMeeting({
         onClose: () => {
           // A close we didn't initiate means the session ended.
           if (!isLive()) return;
+          notifyCaptureEnded();
           setFailed(true);
           reportEnded();
         },
@@ -317,7 +330,12 @@ export function useCloudMeeting({
             return;
           }
           // Capture stopped: the onError and onClose that follow end the session.
-          if (!keepsRecording) return;
+          if (!keepsRecording) {
+            notifyCaptureEnded();
+            return;
+          }
+          recordingOnly = true;
+          if (recordingFailedRef.current) notifyCaptureEnded();
           setStreamEnded(true);
           setReconnecting(false);
           setPartialText('');

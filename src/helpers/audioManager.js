@@ -59,6 +59,7 @@ import {
 } from "./preparedMicCapture";
 import { MicStreamHold } from "./micStreamHold";
 import { PcmTap } from "./pcmTap";
+import { getPlatform } from "../utils/platform";
 import {
   STREAMING_PCM_FRAME_SAMPLES,
   getPcmStreamingWorkletUrl,
@@ -1942,14 +1943,37 @@ class AudioManager {
   // batch recorder gets a PCM shadow (PcmTap). Online models commit their own
   // stream and every cloud lane wants the smaller WebM, so those get none.
   _startPcmTap() {
-    const { useLocalWhisper, localTranscriptionProvider, parakeetModel } = getSettings();
+    const settings = getSettings();
+    const { useLocalWhisper, localTranscriptionProvider, parakeetModel } = settings;
     const offlineLocal =
       useLocalWhisper &&
       !getManagedTranscriptionResolution() &&
       !(localTranscriptionProvider === "nvidia" && isOnlineParakeetModel(parakeetModel));
     if (!offlineLocal) return null;
+    const enableMacWindowCache =
+      localTranscriptionProvider === "nvidia" &&
+      Boolean(parakeetModel) &&
+      getPlatform() === "darwin" &&
+      typeof window !== "undefined" &&
+      typeof window.electronAPI?.transcribeLocalParakeet === "function";
     try {
-      return new PcmTap(this.getWorkletBlobUrl());
+      return new PcmTap(
+        this.getWorkletBlobUrl(),
+        enableMacWindowCache
+          ? {
+              onCheckpoint: (wavBuffer, session) => {
+                if (!this.isRecording) return { skipped: true };
+                const current = getSettings();
+                return window.electronAPI.transcribeLocalParakeet(wavBuffer, {
+                  model: current.parakeetModel || parakeetModel,
+                  language: getBaseLanguageCode(this.getEffectiveSttLanguage(current)),
+                  session,
+                  cacheOnly: true,
+                });
+              },
+            }
+          : undefined
+      );
     } catch (e) {
       logger.debug("PCM tap unavailable", { error: e.message }, "audio");
       return null;
@@ -3348,9 +3372,11 @@ class AudioManager {
         );
 
         const transcriptionStart = performance.now();
+        const session = source === metadata.rawWav ? metadata.rawWav?.sessionId : undefined;
         result = await window.electronAPI.transcribeLocalParakeet(arrayBuffer, {
           model,
           language: getBaseLanguageCode(this.getEffectiveSttLanguage(getSettings())),
+          ...(session ? { session, closeSession: true } : {}),
         });
         if (isTranscriptionPolicyRefusal(result)) throw errorFromIpcResult(result);
         timings.transcriptionProcessingDurationMs = Math.round(
@@ -4129,9 +4155,7 @@ class AudioManager {
             ...(cleanup.meta || {}),
           });
           if (!res.success) {
-            const err = new Error(res.error || "Cloud reasoning failed");
-            err.code = res.code;
-            throw err;
+            throw errorFromIpcResult({ ...res, error: res.error || "Cloud reasoning failed" });
           }
           return res;
         });
@@ -4990,9 +5014,7 @@ class AudioManager {
               audioFormat,
             });
             if (!res.success) {
-              const err = new Error(res.error || "Cloud reasoning failed");
-              err.code = res.code;
-              throw err;
+              throw errorFromIpcResult({ ...res, error: res.error || "Cloud reasoning failed" });
             }
             return res;
           });
@@ -5671,7 +5693,7 @@ class AudioManager {
         }
 
         if (requestsSegments) {
-          const spokenText = dropNoSpeechSegments(result);
+          const spokenText = dropNoSpeechSegments(result, { prompt: formData.get("prompt") });
           if (spokenText !== result.text) {
             logger.debug(
               "Dropped no-speech segments",
@@ -8358,9 +8380,10 @@ class AudioManager {
                   audioFormat: "linear16",
                 });
                 if (!res.success) {
-                  const err = new Error(res.error || "Cloud reasoning failed");
-                  err.code = res.code;
-                  throw err;
+                  throw errorFromIpcResult({
+                    ...res,
+                    error: res.error || "Cloud reasoning failed",
+                  });
                 }
                 return res;
               });

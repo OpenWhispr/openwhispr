@@ -6,8 +6,9 @@ import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 /**
  * Lets an onboarding practice step run on Cloud before the user has chosen a mode. Reports whether
  * Local is in effect instead, in which case the step shows an example rather than a live try.
+ * Pass `enabled = false` when showing a non-live preview so global mode state stays untouched.
  */
-export function useOnboardingPracticeMode(): { localSelected: boolean } {
+export function useOnboardingPracticeMode(enabled = true): { localSelected: boolean } {
   const selectedMode = useOnboardingStore((state) => state.selectedMode);
   // Replaying onboarding starts with no choice made, but a saved Local default still stands.
   const savedMode = useConfigStore((state) => state.config?.defaultMode);
@@ -15,13 +16,13 @@ export function useOnboardingPracticeMode(): { localSelected: boolean } {
 
   useEffect(() => {
     // Practice may use Cloud before the choice, but must never override a Local choice.
-    if (selectedMode !== null || localSelected) return;
+    if (!enabled || selectedMode !== null || localSelected) return;
     const previous = useProcessingModeStore.getState();
     previous.setActiveMode('cloud', true);
     return () => {
       useProcessingModeStore.getState().setActiveMode(previous.activeMode, previous.isUserOverride);
     };
-  }, [selectedMode, localSelected]);
+  }, [enabled, selectedMode, localSelected]);
 
   return { localSelected };
 }

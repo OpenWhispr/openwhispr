@@ -1,4 +1,5 @@
 import type { Note } from '@/data';
+import type { NoteBodyView } from './notes/noteBodyTabs';
 import { parseNoteTimestamp } from './parseNoteTimestamp';
 
 export type NoteSearchFilter = 'all' | 'meetings' | 'notes' | 'folder';
@@ -89,6 +90,29 @@ export function searchExcerpt(content: string, query: string): string {
     if (space > Math.max(start, index + needle.length)) end = space;
   }
   return `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`;
+}
+
+/**
+ * The excerpt a result shows and the part of the note it comes from: the note's own text first,
+ * then its AI summary, then its transcript. A match in the title alone has no source and shows
+ * the start of the note.
+ */
+export function searchMatch(
+  note: Note,
+  transcriptExcerpt: string | null,
+  query: string,
+): { source: NoteBodyView | null; excerpt: string } {
+  const needle = query.trim().toLowerCase();
+  const holds = (text: string | null): text is string =>
+    !!text && text.toLowerCase().includes(needle);
+  if (holds(note.content)) return { source: 'notes', excerpt: searchExcerpt(note.content, query) };
+  if (holds(note.enhancedContent)) {
+    return { source: 'enhanced', excerpt: searchExcerpt(note.enhancedContent, query) };
+  }
+  if (transcriptExcerpt) {
+    return { source: 'transcript', excerpt: searchExcerpt(transcriptExcerpt, query) };
+  }
+  return { source: null, excerpt: searchExcerpt(note.content, query) };
 }
 
 /** Splits text into runs so every case-insensitive occurrence of the query can be marked. */

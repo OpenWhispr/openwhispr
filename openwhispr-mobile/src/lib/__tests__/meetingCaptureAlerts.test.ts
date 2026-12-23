@@ -6,6 +6,7 @@ import {
   cancelCapturePausedNotification,
   scheduleCapturePausedNotification,
   useCapturePausedNotification,
+  useCapturePausedPermission,
 } from '../meetingCaptureAlerts';
 
 const mockSchedule = jest.fn();
@@ -287,5 +288,167 @@ describe('alertIfPartialCapture', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     alertIfPartialCapture(captureCoverage(1_795_000, 1_800_000));
     expect(alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('useCapturePausedPermission', () => {
+  const current = jest.fn(() => true);
+  const render = (recording = true) =>
+    renderHook((active: boolean) => useCapturePausedPermission(active ? current : null), {
+      initialProps: recording,
+    });
+
+  const changeAppState = async (state: AppStateStatus): Promise<void> => {
+    setAppState(state);
+    await act(async () => appStateListener?.(state));
+  };
+
+  const deferStatus = (): (() => void) => {
+    let finish = (): void => {};
+    mockGetNotificationStatus.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        finish = () => resolve('undetermined');
+      }),
+    );
+    return finish;
+  };
+
+  beforeEach(() => {
+    current.mockReturnValue(true);
+    mockGetNotificationStatus.mockResolvedValue('undetermined');
+    mockRequestNotifications.mockResolvedValue('granted');
+    setAppState('active');
+  });
+
+  it.each(['granted', 'denied', 'unavailable'])(
+    'offers nothing once iOS reads %s',
+    async (status) => {
+      mockGetNotificationStatus.mockResolvedValue(status);
+      const view = render();
+      await act(async () => {});
+      expect(view.result.current).toBeNull();
+      expect(mockRequestNotifications).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does nothing off iOS, without reading the permission', async () => {
+    setPlatform('android');
+    const view = render();
+    await act(async () => {});
+    expect(view.result.current).toBeNull();
+    expect(mockGetNotificationStatus).not.toHaveBeenCalled();
+    expect(AppState.addEventListener).not.toHaveBeenCalled();
+  });
+
+  it('waits for captured audio and asks iOS once, only on Continue', async () => {
+    const view = render(false);
+    await act(async () => {});
+    expect(mockGetNotificationStatus).not.toHaveBeenCalled();
+
+    await act(async () => view.rerender(true));
+    const onContinue = view.result.current;
+    expect(onContinue).toEqual(expect.any(Function));
+    await act(async () => view.rerender(true));
+    expect(view.result.current).toBe(onContinue);
+    expect(mockRequestNotifications).not.toHaveBeenCalled();
+
+    act(() => {
+      onContinue?.();
+      onContinue?.();
+    });
+    expect(mockRequestNotifications).toHaveBeenCalledTimes(1);
+    expect(view.result.current).toBeNull();
+    await changeAppState('inactive');
+    await changeAppState('active');
+    expect(view.result.current).toBeNull();
+    expect(mockGetNotificationStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['inactive', 'background'] as const)(
+    'waits for the foreground when capture began while %s',
+    async (state) => {
+      setAppState(state);
+      const view = render();
+      await act(async () => {});
+      expect(mockGetNotificationStatus).not.toHaveBeenCalled();
+
+      await changeAppState('active');
+      expect(view.result.current).toEqual(expect.any(Function));
+      expect(mockGetNotificationStatus).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('ignores a read that crossed a trip to Settings and respects the new decision', async () => {
+    const finish = deferStatus();
+    const view = render();
+    await changeAppState('background');
+    mockGetNotificationStatus.mockResolvedValue('granted');
+    await changeAppState('active');
+    await act(async () => finish());
+    expect(mockGetNotificationStatus).toHaveBeenCalledTimes(2);
+    expect(view.result.current).toBeNull();
+  });
+
+  it('hides the offer offscreen and rejects an earlier Continue after a denial', async () => {
+    const view = render();
+    await act(async () => {});
+    const onContinue = view.result.current;
+    expect(onContinue).toEqual(expect.any(Function));
+    await changeAppState('inactive');
+    expect(view.result.current).toBeNull();
+    act(() => onContinue?.());
+    mockGetNotificationStatus.mockResolvedValue('denied');
+    await changeAppState('active');
+    act(() => onContinue?.());
+    expect(view.result.current).toBeNull();
+    expect(mockRequestNotifications).not.toHaveBeenCalled();
+  });
+
+  it('checks the live meeting again when a read resolves before React cleanup', async () => {
+    const finish = deferStatus();
+    const view = render();
+    current.mockReturnValue(false);
+    await act(async () => finish());
+    expect(view.result.current).toBeNull();
+  });
+
+  it('stops waiting for the foreground once the meeting ends', async () => {
+    setAppState('inactive');
+    const view = render();
+    await act(async () => {});
+    view.unmount();
+    expect(mockRemoveAppStateListener).toHaveBeenCalled();
+    await changeAppState('active');
+    expect(mockGetNotificationStatus).not.toHaveBeenCalled();
+  });
+
+  it('ignores an old Continue even when the next meeting is also eligible', async () => {
+    const view = render();
+    await act(async () => {});
+    const previous = view.result.current;
+    expect(previous).toEqual(expect.any(Function));
+    view.rerender(false);
+    expect(view.result.current).toBeNull();
+    await act(async () => view.rerender(true));
+    act(() => previous?.());
+    expect(mockRequestNotifications).not.toHaveBeenCalled();
+    act(() => view.result.current?.());
+    expect(mockRequestNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  it('swallows a failed permission read', async () => {
+    mockGetNotificationStatus.mockRejectedValue(new Error('unreadable'));
+    const view = render();
+    await act(async () => {});
+    expect(view.result.current).toBeNull();
+  });
+
+  it('survives a permission request that fails', async () => {
+    mockRequestNotifications.mockRejectedValue(new Error('no native module'));
+    const view = render();
+    await act(async () => {});
+    await act(async () => view.result.current?.());
+    expect(mockRequestNotifications).toHaveBeenCalledTimes(1);
+    expect(view.result.current).toBeNull();
   });
 });

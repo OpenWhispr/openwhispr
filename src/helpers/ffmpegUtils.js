@@ -368,6 +368,21 @@ function isPcm16Mono16kWav(buffer) {
   );
 }
 
+function getWavDataByteLength(wavBuffer) {
+  if (!isWavFormat(wavBuffer)) return null;
+  let offset = 12;
+  while (offset <= wavBuffer.length - 8) {
+    const chunkId = wavBuffer.toString("ascii", offset, offset + 4);
+    const chunkSize = wavBuffer.readUInt32LE(offset + 4);
+    const payloadOffset = offset + 8;
+    if (chunkId === "data") {
+      return Math.max(0, Math.min(chunkSize, wavBuffer.length - payloadOffset));
+    }
+    offset = payloadOffset + chunkSize + (chunkSize % 2);
+  }
+  return null;
+}
+
 function wavToFloat32Samples(wavBuffer) {
   if (!isWavFormat(wavBuffer)) {
     throw new Error("Buffer is not a valid WAV file");
@@ -779,6 +794,7 @@ module.exports = {
   isWavFormat,
   parseWavFormat,
   isPcm16Mono16kWav,
+  getWavDataByteLength,
   convertToWav,
   convertToPcm16,
   convertBufferToWav,

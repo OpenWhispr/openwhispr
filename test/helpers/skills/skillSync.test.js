@@ -182,23 +182,22 @@ test("a skill that needs fixing, or isn't there, is not exported", (t) => {
 test("a skill with a path the cloud can't store is not exported", (t) => {
   const ctx = setup(t);
   if (!ctx) return;
-  writeFolder(ctx.skillsDir, "odd-path", {
-    "SKILL.md": skillText("odd-path"),
-    "references/a\\b.md": "x",
-  });
   writeFolder(ctx.skillsDir, "long-path", {
     "SKILL.md": skillText("long-path"),
     [`references/${"d/".repeat(260)}a.md`]: "x",
   });
-  writeFolder(ctx.skillsDir, "unsafe-path", {
-    "SKILL.md": skillText("unsafe-path"),
-    "references/why?.md": "x",
-  });
+  // Windows can't create either name: a backslash separates folders and "?" is refused.
+  const posixPaths = process.platform === "win32" ? {} : { odd: "a\\b.md", unsafe: "why?.md" };
+  for (const [name, file] of Object.entries(posixPaths))
+    writeFolder(ctx.skillsDir, `${name}-path`, {
+      "SKILL.md": skillText(`${name}-path`),
+      [`references/${file}`]: "x",
+    });
   ctx.library.scan();
 
-  assert.equal(ctx.library.exportForCloud("odd-path"), null);
   assert.equal(ctx.library.exportForCloud("long-path"), null);
-  assert.equal(ctx.library.exportForCloud("unsafe-path"), null);
+  for (const name of Object.keys(posixPaths))
+    assert.equal(ctx.library.exportForCloud(`${name}-path`), null);
 });
 
 test("a skill folder that is a link is never exported", (t) => {

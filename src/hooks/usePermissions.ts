@@ -5,6 +5,7 @@ import type { PasteToolsResult } from "../types/electron";
 import { useLocalStorage } from "./useLocalStorage";
 import logger from "../utils/logger";
 import { usesAppControlPicker } from "../utils/macAppControl";
+import { clearAccessibilitySkipped } from "../utils/permissions";
 
 export interface UsePermissionsReturn {
   // State
@@ -119,9 +120,18 @@ export const usePermissions = (
     false
   );
   const [micPermissionError, setMicPermissionError] = useState<string | null>(null);
-  const [accessibilityPermissionGranted, setAccessibilityPermissionGranted] = useLocalStorage(
+  const [accessibilityPermissionGranted, setStoredAccessibilityPermissionGranted] = useLocalStorage(
     "accessibilityPermissionGranted",
     false
+  );
+  const setAccessibilityPermissionGranted = useCallback(
+    (granted: boolean) => {
+      setStoredAccessibilityPermissionGranted(granted);
+      if (granted && getPlatform() === "darwin") {
+        clearAccessibilitySkipped();
+      }
+    },
+    [setStoredAccessibilityPermissionGranted]
   );
   const [accessibilityChecked, setAccessibilityChecked] = useState(
     () => getPlatform() !== "darwin"

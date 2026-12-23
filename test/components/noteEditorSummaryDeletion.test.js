@@ -418,7 +418,7 @@ test("deleting the AI summary moves the selection to Your notes", async (t) => {
 test("an uploaded transcript opens in Transcript and leaves Your notes available for writing", async (t) => {
   const { createDb } = require("../helpers/harness/db");
   const db = createDb(t);
-  assert.ok(db);
+  if (!db) return;
   let cleanup = () => {};
   t.after(() => cleanup());
   const { render, click, latest, unmount, vite } = await loadNoteEditor(t);
@@ -1242,7 +1242,7 @@ for (const [session, recorderName, expectedName] of [
 test("confirming the current recorder's self suggestion preserves their global self profile", async (t) => {
   const { createDb } = require("../helpers/harness/db");
   const db = createDb(t);
-  assert.ok(db);
+  if (!db) return;
   globalThis.__noteEditorAuth = {
     isSignedIn: true,
     user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },

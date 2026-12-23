@@ -103,13 +103,11 @@ const renderReconnecting = (recording: boolean) =>
   );
 
 describe('CloudMeetingRecording reconnecting line', () => {
-  it('says the outage is transcribed later while the recording is healthy', () => {
+  it('reports ongoing capture without promising a transcript before authorization', () => {
     const screen = renderReconnecting(true);
 
     expect(
-      screen.getByText(
-        "Connection lost. Still recording — this part will be transcribed when you're back online.",
-      ),
+      screen.getByText('Still recording. Trying to connect for live transcription…'),
     ).toBeTruthy();
     expect(screen.queryByText(/isn't being transcribed/)).toBeNull();
   });

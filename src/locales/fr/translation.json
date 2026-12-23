@@ -1897,7 +1897,8 @@
     "remove": "Supprimer le raccourci",
     "addAnother": "Ajouter un autre raccourci",
     "duplicate": "Déjà ajouté",
-    "singleModifierNeedsRightSide": "{{key}} seule ne peut pas être un raccourci. Appuyez plutôt sur {{alternative}}, ou ajoutez une deuxième touche."
+    "singleModifierNeedsRightSide": "{{key}} seule ne peut pas être un raccourci. Appuyez plutôt sur {{alternative}}, ou ajoutez une deuxième touche.",
+    "altGrNeedsNoOtherKey": "AltGr ne peut pas être combinée avec une autre touche. Utilisez AltGr seule, ou une autre touche de modification."
   },
   "languageSelector": {
     "noLanguagesFound": "Aucune langue trouvée",
@@ -6205,7 +6206,10 @@
     "prompt": {
       "title": "Invite de l'assistant",
       "description": "Le prompt système utilisé pour les modifications directes de l’assistant vocal. Revient à la valeur par défaut intégrée."
-    }
+    },
+    "shortcutMissingTitle": "Aucun raccourci défini",
+    "shortcutMissingDescription": "Définissez un raccourci pour déclencher l’assistant vocal depuis n’importe quelle application.",
+    "shortcutMissingAction": "Définir un raccourci"
   },
   "agentMode": {
     "settings": {
@@ -7939,6 +7943,7 @@
     "timeout": "{{provider}} a pris trop de temps à répondre.",
     "unreachable": "Impossible de contacter {{provider}}. Vérifiez votre connexion.",
     "noResponse": "Aucune réponse de {{provider}}. Vérifiez votre clé API et votre connexion.",
+    "proxyFailed": "Le proxy de votre système a refusé la connexion. Vérifiez vos paramètres de proxy.",
     "unknown": "{{provider}} a renvoyé une erreur inattendue.",
     "keyMissing": "Aucune clé API n’est définie pour {{provider}}. Ajoutez-la dans Réglages → Modèle de langage.",
     "credentialChanged": "Votre clé API {{provider}} a changé avant la fin de la transcription. Réessayez pour utiliser la nouvelle clé.",
@@ -8020,7 +8025,7 @@
       },
       "email": {
         "to": "À Sarah",
-        "formal": "Bonjour Sarah,\n\nMerci pour votre temps aujourd'hui. Je vous enverrai la proposition révisée d'ici jeudi. N'hésitez pas à me solliciter d'ici là.\n\nBien cordialement",
+        "formal": "Bonjour Sarah,\n\nMerci pour ton temps aujourd'hui. Je t'enverrai la proposition révisée d'ici jeudi. N'hésite pas à me contacter d'ici là si tu as besoin de quoi que ce soit.\n\nBien cordialement",
         "casual": "Bonjour Sarah,\n\nMerci pour aujourd'hui. Je t'envoie la proposition mise à jour d'ici jeudi, dis-moi si tu as besoin de quelque chose avant.\n\nMerci",
         "excited": "Bonjour Sarah,\n\nMerci beaucoup pour aujourd'hui ! Je t'envoie la proposition révisée d'ici jeudi. Dis-moi si tu as besoin de quelque chose !\n\nMerci"
       },
