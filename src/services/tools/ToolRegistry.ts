@@ -133,7 +133,12 @@ export class ToolRegistry {
    */
   toAISDKFormat(
     createContext?: (toolCallId: string, abortSignal?: AbortSignal) => ToolExecutionContext,
-    onDisplayText?: (toolCallId: string, displayText: string, result: ToolResult) => void
+    onDisplayText?: (
+      toolCallId: string,
+      displayText: string,
+      result: ToolResult,
+      toolName: string
+    ) => void
   ): Record<string, Tool> {
     const result: Record<string, Tool> = {};
     for (const def of this.getAll()) {
@@ -146,7 +151,7 @@ export class ToolRegistry {
               def,
               args as Record<string, unknown>,
               createContext?.(options.toolCallId, options.abortSignal),
-              (result) => onDisplayText?.(options.toolCallId, result.displayText, result)
+              (result) => onDisplayText?.(options.toolCallId, result.displayText, result, def.name)
             );
             return toolResult.success ? toolResult.data : { error: toolResult.displayText };
           } catch (error) {

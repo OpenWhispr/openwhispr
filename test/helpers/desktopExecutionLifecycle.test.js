@@ -194,6 +194,7 @@ test("background observation, action recheck and result use the same offscreen A
     return {
       ...structuredClone(state),
       ok: true,
+      snapshotId: "e" + collections,
       scopedApp: "Mail",
       offscreenScope,
       scopedPid: state.frontmostPid,
@@ -208,6 +209,7 @@ test("background observation, action recheck and result use the same offscreen A
   assert.equal(clicked.success, true);
   assert.equal(actions.length, 1);
   assert.equal(actions[0].mode, "background");
+  assert.equal(actions[0].offscreenSnapshotId, "e2");
   assert.equal(actions[0].resolvedElement.name, "Compose");
   assert.ok(collections >= 3);
   assert.equal(agent.observer.frames.latest(), null);
@@ -215,6 +217,78 @@ test("background observation, action recheck and result use the same offscreen A
   const switched = await tool.execute({ action: "act", steps: [click] });
   assert.equal(switched.success, false);
   assert.equal(actions.length, 1);
+});
+
+test("a renderer override cannot enable offscreen access outside the selected Background app", async (t) => {
+  const { invoke, client, actions } = setup(t);
+  client.platform = "macos";
+  client.snapshot = async () => ({ ok: false, reason: "scoped_app_no_visible_windows" });
+  let collections = 0;
+  client.collectElements = async () => {
+    collections++;
+    return { ok: false };
+  };
+  const override = { mode: "background", scopedApp: "Mail" };
+  for (const selection of [
+    { mode: "control", scopedApp: "Mail" },
+    { mode: "background", scopedApp: null },
+  ]) {
+    await invoke("set-mode", selection);
+    assert.equal((await invoke("get-observation", override)).ok, false);
+    assert.equal((await invoke("run-plan", { ...override, steps: [click] })).ok, false);
+  }
+  assert.equal(collections, 0);
+  assert.deepEqual(actions, []);
+});
+
+test("visible and hidden controls cannot substitute for each other between observation, action and approval", async (t) => {
+  const { invoke, client, state, actions, approve } = setup(t);
+  const scope = { mode: "background", scopedApp: "Mail" };
+  await invoke("set-mode", scope);
+  const identity = {
+    scopedApp: scope.scopedApp,
+    scopedPid: state.frontmostPid,
+    scopedProcessStart: "p1",
+  };
+  client.platform = "macos";
+  const originalSnapshot = client.snapshot;
+  let hidden = true;
+  client.snapshot = async () => {
+    if (hidden) return { ok: false, reason: "scoped_app_no_visible_windows" };
+    const { frame } = await originalSnapshot();
+    return { ok: true, frame: { ...frame, ...identity } };
+  };
+  client.collectElements = async ({ offscreenScope }) => ({
+    ...structuredClone(state),
+    ...identity,
+    ok: true,
+    offscreenScope,
+    snapshotId: "e7",
+    axPermissionGranted: true,
+  });
+  for (const first of [true, false]) {
+    hidden = first;
+    const seen = await invoke("get-observation", { ...scope, forceFresh: true });
+    assert.equal(seen.ok, true);
+    hidden = !first;
+    const changed = await invoke("run-plan", {
+      ...scope,
+      observationId: seen.observationId,
+      steps: [click],
+    });
+    assert.equal(changed.reason, "active_window_changed");
+  }
+  hidden = true;
+  const seen = await invoke("get-observation", { ...scope, forceFresh: true });
+  const plan = await invoke("run-plan", {
+    ...scope,
+    observationId: seen.observationId,
+    steps: [enter],
+  });
+  assert.equal(plan.status, "confirmation_required");
+  hidden = false;
+  assert.equal((await approve(plan.pendingApproval.approvalId)).reason, "active_window_changed");
+  assert.deepEqual(actions, []);
 });
 
 test("observe -> act rejects reassigned IDs, either end of a drag and changed app/window identities", async (t) => {

@@ -445,6 +445,9 @@ function checkStepObservationStaleness(step, plannedObservation, observer) {
   }
 
   const liveElements = observer.elements?.latest?.();
+  if (plannedObservation?.offscreenScope !== liveElements?.offscreenScope) {
+    return { stale: true, reason: "active_window_changed" };
+  }
   if (plannedObservation && liveElements) {
     if (
       (plannedObservation.frontmostPid &&
@@ -692,7 +695,12 @@ class DesktopActionRunner {
     const obs = await this.observer.getObservation({
       forceFresh,
       scopedApp,
-      mode,
+      // A Control-mode caller may request a background step, but only a
+      // user-selected Background scope authorizes inspecting a hidden app.
+      mode:
+        this.guideOverlay?.mode === mode && this.guideOverlay?.scopedApp === scopedApp
+          ? mode
+          : undefined,
     });
     const captureMs = Math.max(0, Math.round(this.now() - t0));
     // The observer returns the elements paired with this frame. The latest
@@ -1572,6 +1580,7 @@ class DesktopActionRunner {
 
       const { observation: afterObs, captureMs: afterCapMs } = await this._captureObservation({
         scopedApp,
+        mode,
         forceFresh: batch.executedSteps.length > 0 && mode !== "guide" && mode !== "preview",
       });
       totalCaptureMs += afterCapMs;

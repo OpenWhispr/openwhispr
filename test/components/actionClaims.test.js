@@ -32,6 +32,10 @@ test("desktop receipts require literal names, ordered clicks, matching apps and 
     "Click A then click B and verify the result",
     "Click A then click B then click C",
     "Click A instead of B",
+    "Click A. If a notice appears, dismiss it.",
+    "Click A in Calendar. If a notice appears, approve it.",
+    "Click A in Calendar, then click B. If a notice appears, close it.",
+    "Open Calendar. If a notice appears, dismiss it.",
     "Open https://example.org",
     "Open Mail and check the inbox",
     "How do I click Save?",
@@ -62,6 +66,14 @@ test("desktop receipts require literal names, ordered clicks, matching apps and 
   const observe = step("desktop_action", { action: "observe" }, "screen");
   assert.ok(desktopRequestFulfilled(localDesktopRequest("Click Add"), [add], [observe, click]));
   assert.ok(desktopRequestFulfilled(request, [add, save], [open, click, observe, click]));
+  const recovery = localDesktopRequest(
+    "Click Add in Calendar. If a notice blocks it, dismiss it first."
+  );
+  const dismiss = { name: "Dismiss", app: "Calendar" };
+  assert.ok(desktopRequestFulfilled(recovery, [add], [observe, click]));
+  assert.ok(desktopRequestFulfilled(recovery, [dismiss, add], [observe, click, click]));
+  for (const buttons of [[add, dismiss], [save, add], [{ ...dismiss, app: "Mail" }, add], [add]])
+    assert.equal(desktopRequestFulfilled(recovery, buttons, [click, click]), false);
   for (const buttons of [[add], [save, add], [add, { ...save, app: "Mail" }], [add, add]])
     assert.equal(desktopRequestFulfilled(request, buttons, [click, click]), false);
   for (const other of [

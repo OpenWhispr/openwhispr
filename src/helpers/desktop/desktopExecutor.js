@@ -75,6 +75,7 @@ function approvalTarget(active) {
   if (focusedElementId && !matchesUniqueElement(focused, focusedElementId, elements)) return null;
   return {
     frontmostApp: active.frontmostApp,
+    offscreenScope: active.offscreenScope,
     frontmostPid: active.frontmostPid ?? null,
     frontmostBundleId: active.frontmostBundleId ?? null,
     windowTitle: active.windowTitle,
@@ -88,6 +89,7 @@ function approvalTargetMatches(target, current, step) {
     !target ||
     !current ||
     target.frontmostApp !== current.frontmostApp ||
+    target.offscreenScope !== current.offscreenScope ||
     target.frontmostPid !== (current.frontmostPid ?? null) ||
     target.frontmostBundleId !== (current.frontmostBundleId ?? null) ||
     target.windowTitle !== current.windowTitle ||
@@ -385,6 +387,7 @@ class DesktopExecutor extends EventEmitter {
     }
 
     const latestFrame = this.observer.frames.latest();
+    const latestElements = this.observer.elements?.latest?.();
     const frameWidth = viewport?.width || latestFrame?.width || 1280;
     const frameHeight = viewport?.height || latestFrame?.height || 800;
     const displayId = viewport?.displayId ?? (viewport ? null : (latestFrame?.displayId ?? null));
@@ -394,6 +397,7 @@ class DesktopExecutor extends EventEmitter {
     this.lastSyntheticInputAt = this.now();
     const reply = await this.observer.client.executeStep({
       mode,
+      ...(latestElements?.offscreenScope ? { offscreenSnapshotId: latestElements.snapshotId } : {}),
       step,
       frameWidth,
       frameHeight,
@@ -697,7 +701,7 @@ class DesktopApprovalLedger {
               .getObservation?.({
                 forceFresh: true,
                 scopedApp: record.scopedApp,
-                mode: record.mode,
+                mode: record.target.offscreenScope ? record.mode : undefined,
               })
               .catch(() => null)
           : null;

@@ -1568,9 +1568,12 @@ class ReasoningService extends BaseReasoningService {
                 yield { type: "content", text: trailing };
               }
               assertStreamAllowed();
-              // The SDK reports a stop condition as tool-calls. A proved
-              // receipt ends this turn without a follow-up inference or retry.
-              if (receipt && chunk.finishReason === "tool-calls") {
+              // Compatible servers can end an executed tool call with either
+              // finish reason. Never retry a turn that already has a receipt.
+              if (
+                receipt &&
+                (chunk.finishReason === "tool-calls" || chunk.finishReason === "stop")
+              ) {
                 transportComplete = true;
                 yield { type: "content", text: receipt };
                 yield { type: "done", finishReason: "stop" };

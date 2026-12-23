@@ -336,6 +336,7 @@ function registerDesktopAgentIpc({
       obs;
     observations.set(event.sender?.id, {
       observationId,
+      offscreenScope: obs.offscreenScope,
       frontmostApp,
       frontmostPid,
       frontmostBundleId,
@@ -603,7 +604,14 @@ function registerDesktopAgentIpc({
   const runOpenTargetStep = (targetText, { mode, platform, scopedApp }) =>
     launcher.openTarget(targetText, { mode, platform, scopedApp, signal: execution.signal });
 
-  const runLiveStep = async (step, { mode, platform, request, viewport = null }) => {
+  const runLiveStep = async (step, { mode, platform, request, viewport = null, observation }) => {
+    if (
+      step.type !== "open" &&
+      step.type !== "wait" &&
+      observation?.offscreenScope !== desktopObserver.elements.latest()?.offscreenScope
+    ) {
+      return { ok: false, reason: "active_window_changed" };
+    }
     if (typeof executeStep === "function") {
       return executeStep(step, {
         mode,
@@ -796,7 +804,7 @@ function registerDesktopAgentIpc({
     if (!canObserve()) return { ok: false, reason: "screen_sharing_disabled" };
     const { signal } = execution;
     const obs = await desktopObserver.getObservation({
-      mode: guideOverlay.mode,
+      mode: guideOverlay.scopedApp ? guideOverlay.mode : undefined,
       maxAgeMs: typeof options?.maxAgeMs === "number" ? options.maxAgeMs : 1500,
       forceFresh: Boolean(options?.forceFresh),
       scopedApp: guideOverlay.scopedApp || options?.scopedApp,
@@ -930,7 +938,12 @@ function registerDesktopAgentIpc({
         return { ...previewRes, verdict };
       }
 
-      const execRes = await runLiveStep(step, { mode, platform, request });
+      const execRes = await runLiveStep(step, {
+        mode,
+        platform,
+        request,
+        observation: latestElements,
+      });
       return { ...execRes, verdict };
     } finally {
       activeGates.delete(gate);
@@ -1803,7 +1816,13 @@ function registerDesktopAgentIpc({
           };
         }
 
-        const execResult = await runLiveStep(step, { mode, platform, request, viewport });
+        const execResult = await runLiveStep(step, {
+          mode,
+          platform,
+          request,
+          viewport,
+          observation: latestElSnap,
+        });
 
         if (!execResult?.ok) {
           allExecuted = false;

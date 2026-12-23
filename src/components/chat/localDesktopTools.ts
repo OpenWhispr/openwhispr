@@ -25,12 +25,8 @@ const backgroundAction = z.strictObject({
 export function isScopedDesktopCommand(text: string, app: string): boolean {
   if (text.length > 512) return false;
   const request = text.trim().replace(/^please,? +/i, "");
-  const click = request.replace(
-    /[.] +if (?:a|an|the) [\p{L} -]{1,48} (?:blocks it|appears|is in the way),? (?:dismiss|close) it(?: first)?[.!]?$/iu,
-    ""
-  );
-  const command = localDesktopRequest(click);
-  if (command && (request === click || command.kind === "click")) {
+  const command = localDesktopRequest(request);
+  if (command) {
     return command.app?.toLowerCase() === app.toLowerCase();
   }
   const type =
@@ -48,7 +44,11 @@ export function isScopedDesktopCommand(text: string, app: string): boolean {
 // Each extra schema adds to the cold CPU prompt. Reuse the live tools (including
 // voice adapters and approval checks), limiting the model to one UI target at
 // a time so it can use the updated element IDs after navigation.
-export function scopedDesktopTools(registry: ToolRegistry): ToolRegistry {
+export function scopedDesktopTools(
+  registry: ToolRegistry,
+  app: string,
+  explicitLaunch: boolean
+): ToolRegistry {
   const launch = registry.get(OPEN_DESKTOP_TARGET_TOOL);
   const action = registry.get(DESKTOP_ACTION_TOOL);
   if (!launch || !action) return registry;
@@ -59,9 +59,36 @@ export function scopedDesktopTools(registry: ToolRegistry): ToolRegistry {
       "Launch only on explicit request or if the selected app is not running. Never reopen it to verify a click.",
     parameters: {
       type: "object",
-      properties: { target: { type: "string" } },
+      properties: { target: { type: "string", enum: [app] } },
       required: ["target"],
       additionalProperties: false,
+    },
+    async execute(args, context) {
+      if (
+        typeof args?.target !== "string" ||
+        args.target.trim().toLowerCase() !== app.toLowerCase()
+      ) {
+        return {
+          success: false,
+          data: { reason: "wrong_app" },
+          displayText: "Only the selected app can be opened.",
+        };
+      }
+      if (!explicitLaunch) {
+        // Some models always call open first. Reuse the actual observation
+        // so an already running app doesn't get a second instance or window.
+        const observed = await action.execute({ action: "observe", forceFresh: true }, context);
+        if (
+          observed.success ||
+          !observed.data ||
+          typeof observed.data !== "object" ||
+          !("reason" in observed.data) ||
+          observed.data.reason !== "scoped_app_not_running" ||
+          ("held" in observed.data && observed.data.held)
+        )
+          return observed;
+      }
+      return launch.execute({ target: app }, context);
     },
   });
   tools.register({
@@ -74,11 +101,14 @@ export function scopedDesktopTools(registry: ToolRegistry): ToolRegistry {
       // A local model can emit arguments outside its advertised schema.
       const { data } = backgroundAction.safeParse(args);
       const step = data?.steps?.[0];
-      if (
-        data &&
-        (data.action === "observe" ? !step : step && (step.type !== "type" || step.text))
-      ) {
-        return action.execute(data, context);
+      if (data?.action === "observe" && !step) return action.execute(data, context);
+      if (data?.action === "act" && step && (step.type === "click" || step.text)) {
+        // The voice duplicate guard keys on the complete arguments. Ignore
+        // observation flags and unused fields on otherwise identical writes.
+        const { type, elementId, text } = step;
+        const input =
+          type === "click" ? { type, elementId } : { type, elementId, text, submit: false };
+        return action.execute({ action: "act", steps: [input] }, context);
       }
       return {
         success: false,

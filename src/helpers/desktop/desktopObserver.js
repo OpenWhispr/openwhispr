@@ -367,10 +367,11 @@ class DesktopObserver extends EventEmitter {
     this.removeAllListeners();
   }
 
-  _ingestElements(msg) {
+  _ingestElements(msg, offscreenScope = null) {
     if (!msg || !Array.isArray(msg.elements) || (msg.scopedApp || null) !== this._config.scopedApp)
       return null;
     const stored = this.elements.push({
+      ...(offscreenScope ? { offscreenScope } : {}),
       snapshotId: msg.snapshotId || `e-${this.now()}`,
       capturedAt: typeof msg.capturedAt === "number" ? msg.capturedAt : this.now(),
       frontmostPid: msg.frontmostPid || null,
@@ -577,12 +578,16 @@ class DesktopObserver extends EventEmitter {
         };
       }
       const screenRecordingRequired = snapReply?.reason === "screen_recording_permission_required";
-      const offscreen =
+      const noVisibleWindow =
         snapReply?.reason === "scoped_app_no_visible_windows" &&
         this.client.platform === "macos" &&
-        mode === "background" &&
-        scopedApp &&
-        this._config.includeElements;
+        scopedApp;
+      const offscreen = noVisibleWindow && mode === "background" && this._config.includeElements;
+      // A failed refresh must invalidate stale screenshots even when recovery is disallowed.
+      if (noVisibleWindow || screenRecordingRequired) {
+        this.frames.clear();
+        this.elements.clear();
+      }
       if (
         (screenRecordingRequired || offscreen) &&
         typeof this.client.collectElements === "function"
@@ -598,9 +603,6 @@ class DesktopObserver extends EventEmitter {
             holdGeneration: this.holdGeneration,
           };
         }
-        // A previous frame is not a valid target for a scope that now has no visible window.
-        this.frames.clear();
-        this.elements.clear();
         const elReply = await this.client
           .collectElements(offscreen ? { offscreenScope: scopedApp } : {})
           .catch(() => null);
@@ -621,6 +623,8 @@ class DesktopObserver extends EventEmitter {
           if (offscreen) {
             // Require the native helper's explicit AX-only execution guarantee.
             if (
+              this.frames.latest() ||
+              !elReply.snapshotId ||
               elReply.offscreenScope !== scopedApp ||
               elReply.scopedApp !== scopedApp ||
               elReply.axPermissionGranted !== true ||
@@ -637,7 +641,7 @@ class DesktopObserver extends EventEmitter {
               return { ok: false, held: true, reason: check.reason };
             }
           }
-          const elements = this._ingestElements(elReply);
+          const elements = this._ingestElements(elReply, offscreen ? scopedApp : null);
           if (!elements || stale()) return changed;
           this.framesHeld = false;
           this.holdReason = null;
@@ -669,6 +673,9 @@ class DesktopObserver extends EventEmitter {
 
   _formatObservationResult(frame, elementSnapshot) {
     return {
+      ...(elementSnapshot?.offscreenScope
+        ? { offscreenScope: elementSnapshot.offscreenScope }
+        : {}),
       ok: Boolean(frame),
       held: this.framesHeld,
       holdReason: this.holdReason,

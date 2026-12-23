@@ -1497,6 +1497,13 @@ final class MacActionExecutor: @unchecked Sendable {
         }
     }
 
+    // An intervening stream frame must never promote an AX-only command to
+    // normal coordinate or keyboard dispatch, even if element numbers agree.
+    static func matchesOffscreenSnapshot(_ requested: String?, scope: String?, counter: Int) -> Bool {
+        if scope == nil { return requested == nil }
+        return requested == "e\(counter)"
+    }
+
     func execute(
         envelope: [String: Any],
         offscreen: Bool,
@@ -3232,12 +3239,19 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             self.stateLock.lock()
             let axMap = self.latestAxElementsById
             let offscreenScope = self.latestOffscreenScope
+            let snapshotCounter = self.elementCounter
             let rectMap = self.latestScreenRectsById
             let fallbackPid = self.latestFrontmostPid
             var dispOrigin = self.activeDisplayOrigin
             var dispSize = self.activeDisplaySizePt
             self.stateLock.unlock()
 
+            guard MacActionExecutor.matchesOffscreenSnapshot(
+                envelope["offscreenSnapshotId"] as? String, scope: offscreenScope, counter: snapshotCounter
+            ) else {
+                writeJsonLine(["ok": false, "reqId": reqId, "reason": "element_identity_changed"])
+                return
+            }
             if let scope = offscreenScope {
                 guard scope == requestedScope, let pid = scopedTargetPid,
                       self.resolveScopedRunningApp(scope, requireUnique: true)?.processIdentifier == pid else {
@@ -3318,6 +3332,15 @@ func runSelfTest() -> Never {
 
     let monitor = PassiveInputMonitor()
     let executor = MacActionExecutor(monitor: monitor)
+    guard MacActionExecutor.matchesOffscreenSnapshot("e4", scope: "Editor", counter: 4),
+          MacActionExecutor.matchesOffscreenSnapshot(nil, scope: nil, counter: 5),
+          !MacActionExecutor.matchesOffscreenSnapshot("e4", scope: nil, counter: 5),
+          !MacActionExecutor.matchesOffscreenSnapshot("e4", scope: "Editor", counter: 5),
+          !MacActionExecutor.matchesOffscreenSnapshot(nil, scope: "Editor", counter: 4) else {
+        writeJsonLine(["ok": false, "failedTest": "offscreen_snapshot_identity"])
+        exit(1)
+    }
+    passed += 1
     let click: [String: Any] = ["type": "click", "elementId": 1]
     guard MacActionExecutor.permitsOffscreenStep(mode: "background", step: click),
           !MacActionExecutor.permitsOffscreenStep(mode: "control", step: click),

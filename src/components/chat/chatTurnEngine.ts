@@ -1068,16 +1068,16 @@ export function createChatTurnEngine(
         canShareScreen() &&
         desktopMode.mode !== "assist" &&
         hasDesktopActionBridge;
-      const desktopRequest =
+      const localControl =
         desktopControlActive &&
         llmMode === "local" &&
         (desktopMode.mode === "control" || desktopMode.mode === "background") &&
-        !requestedAttachment &&
-        !groundingNote &&
-        !options?.selectedContext &&
-        !options?.attachedSkill
-          ? localDesktopRequest(userText)
-          : undefined;
+        !scope &&
+        !options?.requestText &&
+        !options?.plainTextResponse &&
+        !options?.voice?.interrupts &&
+        !options?.attachedSkill &&
+        !NOTE_OR_MEETING_VOICE_RE.test(userText);
       const clickedButtons: { app: string; name: string }[] = [];
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
@@ -1242,7 +1242,7 @@ export function createChatTurnEngine(
             registry.register(
               createDesktopActionTool({
                 ...desktopOptions,
-                onButtonClick: desktopRequest ? (button) => clickedButtons.push(button) : undefined,
+                onButtonClick: localControl ? (button) => clickedButtons.push(button) : undefined,
                 canAttachVisionImage: canAttachVision,
                 userPrompt: userText,
                 connectedIds: connectors?.readyConnectorIds ?? [],
@@ -1412,21 +1412,26 @@ export function createChatTurnEngine(
         !turnOptions.noteContext &&
         !skillBlocks.length;
       const standaloneVoice = options?.voice && standaloneInput;
+      const standaloneControl = localControl && standaloneInput;
+      const desktopRequest =
+        standaloneControl &&
+        (/^(?:please,? +)?click /i.test(userText.trim()) || requestsDesktopAction(userText, false))
+          ? localDesktopRequest(userText)
+          : undefined;
       const scopedCommand =
-        desktopControlActive &&
-        llmMode === "local" &&
+        standaloneControl &&
         desktopMode.mode === "background" &&
         desktopMode.scopedApp &&
-        standaloneInput &&
-        !scope &&
-        !options?.requestText &&
-        !options?.plainTextResponse &&
-        !options?.voice?.interrupts &&
         !offeredSkills.length &&
         !lookAtScreen &&
-        !NOTE_OR_MEETING_VOICE_RE.test(userText) &&
         isScopedDesktopCommand(userText, desktopMode.scopedApp);
-      if (scopedCommand && registry) registry = scopedDesktopTools(registry);
+      if (scopedCommand && registry) {
+        registry = scopedDesktopTools(
+          registry,
+          desktopMode.scopedApp,
+          desktopRequest?.kind === "open"
+        );
+      }
       const toolFreeVoice =
         standaloneVoice &&
         !supportsTools &&
@@ -2165,9 +2170,21 @@ export function createChatTurnEngine(
             control.controller.signal
           );
         } else {
-          const aiTools = registry?.toAISDKFormat(toolContext, (id, text, result) => {
+          const aiTools = registry?.toAISDKFormat(toolContext, (id, text, result, name) => {
             toolDisplayTexts.set(currentToolCallId(id), text);
             recordExecutedResult(currentToolCallId(id), result);
+            // The tool can return before the renderer receives the emergency
+            // stop event. End this turn before the SDK asks for a retry.
+            if (
+              current === control &&
+              name === DESKTOP_ACTION_TOOL &&
+              !result.success &&
+              result.data &&
+              typeof result.data === "object" &&
+              "reason" in result.data &&
+              result.data.reason === "killswitch_active"
+            )
+              cancel({ explicit: true });
           });
           stream = ReasoningService.processTextStreamingAI(
             llmMessages,
@@ -2203,7 +2220,7 @@ export function createChatTurnEngine(
                         target: desktopRequest.app,
                       });
                     }
-                    const [first, second] = desktopRequest.labels;
+                    const [first, second] = clickedButtons.map((button) => button.name);
                     return second
                       ? t("agentWindow.desktopClickedPair", { first, second })
                       : t("agentWindow.desktopClickedButton", { first });
@@ -2221,7 +2238,8 @@ export function createChatTurnEngine(
           (desktopMode.mode === "control" || desktopMode.mode === "background")
             ? requestedClickSequence(userText)
             : 0;
-        let holdReply = requestedClicks > 0;
+        const namedClick = desktopRequest?.kind === "click" ? desktopRequest : undefined;
+        let holdReply = requestedClicks > 0 || !!namedClick;
         let heldReply = "";
         const appendReply = (text: string) => {
           replaceAskedReply();
@@ -2236,7 +2254,8 @@ export function createChatTurnEngine(
         // A later batch may still finish the request without a model retry.
         const releaseReply = (final: boolean) => {
           if (!heldReply) return;
-          if (!holdReply || !claimsClickSequence(heldReply)) appendReply(heldReply);
+          if (!holdReply || !claimsClickSequence(heldReply, namedClick?.labels.length === 1))
+            appendReply(heldReply);
           else if (final) appendReply(t("agentWindow.desktopStepsUnconfirmed"));
           heldReply = "";
         };
@@ -2331,11 +2350,12 @@ export function createChatTurnEngine(
               const count = toolCalls
                 .slice(carriedCallCount)
                 .reduce((n, call) => n + confirmedClicks(call), 0);
+              // The count-only fallback cannot override evidence of a wrong
+              // target or an incomplete sequence in the selected app.
               holdReply =
-                count < requestedClicks ||
-                (desktopRequest?.kind === "click" &&
-                  clickedButtons.length === requestedClicks &&
-                  !clickedRequestedButtons(desktopRequest, clickedButtons));
+                namedClick && (namedClick.app || clickedButtons.length)
+                  ? !clickedRequestedButtons(namedClick, clickedButtons)
+                  : count < (namedClick?.labels.length ?? requestedClicks);
             }
             flushContentNow();
             setAgentState("streaming");

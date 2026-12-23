@@ -1168,7 +1168,10 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
 });
 
 test("local SDK ends at verified button clicks without a misleading follow-up reply", async (t) => {
+  let first = "Review";
   let second = "Publish";
+  let stalled = false;
+  let finish = "tool_calls";
   const desktopAgent = {
     openTarget: async () => ({ ok: true, target: { displayName: "Editor", kind: "app" } }),
     getObservation: async () => ({ ok: true, frontmostApp: "Editor", observationId: "first" }),
@@ -1177,9 +1180,9 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
       status: "completed_batch",
       executedSteps: steps,
       observationId: "next",
-      clickedButton: { app: "Editor", name: observationId === "first" ? "Review" : second },
+      clickedButton: { app: "Editor", name: observationId === "first" ? first : second },
       afterAction: { activeApp: "Editor", elementCount: observationId === "first" ? 1 : 0 },
-      verification: { status: "continue" },
+      verification: { status: stalled && observationId === "next" ? "stalled" : "continue" },
     }),
   };
   const fixture = await setup(t, {
@@ -1221,7 +1224,7 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
           ],
         }
       : { content: failure };
-    const chunk = { choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }] };
+    const chunk = { choices: [{ index: 0, delta, finish_reason: call ? finish : "stop" }] };
     const narration = {
       choices: [{ index: 0, delta: { content: "I can't find any buttons." }, finish_reason: null }],
     };
@@ -1253,6 +1256,13 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   const navigation = "Click the Review button in Editor, then click Publish on the next page.";
   toolCalls.push(observe, click(3), click(1));
   await send(navigation, "I clicked “Review” and then “Publish”.", 3);
+  const recovery = "Click the Publish button in Editor. If a warning appears, dismiss it first.";
+  first = "Dismiss";
+  toolCalls.push(observe, click(3), click(1));
+  await send(recovery, "I clicked “Dismiss” and then “Publish”.", 3);
+  first = "Review";
+  toolCalls.push(observe, click(3), click(1));
+  await send(recovery, failure, 4);
   second = "Close";
   toolCalls.push(observe, click(3), click(1));
   await send(navigation, failure, 4);
@@ -1265,8 +1275,53 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   );
   toolCalls.push(observe, click(3));
   await send("Click Review in Editor.", "I clicked “Review”.", 2);
+  toolCalls.push({ target: "Editor" }, click(3));
+  await send("Click Review in Editor.", "I clicked “Review”.", 2);
   toolCalls.push({ target: "Editor" });
   await send("Open Editor.", "I asked the system to open Editor.", 1);
+  finish = "stop";
+  toolCalls.push(observe, click(3));
+  await send("Click Review in Editor.", "I clicked “Review”.", 2);
+  finish = "tool_calls";
+  const warning =
+    "I can’t confirm that all the steps were completed. Check the app before trying again.";
+  failure = "I clicked Publish.";
+  toolCalls.push(observe, click(3));
+  await send("Click Publish in Editor.", warning, 3);
+  failure = "Done!";
+  await send("Click Publish in Editor.", warning, 1);
+  second = "Publish";
+  stalled = true;
+  toolCalls.push(observe, click(3), click(1));
+  await send(navigation, warning, 4);
+
+  desktopAgent.runPlan = async () => ({
+    ok: false,
+    status: "stopped",
+    reason: "killswitch_active",
+  });
+  const content = "Click Review in Editor.";
+  toolCalls.push(observe, click(3), click(3));
+  requests.length = 0;
+  const spoken = [];
+  let outcome;
+  await fixture.engine.send(content, [{ role: "user", id: "u", content }], {
+    voice: {
+      replyLanguage: "en",
+      speech: {
+        onText: (part) => spoken.push(part),
+        onToolCalls() {},
+        onEnd: (status) => {
+          outcome = status;
+        },
+      },
+    },
+  });
+  assert.equal(requests.length, 2);
+  assert.equal(outcome, "stopped");
+  assert.equal(fixture.messages().at(-1).content, "");
+  assert.deepEqual(spoken, []);
+  assert.equal(fixture.state(), "idle");
 });
 
 test("sequential click replies require receipts before display, persistence or speech, without retrying", async (t) => {
@@ -1339,6 +1394,8 @@ test("sequential click replies require receipts before display, persistence or s
 test("a local background command uses only the selected app tools and keeps live input checks", async (t) => {
   const plans = [];
   const lookups = [];
+  const launches = [];
+  let observation = { ok: true, observationId: "live", elements: [] };
   const fixture = await setup(t, {
     options: { inferenceScope: "dictationAgent", screenOnRequest: true, allowInteractions: true },
     electronAPI: {
@@ -1347,11 +1404,14 @@ test("a local background command uses only the selected app tools and keeps live
         return [];
       },
       desktopAgent: {
-        openTarget() {},
-        getObservation: async () => ({ ok: true, observationId: "live", elements: [] }),
+        async openTarget({ target }) {
+          launches.push(target);
+          return { ok: true, target: { displayName: target, kind: "app" } };
+        },
+        getObservation: async () => observation,
         runPlan: async (plan) => {
           plans.push(plan);
-          return { ok: false, status: "stopped", reason: "killswitch_active" };
+          return { ok: false, status: "stopped", reason: "policy_blocked" };
         },
       },
     },
@@ -1376,7 +1436,31 @@ test("a local background command uses only the selected app tools and keeps live
       turns.push({
         names: Object.keys(tools),
         chars: config.systemPrompt.length + JSON.stringify(schemas).length,
+        receipt: Boolean(config.localToolReceipt),
       });
+      if (turns.length === 2) {
+        for (const target of ["https://example.org", "other", "editor"]) {
+          await tools.open_desktop_target.execute(
+            { target },
+            { toolCallId: crypto.randomUUID(), messages: [] }
+          );
+        }
+      }
+      if (turns.length === 3) {
+        for (const state of [
+          observation,
+          { ok: false, reason: "scoped_app_ambiguous" },
+          { ok: false, reason: "scoped_app_no_visible_windows" },
+          { ok: false, held: true, holdReason: "scoped_app_not_running" },
+          { ok: false, reason: "scoped_app_not_running" },
+        ]) {
+          observation = state;
+          await tools.open_desktop_target.execute(
+            { target: "Editor" },
+            { toolCallId: crypto.randomUUID(), messages: [] }
+          );
+        }
+      }
       if (turns.length === 1) {
         const run = (args) =>
           tools.desktop_action.execute(args, { toolCallId: crypto.randomUUID(), messages: [] });
@@ -1408,9 +1492,14 @@ test("a local background command uses only the selected app tools and keeps live
     assert.deepEqual(turns.at(-1).names.sort(), ["desktop_action", "open_desktop_target"]);
   }
   assert.deepEqual(lookups, []);
+  assert.deepEqual(
+    launches,
+    ["Editor", "Editor"],
+    "only an explicit launch and a confirmed absent app can open"
+  );
   assert.match(results[0].error, /Observe/);
   assert.equal(results.length, 5);
-  assert.match(results.at(-1).error, /killswitch_active/);
+  assert.match(results.at(-1).error, /policy_blocked/);
   assert.equal(plans.length, 1);
   assert.equal(plans[0].observationId, "live");
   assert.equal(plans[0].scopedApp, "Editor");
@@ -1425,6 +1514,14 @@ test("a local background command uses only the selected app tools and keeps live
     assert.ok(turns.at(-1).names.includes("search_notes"), text);
   }
   assert.ok(turns[0].chars < turns.at(-1).chars / 3);
+  for (const text of [
+    "Launch date for the iPhone",
+    "Open source software",
+    "Open my notes about the interview",
+  ]) {
+    await send(text);
+    assert.equal(turns.at(-1).receipt, false, text);
+  }
   useDesktopModeStore.setState({ mode: "preview" });
   await send("Open Editor.");
   assert.ok(turns.at(-1).names.includes("search_notes"));

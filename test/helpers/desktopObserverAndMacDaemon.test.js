@@ -478,6 +478,7 @@ test("only an explicitly scoped background observation may recover an invisible 
   const safe = {
     ...identity,
     ok: true,
+    snapshotId: "e1",
     offscreenScope: "Notes",
     axPermissionGranted: true,
     elements: [{ id: 1, role: "AXButton", name: "New" }],
@@ -511,6 +512,7 @@ test("only an explicitly scoped background observation may recover an invisible 
   assert.deepEqual(calls, [{ offscreenScope: "Notes" }]);
   assert.equal(obs.ok, true);
   assert.equal(obs.screenRecordingRequired, false);
+  assert.equal(obs.offscreenScope, "Notes");
   assert.equal(obs.frame, null);
   assert.equal(observer.frames.latest(), null);
   assert.match(obs.elementSummary, /New/);
@@ -521,6 +523,7 @@ test("only an explicitly scoped background observation may recover an invisible 
   assert.equal((await observer.getObservation(options)).held, false);
   for (const override of [
     { offscreenScope: undefined },
+    { snapshotId: undefined },
     { scopedApp: "Other" },
     { axPermissionGranted: false },
     { frontmostPid: 20 },
@@ -540,6 +543,47 @@ test("only an explicitly scoped background observation may recover an invisible 
   assert.equal(observer.elements.latest(), null);
   client.collectElements = async () => safe;
   assert.equal((await observer.getObservation(options)).held, true);
+  assert.equal(observer.elements.latest(), null);
+});
+
+test("a racing stream frame cannot be paired with an offscreen element map", async () => {
+  const identity = {
+    scopedApp: "Editor",
+    scopedPid: 42,
+    scopedProcessStart: "p1",
+    frontmostPid: 42,
+  };
+  const frame = { ...identity, jpegBase64: "image", elements: [{ id: 1, name: "Visible" }] };
+  const client = Object.assign(new EventEmitter(), {
+    platform: "macos",
+    isRunning: true,
+    isAvailable: () => true,
+    configure: async () => ({ ok: true }),
+    snapshot: async () => ({ ok: false, reason: "scoped_app_no_visible_windows" }),
+    collectElements: async ({ offscreenScope }) => {
+      client.emit("frame", frame);
+      return {
+        ...identity,
+        ok: true,
+        offscreenScope,
+        snapshotId: "e2",
+        axPermissionGranted: true,
+        elements: [{ id: 1, name: "Hidden" }],
+      };
+    },
+  });
+  const observer = new DesktopObserver({ client });
+  const result = await observer.getObservation({ mode: "background", scopedApp: "Editor" });
+  assert.equal(result.reason, "observation_invalidated");
+  assert.equal(observer.elements.latest().byId.get(1).name, "Visible");
+  const refresh = await observer.getObservation({
+    mode: "control",
+    scopedApp: "Editor",
+    forceFresh: true,
+  });
+  assert.equal(refresh.ok, false);
+  assert.equal((await observer.getObservation()).ok, false);
+  assert.equal(observer.frames.latest(), null);
   assert.equal(observer.elements.latest(), null);
 });
 
