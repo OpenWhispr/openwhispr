@@ -824,7 +824,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
 
         sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
         keyboard.touchTestRefreshAgentButton()
-        keyboard.touchTestApplyPillTitle("Unavailable while a meeting is recording")
+        keyboard.touchTestApplyPillTitle(MeetingCaptureLease.unavailableHint)
         let cappedWithAgent = keyboard.uiTestPillFrame
         checks.check(
           "375pt long pill title: clears options+agent and keeps trailing edge (pill=\(cappedWithAgent), agent=\(agent), rest=\(restPill))",

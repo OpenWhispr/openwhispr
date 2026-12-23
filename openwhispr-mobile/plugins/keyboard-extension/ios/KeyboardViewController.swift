@@ -4868,9 +4868,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // layout); their touch targets reach a key's width across the gaps.
       refreshKeyTouchOutsets()
     }
-    if metricsChanged || widthChanged {
-      applyPillCompactness()
-    }
   }
 
   private var keyTouchOutsets: UIEdgeInsets {

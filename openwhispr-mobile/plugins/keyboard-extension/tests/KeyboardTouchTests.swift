@@ -535,10 +535,7 @@ private extension KeyboardViewController {
   }
   func touchTestRefreshPill() { refreshRecordButton() }
   func touchTestSetHostIsOwnApp(_ value: Bool) { hostIsOwnApp = value }
-  var touchTestPillTitle: String? {
-    recordButton.configuration?.title
-      ?? recordButton.configuration?.attributedTitle.map { String($0.characters) }
-  }
+  var touchTestPillTitle: String? { recordButton.configuration?.title }
   var touchTestPillOpensApp: Bool { pillOpensApp }
   var touchTestPillActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? [] }
   var touchTestPillTouchDownActions: [String] { recordButton.actions(forTarget: self, forControlEvent: .touchDown) ?? [] }
@@ -609,6 +606,10 @@ private extension KeyboardViewController {
   /// What the Translate menu's Off and language actions run.
   func touchTestSelectTranslation(_ code: String?) {
     KeyboardHandoffProvider.shared.setTranslationTarget(code)
+    optionsSelectionDidChange()
+  }
+  func touchTestSelectStyleRule(_ ruleId: String?) {
+    KeyboardHandoffProvider.shared.setActiveStyleRule(ruleId)
     optionsSelectionDidChange()
   }
   /// The opener the dictation Link hands over; nil before its view has appeared.
@@ -1973,7 +1974,7 @@ private func checkActiveStyleRuleKeepsPlainPillTitle(_ checks: inout TouchChecks
     }
   }
   defaults.set(
-    #"[{"id":"rule-whatsapp","name":"WhatsApp","subtitle":"Casual","mode":"custom","tone":null,"customStyle":"Keep it casual","language":null,"translationTarget":null,"translationLabel":null}]"#,
+    #"[{"id":"rule-whatsapp","name":"WhatsApp","subtitle":"Casual","mode":"custom","tone":null,"customStyle":"Keep it casual","language":null,"translationTarget":null,"translationLabel":null},{"id":"rule-raw","name":"Raw Notes","subtitle":"Raw","mode":"raw","tone":null,"customStyle":null,"language":null,"translationTarget":null,"translationLabel":null}]"#,
     forKey: keys[0]
   )
   defaults.set("rule-whatsapp", forKey: keys[1])
@@ -1981,11 +1982,11 @@ private func checkActiveStyleRuleKeepsPlainPillTitle(_ checks: inout TouchChecks
   defaults.set("default", forKey: keys[3])
   defaults.removeObject(forKey: keys[4])
 
-  let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+  let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 375)
   keyboard.touchTestRefreshPill()
   keyboard.touchTestRefreshOptions()
   checks.check(
-    "active custom rule: resting pill stays Tap to speak (got \(keyboard.touchTestPillTitle ?? "nil"))",
+    "active custom rule: resting pill stays plain Tap to speak (got \(keyboard.touchTestPillTitle ?? "nil"))",
     keyboard.touchTestPillTitle == "Tap to speak"
   )
   checks.check(
@@ -1993,9 +1994,23 @@ private func checkActiveStyleRuleKeepsPlainPillTitle(_ checks: inout TouchChecks
     keyboard.touchTestPillAccessibilityLabel == "Tap to speak"
   )
   checks.check(
-    "active custom rule: options button still shows style indicator and value",
+    "active custom rule: options button still shows style indicator and value (dot=\(keyboard.touchTestOptionsIndicatorShown), value=\(keyboard.touchTestOptionsButton.accessibilityValue ?? "nil"))",
     keyboard.touchTestOptionsIndicatorShown
       && keyboard.touchTestOptionsButton.accessibilityValue == "Style WhatsApp"
+  )
+
+  // Selecting a raw rule with tone locked still keeps the resting pill plain while showing the options indicator.
+  defaults.set("0", forKey: keys[2])
+  keyboard.touchTestSelectStyleRule("rule-raw")
+  checks.check(
+    "active raw rule with tone locked: resting pill stays plain Tap to speak (title=\(keyboard.touchTestPillTitle ?? "nil"), a11y=\(keyboard.touchTestPillAccessibilityLabel ?? "nil"))",
+    keyboard.touchTestPillTitle == "Tap to speak"
+      && keyboard.touchTestPillAccessibilityLabel == "Tap to speak"
+  )
+  checks.check(
+    "active raw rule with tone locked: options button still shows style indicator and value (dot=\(keyboard.touchTestOptionsIndicatorShown), value=\(keyboard.touchTestOptionsButton.accessibilityValue ?? "nil"))",
+    keyboard.touchTestOptionsIndicatorShown
+      && keyboard.touchTestOptionsButton.accessibilityValue == "Style Raw Notes"
   )
 }
 
