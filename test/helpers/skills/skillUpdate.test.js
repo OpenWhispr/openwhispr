@@ -98,7 +98,7 @@ test("an update keeps every other frontmatter line byte for byte", (t) => {
 
 test(
   "an update preserves permissions of retained and edited files",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "Windows has no POSIX file modes" },
   (t) => {
     const { library, skillsDir } = playbook(t);
     const folder = path.join(skillsDir, NAME);
@@ -124,7 +124,8 @@ test(
   }
 );
 
-test("Undo restores the saved file permissions", { skip: process.platform === "win32" }, (t) => {
+test("Undo restores the saved file permissions", (t) => {
+  if (process.platform === "win32") return t.skip("Windows has no POSIX file modes");
   const { library, skillsDir } = playbook(t);
   writeFolder(skillsDir, NAME, { "scripts/run.sh": "#!/bin/sh\nprintf before\n" });
   const script = path.join(skillsDir, NAME, "scripts/run.sh");

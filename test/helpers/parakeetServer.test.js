@@ -28,7 +28,7 @@ function wavFromSeconds(spans) {
   buf.writeUInt32LE(dataSize, 40);
   let offset = 44;
   for (const span of spans) {
-    const amplitude = span.silent ? 0 : 8000;
+    const amplitude = span.amplitude ?? (span.silent ? 0 : 8000);
     for (let i = 0; i < span.seconds * SAMPLE_RATE; i++) {
       buf.writeInt16LE(i % 2 === 0 ? amplitude : -amplitude, offset);
       offset += 2;
@@ -61,6 +61,7 @@ function isAbortError(err) {
 function managerWith(fake) {
   const manager = new ParakeetServerManager();
   manager.isModelDownloaded = () => true;
+  manager.shouldUseCoreMl = () => false;
   manager.wsServer = Object.assign(fake, {
     activeTranscriptions: new Set(),
     stopSignal: new AbortController().signal,
@@ -523,4 +524,157 @@ test("transcribe forwards its abort signal into _ensureWav", async () => {
   assert.equal(seenSignal.aborted, false);
   controller.abort();
   assert.equal(seenSignal.aborted, true);
+});
+
+test("CoreML backend decodes multi-minute audio in one pass up to 300s and segments longer uploads with stitched timings", async () => {
+  const coreMlCalls = [];
+  const manager = new ParakeetServerManager();
+  manager.isModelDownloaded = () => true;
+  manager.shouldUseCoreMl = () => true;
+  manager.coreMlServer = {
+    maxConcurrentDecodes: 1,
+    activeTranscriptions: new Set(),
+    stopSignal: new AbortController().signal,
+    reserveTranscription: () => () => {},
+    async start() {},
+    async transcribe(samplesBuffer) {
+      coreMlCalls.push(samplesBuffer.length);
+      if (coreMlCalls.length === 1 && samplesBuffer.length === 60 * SAMPLE_RATE * 4) {
+        return {
+          text: "First point. Second point.",
+          elapsed: 50,
+          tokenTimings: [
+            { token: " First", startTime: 0.2, endTime: 0.6 },
+            { token: " point.", startTime: 0.6, endTime: 1.0 },
+            { token: " Second", startTime: 30.0, endTime: 30.5 },
+            { token: " point.", startTime: 30.5, endTime: 31.0 },
+          ],
+        };
+      }
+      const isFirstLong = coreMlCalls.length === 2;
+      return {
+        text: isFirstLong ? "First five minutes." : "Final minute.",
+        elapsed: 100,
+        tokenTimings: isFirstLong
+          ? [
+              { token: " First", startTime: 1.0, endTime: 1.4 },
+              { token: " five", startTime: 1.4, endTime: 1.8 },
+              { token: " minutes.", startTime: 1.8, endTime: 298.0 },
+            ]
+          : [
+              { token: " Final", startTime: 0.5, endTime: 0.9 },
+              { token: " minute.", startTime: 0.9, endTime: 55.0 },
+            ],
+      };
+    },
+  };
+
+  const oneMinute = await manager.transcribe(wavFromSeconds([{ seconds: 60 }]), {
+    modelName: "openwhispr-ribbon-1",
+  });
+  assert.equal(oneMinute.text, "First point. Second point.");
+  assert.deepEqual(coreMlCalls, [60 * SAMPLE_RATE * 4]);
+  assert.equal(oneMinute.sentenceTimings.length, 2);
+
+  const progress = [];
+  const sixMinutes = await manager.transcribe(wavFromSeconds([{ seconds: 360 }]), {
+    modelName: "openwhispr-ribbon-1",
+    onProgress: (p) => progress.push(p),
+  });
+  assert.equal(sixMinutes.text, "First five minutes. Final minute.");
+  assert.deepEqual(coreMlCalls.slice(1), [300 * SAMPLE_RATE * 4, 60 * SAMPLE_RATE * 4]);
+  assert.deepEqual(progress, [
+    { chunksCompleted: 0, chunksTotal: 2 },
+    { chunksCompleted: 1, chunksTotal: 2 },
+    { chunksCompleted: 2, chunksTotal: 2 },
+  ]);
+  assert.equal(sixMinutes.sentenceTimings.length, 2);
+  assert.equal(sixMinutes.sentenceTimings[0].startOffsetMs, 1000);
+  assert.equal(sixMinutes.sentenceTimings[1].startOffsetMs, 300500);
+});
+
+test("quiet speech (-64 dBFS) is transcribed while quiet noise decoding to empty is not retried", async () => {
+  // amplitude 20 / 32768 ~= 0.00061 RMS (-64.3 dBFS): above 0.0001 skip floor, below 0.001 retry floor
+  const quietSpeechFake = fakeWsServer([{ text: "quietly spoken sentence" }]);
+  const speechManager = managerWith(quietSpeechFake);
+  const speechResult = await speechManager.transcribe(
+    wavFromSeconds([{ seconds: 4, amplitude: 20 }])
+  );
+  assert.equal(speechResult.text, "quietly spoken sentence");
+  assert.equal(quietSpeechFake.calls.length, 1);
+
+  const quietNoiseFake = fakeWsServer([{ text: "" }]);
+  const noiseManager = managerWith(quietNoiseFake);
+  const noiseResult = await noiseManager.transcribe(
+    wavFromSeconds([{ seconds: 4, amplitude: 20 }])
+  );
+  assert.equal(noiseResult.text, "");
+  assert.equal(quietNoiseFake.calls.length, 1, "quiet room noise must not trigger a retry");
+
+  // amplitude 2 / 32768 ~= 0.000061 RMS (< 0.0001): skipped without calling the sidecar
+  const deadSilenceFake = fakeWsServer([]);
+  const silenceManager = managerWith(deadSilenceFake);
+  const silenceResult = await silenceManager.transcribe(
+    wavFromSeconds([{ seconds: 4, amplitude: 2 }])
+  );
+  assert.deepEqual(silenceResult, { text: "", elapsed: 0 });
+  assert.equal(deadSilenceFake.calls.length, 0);
+});
+
+test("CoreML WAV fast-path sends <=300s PCM16 WAV directly without JS float conversion and skips non-CoreML cacheOnly calls", async () => {
+  const wavCalls = [];
+  const floatCalls = [];
+  const manager = new ParakeetServerManager();
+  manager.isModelDownloaded = () => true;
+  manager.shouldUseCoreMl = () => false;
+
+  const skipped = await manager.transcribe(wavFromSeconds([{ seconds: 18 }]), {
+    modelName: "openwhispr-ribbon-1",
+    cacheOnly: true,
+    session: "sess-x",
+  });
+  assert.deepEqual(skipped, { text: "", elapsed: 0, skipped: true });
+
+  manager.shouldUseCoreMl = () => true;
+  manager.coreMlServer = {
+    maxConcurrentDecodes: 1,
+    activeTranscriptions: new Set(),
+    stopSignal: new AbortController().signal,
+    reserveTranscription: () => () => {},
+    async start() {},
+    async transcribeWav(buf, opts) {
+      wavCalls.push({ bytes: buf.length, opts });
+      return {
+        text: opts.cacheOnly ? "" : "Direct WAV decode.",
+        elapsed: 14,
+        tokenTimings: [{ token: " Direct", startTime: 0.1, endTime: 0.9 }],
+      };
+    },
+    async transcribe(samplesBuf) {
+      floatCalls.push(samplesBuf.length);
+      return { text: "Long segment.", elapsed: 40 };
+    },
+  };
+
+  const wav20s = wavFromSeconds([{ seconds: 20 }]);
+  const fastResult = await manager.transcribe(wav20s, {
+    modelName: "openwhispr-ribbon-1",
+    language: "en",
+    includeTimings: false,
+    session: "sess-1",
+    closeSession: true,
+  });
+  assert.equal(fastResult.text, "Direct WAV decode.");
+  assert.equal("sentenceTimings" in fastResult, false);
+  assert.equal(wavCalls.length, 1);
+  assert.equal(wavCalls[0].bytes, wav20s.length);
+  assert.equal(wavCalls[0].opts.includeTimings, false);
+  assert.equal(wavCalls[0].opts.session, "sess-1");
+  assert.equal(wavCalls[0].opts.closeSession, true);
+  assert.equal(floatCalls.length, 0);
+
+  const wav360s = wavFromSeconds([{ seconds: 360 }]);
+  const longResult = await manager.transcribe(wav360s, { modelName: "openwhispr-ribbon-1" });
+  assert.equal(longResult.text, "Long segment. Long segment.");
+  assert.deepEqual(floatCalls, [300 * SAMPLE_RATE * 4, 60 * SAMPLE_RATE * 4]);
 });

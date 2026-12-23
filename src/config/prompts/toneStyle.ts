@@ -6,6 +6,7 @@ import {
   type ToneStyles,
 } from "../toneStyle";
 import type { EnglishVariantTarget } from "../../utils/englishSpelling";
+import { BRITISH_DICTATION_INSTRUCTION } from "../cleanupPromptProfiles";
 import { getDefaultPromptText } from "./index";
 
 // What each tone does. Cleanup wraps it into the exact TONE_INSTRUCTIONS
@@ -185,12 +186,6 @@ interface CleanupLanguage {
   language?: string;
   cleanupEnglishVariant?: EnglishVariantTarget;
 }
-
-// British dictation habits that aren't spelling. Cleanup only, and never with a
-// custom cleanup prompt. A verbatim copy of openwhispr-api's
-// BRITISH_DICTATION_INSTRUCTION (lib/prompts.ts); change both together.
-const BRITISH_DICTATION_INSTRUCTION =
-  'In English text, write dates as 15 January 2026, write money in pounds or quid with £, and handle a dictated "full stop" as you would "period".';
 
 export function appendDefaultCleanupLines(
   prompt: string,

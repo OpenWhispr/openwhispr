@@ -354,6 +354,10 @@ class ParakeetManager {
     this.serverManager.refreshHotwordsSoon();
   }
 
+  warmUpForDictation(modelName) {
+    return this.serverManager?.warmUp?.(modelName) ?? Promise.resolve(false);
+  }
+
   supportsOnlineStreaming(modelName) {
     return getModelRuntime(modelName) === "online";
   }
@@ -453,8 +457,20 @@ class ParakeetManager {
       language: options.language,
       signal: options.signal,
       onProgress: options.onProgress,
+      includeTimings: options.includeTimings,
+      session: options.session,
+      closeSession: options.closeSession,
+      cacheOnly: options.cacheOnly,
     });
     const elapsed = Date.now() - startTime;
+
+    if (options.cacheOnly) {
+      return {
+        success: true,
+        text: "",
+        ...(result?.skipped ? { skipped: true } : {}),
+      };
+    }
 
     debugLogger.logSTTPipeline("transcribeLocalParakeet - completed", {
       elapsed,

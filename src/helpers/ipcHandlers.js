@@ -623,6 +623,7 @@ const {
   mapVerboseSegments,
 } = require("./uploadTimestamps");
 const { listLocalTranscriptionModels } = require("./localTranscriptionModels");
+const { listLocalCleanupModels, cleanupLocalTranscript } = require("./localTranscriptCleanup");
 
 // Canonicalize allowed dirs so realpath'd inputs match on macOS (/var -> /private/var).
 // Deliberately narrow: user-picked paths anywhere else are approved individually via
@@ -1113,6 +1114,7 @@ class IPCHandlers {
       };
     }
     this.dictationCleanupPrewarm = createLocalCleanupPrewarm(localModelManager);
+    this._syncedLocalCleanup = { model: null, prompt: undefined };
     this.dictationSpeechPrewarm = createLocalSpeechPrewarm({
       parakeetManager: this.parakeetManager,
       whisperManager: this.whisperManager,
@@ -1803,7 +1805,11 @@ class IPCHandlers {
       signal.throwIfAborted();
       const audioBuffer = fs.readFileSync(filePath);
       const result = isSherpaLocalProvider(options.provider)
-        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
+        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, {
+            includeTimings: false,
+            ...options,
+            signal,
+          })
         : await transcribeWithDictionary(
             this.whisperManager,
             audioBuffer,
@@ -1831,6 +1837,68 @@ class IPCHandlers {
       whisperManager: this.whisperManager,
       parakeetManager: this.parakeetManager,
     });
+  }
+
+  listLocalCleanupModels() {
+    const modelManager = require("./modelManagerBridge").default;
+    return listLocalCleanupModels({ modelManager });
+  }
+
+  async cleanupLocalTranscript(text, options = {}) {
+    void this.refreshEffectivePolicy();
+    if (
+      !productOperationAllowed(
+        this.effectivePolicyManager.getCurrent(),
+        app.getVersion(),
+        "process-local-reasoning"
+      )
+    )
+      throw Object.assign(
+        new Error(policyBlockedFailure(this.effectivePolicyManager.getCurrent()).error),
+        {
+          code: "DEVICE_POLICY_BLOCKED",
+        }
+      );
+    const controller = new AbortController();
+    this._productRequests.set(controller, {
+      channel: "process-local-reasoning",
+      args: [],
+      remote: false,
+    });
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    try {
+      signal.throwIfAborted();
+      const LocalReasoningService = require("../services/localReasoningBridge").default;
+      const dictionaryWords = this.databaseManager?.getDictionary?.() ?? [];
+      const result = await cleanupLocalTranscript(text, {
+        model: options.model,
+        language: options.language,
+        dictionaryWords,
+        syncedModelId: this._syncedLocalCleanup?.model ?? null,
+        syncedPrompt: this._syncedLocalCleanup?.prompt,
+        reasoningService: LocalReasoningService,
+        signal,
+      });
+      if (controller.signal.aborted) {
+        throw Object.assign(
+          new Error(policyBlockedFailure(this.effectivePolicyManager.getCurrent()).error),
+          { code: "DEVICE_POLICY_BLOCKED" }
+        );
+      }
+      return result;
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw Object.assign(
+          new Error(policyBlockedFailure(this.effectivePolicyManager.getCurrent()).error),
+          { code: "DEVICE_POLICY_BLOCKED" }
+        );
+      }
+      throw error;
+    } finally {
+      this._productRequests.delete(controller);
+    }
   }
 
   _resolveWhisperVadOptions(context) {
@@ -6916,6 +6984,7 @@ class IPCHandlers {
 
       try {
         const result = await this.parakeetManager.transcribeLocalParakeet(audioBlob, {
+          includeTimings: false,
           ...options,
           signal: this._productRequestContext.getStore().signal,
         });
@@ -9216,10 +9285,12 @@ class IPCHandlers {
             (prefs.hasEligibleTransforms === true &&
               this.windowManager?.hotkeyManager?.isWaylandXWaylandOnly?.() === true),
         });
-        this.dictationCleanupPrewarm.setModel(
-          localServer.cleanup,
-          localServer.cleanup ? prefs.localCleanupPrompt : undefined
-        );
+        const syncedCleanupPrompt = localServer.cleanup ? prefs.localCleanupPrompt : undefined;
+        this._syncedLocalCleanup = {
+          model: localServer.cleanup || null,
+          prompt: syncedCleanupPrompt,
+        };
+        this.dictationCleanupPrewarm.setModel(localServer.cleanup, syncedCleanupPrompt);
 
         if (localServer.cleanup) {
           setVars.CLEANUP_PROVIDER = "local";

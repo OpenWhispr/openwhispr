@@ -8,6 +8,22 @@ const FLUSH_WATCHDOG_MS = 1000;
 // A copy shorter than its recording by more than this lost frames to a render
 // loop that came up late or stalled; the WebM has them, so it wins.
 const COVERAGE_TOLERANCE_MS = 100;
+// FluidAudio's first 15s window plus its 4s silence-alignment search radius
+// completes by 17s; subsequent windows stride by ~13-14s.
+const CHECKPOINT_FIRST_SAMPLES = Math.round(17.5 * SAMPLE_RATE);
+const CHECKPOINT_STEP_SAMPLES = 14 * SAMPLE_RATE;
+
+let checkpointSessionSeq = 0;
+
+function concatInt16Chunks(chunks, total) {
+  const samples = new Int16Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    samples.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return samples;
+}
 
 // A 16 kHz mono PCM16 shadow of the batch MediaRecorder, so an offline local
 // engine decodes it as-is instead of waiting for FFmpeg to unpack WebM/Opus
@@ -17,7 +33,11 @@ const COVERAGE_TOLERANCE_MS = 100;
 export class PcmTap {
   constructor(
     workletUrl,
-    { maxSamples = SAMPLE_RATE * MAX_SECONDS, now = () => performance.now() } = {}
+    {
+      maxSamples = SAMPLE_RATE * MAX_SECONDS,
+      now = () => performance.now(),
+      onCheckpoint = null,
+    } = {}
   ) {
     this._chunks = [];
     this._samples = 0;
@@ -25,9 +45,15 @@ export class PcmTap {
     this._now = now;
     this._attachedAt = null;
     this._dropped = false;
+    this._closed = false;
     this._node = null;
     this._source = null;
     this._flushResolve = null;
+    this._onCheckpoint = typeof onCheckpoint === "function" ? onCheckpoint : null;
+    this._nextCheckpointSamples = CHECKPOINT_FIRST_SAMPLES;
+    this._checkpointInFlight = false;
+    this._hasSession = false;
+    this._sessionId = this._onCheckpoint ? `tap-${Date.now()}-${++checkpointSessionSeq}` : null;
     this._context = new AudioContext({ sampleRate: SAMPLE_RATE });
     // Not awaited: resume() can hang when the output device is wedged.
     if (this._context.state === "suspended") this._context.resume().catch(() => {});
@@ -62,6 +88,37 @@ export class PcmTap {
       return;
     }
     this._chunks.push(chunk);
+    if (
+      this._onCheckpoint &&
+      !this._closed &&
+      !this._checkpointInFlight &&
+      this._samples >= this._nextCheckpointSamples
+    ) {
+      this._nextCheckpointSamples = this._samples + CHECKPOINT_STEP_SAMPLES;
+      this._sendCheckpoint();
+    }
+  }
+
+  _sendCheckpoint() {
+    const snapshot = concatInt16Chunks(this._chunks, this._samples);
+    this._checkpointInFlight = true;
+    Promise.resolve()
+      .then(() => buildWav(snapshot, SAMPLE_RATE).arrayBuffer())
+      .then((wavBuffer) => {
+        if (this._closed || !this._onCheckpoint) return null;
+        this._hasSession = true;
+        return this._onCheckpoint(wavBuffer, this._sessionId);
+      })
+      .then((res) => {
+        if (res?.skipped) {
+          this._hasSession = false;
+          this._onCheckpoint = null;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this._checkpointInFlight = false;
+      });
   }
 
   // Feeds the recorder's stream, or moves the tap onto a replacement mic.
@@ -76,6 +133,7 @@ export class PcmTap {
   // in for the WebM: the worklet failed to load, the recording ran too long,
   // the flush never arrived, or the copy is shorter than the recording.
   async stop() {
+    this._closed = true;
     let watchdog;
     const flushed = await Promise.race([
       this._ready.then(() => {
@@ -94,18 +152,17 @@ export class PcmTap {
     const covered =
       attachedAt !== null &&
       total >= ((this._now() - attachedAt - COVERAGE_TOLERANCE_MS) / 1000) * SAMPLE_RATE;
+    const sessionId = this._hasSession ? this._sessionId : null;
     this.close();
     if (!flushed || dropped || !covered || total === 0) return null;
-    const samples = new Int16Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      samples.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return buildWav(samples, SAMPLE_RATE);
+    const wav = buildWav(concatInt16Chunks(chunks, total), SAMPLE_RATE);
+    if (sessionId) wav.sessionId = sessionId;
+    return wav;
   }
 
   close() {
+    this._closed = true;
+    this._onCheckpoint = null;
     this._chunks = [];
     this._samples = 0;
     this._node?.disconnect();
