@@ -640,6 +640,40 @@ const controlPrefix = {
   think: false,
 };
 
+test("selecting control immediately after app startup can prefill the idle model", async (t) => {
+  const { modelManager, modelId, calls, restarts } = await setup(t);
+  await modelManager.stopServer();
+  assert.equal(await modelManager.prewarmServer(modelId), true);
+  const { signal } = new AbortController();
+  assert.equal(await modelManager.prewarmControl(modelId, controlPrefix, signal), true);
+  assert.equal(calls.completions, 1);
+  assert.deepEqual(restarts, [16384]);
+});
+
+test("a chat joining app startup still has priority over control prefill", async (t) => {
+  const { modelManager, serverManager, modelId, calls, restarts } = await setup(t);
+  const path = serverManager.modelPath;
+  const options = await modelManager.serverStartOptions(modelManager.findModelById(modelId));
+  await modelManager.stopServer();
+  const ready = Promise.withResolvers();
+  const spawned = Promise.withResolvers();
+  const doStart = serverManager._doStart;
+  serverManager._doStart = async (...args) => {
+    spawned.resolve();
+    await ready.promise;
+    await doStart(...args);
+  };
+  const warming = modelManager.prewarmServer(modelId);
+  await spawned.promise;
+  const chat = serverManager.start(path, options);
+  ready.resolve();
+  await Promise.all([warming, chat]);
+  const { signal } = new AbortController();
+  assert.equal(await modelManager.prewarmControl(modelId, controlPrefix, signal), false);
+  assert.equal(calls.completions, 0);
+  assert.deepEqual(restarts, [16384]);
+});
+
 test("control prefill uses the actual tool prefix once and leaves a matching chat server ready", async (t) => {
   const { modelManager, serverManager, modelId, calls, restarts, completionBody } = await setup(t);
   await modelManager.stopServer();

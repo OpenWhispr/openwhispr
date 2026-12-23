@@ -24,6 +24,15 @@ const actionInput = z.strictObject({
   steps: z.array(backgroundStep).length(1).optional(),
 });
 
+// Before the first inspection there are no valid control IDs. Advertising act
+// here caused smaller models to keep guessing IDs until the request timed out.
+export const scopedInspection = {
+  name: DESKTOP_ACTION_TOOL,
+  parameters: z.toJSONSchema(z.strictObject({ action: z.enum(["observe"]) }), {
+    target: "openapi-3.0",
+  }),
+};
+
 // Fresh reads and non-submission are enforced at dispatch. Accept the
 // internal plan's explicit flags without spending model tokens on them.
 const backgroundAction = actionInput.extend({

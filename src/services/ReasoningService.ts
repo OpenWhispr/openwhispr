@@ -39,7 +39,7 @@ import {
   VoiceNoteLookups,
 } from "./voice/voiceNotes";
 import { getAIModel } from "./ai/providers";
-import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
+import { localServerFetch, startLocalServer, type LocalPromptOptions } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
 import {
   DICTATION_INFERENCE_SCOPES,
@@ -1240,7 +1240,7 @@ class ReasoningService extends BaseReasoningService {
     provider: string,
     config: ReasoningConfig & {
       systemPrompt: string;
-      cacheDesktopPrompt?: boolean;
+      localPrompt?: LocalPromptOptions;
       /** Images tools attach mid-turn; read before every step. */
       stepImages?: readonly ChatImageAttachment[];
       /** Rechecked before each step so mid-turn opt-out or policy revocation stops resending images. */
@@ -1385,11 +1385,7 @@ class ReasoningService extends BaseReasoningService {
                 reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
                 ...(isLocalProvider
                   ? {
-                      fetch: localServerFetch(
-                        model,
-                        config.disableThinking,
-                        config.cacheDesktopPrompt
-                      ),
+                      fetch: localServerFetch(model, config.disableThinking, config.localPrompt),
                     }
                   : {}),
               }),

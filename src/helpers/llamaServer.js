@@ -352,6 +352,7 @@ class LlamaServerManager {
     const draftSpecType = resolveDraftSpecType(options);
     const request = {
       modelPath,
+      foreground: !options.prewarm,
       // A change in drafter or prompt-lookup mode for the same model must still
       // restart the server so the new speculative-decoding flags take effect.
       draftModelPath: options.draftModelPath || null,
@@ -377,7 +378,10 @@ class LlamaServerManager {
         const starting = this.startingRequest;
         if (servesRequest(starting, request) && !starting.preemption?.signal.aborted) {
           // A foreground caller now owns the startup and its handoff to inference.
-          if (!options.prewarm) starting.preemption = null;
+          if (request.foreground) {
+            starting.foreground = true;
+            starting.preemption = null;
+          }
           this.cancelDeferredStop();
           return this.startupPromise;
         }
@@ -403,7 +407,7 @@ class LlamaServerManager {
         // inference(), so asking for the running server is its only activity.
         this.cancelDeferredStop();
         this.resetIdleTimer();
-        if (!speculative) this._handOff();
+        if (request.foreground) this._handOff();
         return;
       }
 
@@ -451,7 +455,9 @@ class LlamaServerManager {
         this.draftModelPath = request.draftModelPath;
         this.draftSpecType = request.draftSpecType;
         this.speculativePromptLookup = request.speculativePromptLookup;
-        if (!request.preemption) this._handOff();
+        // An app-start warmup is non-preemptible but has no pending inference.
+        // Reserve the port only if a foreground caller started or joined it.
+        if (request.foreground) this._handOff();
       } catch (error) {
         if (startupSignal?.aborted) await this.stop();
         throw error;

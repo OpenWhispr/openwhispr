@@ -189,6 +189,7 @@ import {
   sameScopedWindow,
   scopedDesktopCommand,
   scopedDesktopTools,
+  scopedInspection,
   scopedTarget,
 } from "./localDesktopTools";
 import type { ContainerScope } from "../../types/chat";
@@ -2248,7 +2249,14 @@ export function createChatTurnEngine(
             llmConfig.provider,
             {
               systemPrompt,
-              cacheDesktopPrompt,
+              localPrompt: cacheDesktopPrompt
+                ? {
+                    cachePrompt: true,
+                    toolSchema: scopedCommand
+                      ? () => (initialInspections ? undefined : scopedInspection)
+                      : undefined,
+                  }
+                : undefined,
               // Policy and managed enforcement judge the scope that actually
               // answers: the agent window's Chat fallback as Chat, and the vision
               // override as the agent scope whose image lane it is.
@@ -2268,6 +2276,16 @@ export function createChatTurnEngine(
               localToolReceipt: desktopRequest
                 ? (steps) => {
                     if (!canShareScreen()) return;
+                    // One correction is enough to request a fresh observation.
+                    // Never execute a guessed ID or spend the entire tool budget
+                    // on the same rejected call.
+                    if (
+                      cacheDesktopPrompt &&
+                      scopedCommand &&
+                      !initialInspections &&
+                      rejectedCalls >= 2
+                    )
+                      return t("agentWindow.desktopStepsUnconfirmed");
                     if (
                       scopedCommand &&
                       scopedCommand.kind !== "open" &&

@@ -5,7 +5,7 @@ import { applyThinkingSuppression } from "../../services/ai/thinkingSuppression"
 import { createOpenDesktopTargetTool } from "../../services/tools/openDesktopTargetTool";
 import type { ControlWarmupPrompt } from "../../types/electron";
 import { getCachedPlatform } from "../../utils/platform";
-import { SCOPED_DESKTOP_DEFINITIONS } from "./localDesktopTools";
+import { SCOPED_DESKTOP_DEFINITIONS, scopedInspection } from "./localDesktopTools";
 
 // Warm only the stable CPU prefix. The real turn adds user instructions,
 // dictionary, history and attachments. No executor crosses the IPC boundary.
@@ -25,7 +25,10 @@ export async function prewarmDesktopControl(
   // Foreground Control also offers skills, notes and connectors. Only the
   // first tool and the built-in opening instruction are common to those turns.
   const background = mode === "background";
-  const definitions = background ? SCOPED_DESKTOP_DEFINITIONS : [createOpenDesktopTargetTool()];
+  const [launcher, controls] = SCOPED_DESKTOP_DEFINITIONS;
+  const definitions = background
+    ? [launcher, { ...controls, ...scopedInspection }]
+    : [createOpenDesktopTargetTool()];
   const system = background
     ? getScopedDesktopPrompt(SCOPED_DESKTOP_DEFINITIONS)
     : getDefaultPromptText("chatAgent");

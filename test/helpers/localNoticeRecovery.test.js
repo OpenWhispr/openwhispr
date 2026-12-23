@@ -450,6 +450,35 @@ test("a Windows focus probe alone is not a modal overlay", async (t) => {
   assert.equal(result.reply, complete);
 });
 
+test("the cold Windows request advertises inspection before it exposes any control IDs", async (t) => {
+  const result = await replay(t, {
+    warmMode: "background",
+    calls: [observe, dismiss],
+    change(obs) {
+      obs.frontmostPid = null;
+    },
+  });
+  const controls = result.sent.map(
+    (body) =>
+      body.tools.find((tool) => tool.function.name === "desktop_action").function.parameters
+        .properties
+  );
+  assert.deepEqual(controls[0].action.enum, ["observe"]);
+  assert.equal(controls[0].steps, undefined);
+  assert.deepEqual(controls[1].action.enum, ["observe", "act"]);
+  assert.ok(controls[1].steps);
+  assert.deepEqual(result.clicks, ["Dismiss"]);
+});
+
+test("repeated control guesses stop before dispatch instead of running until timeout", async (t) => {
+  const result = await replay(t, { calls: [dismiss, dismiss, dismiss, observe] });
+  assert.equal(result.requests, 2);
+  assert.deepEqual(result.clicks, []);
+  assert.deepEqual(result.observations, []);
+  assert.ok(result.reply);
+  assert.notEqual(result.reply, complete);
+});
+
 test("a click rejected before observation does not disable exact recovery", async (t) => {
   const result = await replay(t, { calls: [dismiss, observe, dismiss, dismiss] });
   assert.deepEqual(result.clicks, ["Dismiss", "Mark ready"]);
