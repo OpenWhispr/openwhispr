@@ -1618,6 +1618,23 @@ test("calendar connection prompts stay available to the model but only connected
   }
 });
 
+test("a missing local assistant model points to settings before a signed-in Chat can send", async (t) => {
+  const fixture = await setup(t, { options: { inferenceScope: "dictationAgent" } });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    isSignedIn: true,
+    chatAgentMode: "openwhispr",
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentModel: "",
+  });
+  const cloud = t.mock.method(fixture.service, "processTextStreamingCloud", async function* () {});
+  const content = "Summarize this private selection";
+  await fixture.engine.send(content, [{ id: "u", role: "user", content }]);
+  assert.equal(cloud.mock.callCount(), 0);
+  assert.equal(fixture.messages().at(-1).error?.settingsTarget, "llms");
+});
+
 test("an opted-out automatic image, controls and title never reach a model, but a manual region does", async (t) => {
   const fixture = await setup(t, { options: { inferenceScope: "dictationAgent" } });
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");

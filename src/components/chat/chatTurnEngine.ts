@@ -864,7 +864,12 @@ export function createChatTurnEngine(
       if (llmMode === "local" && !llmConfig.model.trim()) {
         const downloading = await isPendingAssistantModelDownloading();
         if (cancelled()) return;
-        answerWithLine(t(downloading ? "chat.localModelDownloading" : "chat.localModelMissing"));
+        if (downloading) answerWithLine(t("chat.localModelDownloading"));
+        else if (llmConfig.scope === "dictationAgent") {
+          answerWithLine(t("agentWindow.call.setup.reasons.brain-not-downloaded"), {
+            settingsTarget: "llms",
+          });
+        } else answerWithLine(t("chat.localModelMissing"));
         return;
       }
 
