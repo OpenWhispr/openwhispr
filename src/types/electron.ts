@@ -417,6 +417,8 @@ export type ProxyTranscriptionResult<SuccessFields = unknown> =
 export interface AuthTokenState {
   token: string | null;
   generation: number;
+  /** True when an encrypted token exists on disk but cannot be decrypted until the keychain unlocks. */
+  locked?: boolean;
 }
 
 export interface AuthTokenMutationResult extends AuthTokenState {
@@ -962,7 +964,7 @@ export interface NoteMutationResult {
   success: boolean;
   note?: NoteItem;
   error?: string;
-  code?: MoveRefusalCode;
+  code?: MoveRefusalCode | "AUTH_CONTEXT_CHANGED";
 }
 
 export interface WorkspaceScope {
@@ -2141,6 +2143,8 @@ declare global {
     commitHeldSpaceDeletes?: () => Promise<void>;
     /** False when something isn't stored. */
     savePendingNoteEdits?: () => Promise<boolean>;
+    /** Flushes pending saves for a note (or all notes) and reports whether failed writes remain. */
+    settleNoteSaves?: (noteId?: number) => Promise<boolean>;
     saveLiveTranscript?: () => Promise<boolean>;
     electronAPI: {
       // Basic window operations
@@ -2588,7 +2592,12 @@ declare global {
         spaceId?: number | null,
         transcript?: string | null,
         writeGuard?: NoteWriteGuard
-      ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
+      ) => Promise<{
+        success: boolean;
+        note?: NoteItem;
+        error?: string;
+        code?: "AUTH_CONTEXT_CHANGED";
+      }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
         noteType?: string | null,
@@ -3087,6 +3096,7 @@ declare global {
       // Cross-window sync events
       emitSyncEvent?: (name: string, payload?: unknown) => Promise<{ success: boolean }>;
       onSyncEvent?: (callback: (event: { name: string; payload?: unknown }) => void) => () => void;
+      settleNoteSaves?: (noteId?: number) => Promise<{ hasFailed: boolean }>;
 
       // Database event listeners
       onTranscriptionAdded?: (callback: (item: TranscriptionItem) => void) => () => void;

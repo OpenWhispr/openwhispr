@@ -234,6 +234,7 @@
       "title": "Unsaved changes",
       "message": "Some of your latest changes aren't saved",
       "detail": "OpenWhispr couldn't save your latest note edits or meeting transcript. Keep it open to copy them somewhere safe, or quit and lose them.",
+      "retryDetail": "OpenWhispr couldn't save your latest note edits or meeting transcript while quitting. Try saving again, or quit and lose them.",
       "stay": "Keep OpenWhispr Open",
       "quit": "Quit Anyway"
     },

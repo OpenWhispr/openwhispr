@@ -1,6 +1,10 @@
 import { forgetHeldSpaces, isSpaceHeld } from "../lib/heldSpaceDeletes";
 import { forgetHeldTeams } from "../lib/heldTeamDeletes";
-import { dropUnsavedNoteWrites } from "../lib/unsavedNoteWrites";
+import {
+  dropUnsavedNoteWrites,
+  notifyLocalNoteDeleted,
+  resetUnsavedNoteWrites,
+} from "../lib/unsavedNoteWrites";
 import { create } from "zustand";
 import logger from "../utils/logger";
 import { syncService } from "../services/SyncService.js";
@@ -744,6 +748,7 @@ export function resetForAccountChange(): void {
   pickedNoteId = null;
   pickedContext = null;
   notesDeletedHere.clear();
+  resetUnsavedNoteWrites();
   // The next account's first scope reads the spaces again, even one that names
   // the same workspaces (the same account signing back in).
   publishedScopeKey = null;
@@ -1299,6 +1304,15 @@ function rememberNotesDeletedHere(ids: Iterable<number>): void {
   for (const id of ids) notesDeletedHere.set(id, now);
 }
 
+export function markNoteDeletedHere(id: number): () => void {
+  const previous = notesDeletedHere.get(id);
+  rememberNotesDeletedHere([id]);
+  return () => {
+    if (previous === undefined) notesDeletedHere.delete(id);
+    else notesDeletedHere.set(id, previous);
+  };
+}
+
 export function wasNoteDeletedHere(id: number): boolean {
   const at = notesDeletedHere.get(id);
   return at != null && Date.now() - at < NOTE_DELETED_HERE_TTL_MS;
@@ -1315,7 +1329,10 @@ export async function deleteFolder(id: number): Promise<{ success: boolean; erro
   // Before the teardown closes an open note in the folder, which sends its pending save.
   const deletedIds = [...(result.noteIds ?? []), ...teardown.removedNotes.map((note) => note.id)];
   rememberNotesDeletedHere(deletedIds);
-  for (const noteId of deletedIds) dropUnsavedNoteWrites(noteId);
+  for (const noteId of deletedIds) {
+    dropUnsavedNoteWrites(noteId);
+    notifyLocalNoteDeleted(noteId);
+  }
   persistExpandedContainers(teardown.expandedContainers);
   useNoteStore.setState({
     notesByContainer: teardown.notesByContainer,

@@ -129,6 +129,16 @@ test("the install deadline starts once main has saved the app's work, however lo
     installing = updater.installUpdate();
   });
   await React.act(async () => {
+    answer({ success: false, message: "No update available to install" });
+    await assert.rejects(installing, /No update available to install/);
+  });
+  assert.equal(updater.isInstalling, false, "non-coded failure clears installing state");
+  assert.equal(deadlines.length, 0, "non-coded failure does not arm stall timer");
+
+  await React.act(async () => {
+    installing = updater.installUpdate();
+  });
+  await React.act(async () => {
     answer({ success: true });
     await installing;
   });

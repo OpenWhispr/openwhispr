@@ -203,7 +203,14 @@ function hasUnpushedNoteEdits(note: NoteItem): boolean {
 // the cloud's copy, it would replace that copy here and, on its revision, in the cloud.
 async function hasUnpushedNoteText(local: NoteItem): Promise<boolean> {
   if (hasUnpushedNoteEdits(local)) return true;
-  await settleNoteSaves();
+  let hasFailed = false;
+  if (window.electronAPI?.settleNoteSaves) {
+    const settled = await window.electronAPI.settleNoteSaves(local.id).catch(() => null);
+    hasFailed = Boolean(settled?.hasFailed);
+  } else {
+    hasFailed = await settleNoteSaves(local.id);
+  }
+  if (hasFailed) return true;
   const current = await window.electronAPI.getNote?.(local.id);
   return !!current && hasUnpushedNoteEdits(current);
 }

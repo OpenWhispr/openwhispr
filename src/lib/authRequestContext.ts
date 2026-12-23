@@ -7,6 +7,7 @@ const AUTH_REQUEST_GENERATION = "openWhisprAuthGeneration";
 export interface AuthTokenState {
   token: string | null;
   generation: number;
+  locked?: boolean;
 }
 
 export interface AuthTokenStateEvent {
@@ -173,13 +174,21 @@ export function subscribeAuthBoundary(onChange: () => void): () => void {
  */
 export function subscribeAccountLeft(onLeft: () => void): () => void {
   let hadToken = snapshot.hasToken;
-  let accountId: string | null | undefined;
+  let accountId: string | null | undefined =
+    (snapshot.sessionResolved ? snapshot.sessionUserId : snapshot.offlineAccount?.userId) ??
+    undefined;
+  let active = true;
+  let broadcastReceived = false;
   const unsubscribeAuth = subscribeAuthRequestContext(() => {
     const signedOut = hadToken && !snapshot.hasToken;
     hadToken = snapshot.hasToken;
-    if (signedOut) onLeft();
+    if (signedOut) {
+      accountId = null;
+      onLeft();
+    }
   });
   const unsubscribeScope = window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    broadcastReceived = true;
     const left = accountId != null && accountId !== scope.accountId;
     accountId = scope.accountId;
     if (left) onLeft();
@@ -187,10 +196,13 @@ export function subscribeAccountLeft(onLeft: () => void): () => void {
   void window.electronAPI
     ?.getDatabaseAccountScope?.()
     .then((scope) => {
-      if (accountId === undefined) accountId = scope.accountId;
+      if (active && !broadcastReceived && accountId === undefined) {
+        accountId = scope.accountId;
+      }
     })
     .catch(() => {});
   return () => {
+    active = false;
     unsubscribeAuth();
     unsubscribeScope?.();
   };
@@ -261,6 +273,7 @@ export async function readAuthTokenState(): Promise<AuthTokenState> {
   const normalized = {
     token: typeof state.token === "string" && state.token ? state.token : null,
     generation: state.generation,
+    ...(state.locked ? { locked: true } : {}),
   };
   observeAuthTokenState(normalized);
   return normalized;
@@ -300,6 +313,11 @@ export async function assertAuthRequestCurrent(
 
 export async function prepareAuthRequest<T extends AuthRequest>(request: T): Promise<T> {
   const state = await readAuthTokenState();
+  if (state.locked && isGetSessionRequest(request)) {
+    throw Object.assign(new Error("Stored credential is locked until the keychain is available"), {
+      code: "AUTH_TOKEN_LOCKED",
+    });
+  }
   const headers = new Headers(request.headers);
   headers.delete("Cookie");
   if (state.token) headers.set("Authorization", `Bearer ${state.token}`);
@@ -678,7 +696,7 @@ export function hasValidatedAuthContext(): boolean {
 
 export async function isSignedOutGeneration(generation: number): Promise<boolean> {
   const state = await readAuthTokenState();
-  return state.generation === generation && state.token === null;
+  return state.generation === generation && state.token === null && !state.locked;
 }
 
 export async function assertAuthGenerationCurrent(generation: number): Promise<void> {

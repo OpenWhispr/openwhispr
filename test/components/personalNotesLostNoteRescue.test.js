@@ -71,6 +71,7 @@ const MOCKS = {
     export const revealContainer = () => {};
     export const createFolder = async () => ({ success: false });
     export const getNoteFromStore = () => note();
+    export const markNoteDeletedHere = () => () => {};
     export const markNoteEdited = () => {};
     export const openNote = (copy) => globalThis.__opened.push(copy);
     export const wasNoteDeletedHere = (id) => globalThis.__deletedHere.has(id);

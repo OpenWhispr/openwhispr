@@ -234,6 +234,7 @@
       "title": "Cambios sin guardar",
       "message": "Algunos de tus últimos cambios no se han guardado",
       "detail": "OpenWhispr no ha podido guardar tus últimas ediciones de notas o la transcripción de la reunión. Mantenlo abierto para copiarlas en un lugar seguro, o sal y piérdelas.",
+      "retryDetail": "OpenWhispr no pudo guardar tus últimos cambios en las notas ni la transcripción de la reunión al salir. Intenta guardar de nuevo, o sal y piérdelos.",
       "stay": "Mantener OpenWhispr abierto",
       "quit": "Salir de todos modos"
     },

@@ -2299,14 +2299,16 @@ test("a pull stores text still being typed, and asks which copy to keep", async 
     updated_at: "2020-01-01 00:00:00",
   });
   const opened = db.getNote(id);
-  setNoteEditorFlush(() => {
+  t.after(() => setNoteEditorFlush(null));
+  setNoteEditorFlush((noteId) => {
+    if (noteId != null && noteId !== id) return;
     setNoteEditorFlush(null);
     const write = { noteId: id, updates: { content: "typed here" } };
     void sendNoteWrite(
       write,
       opened,
-      async ({ noteId, updates }) => ({
-        result: await api.updateNote(noteId, updates),
+      async ({ noteId: targetId, updates }) => ({
+        result: await api.updateNote(targetId, updates),
         kept: true,
       }),
       async () => true
@@ -2318,6 +2320,39 @@ test("a pull stores text still being typed, and asks which copy to keep", async 
   assert.equal(db.getNote(id).content, "typed here");
   assert.ok(readNoteConflictIds().has("typed-in"), "the conflict banner offers both");
   assert.equal(cloud.notes().find((note) => note.id === row.id).content, "typed on another device");
+});
+
+test("a pull in another window settles via main IPC and preserves conflict detection on failed saves", async (t) => {
+  const ctx = await setup(t, { team: true });
+  if (!ctx) return;
+  const { db, cloud, api, service } = ctx;
+
+  const row = cloud.seedNote({
+    client_note_id: "cross-window-typed",
+    title: "Cross window",
+    content: "cloud edit",
+  });
+  const id = insertCloudCopy(db, {
+    client_note_id: "cross-window-typed",
+    cloud_id: row.id,
+    space_id: ctx.team.id,
+    content: "old",
+    cloud_updated_at: "2020-01-01T00:00:00.000Z",
+    updated_at: "2020-01-01 00:00:00",
+  });
+
+  const settledIds = [];
+  api.settleNoteSaves = async (noteId) => {
+    settledIds.push(noteId);
+    // Simulate a failed save still sitting in the control panel's memory.
+    return { hasFailed: noteId === id };
+  };
+
+  await service.syncAll(true);
+
+  assert.ok(settledIds.length >= 1 && settledIds.every((settledId) => settledId === id));
+  assert.equal(db.getNote(id).content, "old", "cloud pull does not overwrite note with failed local write");
+  assert.ok(readNoteConflictIds().has("cross-window-typed"), "conflict banner surfaces for failed write");
 });
 
 test("a skipped upsert leaves another row's conflict alone", async (t) => {

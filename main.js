@@ -292,7 +292,8 @@ const quitSave = createQuitSave({
   getPage: () =>
     isLiveWindow(windowManager?.controlPanelWindow) ? windowManager.controlPanelWindow : null,
   // Reset app data closes the database before it restarts the app.
-  canSave: () => ipcHandlers?.databaseManager?.db?.open !== false,
+  canSave: () =>
+    ipcHandlers?.isAppResetting !== true && ipcHandlers?.databaseManager?.db?.open !== false,
   showMessageBox: (...args) => dialog.showMessageBox(...args),
   t: (key) => i18nMain.t(key),
   onStay: () => void windowManager.showControlPanel(),
@@ -1233,7 +1234,7 @@ async function exchangeSignedTokenForRawBearer(signedToken) {
 // to the normal sign-in flow.
 async function migrateCookieToBearerToken() {
   const tokenStore = require("./src/helpers/tokenStore");
-  if (tokenStore.get()) return;
+  if (tokenStore.get() || tokenStore.getState?.().locked) return;
 
   const cookieName = getOauthCookieName();
   const authUrl = resolveAuthUrl();
