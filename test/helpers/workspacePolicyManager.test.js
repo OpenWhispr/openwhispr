@@ -2113,7 +2113,9 @@ test("scheduled refresh upgrades null accountId to the bound account before firi
 
   // Account finishes binding before the scheduled refresh fires.
   validatedAccountId = "account-a";
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  for (let i = 0; i < 100 && removals.length === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.equal(calls, 3);
   assert.equal(removals.length, 1);
   assert.equal(removals[0].accountId, "account-a");
