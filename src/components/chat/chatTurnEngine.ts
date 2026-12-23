@@ -183,8 +183,10 @@ import { readCaretResponse } from "./caretResponse";
 import {
   clickReceipt,
   dismissalHint,
+  endsWithScopedInspection,
   finishScopedCommand,
   rejectedBeforeDispatch,
+  sameScopedWindow,
   scopedDesktopCommand,
   scopedDesktopTools,
   scopedTarget,
@@ -1089,6 +1091,7 @@ export function createChatTurnEngine(
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
       const clickedButtons: { app: string; name: string }[] = [];
       let observedTarget: ReturnType<typeof scopedTarget>;
+      let initialInspections = 0;
       let verifiedField: { app: string; name: string } | undefined;
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
@@ -1255,12 +1258,25 @@ export function createChatTurnEngine(
                 ...desktopOptions,
                 observationHint: (obs) => {
                   if (!scopedCommand) return;
-                  observedTarget = scopedTarget(
+                  const next = scopedTarget(
                     scopedCommand,
                     obs,
                     pendingDesktopClick(scopedCommand, clickedButtons)
                   );
-                  if (!clickedButtons.length) return dismissalHint(scopedCommand, obs);
+                  if (clickedButtons.length) {
+                    observedTarget = next;
+                    return;
+                  }
+                  initialInspections++;
+                  const conflicting =
+                    initialInspections > 1 &&
+                    (!observedTarget ||
+                      !next ||
+                      !sameScopedWindow(observedTarget, next) ||
+                      observedTarget.name !== next.name ||
+                      observedTarget.id !== next.id);
+                  observedTarget = conflicting ? null : next;
+                  return dismissalHint(scopedCommand, obs);
                 },
                 onButtonClick: localControl ? (button) => clickedButtons.push(button) : undefined,
                 onVerifiedField: localControl
@@ -2247,13 +2263,13 @@ export function createChatTurnEngine(
                       scopedCommand &&
                       scopedCommand.kind !== "open" &&
                       observedTarget !== undefined &&
-                      steps.length === rejectedCalls + 1 &&
-                      steps.every(
-                        (step) => step.toolCalls.length === 1 && step.toolResults.length === 1
-                      ) &&
-                      typeof steps.at(-1)?.toolResults[0].output === "string"
+                      endsWithScopedInspection(steps, rejectedCalls)
                     ) {
-                      if (observedTarget === null) return t("agentWindow.desktopStepsUnconfirmed");
+                      if (
+                        observedTarget === null ||
+                        steps.at(-1)?.toolResults.length !== initialInspections
+                      )
+                        return t("agentWindow.desktopStepsUnconfirmed");
                       return finishScopedCommand(
                         scopedCommand,
                         observedTarget,

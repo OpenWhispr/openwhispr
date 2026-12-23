@@ -4,6 +4,7 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 
 const app = "OrchidLab";
 const prompt = "Click the Mark ready button in OrchidLab. If a notice blocks it, dismiss it first.";
+const navigation = "Click the Next button in OrchidLab, then click Finish on the next page.";
 const observe = { action: "observe" };
 const dismiss = { action: "act", steps: [{ type: "click", elementId: 2 }] };
 
@@ -20,6 +21,16 @@ function observation(scene) {
       ["Button", "Next"],
       ["Edit", "Message"],
       ["MenuItem", "System"],
+    ],
+    start: [
+      ["Window", app],
+      ["Edit", "Message"],
+      ["Button", "Mark ready"],
+      ["Button", "Next"],
+    ],
+    details: [
+      ["Window", app],
+      ["Button", "Finish"],
     ],
     ready: [["MenuItem", "System"]],
   };
@@ -47,6 +58,8 @@ async function replay(
   {
     model = "gpt-oss-20b-mxfp4",
     provider = "openai-oss",
+    request = prompt,
+    scene = "alert",
     calls = [observe],
     change = () => {},
     voice,
@@ -55,11 +68,12 @@ async function replay(
   } = {}
 ) {
   const clicks = [];
-  let scene = "alert";
+  let launches = 0;
   let snapshot;
   const observations = [];
   const desktopAgent = {
     openTarget: async () => {
+      launches++;
       throw new Error("Unexpected launch");
     },
     getObservation: async ({ forceFresh }) => {
@@ -79,7 +93,10 @@ async function replay(
       clicks.push(name);
       if (name === "Dismiss") scene = "home";
       if (name === "Mark ready") scene = "ready";
-      const { elements, elementSummary } = observation(scene);
+      if (name === "Next") scene = "details";
+      if (name === "Finish") scene = "ready";
+      snapshot = observation(scene);
+      const { elements, elementSummary } = snapshot;
       return {
         ok: true,
         status: "completed_batch",
@@ -126,14 +143,15 @@ async function replay(
     const call = calls[requests++];
     const delta = call
       ? {
-          tool_calls: [
-            {
-              index: 0,
-              id: "tool" + requests,
-              type: "function",
-              function: { name: "desktop_action", arguments: JSON.stringify(call) },
+          tool_calls: [call].flat().map((args, index) => ({
+            index,
+            id: `tool-${requests}-${index}`,
+            type: "function",
+            function: {
+              name: args.target ? "open_desktop_target" : "desktop_action",
+              arguments: JSON.stringify(args),
             },
-          ],
+          })),
         }
       : { content: "I couldn’t locate a “Mark ready” button in the current view of OrchidLab." };
     const event = { choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }] };
@@ -141,7 +159,7 @@ async function replay(
       headers: { "content-type": "text/event-stream" },
     });
   });
-  const user = { id: "u", role: "user", content: prompt };
+  const user = { id: "u", role: "user", content: request };
   let messages = [user];
   const engine = createChatTurnEngine(
     () => ({
@@ -171,8 +189,13 @@ async function replay(
     onToolCalls() {},
     onEnd() {},
   };
-  await engine.send(prompt, [user], voice ? { voice: { replyLanguage: "en", speech } } : undefined);
+  await engine.send(
+    request,
+    [user],
+    voice ? { voice: { replyLanguage: "en", speech } } : undefined
+  );
   return {
+    launches,
     clicks,
     scene,
     observations,
@@ -183,6 +206,76 @@ async function replay(
 }
 
 const complete = "I clicked “Dismiss” and then “Mark ready”.";
+
+// The slow Windows navigation emitted two inspections in one model step.
+// A launch call for the already-running selected app is also an inspection.
+for (const [label, reads] of [
+  ["duplicate observations", [observe, observe]],
+  ["launch and observation", [{ target: app }, observe]],
+]) {
+  test(`local navigation after ${label} needs no more inference`, async (t) => {
+    const click = (elementId) => ({ action: "act", steps: [{ type: "click", elementId }] });
+    const result = await replay(t, {
+      model: "ministral-3-8b-instruct-2512-q4_k_m",
+      provider: "mistral",
+      request: navigation,
+      scene: "start",
+      calls: [reads, click(4), click(2)],
+    });
+    assert.equal(result.launches, 0);
+    assert.deepEqual(result.clicks, ["Next", "Finish"]);
+    assert.equal(result.requests, 1);
+    assert.deepEqual(result.observations.at(-1), ["details", true]);
+    assert.equal(result.reply, "I clicked “Next” and then “Finish”.");
+  });
+}
+
+test("a failed launch check alongside an observation cannot trigger automatic clicks", async (t) => {
+  const result = await replay(t, { calls: [[{ target: "Other" }, observe]] });
+  assert.equal(result.launches, 0);
+  assert.deepEqual(result.clicks, []);
+  assert.notEqual(result.reply, complete);
+});
+
+for (const [label, patch] of [
+  ["missing process", { frontmostPid: undefined }],
+  ["changed process", { frontmostPid: 717 }],
+  ["changed window", { offscreenWindowId: 99 }],
+]) {
+  test(`inconsistent parallel inspections stop navigation on a ${label}`, async (t) => {
+    let reads = 0;
+    const result = await replay(t, {
+      request: navigation,
+      scene: "start",
+      calls: [[observe, observe]],
+      change(obs) {
+        if (++reads === 1) Object.assign(obs, patch);
+      },
+    });
+    assert.deepEqual(result.clicks, []);
+    assert.equal(result.requests, 1);
+    assert.match(result.reply, /^I can’t confirm/);
+  });
+}
+
+test("only a complete read-only batch can finish an exact command", async (t) => {
+  installBrowserGlobals(t);
+  const vite = await createRendererServer(t);
+  const { endsWithScopedInspection } = await vite.ssrLoadModule(
+    "/components/chat/localDesktopTools.ts"
+  );
+  const read = { toolName: "desktop_action", input: observe, output: "observed" };
+  const rejected = { ...read, input: dismiss, output: { error: "Observe first" } };
+  const step = (...results) => ({ toolCalls: results, toolResults: results });
+  assert.equal(endsWithScopedInspection([step(rejected), step(read, read)], 1), true);
+  assert.equal(endsWithScopedInspection([step(read, { ...read, input: dismiss })], 0), false);
+  assert.equal(endsWithScopedInspection([step(read, rejected)], 0), false);
+  assert.equal(endsWithScopedInspection([step(rejected, read), step(read)], 1), false);
+  assert.equal(
+    endsWithScopedInspection([{ toolCalls: [read, read], toolResults: [read] }], 0),
+    false
+  );
+});
 
 test("local actions require exact, safe controls and an explicit dismissal", async (t) => {
   installBrowserGlobals(t);

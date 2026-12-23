@@ -1541,6 +1541,15 @@ test("a local background command uses only the selected app tools and keeps live
             { target: "Editor" },
             { toolCallId: crypto.randomUUID(), messages: [] }
           );
+          if (state.ok) {
+            for (const extra of [{ text: "Blue" }, { submit: false }]) {
+              const result = await tools.desktop_action.execute(
+                { action: "act", steps: [{ type: "click", elementId: 1, ...extra }] },
+                { toolCallId: crypto.randomUUID(), messages: [] }
+              );
+              assert.match(result.error, /click one numbered control/);
+            }
+          }
         }
       }
       if (turns.length === 1) {
@@ -1581,7 +1590,7 @@ test("a local background command uses only the selected app tools and keeps live
       "keep the local prompt cache across commands"
     );
   }
-  assert.ok(turns[0].chars < 2000, "avoid pre-filling general writing and search instructions");
+  assert.ok(turns[0].chars < 1800, "keep the scoped prompt and tool schemas compact");
   assert.deepEqual(lookups, []);
   assert.deepEqual(
     launches,
