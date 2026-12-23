@@ -35,8 +35,12 @@ function loadWithElectronStub(modulePath) {
   }
 }
 
-test("isAppleSiliconMac only enables CoreML on darwin-arm64", () => {
+test("isAppleSiliconMac only enables CoreML on darwin-arm64 with macOS 14+ (Darwin 23+)", () => {
   assert.equal(isAppleSiliconMac("darwin", "arm64"), true);
+  assert.equal(isAppleSiliconMac("darwin", "arm64", "23.0.0"), true);
+  assert.equal(isAppleSiliconMac("darwin", "arm64", "24.5.0"), true);
+  assert.equal(isAppleSiliconMac("darwin", "arm64", "22.6.0"), false);
+  assert.equal(isAppleSiliconMac("darwin", "arm64", "21.6.0"), false);
   assert.equal(isAppleSiliconMac("darwin", "x64"), false);
   assert.equal(isAppleSiliconMac("win32", "x64"), false);
   assert.equal(isAppleSiliconMac("win32", "arm64"), false);
@@ -343,9 +347,10 @@ test("ParakeetCoreMlServer health check disables connection pooling (agent: fals
   }
 });
 
-test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses health checks while busy", async (t) => {
+test("ParakeetCoreMlServer transcribe uses keep-alive pooling, retries stale reused sockets, and suppresses health checks while busy", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const seenRequests = [];
+  let failFirstReusedSocket = false;
   const realLoad = Module._load;
   Module._load = function (request, parent, isMain) {
     if (request === "electron") {
@@ -359,8 +364,17 @@ test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses
           const EventEmitter = require("events");
           const req = new EventEmitter();
           req.end = () => {
+            if (failFirstReusedSocket) {
+              failFirstReusedSocket = false;
+              req.reusedSocket = true;
+              queueMicrotask(() => {
+                req.emit("error", Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+              });
+              return;
+            }
             const res = new EventEmitter();
             res.statusCode = 200;
+            res.resume = () => {};
             cb(res);
             res.emit("data", Buffer.from(JSON.stringify({ text: "bonjour", processingMs: 8 })));
             res.emit("end");
@@ -379,7 +393,7 @@ test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses
     const server = new ParakeetCoreMlServer();
     server.port = 6030;
     server.ready = true;
-    server.process = {};
+    server.process = { exitCode: 0 };
     let healthProbes = 0;
     server._checkHealth = async () => {
       healthProbes++;
@@ -387,6 +401,7 @@ test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses
     };
 
     const release = server.reserveTranscription();
+    assert.equal(await server.warmUp(), false, "warmUp skips while transcription is reserved");
     server._startHealthCheck();
     t.mock.timers.tick(30_000);
     await new Promise(setImmediate);
@@ -394,11 +409,28 @@ test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses
     assert.equal(server.ready, true);
 
     release();
-    const res = await server.transcribe(Buffer.alloc(16000 * 4), 16000, { language: "fr" });
+    failFirstReusedSocket = true;
+    const res = await server.transcribeWav(Buffer.alloc(44 + 16000 * 2), {
+      language: "fr",
+      includeTimings: false,
+      session: "sess-1",
+      closeSession: true,
+    });
     assert.equal(res.text, "bonjour");
-    assert.equal(seenRequests.length, 1);
-    assert.equal(seenRequests[0].agent, false);
-    server._clearHealthCheck();
+    assert.equal(seenRequests.length, 2, "stale reused socket retries once");
+    assert.equal(seenRequests[0].agent, server.httpAgent);
+    assert.equal(server.httpAgent.keepAlive, true);
+    assert.equal(seenRequests[0].headers["Content-Type"], "audio/wav");
+    assert.equal(
+      seenRequests[0].path,
+      "/transcribe?language=fr&timings=0&session=sess-1&closeSession=1"
+    );
+
+    assert.equal(await server.warmUp(), true);
+    assert.equal(seenRequests.at(-1).path, "/warmup");
+
+    await server.stop();
+    assert.equal(server.httpAgent, null);
   } finally {
     Module._load = realLoad;
   }

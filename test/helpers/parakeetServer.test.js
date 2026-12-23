@@ -620,3 +620,61 @@ test("quiet speech (-64 dBFS) is transcribed while quiet noise decoding to empty
   assert.deepEqual(silenceResult, { text: "", elapsed: 0 });
   assert.equal(deadSilenceFake.calls.length, 0);
 });
+
+test("CoreML WAV fast-path sends <=300s PCM16 WAV directly without JS float conversion and skips non-CoreML cacheOnly calls", async () => {
+  const wavCalls = [];
+  const floatCalls = [];
+  const manager = new ParakeetServerManager();
+  manager.isModelDownloaded = () => true;
+  manager.shouldUseCoreMl = () => false;
+
+  const skipped = await manager.transcribe(wavFromSeconds([{ seconds: 18 }]), {
+    modelName: "openwhispr-ribbon-1",
+    cacheOnly: true,
+    session: "sess-x",
+  });
+  assert.deepEqual(skipped, { text: "", elapsed: 0, skipped: true });
+
+  manager.shouldUseCoreMl = () => true;
+  manager.coreMlServer = {
+    maxConcurrentDecodes: 1,
+    activeTranscriptions: new Set(),
+    stopSignal: new AbortController().signal,
+    reserveTranscription: () => () => {},
+    async start() {},
+    async transcribeWav(buf, opts) {
+      wavCalls.push({ bytes: buf.length, opts });
+      return {
+        text: opts.cacheOnly ? "" : "Direct WAV decode.",
+        elapsed: 14,
+        tokenTimings: [{ token: " Direct", startTime: 0.1, endTime: 0.9 }],
+      };
+    },
+    async transcribe(samplesBuf) {
+      floatCalls.push(samplesBuf.length);
+      return { text: "Long segment.", elapsed: 40 };
+    },
+  };
+
+  const wav20s = wavFromSeconds([{ seconds: 20 }]);
+  const fastResult = await manager.transcribe(wav20s, {
+    modelName: "openwhispr-ribbon-1",
+    language: "en",
+    includeTimings: false,
+    session: "sess-1",
+    closeSession: true,
+  });
+  assert.equal(fastResult.text, "Direct WAV decode.");
+  assert.equal("sentenceTimings" in fastResult, false);
+  assert.equal(wavCalls.length, 1);
+  assert.equal(wavCalls[0].bytes, wav20s.length);
+  assert.equal(wavCalls[0].opts.includeTimings, false);
+  assert.equal(wavCalls[0].opts.session, "sess-1");
+  assert.equal(wavCalls[0].opts.closeSession, true);
+  assert.equal(floatCalls.length, 0);
+
+  const wav360s = wavFromSeconds([{ seconds: 360 }]);
+  const longResult = await manager.transcribe(wav360s, { modelName: "openwhispr-ribbon-1" });
+  assert.equal(longResult.text, "Long segment. Long segment.");
+  assert.deepEqual(floatCalls, [300 * SAMPLE_RATE * 4, 60 * SAMPLE_RATE * 4]);
+});

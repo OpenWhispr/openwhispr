@@ -3284,7 +3284,14 @@ declare global {
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
         audioBlob: ArrayBuffer,
-        options?: { model?: string; language?: string }
+        options?: {
+          model?: string;
+          language?: string;
+          session?: string;
+          closeSession?: boolean;
+          cacheOnly?: boolean;
+          includeTimings?: boolean;
+        }
       ) => Promise<ParakeetTranscriptionResult>;
       checkParakeetInstallation: (
         verifyRuntime?: "offline" | "online"
