@@ -543,11 +543,13 @@ private func loadLocalAsrModels(
     if version.hasFusedEncoder {
         encoder = nil
     } else {
+        // FluidAudio's Conformer encoder runs ~25% faster on Apple Silicon GPU and
+        // pipelines cleanly with ANE decoder steps on multi-window audio.
         let encoderNames = (precision == .int4) ? ["EncoderInt4", "Encoder"] : ["Encoder"]
         encoder = try await loadLocalMLModel(
             baseNames: encoderNames,
             in: dirURL,
-            computeUnits: .cpuAndNeuralEngine
+            computeUnits: .cpuAndGPU
         ).model
     }
 
@@ -557,13 +559,15 @@ private func loadLocalAsrModels(
         computeUnits: .cpuAndNeuralEngine
     )
 
+    // JointDecision runs dozens of tiny sequential steps per window; CPU/AMX avoids
+    // per-step ANE dispatch overhead while leaving ANE/GPU free for encoder & decoder.
     let jointNames = (version == .v3)
         ? ["JointDecisionv3", "JointDecision"]
         : ["JointDecision", "JointDecisionv3"]
     let (joint, jointName) = try await loadLocalMLModel(
         baseNames: jointNames,
         in: dirURL,
-        computeUnits: .cpuAndNeuralEngine
+        computeUnits: .cpuOnly
     )
 
     let vocab = try loadLocalVocabulary(in: dirURL)
@@ -935,7 +939,13 @@ struct ParakeetCoreMLMain {
                     precision: precision
                 )
                 let blankId = max(version.blankId, (models.vocabulary.keys.max() ?? -1) + 1)
-                let manager = AsrManager(config: ASRConfig(tdtConfig: TdtConfig(blankId: blankId)))
+                let manager = AsrManager(
+                    config: ASRConfig(
+                        tdtConfig: TdtConfig(blankId: blankId),
+                        parallelChunkConcurrency: 6,
+                        seamGapRepair: false
+                    )
+                )
                 try await manager.loadModels(models)
                 loaded = .tdt(
                     manager: manager,
