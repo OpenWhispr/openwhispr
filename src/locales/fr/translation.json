@@ -6553,6 +6553,8 @@
       "type": "Écrire",
       "stop": "Arrêter",
       "close": "Fermer",
+      "insert": "Insérer",
+      "insertFailed": "Insertion impossible. Utilisez Copier.",
       "regenerate": "Régénérer",
       "readAloud": "Lire à voix haute",
       "stopReading": "Arrêter la lecture",

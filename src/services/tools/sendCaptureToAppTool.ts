@@ -1,6 +1,7 @@
 import type { ToolDefinition, ToolResult } from "./ToolRegistry";
 
 export interface ScreenHandoffDeps {
+  allowsTarget: (target: string) => boolean;
   getActiveCaptureId: () => string | null;
   hasCurrentTurnCapture?: () => boolean;
   getAutoSubmit: () => boolean;
@@ -44,11 +45,11 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
     async execute(args: Record<string, unknown>): Promise<ToolResult> {
       const target = typeof args.target === "string" ? args.target.trim() : "";
       const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
-      if (!target) {
+      if (!target || !deps.allowsTarget(target)) {
         return {
           success: false,
           data: { status: "invalid_target" },
-          displayText: "Missing target app name.",
+          displayText: "The request must name the destination app.",
         };
       }
 

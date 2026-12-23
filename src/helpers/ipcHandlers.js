@@ -6334,6 +6334,7 @@ class IPCHandlers {
         if (options.readSelection === false) return { status: "none" };
       }
       return this.selectionManager.captureSelectedText({
+        assistant: isFromWindow(event, this.windowManager.agentWindow?.window),
         probeEditable: options.probeEditable === true,
       });
     });
@@ -6353,10 +6354,14 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.handle("paste-at-captured-target", async (event, sessionId, text) => {
+    ipcMain.handle("paste-at-captured-target", async (event, sessionId, text, options) => {
       if (!this.selectionManager) {
         return { success: false, code: "selection_manager_unavailable" };
       }
+      // Clicking Insert can make the non-activating macOS panel key. Give up
+      // its keys, but never activate or recapture another app on its behalf.
+      const panel = this.windowManager.agentWindow?.window;
+      if (options?.manual && isFromWindow(event, panel) && panel.isFocused()) panel.blur();
       return this.selectionManager.pasteAtCapturedTarget(sessionId, text, {
         webContents: event.sender,
       });

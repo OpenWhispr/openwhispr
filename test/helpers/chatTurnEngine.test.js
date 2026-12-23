@@ -2370,6 +2370,101 @@ test("an initial Cloud vision attachment cannot authorize a crop after switching
   assert.deepEqual(uploads, []);
 });
 
+test("questions and drafts cannot launch, type or hand a prompt to another app", async (t) => {
+  const dispatches = [];
+  const handoffs = [];
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        openTarget: async (request) => dispatches.push(request),
+        runPlan: async (request) => dispatches.push(request),
+      },
+      annotateSendToApp: async (payload) => {
+        handoffs.push(payload);
+        return { success: true, mode: "text-only", autoSubmitted: false };
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+    annotateAutoSubmit: false,
+  });
+  const prompt = "Start a new cloud chat";
+  const handoff = { target: "Codex", prompt, new_chat: true, include_screenshot: false };
+  const simulatedCalls = {
+    open_desktop_target: { target: "Codex" },
+    desktop_action: { action: "act", steps: [{ type: "type", text: prompt }] },
+    send_capture_to_app: handoff,
+  };
+  let offered, results;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    offered = config.tools.map((tool) => tool.name).filter((name) => name in simulatedCalls);
+    results = [];
+    const attempt = async (name, args) => {
+      results.push(await config.executeToolCall(name, JSON.stringify(args), crypto.randomUUID()));
+    };
+    if (offered.includes("send_capture_to_app")) {
+      await attempt("send_capture_to_app", { ...handoff, target: "Terminal" });
+      await attempt("send_capture_to_app", handoff);
+    } else if (!offered.length) {
+      // Try all three even when the provider was never offered these tools.
+      for (const [name, args] of Object.entries(simulatedCalls)) await attempt(name, args);
+    }
+    yield { type: "content", text: prompt };
+  });
+  const voice = { replyLanguage: "en", speech: { onText() {}, onEnd() {} } };
+  for (const mode of ["guide", "control"]) {
+    useDesktopModeStore.setState({ mode, hydrated: true });
+    for (const options of [{}, { voice }]) {
+      const send = async (content) => {
+        offered = results = undefined;
+        await fixture.engine.send(
+          content,
+          [{ id: crypto.randomUUID(), role: "user", content }],
+          options
+        );
+      };
+      for (const content of [
+        "How do I create a new cloud chat instead of a local one in Codex?",
+        "Can you show me how to send this to Codex",
+        "What is the weather in Tokyo?",
+        "Draft a response",
+        "Insert this here",
+        "Thanks!",
+      ]) {
+        await send(content);
+        assert.deepEqual(offered, [], content);
+        assert.equal(results.length, 3);
+        for (const result of results) assert.equal(result.isError, true);
+        assert.deepEqual(handoffs, []);
+        assert.deepEqual(dispatches, []);
+      }
+      await send("Open Calculator");
+      assert.deepEqual(offered.sort(), ["desktop_action", "open_desktop_target"]);
+      await send("Send this prompt to Codex in a new chat");
+      assert.ok(offered.includes("send_capture_to_app"));
+      assert.equal(results[0].isError, true);
+      assert.equal(results[1].isError, false);
+      assert.deepEqual(handoffs.splice(0), [
+        {
+          captureId: null,
+          target: "Codex",
+          prompt,
+          autoSubmit: false,
+          includeScreenshot: false,
+          newChat: true,
+        },
+      ]);
+    }
+  }
+});
+
 test("a delayed model response cannot cross a mode change or an app round trip", async (t) => {
   const dispatches = [];
   const fixture = await setup(t, {

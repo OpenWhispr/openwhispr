@@ -30,6 +30,7 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
   let activeCaptureId = "cap-42";
   let autoSubmit = true;
   const tool = createSendCaptureToAppTool({
+    allowsTarget: () => true,
     getActiveCaptureId: () => activeCaptureId,
     getAutoSubmit: () => autoSubmit,
   });
@@ -229,6 +230,7 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
   // hasCurrentTurnCapture() is false, unless include_screenshot: true is explicitly passed.
   let currentTurnHasCapture = false;
   const scopedTool = createSendCaptureToAppTool({
+    allowsTarget: () => true,
     getActiveCaptureId: () => "cap-prev-turn",
     hasCurrentTurnCapture: () => currentTurnHasCapture,
     getAutoSubmit: () => false,

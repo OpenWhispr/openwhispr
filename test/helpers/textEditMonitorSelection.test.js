@@ -113,6 +113,33 @@ test("getSelectedText identifies an empty writable field", darwinOnly, async () 
 });
 
 test(
+  "the same field key survives capture, selection decoding and dispatch",
+  darwinOnly,
+  async () => {
+    const m = new TextEditMonitor();
+    const output = (line) => {
+      m.resolveBinary = () => ({ command: "/bin/sh", args: ["-c", `echo "${line}"`] });
+    };
+    output("FIELD:YWJj\nEDITABLE_NONE:");
+    assert.deepEqual(await m.getSelectedText(42), {
+      state: "none",
+      editable: true,
+      fieldKey: "YWJj",
+    });
+    output("FIELD:YWJj\nSELECTED_B64:aGk=");
+    assert.deepEqual(await m.getSelectedText(42), {
+      state: "selected",
+      text: "hi",
+      fieldKey: "YWJj",
+    });
+    output("EDITABLE:YWJj");
+    const keys = [];
+    assert.equal(await m.isFocusedEditable({ pid: 42 }, (key) => keys.push(key)), "editable");
+    assert.deepEqual(keys, ["YWJj"]);
+  }
+);
+
+test(
   "isFocusedEditable maps the native verdicts, including the dormant-tree UNKNOWN",
   darwinOnly,
   async () => {

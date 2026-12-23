@@ -207,7 +207,16 @@ def main():
                     editable = False
             except Exception:
                 editable = False
-        print("EDITABLE" if editable else "NOT_EDITABLE", flush=True)
+        verdict = "NOT_EDITABLE"
+        if editable:
+            try:
+                caret = Atspi.Text.get_caret_offset(text_iface)
+                rect = Atspi.Component.get_extents(focused, Atspi.CoordType.SCREEN)
+                if rect.width > 0 and rect.height > 0 and caret >= 0:
+                    verdict = f"EDITABLE:{rect.x},{rect.y},{rect.width},{rect.height},{caret}"
+            except Exception:
+                pass
+        print(verdict, flush=True)
         sys.exit(0)
 
     # Check if the element supports the Text interface

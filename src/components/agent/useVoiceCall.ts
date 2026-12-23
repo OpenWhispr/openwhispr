@@ -63,6 +63,8 @@ export interface VoiceCallTurn {
   replacesTurnId?: string | null;
   /** True when the turn's effective transcript ends mid-clause and may continue after a breath. */
   isDangling?: boolean;
+  /** The latest speech-start (and its capture) belongs to a newer utterance. */
+  speakingAgain?: boolean;
   /** What the user said: the message the chat shows. */
   text: string;
   speech: TurnSpeechObserver;
@@ -1167,6 +1169,7 @@ export function useVoiceCall({
           id: utteranceId,
           replacesTurnId,
           isDangling,
+          speakingAgain,
           text: event.text,
           speech: createTurnSpeech(utteranceId),
           replyLanguage: voiceCallLanguage === "auto" ? null : voiceCallLanguage,

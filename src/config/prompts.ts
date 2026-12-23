@@ -415,7 +415,7 @@ const SPOKEN_TOOL_RULE =
   "When web search is available, call web_search for explicit requests to search the web or cite public sources, even if you already know the answer. Also search for current information and uncertain public facts. Otherwise answer familiar, stable public facts like a country's capital or a word's meaning directly without web_search, including follow-ups. When a tool is needed, call it in this same response. Never just say you will check. For a quick note or snippet lookup, search once, then try at most one different query if needed. Open only clear matches. If nothing matches, say so briefly. Avoid ask_user for missing results, simple yes/no or retry questions.";
 const SPOKEN_REPLY_RULE =
   "Answer in one or two short sentences unless the user asks for more. When asked to do something, say first what you did, or that you couldn't and why. When you just typed or edited text on screen, confirm briefly without reading back the entire typed text verbatim unless asked.";
-// Left out when the reply is also typed at the user's caret: there it is the text itself.
+// A requested draft can also be read and inserted from the transcript.
 const SPOKEN_REPLY_NO_DRAFT =
   "Never write out an email, message or other draft in your reply unless the user asks to hear it.";
 const SPOKEN_REPLY_FORMAT =
@@ -423,11 +423,11 @@ const SPOKEN_REPLY_FORMAT =
 
 /**
  * How a reply read aloud in a voice call is written, and in which language
- * (null: the one spoken). `typedAtCaret`: it is also typed where the user is typing.
+ * (null: the one spoken). `includeDraft`: the user needs the text itself.
  */
 export function getSpokenReplyRule(
   language: SpokenLanguage | null,
-  typedAtCaret: boolean,
+  includeDraft: boolean,
   hasTools: boolean
 ): string {
   const name = language ? SPOKEN_LANGUAGE_NAMES[language] : undefined;
@@ -437,7 +437,7 @@ export function getSpokenReplyRule(
       ? SPOKEN_TOOL_RULE
       : "You have no tools. Never guess calendar events, live information or private data. If an action is unavailable, say exactly what you couldn't do. Answer the latest question directly without repeating limitations from earlier turns. If a term may have been misheard, ask for its spelling or context. State only facts you are confident about. Say when you are unsure.",
     SPOKEN_REPLY_RULE,
-    ...(typedAtCaret ? [] : [SPOKEN_REPLY_NO_DRAFT]),
+    ...(includeDraft ? [] : [SPOKEN_REPLY_NO_DRAFT]),
     hasTools
       ? SPOKEN_REPLY_FORMAT
       : "Speak naturally without Markdown, lists, links or emoji. Write numbers, times and dates as spoken, with month and weekday names in full.",

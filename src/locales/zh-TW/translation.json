@@ -6153,6 +6153,8 @@
       "type": "輸入",
       "stop": "停止",
       "close": "關閉",
+      "insert": "插入",
+      "insertFailed": "無法插入，請使用複製。",
       "regenerate": "重新產生",
       "readAloud": "朗讀",
       "stopReading": "停止朗讀",

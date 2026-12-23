@@ -227,9 +227,11 @@ class TextEditMonitor extends EventEmitter {
           [...resolved.args, "--selected-text", String(pid)],
           { timeout: timeoutMs },
           (error, stdout, stderr) => {
-            const output = stdout.replace(/\n$/, "");
+            const field = stdout.match(/^FIELD:([A-Za-z0-9+/=]+)\n/);
+            const identity = field ? { fieldKey: field[1] } : {};
+            const output = stdout.slice(field?.[0].length ?? 0).replace(/\n$/, "");
             if (output === "EDITABLE_NONE:") {
-              resolve({ state: "none", editable: true });
+              resolve({ state: "none", editable: true, ...identity });
               return;
             }
             if (output === "NONE:") {
@@ -247,6 +249,7 @@ class TextEditMonitor extends EventEmitter {
               try {
                 resolve({
                   state: "selected",
+                  ...identity,
                   text: Buffer.from(output.slice("SELECTED_B64:".length), "base64").toString(
                     "utf8"
                   ),
@@ -259,7 +262,7 @@ class TextEditMonitor extends EventEmitter {
               }
             }
             if (output.startsWith("SELECTED:")) {
-              resolve({ state: "selected", text: output.slice("SELECTED:".length) });
+              resolve({ state: "selected", ...identity, text: output.slice("SELECTED:".length) });
               return;
             }
 
@@ -315,7 +318,7 @@ class TextEditMonitor extends EventEmitter {
   // the dormant-Chromium signature, where accessibility cannot inspect the
   // focused field at all. The timeout reuses SELECTED_TEXT_TIMEOUT_MS because
   // a dormant tree's verdict only arrives after the same retry ladder.
-  async isFocusedEditable(target) {
+  async isFocusedEditable(target, onField) {
     const resolved = this.resolveBinary();
     if (!resolved) return "not_editable";
 
@@ -337,8 +340,13 @@ class TextEditMonitor extends EventEmitter {
     // then emits its monitor output and keeps running — closing stdin and
     // resolving on that first line keeps the stale case a fast "not editable"
     // rather than a hang until the timeout.
-    const toVerdict = (line) =>
-      line === "EDITABLE" ? "editable" : line === "UNKNOWN" ? "unknown" : "not_editable";
+    const toVerdict = (line) => {
+      if (line.startsWith("EDITABLE:") && line.length > "EDITABLE:".length) {
+        onField?.(line.slice("EDITABLE:".length));
+        return "editable";
+      }
+      return line === "EDITABLE" ? "editable" : line === "UNKNOWN" ? "unknown" : "not_editable";
+    };
     return new Promise((resolve) => {
       const child = spawn(resolved.command, args, {
         stdio: ["pipe", "pipe", "ignore"],
@@ -364,7 +372,9 @@ class TextEditMonitor extends EventEmitter {
         if (newline !== -1) settle(toVerdict(buffered.slice(0, newline).trim()));
       });
       child.on("error", () => settle("not_editable"));
-      child.on("close", () => settle(toVerdict(buffered.trim())));
+      child.on("close", () => {
+        if (!settled) settle(toVerdict(buffered.trim()));
+      });
     });
   }
 

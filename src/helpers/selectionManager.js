@@ -295,9 +295,12 @@ class SelectionManager {
       }
       const capture = await this._readCurrentSelection(expectedTarget, { probeEditable });
       if (capture.status === "editable") {
+        // Older native helpers only confirmed that *some* field was editable.
+        if (options.assistant && !capture.fieldKey) return { status: "none" };
         const sessionId = crypto.randomUUID();
         this.sessions.set(sessionId, {
           kind: "caret",
+          fieldKey: capture.fieldKey,
           target: capture.target,
           windowTitle: await this._macWindowTitle(capture.target),
           expiresAt: this.now() + SESSION_TTL_MS,
@@ -318,6 +321,13 @@ class SelectionManager {
       const sessionId = crypto.randomUUID();
       this.sessions.set(sessionId, {
         kind: "selection",
+        ...(options.assistant
+          ? {
+              assistant: true,
+              fieldKey: capture.fieldKey,
+              windowTitle: await this._macWindowTitle(capture.target),
+            }
+          : {}),
         text: capture.text,
         target: capture.target,
         expiresAt: this.now() + SESSION_TTL_MS,
@@ -344,29 +354,49 @@ class SelectionManager {
     return this.clipboardManager.runClipboardOperation(async () => {
       this._pruneSessions();
       const session = this.sessions.get(sessionId);
-      if (!session || session.kind !== "selection") {
+      if (!session || session.kind !== "selection" || session.delivering) {
         return { success: false, code: "session_expired" };
       }
 
-      const current = await this._readCurrentSelection(session.target, { activate: true });
-      const inTerminal =
-        current.status === "selected" && (await this._isTerminalTarget(current.target));
-      if (this.sessions.get(sessionId) !== session) return { success: false, code: "cancelled" };
-      this.sessions.delete(sessionId);
-      if (current.status === "target_changed") {
+      // A synthetic copy during revalidation must not read the assistant's
+      // composer. Never move focus back to the app on an assistant's behalf.
+      if (
+        session.assistant &&
+        (options.webContents?.isDestroyed?.() || options.webContents?.isFocused())
+      ) {
+        this.sessions.delete(sessionId);
         return { success: false, code: "target_changed" };
       }
-      if (current.status === "unavailable") {
-        return { success: false, code: heldBackCode("selection_unavailable", current) };
-      }
-      if (current.status !== "selected" || current.text !== session.text) {
-        return { success: false, code: "selection_changed" };
-      }
+      const current = await this._readCurrentSelection(session.target, {
+        activate: !session.assistant,
+      });
+      const changed =
+        session.assistant &&
+        (options.webContents?.isDestroyed?.() ||
+          options.webContents?.isFocused() ||
+          current.fieldKey !== session.fieldKey ||
+          (await this._macWindowTitle(session.target)) !== session.windowTitle);
+      const inTerminal =
+        current.status === "selected" && (await this._isTerminalTarget(current.target));
+      if (this.sessions.get(sessionId) !== session || session.delivering)
+        return { success: false, code: "cancelled" };
+      const decline = (code) => {
+        this.sessions.delete(sessionId);
+        return { success: false, code };
+      };
+      if (changed || current.status === "target_changed") return decline("target_changed");
+      if (current.status === "unavailable")
+        return decline(heldBackCode("selection_unavailable", current));
+      if (current.status !== "selected" || current.text !== session.text)
+        return decline("selection_changed");
       // Text pasted into a shell executes on its embedded newlines.
-      if (inTerminal) return { success: false, code: "paste_failed" };
+      if (inTerminal) return decline("paste_failed");
 
       // AutoLearn would read an AI rewrite of the last dictation as the user's corrections.
       this.textEditMonitor?.stopMonitoring();
+      if (session.assistant)
+        return this._dispatchAssistantPaste(sessionId, session, replacement, options);
+      this.sessions.delete(sessionId);
       try {
         const pasteResult = await this.clipboardManager._pasteText(replacement, {
           ...options,
@@ -407,6 +437,10 @@ class SelectionManager {
         });
       }
 
+      if (options.webContents?.isDestroyed?.() || options.webContents?.isFocused()) {
+        this.sessions.delete(sessionId);
+        return this._declineAssistantPaste("target_changed");
+      }
       const current = await this._readCurrentSelection(session.target, { probeEditable: true });
       const windowTitle =
         current.status === "editable" ? await this._macWindowTitle(session.target) : undefined;
@@ -424,35 +458,44 @@ class SelectionManager {
       // tab) would pass the probe; and the agent window, a non-activating
       // panel, can hold the keys while the app stays in front, so ⌘V would
       // land there.
-      if (windowTitle !== session.windowTitle || options.webContents?.isFocused()) {
+      if (
+        current.fieldKey !== session.fieldKey ||
+        windowTitle !== session.windowTitle ||
+        options.webContents?.isFocused()
+      ) {
         this.sessions.delete(sessionId);
         return this._declineAssistantPaste("target_changed");
       }
 
-      // Keep cancellation live through the clipboard dispatcher's waits and
-      // retries, while preventing another request from reusing this session.
-      session.delivering = true;
-      session.deliveryController = new AbortController();
-      try {
-        const pasteResult = await this.clipboardManager._pasteText(text, {
-          ...options,
-          isCancelled: () => this.sessions.get(sessionId) !== session,
-          signal: session.deliveryController.signal,
-          validateTarget: () => this._isCapturedCaretTarget(session, options.webContents),
-          ...(session.target?.kind === "win-hwnd" ? { targetWindow: session.target.id } : {}),
-        });
-        await pasteResult?.restoreComplete;
-        if (pasteResult?.pasted === false) {
-          return this._declineAssistantPaste(heldBackCode("paste_failed", pasteResult));
-        }
-        return { success: true };
-      } catch (error) {
-        debugLogger.warn("Assistant response paste failed", { error: error.message }, "clipboard");
-        return { success: false, code: "paste_failed", error: error.message };
-      } finally {
-        if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId);
-      }
+      return this._dispatchAssistantPaste(sessionId, session, text, options);
     });
+  }
+
+  async _dispatchAssistantPaste(sessionId, session, text, options) {
+    // Keep cancellation live through the clipboard dispatcher's waits and
+    // retries, while preventing another request from reusing this session.
+    session.delivering = true;
+    session.deliveryController = new AbortController();
+    try {
+      const pasteResult = await this.clipboardManager._pasteText(text, {
+        ...options,
+        isCancelled: () =>
+          this.sessions.get(sessionId) !== session || session.expiresAt <= this.now(),
+        signal: session.deliveryController.signal,
+        validateTarget: () => this._isCapturedCaretTarget(session, options.webContents),
+        ...(session.target?.kind === "win-hwnd" ? { targetWindow: session.target.id } : {}),
+      });
+      await pasteResult?.restoreComplete;
+      if (pasteResult?.pasted === false || (await pasteResult?.notRead)) {
+        return this._declineAssistantPaste(heldBackCode("paste_failed", pasteResult));
+      }
+      return { success: true };
+    } catch (error) {
+      debugLogger.warn("Assistant response paste failed", { error: error.message }, "clipboard");
+      return { success: false, code: "paste_failed", error: error.message };
+    } finally {
+      if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId);
+    }
   }
 
   // Dispatch runs after the answer is on the clipboard. Use read-only probes:
@@ -461,12 +504,13 @@ class SelectionManager {
     try {
       if (webContents?.isDestroyed?.() || webContents?.isFocused()) return false;
       const target = session.target;
-      const pid = target.kind === "mac-pid" ? target.pid : await this._linuxTargetPid(target);
-      if (
-        (await this.textEditMonitor?.isFocusedEditable?.(pid ? { ...target, pid } : target)) !==
-        "editable"
-      ) {
-        return false;
+      if (session.kind === "caret") {
+        const field = await this._probeEditableField(target);
+        if (field.verdict !== "editable" || field.fieldKey !== session.fieldKey) return false;
+      } else if (target.kind === "mac-pid" && session.fieldKey) {
+        const selection = await this.textEditMonitor.getSelectedText(target.pid);
+        if (selection.fieldKey !== session.fieldKey || selection.text !== session.text)
+          return false;
       }
       if ((await this._macWindowTitle(target)) !== session.windowTitle) return false;
       const current =
@@ -535,12 +579,18 @@ class SelectionManager {
 
     const result = await this.textEditMonitor.getSelectedText(pid);
     if (result.state === "selected") {
-      return { status: "selected", text: result.text, target: { kind: "mac-pid", pid } };
+      return {
+        status: "selected",
+        text: result.text,
+        fieldKey: result.fieldKey,
+        target: { kind: "mac-pid", pid },
+      };
     }
     if (result.state === "none") {
       const editable = probeEditable && result.editable && !(await this._isTerminalPid(pid));
       return {
         status: editable ? "editable" : "none",
+        ...(editable && result.fieldKey ? { fieldKey: result.fieldKey } : {}),
         target: { kind: "mac-pid", pid },
       };
     }
@@ -720,20 +770,29 @@ class SelectionManager {
     // a terminal target never becomes a caret destination — the same rule the
     // selection paths apply.
     if (await this._isTerminalTarget(target)) return capture;
-    const pid = await this._linuxTargetPid(target);
-    const verdict = await this.textEditMonitor?.isFocusedEditable?.(
-      pid ? { ...target, pid } : target
-    );
+    const { verdict, fieldKey, pid } = await this._probeEditableField(target);
     debugLogger.debug(
       "Editable caret probe",
       { kind: target.kind, pid: target.pid ?? pid, verdict },
       "clipboard"
     );
-    if (verdict === "editable") return { status: "editable", target };
+    if (verdict === "editable") return { status: "editable", target, fieldKey };
     // An empty copy cannot distinguish a caret from an integrated terminal or
     // a page without an input; it can also hide a selection matching the clipboard.
     // Unknown accessibility must keep the panel fallback, including on revalidation.
     return capture;
+  }
+
+  async _probeEditableField(target) {
+    const pid = target.kind === "mac-pid" ? target.pid : await this._linuxTargetPid(target);
+    let fieldKey;
+    const verdict = await this.textEditMonitor?.isFocusedEditable?.(
+      pid ? { ...target, pid } : target,
+      (key) => {
+        fieldKey = key;
+      }
+    );
+    return { verdict, fieldKey, pid };
   }
 
   // The Linux editable probe answers only for a focused field in this process's

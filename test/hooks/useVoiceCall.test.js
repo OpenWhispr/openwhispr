@@ -725,6 +725,7 @@ test("a reply waits while the user, already talking again, finishes the request"
   // Speech started again after the first half ended, before its transcript arrived.
   await act(() => events.emit({ type: "speech-start", sessionId: 7, at: 200 }));
   await say("Count from one to thirty,", 100);
+  assert.equal(lastTurn().speakingAgain, true, "the latest capture belongs to the next turn");
   assert.deepEqual(calls.player, ["pause"], "its reply is held from the start");
 
   await say("saying each number as its own sentence.", 300);

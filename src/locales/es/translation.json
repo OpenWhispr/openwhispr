@@ -6229,6 +6229,8 @@
       "type": "Escribir",
       "stop": "Detener",
       "close": "Cerrar",
+      "insert": "Insertar",
+      "insertFailed": "No se pudo insertar. Usa Copiar.",
       "regenerate": "Regenerar",
       "readAloud": "Leer en voz alta",
       "stopReading": "Dejar de leer",

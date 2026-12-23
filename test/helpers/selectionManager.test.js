@@ -117,6 +117,96 @@ test("captures a verified writable caret in an opaque delivery session", async (
   assert.ok(result.sessionId);
 });
 
+test("assistant capture declines a writable field with no way to identify it", async () => {
+  const { manager } = makeHarness({ selections: [{ state: "none", editable: true }] });
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  assert.equal(manager.sessions.size, 0);
+});
+
+test("an assistant selection edit never reads or activates the panel as the target", async () => {
+  const { manager, pastes } = makeHarness();
+  const capture = await manager.captureSelectedText({ assistant: true });
+  let probed = false;
+  manager._readCurrentSelection = async () => {
+    probed = true;
+    return { status: "selected", text: "original" };
+  };
+  const result = await manager.replaceSelectedText(capture.sessionId, "Replacement", {
+    webContents: { isFocused: () => true },
+  });
+  assert.equal(result.code, "target_changed");
+  assert.equal(probed, false);
+  assert.deepEqual(pastes, []);
+  assert.equal(manager.sessions.size, 0);
+});
+
+for (const selected of [false, true]) {
+  const kind = selected ? "selection" : "caret";
+  const read = (fieldKey) =>
+    selected
+      ? { state: "selected", text: "same text", fieldKey }
+      : { state: "none", editable: true, fieldKey };
+  const deliver = (manager, id) =>
+    selected
+      ? manager.replaceSelectedText(id, "Replacement")
+      : manager.pasteAtCapturedTarget(id, "Answer");
+
+  test(`assistant ${kind} refuses another field in the same document`, async () => {
+    const { manager, pastes } = makeHarness({ selections: [read("one"), read("two")] });
+    manager.textEditMonitor.activatePid = () => assert.fail("must not activate the old app");
+    const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+    assert.equal("fieldKey" in capture, false);
+    assert.deepEqual(await deliver(manager, capture.sessionId), {
+      success: false,
+      code: "target_changed",
+    });
+    assert.deepEqual(pastes, []);
+    assert.equal(manager.sessions.size, 0);
+  });
+
+  test(`assistant ${kind} expires even during clipboard waits`, async () => {
+    let now = 100;
+    const { manager } = makeHarness({ selections: [read("one"), read("one")], now: () => now });
+    const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+    let cancelled = false;
+    manager.clipboardManager._pasteText = async (_text, options) => {
+      now += SelectionManager.SESSION_TTL_MS + 1;
+      cancelled = options.isCancelled();
+      return { pasted: !cancelled };
+    };
+    const result = await deliver(manager, capture.sessionId);
+    assert.equal(cancelled, true);
+    assert.equal(result.success, false);
+    assert.equal(manager.sessions.size, 0);
+  });
+
+  for (const changed of [false, true]) {
+    test(`assistant ${kind} rechecks the ${changed ? "changed" : "same"} field at dispatch`, async () => {
+      const last = changed ? "two" : "one";
+      const { manager } = makeHarness({ selections: [read("one"), read("one"), read(last)] });
+      manager.textEditMonitor._readFrontmostPid = async () => 42;
+      manager.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+        onField(last);
+        return "editable";
+      };
+      let dispatched = false;
+      manager.clipboardManager._pasteText = async (_text, options) => {
+        assert.equal(options.isCancelled(), false);
+        dispatched = await options.validateTarget();
+        return { pasted: dispatched, reason: dispatched ? undefined : "target-changed" };
+      };
+      const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+      const result = await deliver(manager, capture.sessionId);
+      assert.equal(dispatched, !changed);
+      assert.equal(result.success, !changed);
+      if (changed) assert.equal(result.code, "target_changed");
+      assert.equal(manager.sessions.size, 0);
+    });
+  }
+}
+
 test("the editable probe only runs when the capture requests it", async () => {
   const { manager } = makeHarness({ selections: [{ state: "none", editable: true }] });
   manager._isTerminalPid = async () => {

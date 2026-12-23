@@ -42,6 +42,33 @@ func elementRole(_ element: AXUIElement) -> String? {
     return roleValue as? String
 }
 
+// An app and window can contain several writable fields. Compare the AX
+// geometry and selection range as well, without reading the field's value.
+func fieldKey(_ element: AXUIElement) -> String? {
+    func attribute(_ name: String) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
+            ? value : nil
+    }
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    var range = CFRange()
+    guard let position = attribute(kAXPositionAttribute),
+          let dimensions = attribute(kAXSizeAttribute),
+          let selected = attribute(kAXSelectedTextRangeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(),
+          CFGetTypeID(dimensions) == AXValueGetTypeID(),
+          CFGetTypeID(selected) == AXValueGetTypeID(),
+          AXValueGetValue(position as! AXValue, .cgPoint, &point),
+          AXValueGetValue(dimensions as! AXValue, .cgSize, &size),
+          AXValueGetValue(selected as! AXValue, .cfRange, &range)
+    else { return nil }
+    let identifier = attribute(kAXIdentifierAttribute) as? String ?? ""
+    let fields = [elementRole(element) ?? "", identifier, NSStringFromPoint(point),
+                  NSStringFromSize(size), "\(range.location)", "\(range.length)"]
+    return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
+}
+
 func isEditableTextElement(_ element: AXUIElement) -> Bool {
     // A live selection means an editable verdict would let generated text
     // paste over the user's highlighted text (--editable-target mode probes
@@ -411,8 +438,8 @@ if editableTargetMode {
         writeOutput("UNKNOWN")
         exit(0)
     }
-    if isEditableTextElement(element) {
-        writeOutput("EDITABLE")
+    if isEditableTextElement(element), let key = fieldKey(element) {
+        writeOutput("EDITABLE:\(key)")
     } else {
         writeOutput(elementRole(element) == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
     }
@@ -436,8 +463,11 @@ if selectionReadMode {
     )
 
     if selectionResult == .success, let selection = selectionValue as? String {
+        let key = fieldKey(resolvedElement)
+        if let key { writeOutput("FIELD:\(key)") }
         if selection.isEmpty {
-            writeOutput(isEditableTextElement(resolvedElement) ? "EDITABLE_NONE:" : "NONE:")
+            let editable = key != nil && !IsSecureEventInputEnabled() && isEditableTextElement(resolvedElement)
+            writeOutput(editable ? "EDITABLE_NONE:" : "NONE:")
         } else {
             writeTextOutput("SELECTED", selection)
         }

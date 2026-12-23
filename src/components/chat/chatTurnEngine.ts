@@ -116,6 +116,7 @@ import {
   OPEN_DESKTOP_TARGET_TOOL,
 } from "../../services/tools/openDesktopTargetTool";
 import { getCachedPlatform } from "../../utils/platform";
+import { assistantIntent, requestedAppHandoff } from "../agent/assistantDelivery";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import {
   directVoiceNoteQuery,
@@ -1056,6 +1057,7 @@ export function createChatTurnEngine(
       const hasDesktopActionBridge = Boolean(
         window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
       );
+      const intent = assistantIntent(userText);
       const desktopAvailable =
         inferenceScope === "dictationAgent" &&
         isDesktopControlAllowed(policy) &&
@@ -1074,8 +1076,13 @@ export function createChatTurnEngine(
         });
         return;
       }
+      // A model cannot open a window or type around the captured target
+      // checks. Keep both tools out of the registry for answers and drafts.
+      const allowAppActions = intent === "other" && !options?.plainTextResponse;
+      const allowDesktopActions = desktopAvailable && allowAppActions;
+      const handoffTarget = allowAppActions ? requestedAppHandoff(userText) : undefined;
       const desktopControlActive =
-        desktopAvailable &&
+        allowDesktopActions &&
         supportsTools &&
         canShareScreen() &&
         desktopMode.mode !== "assist" &&
@@ -1086,7 +1093,6 @@ export function createChatTurnEngine(
         (desktopMode.mode === "control" || desktopMode.mode === "background") &&
         !scope &&
         !options?.requestText &&
-        !options?.plainTextResponse &&
         !options?.voice?.interrupts &&
         !options?.attachedSkill &&
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
@@ -1198,10 +1204,12 @@ export function createChatTurnEngine(
           interactions,
           screenHandoff:
             inferenceScope === "dictationAgent" &&
+            handoffTarget &&
             isScreenContextAllowed(policy) &&
             typeof window !== "undefined" &&
             typeof window.electronAPI?.annotateSendToApp === "function"
               ? {
+                  allowsTarget: handoffTarget,
                   getActiveCaptureId: () => turnOptions.getActiveCaptureId?.() ?? null,
                   hasCurrentTurnCapture: turnOptions.hasCurrentTurnCapture
                     ? () => Boolean(turnOptions.hasCurrentTurnCapture?.())
@@ -1244,7 +1252,7 @@ export function createChatTurnEngine(
             })
           );
         }
-        if (desktopAvailable) {
+        if (allowDesktopActions) {
           const desktopSession: { observationId?: string } = {};
           const desktopOptions = {
             desktopMode,
@@ -1652,7 +1660,12 @@ export function createChatTurnEngine(
         settings.uiLanguage
       );
       if (options?.voice) {
-        systemPrompt += `\n\n${getSpokenReplyRule(options.voice.replyLanguage, Boolean(options.plainTextResponse), Boolean(offeredTools?.length))}`;
+        const includeDraft =
+          Boolean(options.plainTextResponse) ||
+          intent === "draft" ||
+          intent === "edit" ||
+          intent === "insert";
+        systemPrompt += `\n\n${getSpokenReplyRule(options.voice.replyLanguage, includeDraft, Boolean(offeredTools?.length))}`;
       }
 
       // A whole-note action asks with its own text in place of the saved

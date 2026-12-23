@@ -417,3 +417,41 @@ test("raw paste still hands focus back on Linux and Windows", async () => {
     Object.defineProperty(process, "platform", original);
   }
 });
+
+test("only an explicit Insert gives up panel focus, then validates the original session", async () => {
+  const actions = [];
+  const sender = { mainFrame: {} };
+  const event = { sender, senderFrame: sender.mainFrame };
+  target.windowManager = {
+    agentWindow: {
+      window: {
+        webContents: sender,
+        isDestroyed: () => false,
+        isFocused: () => true,
+        blur: () => actions.push("blur"),
+      },
+    },
+  };
+  target.selectionManager = {
+    captureSelectedText: async (options) => {
+      actions.push(options);
+      return { status: "editable", sessionId: "original" };
+    },
+    pasteAtCapturedTarget: async (id, text, { webContents }) => {
+      assert.equal(webContents, sender);
+      actions.push([id, text]);
+      return { success: false, code: "target_changed" };
+    },
+  };
+  const capture = await handlers.get("capture-selected-text")(event, { probeEditable: true });
+  const paste = handlers.get("paste-at-captured-target");
+  await paste(event, capture.sessionId, "Automatic");
+  const result = await paste(event, capture.sessionId, "Manual", { manual: true });
+  assert.deepEqual(result, { success: false, code: "target_changed" });
+  assert.deepEqual(actions, [
+    { assistant: true, probeEditable: true },
+    ["original", "Automatic"],
+    "blur",
+    ["original", "Manual"],
+  ]);
+});

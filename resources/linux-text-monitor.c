@@ -449,6 +449,7 @@ int main(int argc, char **argv) {
          * paste over the user's highlighted text. This is the authoritative
          * check: the caller's clipboard-based capture cannot see a selection
          * whose text already matches the clipboard. */
+        gint caret = -1;
         if (editable) {
             /* A selection that cannot be read could be live, so it is not
              * editable. That includes a Text interface that cannot be read:
@@ -474,12 +475,22 @@ int main(int argc, char **argv) {
                     }
                     if (selection) g_free(selection);
                 }
+                if (editable) caret = atspi_text_get_caret_offset(probe_text, NULL);
                 g_object_unref(probe_text);
             } else {
                 editable = 0;
             }
         }
-        printf("%s\n", editable ? "EDITABLE" : "NOT_EDITABLE");
+        /* Recheck the particular field, not just its owning window. */
+        AtspiComponent *component = editable ? atspi_accessible_get_component_iface(focused) : NULL;
+        AtspiRect *rect = component ?
+            atspi_component_get_extents(component, ATSPI_COORD_TYPE_SCREEN, NULL) : NULL;
+        if (rect && rect->width > 0 && rect->height > 0 && caret >= 0)
+            printf("EDITABLE:%d,%d,%d,%d,%d\n", rect->x, rect->y, rect->width, rect->height, caret);
+        else
+            printf("NOT_EDITABLE\n");
+        g_free(rect);
+        if (component) g_object_unref(component);
         fflush(stdout);
         g_object_unref(focused);
         return 0;
