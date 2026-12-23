@@ -163,6 +163,12 @@ export function setNoteEditorFlush(flush: (() => void) | null): void {
   flushEditor = flush;
 }
 
+/** Sends the open editor's pending edits, and waits for the saves under way. */
+export async function settleNoteSaves(): Promise<void> {
+  flushEditor?.();
+  await Promise.allSettled(running);
+}
+
 /** Saves every note edit, trying a failed one once more. False when one still isn't stored. */
 export async function saveNoteEdits(): Promise<boolean> {
   let retried = false;

@@ -25,6 +25,7 @@ const { SyncService } = require("../../src/services/SyncService.ts");
 const { NotesService } = require("../../src/services/NotesService.ts");
 const { CloudApiError } = require("../../src/services/cloudApi.ts");
 const { addNoteConflict, readNoteConflictIds } = require("../../src/lib/noteConflictRegistry.ts");
+const { sendNoteWrite, setNoteEditorFlush } = require("../../src/lib/unsavedNoteWrites.ts");
 
 // Mirrors SYNC_ALL_LOCK in SyncService.ts.
 const SYNC_ALL_LOCK = "openwhispr-sync-all";
@@ -2277,6 +2278,46 @@ test("adopting a key settles a conflict left under it", async (t) => {
 
   assert.equal(copiesOf(db, row.id)[0].client_note_id, "cloud-key");
   assert.ok(!readNoteConflictIds().has("cloud-key"));
+});
+
+test("a pull stores text still being typed, and asks which copy to keep", async (t) => {
+  const ctx = await setup(t, { team: true });
+  if (!ctx) return;
+  const { db, cloud, api, service } = ctx;
+
+  const row = cloud.seedNote({
+    client_note_id: "typed-in",
+    title: "Typed in",
+    content: "typed on another device",
+  });
+  const id = insertCloudCopy(db, {
+    client_note_id: "typed-in",
+    cloud_id: row.id,
+    space_id: ctx.team.id,
+    content: "old",
+    cloud_updated_at: "2020-01-01T00:00:00.000Z",
+    updated_at: "2020-01-01 00:00:00",
+  });
+  const opened = db.getNote(id);
+  setNoteEditorFlush(() => {
+    setNoteEditorFlush(null);
+    const write = { noteId: id, updates: { content: "typed here" } };
+    void sendNoteWrite(
+      write,
+      opened,
+      async ({ noteId, updates }) => ({
+        result: await api.updateNote(noteId, updates),
+        kept: true,
+      }),
+      async () => true
+    );
+  });
+
+  await service.syncAll(true);
+
+  assert.equal(db.getNote(id).content, "typed here");
+  assert.ok(readNoteConflictIds().has("typed-in"), "the conflict banner offers both");
+  assert.equal(cloud.notes().find((note) => note.id === row.id).content, "typed on another device");
 });
 
 test("a skipped upsert leaves another row's conflict alone", async (t) => {
