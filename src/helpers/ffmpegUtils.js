@@ -402,7 +402,8 @@ function wavToFloat32Samples(wavBuffer) {
       bitsPerSample = wavBuffer.readUInt16LE(offset + 22);
     } else if (chunkId === "data") {
       dataOffset = offset + 8;
-      dataSize = chunkSize;
+      // A cut-off or streamed file declares more data than it holds.
+      dataSize = Math.min(chunkSize, wavBuffer.length - dataOffset);
       break;
     }
 

@@ -230,6 +230,13 @@
     "unavailable": "Janela indisponível"
   },
   "dialog": {
+    "unsavedChanges": {
+      "title": "Alterações não salvas",
+      "message": "Algumas das suas últimas alterações não foram salvas",
+      "detail": "O OpenWhispr não conseguiu salvar suas últimas edições de notas ou a transcrição da reunião. Mantenha-o aberto para copiá-las para um lugar seguro, ou saia e perca-as.",
+      "stay": "Manter o OpenWhispr aberto",
+      "quit": "Sair mesmo assim"
+    },
     "openLink": {
       "title": "Não foi possível abrir o link",
       "message": "Falha ao abrir o link no navegador:\n{{url}}\n\nErro: {{error}}"

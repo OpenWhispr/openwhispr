@@ -102,6 +102,7 @@ import {
   resolveTranscriptionRoute,
   uploadsInChunks,
 } from "../../helpers/transcriptionRoute";
+import { subscribeAccountLeft } from "../../lib/authRequestContext";
 import { saveUploadNote, uploadTitleFallback } from "../../services/uploadNotes";
 import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { isManagedTranscriptionActive } from "../../services/managedTranscription";
@@ -157,6 +158,9 @@ function parseBatchUrls(text: string): { valid: string[]; skipped: number } {
   const capped = valid.slice(0, MAX_BATCH_URLS);
   return { valid: capped, skipped: lines.length - capped.length };
 }
+
+// Main's answers for an upload it stopped, on a sign-out or account switch included.
+const UPLOAD_CANCELLED_CODES = new Set(["UPLOAD_CANCELLED", "AUDIO_OPERATION_CANCELLED"]);
 
 interface UploadAudioViewProps {
   onNoteCreated?: (noteId: number, folderId: number | null) => void;
@@ -857,6 +861,19 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     setChunkProgress(null);
     setDiarizationWarning(false);
 
+    const fail = (message: string, code?: string) => {
+      setError(message);
+      setState("error");
+      // The page may have been left meanwhile, and its error went with it.
+      if (!mountedRef.current && !UPLOAD_CANCELLED_CODES.has(code ?? "")) {
+        toast({
+          title: t("notes.upload.transcriptionFailed"),
+          description: `${currentFile.name}: ${message}`,
+          variant: "destructive",
+        });
+      }
+    };
+
     // Managed, local, OpenRouter and Sarvam uploads go out in pieces, and a single piece
     // reports nothing until it is done, so the simulated bar covers it.
     const uploadsPieces = managedActive || uploadInPieces;
@@ -886,7 +903,13 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       }, 500);
     }
 
+    // Its text and file name are the account's that started it, wherever this page is by then.
+    const stopWatchingAccount = subscribeAccountLeft(() => {
+      if (runId === runIdRef.current) cancelTranscription();
+    });
+
     try {
+      const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
       const diarization = await buildDiarizationSettings();
       // A Cancel while speaker models download came before the main process had
       // anything to abort; starting now would send, and bill, the whole upload.
@@ -932,9 +955,15 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
           diarization,
           durationSeconds: res.durationSeconds,
           segments: res.segments,
+          writeGuard,
         });
         if (runId !== runIdRef.current) return;
-        if (noteRes.success && noteRes.note) {
+        // Refused only once the account that started the upload has left.
+        if (!noteRes.success) {
+          cancelTranscription();
+          return;
+        }
+        if (noteRes.note) {
           noteSpaceIdRef.current = noteRes.note.space_id ?? null;
           setNoteId(noteRes.note.id);
         }
@@ -946,14 +975,14 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       } else {
         setProgress(0);
         const errorKey = transcriptionErrorKey(res);
-        setError(
+        fail(
           errorKey
             ? t(`notes.upload.${errorKey}`)
             : res.messageKey
               ? describeProviderError({ ...res, message: res.error }, t).description
-              : res.error || t("notes.upload.transcriptionFailed")
+              : res.error || t("notes.upload.transcriptionFailed"),
+          res.code
         );
-        setState("error");
       }
     } catch (err) {
       if (runId !== runIdRef.current) return;
@@ -962,17 +991,19 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       progressCleanupRef.current = null;
       setProgress(0);
       const errorKey = transcriptionErrorKey(err);
+      const { code } = (err ?? {}) as { code?: string };
       if (errorKey) {
-        setError(t(`notes.upload.${errorKey}`));
+        fail(t(`notes.upload.${errorKey}`), code);
       } else {
-        setError(
+        fail(
           err instanceof Error
             ? describeProviderError(err, t).description
-            : t("notes.upload.errorOccurred")
+            : t("notes.upload.errorOccurred"),
+          code
         );
       }
-      setState("error");
     } finally {
+      stopWatchingAccount();
       if (activeRequestIdRef.current === requestId) activeRequestIdRef.current = null;
     }
   };

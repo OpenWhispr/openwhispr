@@ -1591,6 +1591,8 @@ export interface UpdateInfoResult {
 
 export interface UpdateResult {
   code?: string;
+  /** The user kept the app open to save changes. */
+  cancelled?: boolean;
   success: boolean;
   message: string;
 }
@@ -2137,6 +2139,9 @@ export interface ReferralItem {
 declare global {
   interface Window {
     commitHeldSpaceDeletes?: () => Promise<void>;
+    /** False when something isn't stored. */
+    savePendingNoteEdits?: () => Promise<boolean>;
+    saveLiveTranscript?: () => Promise<boolean>;
     electronAPI: {
       // Basic window operations
       setOnboardingWindowMode?: (
@@ -3066,14 +3071,17 @@ declare global {
       // Note event listeners
       onNoteAdded?: (callback: (note: NoteItem) => void) => () => void;
       onNoteUpdated?: (callback: (note: NoteItem) => void) => () => void;
-      onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
+      /** `deletedHere`: deleted by the user on this device, not by a sync. */
+      onNoteDeleted?: (
+        callback: (payload: { id: number; deletedHere?: boolean }) => void
+      ) => () => void;
       onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
       onFolderCreated?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderRenamed?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (
-        callback: (payload: { id: number; noteIds?: number[] }) => void
+        callback: (payload: { id: number; noteIds?: number[]; deletedHere?: boolean }) => void
       ) => () => void;
 
       // Cross-window sync events

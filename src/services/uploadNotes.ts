@@ -1,3 +1,4 @@
+import type { NoteWriteGuard } from "../types/electron";
 import type { DiarizationSettings } from "./fileTranscription";
 
 export interface UploadSegment {
@@ -78,6 +79,8 @@ interface SaveUploadNoteParams {
   diarization: DiarizationSettings;
   durationSeconds?: number | null;
   segments?: UploadSegment[] | null;
+  // Taken when the upload started: its note is refused once that account has left.
+  writeGuard?: NoteWriteGuard;
 }
 
 // The one save path for upload and URL-ingest notes, shared by the single-file
@@ -95,6 +98,7 @@ export async function saveUploadNote({
   diarization,
   durationSeconds,
   segments,
+  writeGuard,
 }: SaveUploadNoteParams) {
   const { transcript, audioDurationSeconds, noteUpdates } = buildUploadNoteMetadata(
     diarization,
@@ -109,7 +113,9 @@ export async function saveUploadNote({
     audioDurationSeconds,
     folderId,
     null,
-    transcript ?? JSON.stringify([{ text }])
+    transcript ?? JSON.stringify([{ text }]),
+    // A guest who signs in meanwhile keeps their upload.
+    writeGuard?.accountId ? { ...writeGuard, allowTokenRotation: true } : undefined
   );
   if (res.success && res.note && noteUpdates) {
     // Best-effort: a failed metadata write must not error a saved note.

@@ -170,6 +170,7 @@ function getOAuthProtocol() {
 const OAUTH_PROTOCOL = getOAuthProtocol();
 
 const { registerLinuxUrlSchemeHandler } = require("./src/helpers/linuxUrlSchemeHandler");
+const { createQuitSave } = require("./src/helpers/quitSave");
 const { resolveProtocolAppPath } = require("./src/helpers/protocolAppPath");
 
 function shouldRegisterProtocolWithAppArg() {
@@ -286,6 +287,16 @@ if (!gotSingleInstanceLock) {
 }
 
 const isLiveWindow = (window) => window && !window.isDestroyed();
+
+const quitSave = createQuitSave({
+  getPage: () =>
+    isLiveWindow(windowManager?.controlPanelWindow) ? windowManager.controlPanelWindow : null,
+  // Reset app data closes the database before it restarts the app.
+  canSave: () => ipcHandlers?.databaseManager?.db?.open !== false,
+  showMessageBox: (...args) => dialog.showMessageBox(...args),
+  t: (key) => i18nMain.t(key),
+  onStay: () => void windowManager.showControlPanel(),
+});
 
 // Ensure macOS menus use the proper casing for the app name
 if (process.platform === "darwin" && app.getName() !== "OpenWhispr") {
@@ -795,6 +806,7 @@ function initializeCoreManagers() {
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
   updateManager = new UpdateManager({
     getPolicy: (options) => ipcHandlers?.getUpdatePolicy?.(options) ?? { success: false },
+    saveBeforeInstall: quitSave.leave,
   });
   updateManager.setWindowManager(windowManager);
   windowsKeyManager = new WindowsKeyManager();
@@ -888,6 +900,7 @@ function initializeCoreManagers() {
     oauthProtocolRegistered: protocolRegistered,
     oauthProtocol: OAUTH_PROTOCOL,
   });
+  ipcHandlers.saveBeforeRelaunch = quitSave.leave;
 }
 
 function registerSidecars() {
@@ -3079,8 +3092,21 @@ if (gotSingleInstanceLock) {
   });
 
   let isShuttingDown = false;
+  // Only while the exit is sure to come, so a shutdown that fails can still be quit again.
+  let exitPending = false;
   app.on("before-quit", (event) => {
-    if (isShuttingDown) return;
+    if (isShuttingDown) {
+      // Letting a second quit through would close the windows while the first still waits on them.
+      if (exitPending && !updateManager?.isQuittingForUpdate) event.preventDefault();
+      return;
+    }
+    // Nothing is shut down until the pages' work is saved, so the user can still stay.
+    if (!updateManager?.isQuittingForUpdate && quitSave.needed()) {
+      event.preventDefault();
+      void quitSave.leave(() => app.quit());
+      return;
+    }
+    const lossAccepted = quitSave.lossAccepted();
     isShuttingDown = true;
     managedDevicePolicy?.stop();
     if (updateManager && updateManager.isQuittingForUpdate) {
@@ -3124,11 +3150,15 @@ if (gotSingleInstanceLock) {
           : undefined,
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
-    ]).finally(() => {
-      ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
-      ipcHandlers?._noteFilesSync?.flushSync();
-      app.exit(0);
-    });
+    ])
+      .then(() => quitSave.finish(lossAccepted))
+      .finally(() => {
+        exitPending = false;
+        ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
+        ipcHandlers?._noteFilesSync?.flushSync();
+        app.exit(0);
+      });
+    exitPending = true;
   });
 }
 

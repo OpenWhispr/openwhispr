@@ -35,6 +35,12 @@ function persist(token) {
   fs.writeFileSync(file, data, { mode: 0o600 });
 }
 
+// persist() saves the bare token when no encryption is available. Tokens are printable
+// ASCII, which an encrypted file never is.
+function isPlainToken(buf) {
+  return /^[\x21-\x7e]+$/.test(buf.toString("latin1"));
+}
+
 function get() {
   if (cached !== null) return cached || null;
   try {
@@ -45,7 +51,9 @@ function get() {
       cached = buf.toString("utf8");
       return cached || null;
     }
-    const { value, needsReencrypt } = secretCrypto.decrypt(buf);
+    const { value, needsReencrypt } = isPlainToken(buf)
+      ? { value: buf.toString("utf8"), needsReencrypt: true }
+      : secretCrypto.decrypt(buf);
     cached = value;
     if (needsReencrypt) {
       try {

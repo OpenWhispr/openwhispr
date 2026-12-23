@@ -230,6 +230,13 @@
     "unavailable": "Fenêtre indisponible"
   },
   "dialog": {
+    "unsavedChanges": {
+      "title": "Modifications non enregistrées",
+      "message": "Certaines de vos dernières modifications ne sont pas enregistrées",
+      "detail": "OpenWhispr n'a pas pu enregistrer vos dernières modifications de notes ou la transcription de la réunion. Gardez-le ouvert pour les copier en lieu sûr, ou quittez et perdez-les.",
+      "stay": "Garder OpenWhispr ouvert",
+      "quit": "Quitter quand même"
+    },
     "openLink": {
       "title": "Impossible d'ouvrir le lien",
       "message": "Impossible d'ouvrir le lien dans votre navigateur :\n{{url}}\n\nErreur : {{error}}"

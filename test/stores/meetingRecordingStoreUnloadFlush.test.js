@@ -296,3 +296,27 @@ for (const [name, updateNote] of [
     await store.stopRecording();
   });
 }
+
+// Quit ends in app.exit, which skips beforeunload, so main asks for the save itself.
+test("a quit mid-recording writes the live transcript and waits for it", async (t) => {
+  const { api, listeners, writes } = createElectronAPI();
+  const { store } = await loadStore(t, api);
+  assert.equal(await store.startRecording(START_ARGS), true);
+  listeners.segment(final("said after the last save"));
+  writes.length = 0;
+  const { updateNote } = api;
+  let finish;
+  api.updateNote = async (...args) => {
+    await new Promise((resolve) => (finish = resolve));
+    return updateNote(...args);
+  };
+
+  const quit = globalThis.window.saveLiveTranscript();
+  await settle();
+  assert.equal(transcriptWrites(writes).length, 0);
+  finish();
+  await quit;
+  const flushed = transcriptWrites(writes);
+  assert.equal(flushed.length, 1);
+  assert.match(flushed[0][1].transcript, /said after the last save/);
+});

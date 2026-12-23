@@ -30,7 +30,14 @@ afterEach(() => {
   else process.env.APPIMAGE = originalAppImage;
 });
 
-function setup({ snapshot = managed("user_choice"), getPolicy, download, check, onAbort } = {}) {
+function setup({
+  snapshot = managed("user_choice"),
+  getPolicy,
+  download,
+  check,
+  onAbort,
+  saveBeforeInstall,
+} = {}) {
   let current = snapshot;
   const events = [];
   const autoUpdater = new EventEmitter();
@@ -93,7 +100,10 @@ function setup({ snapshot = managed("user_choice"), getPolicy, download, check, 
     return originalLoad.call(this, request, parent, isMain);
   };
   const UpdateManager = require(modulePath);
-  const manager = new UpdateManager({ getPolicy: getPolicy ?? (async () => current) });
+  const manager = new UpdateManager({
+    getPolicy: getPolicy ?? (async () => current),
+    saveBeforeInstall,
+  });
   managers.push(manager);
   manager.setWindowManager({
     controlPanelWindow: {
@@ -554,6 +564,35 @@ test("managed mode reports an earlier macOS staged update without offering insta
   assert.equal(status.updateDownloaded, false);
   assert.equal((await manager.installUpdate()).code, "UPDATES_MANAGED_BY_ORG");
   assert.equal(autoUpdater.installs, 0);
+});
+
+test("an update installs only once the app's unsaved work is stored or given up", async () => {
+  let answer;
+  const { manager, autoUpdater, setPolicy } = setup({
+    saveBeforeInstall: async (install) =>
+      (await new Promise((resolve) => (answer = resolve))) ? install() : false,
+  });
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+  const install = async (saved, meanwhile = () => {}) => {
+    const installing = manager.installUpdate();
+    await flush();
+    assert.equal(autoUpdater.installs, 0, "installing waits for the save");
+    meanwhile();
+    answer(saved);
+    return installing;
+  };
+  assert.deepEqual(await install(false), {
+    success: false,
+    cancelled: true,
+    message: "Kept open to save changes",
+  });
+  const refused = await install(true, () => setPolicy(managed("it_managed")));
+  assert.equal(refused.code, "UPDATES_MANAGED_BY_ORG");
+  setPolicy(managed("user_choice"));
+  manager.updateDownloaded = true;
+  assert.equal((await install(true)).success, true);
+  assert.equal(autoUpdater.installs, 1);
 });
 
 test("a restart into a staged update goes through Squirrel under any policy, without a lookup", async () => {
