@@ -1,16 +1,13 @@
 /**
- * Expo config plugin that adds a minimal Settings.bundle to the iOS app.
+ * Expo config plugin that adds a Settings.bundle to the iOS app.
  *
- * Why: on iOS 18+, Apple deep-links `app-settings:` (the URL behind
- * Linking.openSettings()) to Settings → Apps → [App Name] only when the app
- * has registered "settings-like" state with the OS. A granted privacy
- * permission used to be enough; in iOS 26 it is sometimes not. Shipping an
- * empty Settings.bundle forces iOS to recognize the app as having a per-app
- * settings page, which makes the deep-link reliable.
- *
- * The bundle is intentionally empty (no preferences) — we only need its
- * existence. iOS still shows the OpenWhispr keyboard/permission rows in the
- * per-app page automatically.
+ * Why:
+ * 1. On iOS 18+, Apple deep-links `app-settings:` (the URL behind
+ *    Linking.openSettings()) to Settings → Apps → [App Name] reliably when the
+ *    app ships a Settings.bundle.
+ * 2. Including a read-only PSGroupSpecifier footer puts the 3 keyboard
+ *    activation steps right inside Settings → OpenWhispr as a zero-failure
+ *    backup guide if Picture-in-Picture is dismissed or unavailable.
  */
 
 const { withXcodeProject, withDangerousMod } = require('expo/config-plugins');
@@ -27,7 +24,18 @@ const ROOT_PLIST_CONTENTS = `<?xml version="1.0" encoding="UTF-8"?>
   <key>StringsTable</key>
   <string>Root</string>
   <key>PreferenceSpecifiers</key>
-  <array/>
+  <array>
+    <dict>
+      <key>Type</key>
+      <string>PSGroupSpecifier</string>
+      <key>Title</key>
+      <string>Steps to Turn On OpenWhispr</string>
+      <key>FooterText</key>
+      <string>1. Tap Keyboards above
+2. Turn on OpenWhispr and Allow Full Access
+3. Tap Allow on the popup, then return to OpenWhispr</string>
+    </dict>
+  </array>
 </dict>
 </plist>
 `;
@@ -44,7 +52,9 @@ function findMainGroupKey(xcodeProject, projectName) {
     if (key.endsWith('_comment')) continue;
     const group = groups[key];
     if (!group || typeof group !== 'object') continue;
-    if (group.name === projectName || group.path === projectName) {
+    const name = (group.name ?? '').replace(/"/g, '');
+    const groupPath = (group.path ?? '').replace(/"/g, '');
+    if (name === projectName || groupPath === projectName) {
       return key;
     }
   }
@@ -114,13 +124,15 @@ function addBundleToXcodeProject(xcodeProject, projectName) {
   file.uuid = xcodeProject.generateUuid();
   file.fileRef = xcodeProject.generateUuid();
 
-  // The xcode lib leaks undefined fields as literal "undefined" strings in
-  // the serialized pbxproj. Strip them so Xcode sees a clean entry.
-  delete file.explicitFileType;
-  delete file.fileEncoding;
-
   // 1. PBXFileReference — the actual file on disk
   xcodeProject.addToPbxFileReferenceSection(file);
+  // The xcode lib unconditionally sets fileEncoding/explicitFileType on the inserted
+  // section object, serializing missing values as literal "undefined" strings in pbxproj.
+  const fileRefEntry = xcodeProject.pbxFileReferenceSection()?.[file.fileRef];
+  if (fileRefEntry) {
+    delete fileRefEntry.explicitFileType;
+    delete fileRefEntry.fileEncoding;
+  }
 
   // 2. Attach to the app's main group so it shows in the project navigator
   const mainGroup = xcodeProject.getPBXGroupByKey(groupKey);

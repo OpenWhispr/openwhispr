@@ -4,6 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const Module = require("node:module");
+const { needsSymlinks } = require("./harness/symlinks");
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ow-captures-bridge-"));
 const origLoad = Module._load;
@@ -151,9 +152,11 @@ test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async 
   const capturesDir = path.join(tmpRoot, "captures");
   const outsideFile = path.join(tmpRoot, "outside.png");
   fs.writeFileSync(outsideFile, "SECRET");
-  const symlinkInside = path.join(capturesDir, "evil-link.png");
-  fs.symlinkSync(outsideFile, symlinkInside);
-  assert.equal(resolveContainedCapturePath(symlinkInside, capturesDir), null);
+  if (!needsSymlinks.skip) {
+    const symlinkInside = path.join(capturesDir, "evil-link.png");
+    fs.symlinkSync(outsideFile, symlinkInside);
+    assert.equal(resolveContainedCapturePath(symlinkInside, capturesDir), null);
+  }
   assert.equal(
     resolveContainedCapturePath(path.join(capturesDir, "..", "outside.png"), capturesDir),
     null

@@ -1,42 +1,32 @@
 import { useEffect, type ComponentType, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { useOnboardingStore, type OnboardingStepId } from '@/store/useOnboardingStore';
-import { VoiceAgentStep } from './steps/VoiceAgentStep';
-import { ToneStep } from './steps/ToneStep';
-import { GetStartedStep } from './steps/GetStartedStep';
 import { WelcomeStep } from './steps/WelcomeStep';
+import { MicrophoneStep } from './steps/MicrophoneStep';
 import { KeyboardIntroStep } from './steps/KeyboardIntroStep';
 import { KeyboardSwitchStep } from './steps/KeyboardSwitchStep';
-import { MicrophoneStep } from './steps/MicrophoneStep';
-import { DictationEmailStep } from './steps/DictationEmailStep';
+import { VoiceAgentStep } from './steps/VoiceAgentStep';
+import { LanguageStep } from './steps/LanguageStep';
 import { PrivacyModeStep } from './steps/PrivacyModeStep';
 import { PrivateDownloadStep } from './steps/PrivateDownloadStep';
-import { LanguageStep } from './steps/LanguageStep';
-import { NotificationsStep } from './steps/NotificationsStep';
-import { GraduationStep } from './steps/GraduationStep';
-import { PaywallStep } from './steps/PaywallStep';
 import { CreateAccountStep } from './steps/CreateAccountStep';
 import { TrackingPermissionStep } from './steps/TrackingPermissionStep';
+import { PaywallStep } from './steps/PaywallStep';
 
 // Exhaustive by type: adding a step id without a screen is a compile error,
 // which is safer than falling back to a placeholder at runtime.
 const STEP_COMPONENTS: Record<OnboardingStepId, ComponentType> = {
-  'get-started': GetStartedStep,
   welcome: WelcomeStep,
+  microphone: MicrophoneStep,
   'keyboard-intro': KeyboardIntroStep,
   'keyboard-switch': KeyboardSwitchStep,
-  microphone: MicrophoneStep,
-  'dictation-email': DictationEmailStep,
   'voice-agent': VoiceAgentStep,
-  tone: ToneStep,
+  language: LanguageStep,
   'privacy-mode': PrivacyModeStep,
   'private-download': PrivateDownloadStep,
-  language: LanguageStep,
-  notifications: NotificationsStep,
-  graduation: GraduationStep,
-  paywall: PaywallStep,
   'create-account': CreateAccountStep,
   'tracking-permission': TrackingPermissionStep,
+  paywall: PaywallStep,
 };
 
 export function OnboardingFlow(): ReactElement {

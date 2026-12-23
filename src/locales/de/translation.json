@@ -1893,7 +1893,8 @@
     "remove": "Tastenkürzel entfernen",
     "addAnother": "Weiteres Tastenkürzel hinzufügen",
     "duplicate": "Bereits hinzugefügt",
-    "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu."
+    "singleModifierNeedsRightSide": "{{key}} allein kann kein Kürzel sein. Drücke stattdessen {{alternative}} oder füge eine zweite Taste hinzu.",
+    "altGrNeedsNoOtherKey": "AltGr lässt sich nicht mit einer anderen Taste kombinieren. Verwende AltGr allein oder eine andere Zusatztaste."
   },
   "languageSelector": {
     "noLanguagesFound": "Keine Sprachen gefunden",
@@ -6171,7 +6172,10 @@
     "prompt": {
       "title": "Assistent-Prompt",
       "description": "Der System-Prompt für direkte Bearbeitungen des Sprachassistenten. Fällt auf den integrierten Standard zurück."
-    }
+    },
+    "shortcutMissingTitle": "Kein Tastenkürzel festgelegt",
+    "shortcutMissingDescription": "Legen Sie ein Tastenkürzel fest, um den Sprachassistenten in jeder App zu starten.",
+    "shortcutMissingAction": "Tastenkürzel festlegen"
   },
   "agentMode": {
     "settings": {
@@ -7905,6 +7909,7 @@
     "timeout": "{{provider}} hat zu lange zum Antworten gebraucht.",
     "unreachable": "{{provider}} konnte nicht erreicht werden. Überprüfen Sie Ihre Verbindung.",
     "noResponse": "Keine Antwort von {{provider}} erhalten. Überprüfen Sie Ihren API-Schlüssel und Ihre Verbindung.",
+    "proxyFailed": "Der System-Proxy hat die Verbindung abgelehnt. Überprüfen Sie Ihre Proxy-Einstellungen.",
     "unknown": "{{provider}} hat einen unerwarteten Fehler zurückgegeben.",
     "keyMissing": "Für {{provider}} ist kein API-Schlüssel hinterlegt. Fügen Sie ihn unter Einstellungen → Sprachmodell hinzu.",
     "credentialChanged": "Dein {{provider}}-API-Schlüssel hat sich geändert, bevor die Transkription abgeschlossen war. Versuche es erneut, um den neuen Schlüssel zu verwenden.",
@@ -7986,7 +7991,7 @@
       },
       "email": {
         "to": "An Sarah",
-        "formal": "Hallo Sarah,\n\nvielen Dank für Ihre Zeit heute. Das neue Angebot sende ich Ihnen bis Donnerstag. Melden Sie sich gern bei Fragen.\n\nMit freundlichen Grüßen",
+        "formal": "Hallo Sarah,\n\nvielen Dank für deine Zeit heute. Das aktualisierte Angebot sende ich dir bis Donnerstag. Melde dich gern bei Fragen.\n\nViele Grüße",
         "casual": "Hallo Sarah,\n\ndanke für heute. Ich schicke dir das überarbeitete Angebot bis Donnerstag, sag Bescheid, wenn du vorher noch was brauchst.\n\nDanke",
         "excited": "Hallo Sarah,\n\nvielen Dank für deine Zeit heute! Das neue Angebot schicke ich dir bis Donnerstag. Sag Bescheid, wenn du vorher noch was brauchst!\n\nDanke"
       },

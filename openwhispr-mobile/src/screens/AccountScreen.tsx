@@ -455,17 +455,17 @@ export default function AccountScreen() {
             iconStyle="line"
             icon="arrow.counterclockwise"
             mdIcon="RotateCcw"
-            title="Reset onboarding"
+            title="Replay onboarding"
             description="Replays the welcome flow on next launch"
             onPress={() => {
               confirmDestructive(
-                'Reset onboarding?',
+                'Replay onboarding?',
                 'You will see the onboarding flow again on next app launch.',
                 async () => {
                   await resetOnboarding();
                   Alert.alert('Done', 'Restart the app to replay onboarding.');
                 },
-                { destructiveLabel: 'Reset' },
+                { destructiveLabel: 'Replay' },
               );
             }}
             showChevron={false}

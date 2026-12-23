@@ -16,11 +16,12 @@ import { useReducedMotionFlag } from '@/hooks/useMotion';
 import { useNotesStore } from '@/store/useNotesStore';
 import {
   highlightParts,
-  searchExcerpt,
+  searchMatch,
   searchResultTime,
   type NoteSearchFilter,
   type NoteSearchGroup,
 } from '@/lib/noteSearch';
+import { getNoteBodyTabLabel } from '@/lib/notes/noteBodyTabs';
 import { safeHaptics } from '@/lib/utils';
 import { alertMeetingNoteNotDeletable, confirmDestructive } from '@/lib/alerts';
 import type { Note } from '@/data';
@@ -85,6 +86,7 @@ function FilterChip({
 
 function ResultRow({
   note,
+  transcriptExcerpt,
   group,
   query,
   folderName,
@@ -92,6 +94,7 @@ function ResultRow({
   onMove,
 }: {
   note: Note;
+  transcriptExcerpt: string | null;
   group: NoteSearchGroup['key'];
   query: string;
   folderName: string | undefined;
@@ -99,7 +102,12 @@ function ResultRow({
   onMove: () => void;
 }) {
   const kind = note.noteType === 'meeting' ? 'Meeting' : (folderName ?? 'Note');
-  const excerpt = searchExcerpt(note.content, query);
+  const { source, excerpt } = searchMatch(note, transcriptExcerpt, query);
+  // The note's own text needs no label; a summary or transcript is named as its tab is.
+  const sourceLabel =
+    source === 'enhanced' || source === 'transcript'
+      ? getNoteBodyTabLabel(source, { contentIsTranscript: false })
+      : null;
   // Swipe for Move and Delete and long-press for Move, as on the notes list's rows.
   return (
     <SwipeableCard inset onDelete={onDelete} onMove={onMove}>
@@ -122,6 +130,7 @@ function ResultRow({
         />
         <Text className="text-[13px] text-secondaryLabel" numberOfLines={1}>
           {`${kind} · ${searchResultTime(note, group)}`}
+          {sourceLabel ? ` · ${sourceLabel}` : ''}
           {excerpt ? ' · “' : ''}
           {excerpt
             ? highlightParts(excerpt, query).map((part, i) =>
@@ -170,7 +179,7 @@ export default function NoteSearchScreen() {
   const folders = useNotesStore((state) => state.folders);
   const spaceFolders = useNotesStore((state) => state.spaceFolders);
   const deleteNote = useNotesStore((state) => state.deleteNote);
-  const { groups, isSearching } = useNoteSearch(query, filter, folderId);
+  const { groups, transcriptExcerpts, isSearching } = useNoteSearch(query, filter, folderId);
   // Each note resolves its own space and Private workspace once picked, so these only stand in
   // until then.
   const move = useMoveNote({ scopeSpaceId: null, targetFolders: folders, excludeFolderId: null });
@@ -303,6 +312,7 @@ export default function NoteSearchScreen() {
                       {i > 0 ? <View className="ml-4 h-px bg-border-default" /> : null}
                       <ResultRow
                         note={note}
+                        transcriptExcerpt={transcriptExcerpts.get(note.id) ?? null}
                         group={group.key}
                         query={query}
                         folderName={

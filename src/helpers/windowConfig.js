@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const { ASSISTANT_PANEL_SIZE_LIMITS } = require("./voiceSurfaceGeometry");
@@ -270,6 +271,20 @@ const ONBOARDING_WINDOW_SIZES = {
   LOCAL_SETUP: { width: 1000, height: 840 },
 };
 
+// Linux: a window without an icon has no _NET_WM_ICON, so a taskbar that cannot
+// match it to a desktop entry (an AppImage run without integration, for one)
+// falls back to a generic icon. macOS and Windows take the icon from the bundle.
+function getLinuxWindowIconPath() {
+  if (process.platform !== "linux") return null;
+  const candidates = [
+    process.resourcesPath && path.join(process.resourcesPath, "src", "assets", "icon.png"),
+    path.join(__dirname, "..", "assets", "icon.png"),
+  ].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+}
+
+const LINUX_WINDOW_ICON_PATH = getLinuxWindowIconPath();
+
 // Control panel window configuration
 const CONTROL_PANEL_CONFIG = {
   width: 1200,
@@ -317,6 +332,7 @@ const CONTROL_PANEL_CONFIG = {
   closable: true,
   fullscreenable: true,
   skipTaskbar: false,
+  ...(LINUX_WINDOW_ICON_PATH && { icon: LINUX_WINDOW_ICON_PATH }),
   alwaysOnTop: false,
   visibleOnAllWorkspaces: false,
   type: "normal",

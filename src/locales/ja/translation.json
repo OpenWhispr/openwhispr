@@ -1799,7 +1799,8 @@
     "remove": "ショートカットを削除",
     "addAnother": "ショートカットをもう1つ追加",
     "duplicate": "すでに追加されています",
-    "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。"
+    "singleModifierNeedsRightSide": "{{key}} だけではショートカットにできません。{{alternative}} を押すか、2つ目のキーを追加してください。",
+    "altGrNeedsNoOtherKey": "AltGr は他のキーと組み合わせられません。AltGr だけを使うか、別の修飾キーを使ってください。"
   },
   "languageSelector": {
     "noLanguagesFound": "言語が見つかりません",
@@ -5801,7 +5802,10 @@
     "prompt": {
       "title": "アシスタントプロンプト",
       "description": "音声アシスタントのインライン編集に使用されるシステムプロンプトです。未設定の場合は組み込みのデフォルトが使用されます。"
-    }
+    },
+    "shortcutMissingTitle": "ショートカット未設定",
+    "shortcutMissingDescription": "どのアプリからでも音声アシスタントを起動できるよう、ショートカットを設定してください。",
+    "shortcutMissingAction": "ショートカットを設定"
   },
   "agentMode": {
     "settings": {
@@ -7905,6 +7909,7 @@
     "timeout": "{{provider}} からの応答に時間がかかりすぎました。",
     "unreachable": "{{provider}} に接続できませんでした。接続を確認してください。",
     "noResponse": "{{provider}} から応答がありませんでした。APIキーと接続を確認してください。",
+    "proxyFailed": "システムのプロキシが接続を拒否しました。プロキシの設定を確認してください。",
     "unknown": "{{provider}} から予期しないエラーが返されました。",
     "keyMissing": "{{provider}} のAPIキーが設定されていません。設定 → 言語モデル から追加してください。",
     "credentialChanged": "文字起こしが完了する前に {{provider}} の API キーが変更されました。新しいキーで再試行してください。",

@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -146,7 +147,7 @@ class CortiStreaming {
         reject(connectTimeoutError("Corti WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const ws = new WebSocket(url);
+      const ws = new WebSocket(url, withSystemProxyAgent(url));
       this.ws = ws;
       ws.on("open", () => {
         if (ws !== this.ws) return;
@@ -265,7 +266,7 @@ class CortiStreaming {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url, withSystemProxyAgent(url));
       this.warmConnection = socket;
 
       const warmupTimeout = setTimeout(() => {

@@ -3,6 +3,7 @@
   "version": "1.12.7",
   "description": "A desktop dictation application using whisper.cpp for speech-to-text transcription",
   "main": "main.js",
+  "desktopName": "open-whispr.desktop",
   "private": true,
   "engines": {
     "node": ">=24"
@@ -143,7 +144,7 @@
     "@ai-sdk/provider": "^3.0.14",
     "@aws-sdk/client-bedrock": "^3.1090.0",
     "@aws-sdk/credential-providers": "^3.1192.0",
-    "@better-auth/sso": "1.7.14",
+    "@better-auth/sso": "1.7.31",
     "@fontsource-variable/caveat": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@homebridge/dbus-native": "^0.7.9",
@@ -195,7 +196,7 @@
     "@tiptap/suggestion": "3.31.3",
     "agent-base": "^7.1.4",
     "ai": "^6.0.116",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.31",
     "better-sqlite3": "12.11.1",
     "builder-util-runtime": "^9.7.0",
     "canvas-confetti": "^1.9.4",

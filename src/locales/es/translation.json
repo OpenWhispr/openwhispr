@@ -1851,7 +1851,8 @@
     "remove": "Eliminar atajo",
     "addAnother": "Añadir otro atajo",
     "duplicate": "Ya añadido",
-    "singleModifierNeedsRightSide": "{{key}} por sí sola no puede ser un atajo. Pulsa {{alternative}} o añade una segunda tecla."
+    "singleModifierNeedsRightSide": "{{key}} por sí sola no puede ser un atajo. Pulsa {{alternative}} o añade una segunda tecla.",
+    "altGrNeedsNoOtherKey": "AltGr no se puede combinar con otra tecla. Usa AltGr sola u otra tecla modificadora."
   },
   "languageSelector": {
     "noLanguagesFound": "No se encontraron idiomas",
@@ -5877,7 +5878,10 @@
     "prompt": {
       "title": "Prompt del asistente",
       "description": "El prompt del sistema utilizado para las ediciones directas del asistente de voz. Vuelve al valor predeterminado integrado."
-    }
+    },
+    "shortcutMissingTitle": "Sin atajo configurado",
+    "shortcutMissingDescription": "Configura un atajo del asistente de voz para activarlo desde cualquier aplicación.",
+    "shortcutMissingAction": "Configurar atajo"
   },
   "agentMode": {
     "settings": {
@@ -7929,6 +7933,7 @@
     "timeout": "{{provider}} tardó demasiado en responder.",
     "unreachable": "No se pudo conectar con {{provider}}. Comprueba tu conexión.",
     "noResponse": "No se recibió respuesta de {{provider}}. Comprueba tu clave de API y tu conexión.",
+    "proxyFailed": "El proxy del sistema rechazó la conexión. Revisa la configuración del proxy.",
     "unknown": "{{provider}} devolvió un error inesperado.",
     "keyMissing": "No hay ninguna clave de API configurada para {{provider}}. Añádela en Ajustes → Modelo de lenguaje.",
     "credentialChanged": "Tu clave de API de {{provider}} cambió antes de que terminara la transcripción. Vuelve a intentarlo para usar la nueva clave.",
