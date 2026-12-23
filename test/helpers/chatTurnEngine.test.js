@@ -1256,10 +1256,15 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   const navigation = "Click the Review button in Editor, then click Publish on the next page.";
   toolCalls.push(observe, click(3), click(1));
   await send(navigation, "I clicked “Review” and then “Publish”.", 3);
+  assert.doesNotMatch(requests[0].messages[0].content, /dismissal control/);
   const recovery = "Click the Publish button in Editor. If a warning appears, dismiss it first.";
   first = "Dismiss";
   toolCalls.push(observe, click(3), click(1));
   await send(recovery, "I clicked “Dismiss” and then “Publish”.", 3);
+  assert.match(
+    requests[0].messages[0].content,
+    /dismissal control the user specified.*Never accept a confirmation/
+  );
   const progress = JSON.parse(requests[2].messages.at(-1).content);
   assert.equal(progress.taskComplete, false);
   assert.equal(progress.remainingButton, "Publish");
