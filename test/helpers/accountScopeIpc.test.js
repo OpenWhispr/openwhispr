@@ -73,6 +73,7 @@ const handlers = new Map();
 const eventHandlers = new Map();
 const broadcasts = [];
 const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "account-scope-ipc-"));
+const annotationDir = path.join(userDataDirectory, "openwhispr-annotate");
 let tokenState = { token: null, generation: 0 };
 // The auth server's get-session: the account each bearer belongs to.
 const sessionOwners = createSessionOwners();
@@ -136,6 +137,7 @@ Module._load = function loadWithMocks(request, parent, isMain) {
       );
     }
     // Keep every cleanup target inside this harness's temporary userData.
+    if (request === "./annotateDelivery") return { annotateTempDirs: () => [annotationDir] };
     if (request === "os") return { ...os, homedir: () => userDataDirectory };
     if (request === "./autoStart") return { setAutoStartEnabled() {} };
     if (request === "./modelDirUtils") {
@@ -487,6 +489,8 @@ function trackLocalAccountCleanup(t) {
 
 test("a failed binding write keeps the verified account eligible for cleanup", async (t) => {
   const deleted = trackLocalAccountCleanup(t);
+  fs.mkdirSync(annotationDir, { recursive: true });
+  fs.writeFileSync(path.join(annotationDir, "test.png"), "fixture");
   tokenState = { token: "disk-unavailable", generation: 105 };
   const write = fs.writeFileSync;
   const failedWrite = t.mock.method(fs, "writeFileSync", (file, ...args) => {
@@ -500,6 +504,7 @@ test("a failed binding write keeps the verified account eligible for cleanup", a
     true
   );
   assert.deepEqual(deleted, ["disk-unavailable"]);
+  assert.equal(fs.existsSync(annotationDir), false);
   failedWrite.mock.restore();
   assert.deepEqual(await setScope("disk-unavailable", 105), { success: true });
   const saved = fs.readFileSync(path.join(userDataDirectory, "account-scope-binding.json"), "utf8");
