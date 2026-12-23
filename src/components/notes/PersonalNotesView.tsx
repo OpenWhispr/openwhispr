@@ -155,7 +155,7 @@ interface PendingEnhancedSave extends PendingEnhancedSnapshot {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
-type PendingSaveReason = "switch" | "overview" | "unmount";
+type PendingSaveReason = "switch" | "overview" | "unmount" | "quit";
 
 // Read about a vanished note when its save is sent. None of it goes into the copy, which holds
 // only what the save carried.
@@ -453,24 +453,29 @@ export default function PersonalNotesView({
   }, []);
 
   const persistPendingWrites = useCallback(
-    (writes: PendingNoteWrite[], reason: PendingSaveReason) => {
-      for (const write of writes) {
-        void writePendingSave(write).catch((err: unknown) => {
-          logger.warn(
-            `Failed to flush note before ${reason}`,
-            { error: (err as Error).message },
-            "notes"
-          );
-        });
-      }
+    async (writes: PendingNoteWrite[], reason: PendingSaveReason): Promise<void> => {
+      await Promise.all(
+        writes.map((write) =>
+          writePendingSave(write).catch((err: unknown) => {
+            logger.warn(
+              `Failed to flush note before ${reason}`,
+              { error: (err as Error).message },
+              "notes"
+            );
+          })
+        )
+      );
     },
     [writePendingSave]
   );
 
   const flushPendingSaves = useCallback(
-    (reason: PendingSaveReason) => {
+    (reason: PendingSaveReason): Promise<void> => {
       const pending = takePendingSnapshots();
-      persistPendingWrites(collectPendingNoteWrites(pending.document, pending.enhanced), reason);
+      return persistPendingWrites(
+        collectPendingNoteWrites(pending.document, pending.enhanced),
+        reason
+      );
     },
     [persistPendingWrites, takePendingSnapshots]
   );
@@ -479,7 +484,7 @@ export default function PersonalNotesView({
     (nextNote: NoteItem | null, reason: Extract<PendingSaveReason, "switch" | "overview">) => {
       const pending = takePendingSnapshots();
       const transition = planNoteTransition(nextNote, pending.document, pending.enhanced);
-      persistPendingWrites(transition.writes, reason);
+      void persistPendingWrites(transition.writes, reason);
       commitDraft(transition.nextDraft);
     },
     [commitDraft, persistPendingWrites, takePendingSnapshots]
@@ -857,7 +862,22 @@ export default function PersonalNotesView({
   );
 
   useEffect(() => {
-    return () => flushPendingSaves("unmount");
+    return () => void flushPendingSaves("unmount");
+  }, [flushPendingSaves]);
+
+  useEffect(() => {
+    const saveNow = () => flushPendingSaves("quit");
+    // Never return a value from this listener: Electron treats one as refusing the unload.
+    const saveBeforeUnload = () => {
+      void saveNow();
+    };
+    // Main calls this at quit: its before-quit ends in app.exit, which skips beforeunload.
+    window.savePendingNoteEdits = saveNow;
+    window.addEventListener("beforeunload", saveBeforeUnload);
+    return () => {
+      delete window.savePendingNoteEdits;
+      window.removeEventListener("beforeunload", saveBeforeUnload);
+    };
   }, [flushPendingSaves]);
 
   const { createNote, createNoteIn } = useCreateNote(canAutoStartMeeting);

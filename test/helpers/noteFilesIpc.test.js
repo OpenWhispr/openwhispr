@@ -1428,8 +1428,14 @@ function mockQuitRequire(closeMediaPlayer) {
   };
 }
 
-for (const mode of ["normal", "update", "held delete"]) {
+const QUIT_HOOKS = {
+  "held delete": "commitHeldSpaceDeletes",
+  "unsaved note edit": "savePendingNoteEdits",
+};
+
+for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
   const updating = mode === "update";
+  const quitHook = QUIT_HOOKS[mode];
   // Every quit, an update's included, also ends a live meeting as app-quit in
   // the audit log while its windows are still open.
   test(`${mode} quit synchronously drains queued and deferred note writes once and closes the audit session`, async (t) => {
@@ -1472,22 +1478,26 @@ for (const mode of ["normal", "update", "held delete"]) {
         },
       },
       updateManager: { isQuittingForUpdate: updating, cleanup: () => {} },
-      windowManager:
-        mode === "held delete"
-          ? {
-              controlPanelWindow: {
-                webContents: {
-                  executeJavaScript: async () => {
-                    await Promise.resolve();
-                    target.noteFiles.writeNote({
-                      ...db.getNote(103),
-                      content: "body from held delete",
-                    });
-                  },
-                },
+      windowManager: quitHook
+        ? {
+            controlPanelWindow: {
+              webContents: {
+                executeJavaScript: (script) =>
+                  require("node:vm").runInNewContext(script, {
+                    window: {
+                      [quitHook]: async () => {
+                        await Promise.resolve();
+                        target.noteFiles.writeNote({
+                          ...db.getNote(103),
+                          content: `body from ${mode}`,
+                        });
+                      },
+                    },
+                  }),
               },
-            }
-          : null,
+            },
+          }
+        : null,
       isLiveWindow: (window) => Boolean(window),
       setTimeout: (callback) => {
         callback();
@@ -1536,12 +1546,12 @@ for (const mode of ["normal", "update", "held delete"]) {
     assert.equal(closeMediaPlayer.mock.callCount(), 1);
     assert.equal(
       records,
-      recordsAtQuit + (mode === "held delete" ? 1 : 0),
+      recordsAtQuit + (quitHook ? 1 : 0),
       "scheduled immediates do not write twice after the drain"
     );
     assert.equal(prevented, !updating);
     assert.equal(exited, !updating);
-    if (mode === "held delete") assert.match(bodyAtExit, /body from held delete$/);
+    if (quitHook) assert.ok(bodyAtExit.endsWith(`body from ${mode}`));
   });
 }
 

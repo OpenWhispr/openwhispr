@@ -74,6 +74,7 @@ const MOCKS = {
 
 async function mountView(t, updateNote) {
   const calls = [];
+  const listeners = {};
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -92,6 +93,7 @@ async function mountView(t, updateNote) {
         discardNoteUndo: async (...args) => calls.push(["discard", ...args]),
       },
       setTimeout: (fn, ms) => setTimeout(fn, ms),
+      addEventListener: (type, listener) => (listeners[type] = listener),
     },
   });
   const container = installHostDom(t);
@@ -108,6 +110,7 @@ async function mountView(t, updateNote) {
   // Re-renders with the store's current note (globalThis.__note).
   Object.defineProperty(calls, "rerender", { value: render });
   Object.defineProperty(calls, "vite", { value: vite });
+  Object.defineProperty(calls, "listeners", { value: listeners });
   return calls;
 }
 
@@ -152,6 +155,39 @@ test("a flush that fails rejects and leaves the edits pending", async (t) => {
   await assert.rejects(globalThis.__editorProps.onFlushPendingSaves(NOTE.id), /Note not found/);
   await React.act(() => settle(1100));
   assert.equal(saves(calls).length, 2, "the delayed save still runs");
+});
+
+// Main waits for this at quit, which ends in app.exit and so never unmounts the view.
+test("quitting saves the edits still waiting, and resolves once they are written", async (t) => {
+  let written = 0;
+  const calls = await mountView(t, async () => {
+    await settle(20);
+    written++;
+    return { success: true };
+  });
+
+  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Last words"));
+  await React.act(async () =>
+    globalThis.__editorProps.enhancement.onChange(NOTE.id, "Last summary")
+  );
+  await window.savePendingNoteEdits();
+  assert.deepEqual(saves(calls), [
+    [
+      "save",
+      NOTE.id,
+      { title: "Standup", content: "Last words", enhanced_content: "Last summary" },
+    ],
+  ]);
+  assert.equal(written, 1);
+});
+
+test("a reload or an update install saves the edits still waiting", async (t) => {
+  const calls = await mountView(t);
+
+  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Last words"));
+  // Electron takes a returned value as refusing the unload.
+  assert.equal(calls.listeners.beforeunload(), undefined);
+  assert.equal(saves(calls).length, 1);
 });
 
 // A pull or ack can apply a clear made elsewhere while a title save waits.
