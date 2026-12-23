@@ -3075,10 +3075,12 @@ if (gotSingleInstanceLock) {
   });
 
   let isShuttingDown = false;
+  // Only while the exit is sure to come, so a shutdown that fails can still be quit again.
+  let exitPending = false;
   app.on("before-quit", (event) => {
     if (isShuttingDown) {
       // Letting a second quit through would close the windows while the first still waits on them.
-      if (!updateManager?.isQuittingForUpdate) event.preventDefault();
+      if (exitPending && !updateManager?.isQuittingForUpdate) event.preventDefault();
       return;
     }
     isShuttingDown = true;
@@ -3127,10 +3129,12 @@ if (gotSingleInstanceLock) {
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
     ]).finally(() => {
+      exitPending = false;
       ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
       ipcHandlers?._noteFilesSync?.flushSync();
       app.exit(0);
     });
+    exitPending = true;
   });
 }
 

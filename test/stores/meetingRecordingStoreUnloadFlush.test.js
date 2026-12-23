@@ -304,8 +304,18 @@ test("a quit mid-recording writes the live transcript and waits for it", async (
   assert.equal(await store.startRecording(START_ARGS), true);
   listeners.segment(final("said after the last save"));
   writes.length = 0;
+  const { updateNote } = api;
+  let finish;
+  api.updateNote = async (...args) => {
+    await new Promise((resolve) => (finish = resolve));
+    return updateNote(...args);
+  };
 
-  await globalThis.window.saveLiveTranscript();
+  const quit = globalThis.window.saveLiveTranscript();
+  await settle();
+  assert.equal(transcriptWrites(writes).length, 0);
+  finish();
+  await quit;
   const flushed = transcriptWrites(writes);
   assert.equal(flushed.length, 1);
   assert.match(flushed[0][1].transcript, /said after the last save/);

@@ -1612,6 +1612,28 @@ test("quit gives up on a page that never answers, and a second quit meanwhile ch
   assert.equal(exits, 1);
 });
 
+test("a quit whose shutdown fails can be quit again", () => {
+  const source = readSource("main.js");
+  const listener = source.slice(
+    source.indexOf("  let isShuttingDown = false;"),
+    source.indexOf("\n}\n\nfunction performSyncTeardown")
+  );
+  const callbacks = new Map();
+  let prevented = 0;
+  require("node:vm").runInNewContext(listener, {
+    app: { on: (event, callback) => callbacks.set(event, callback) },
+    managedDevicePolicy: null,
+    updateManager: null,
+    performSyncTeardown: () => {
+      throw new Error("teardown failed");
+    },
+  });
+  const quit = () => callbacks.get("before-quit")({ preventDefault: () => prevented++ });
+  assert.throws(quit, /teardown failed/);
+  quit();
+  assert.equal(prevented, 1, "the second quit goes through");
+});
+
 test("before-quit stops in-flight meeting starts before closing the meeting audit log", async (t) => {
   const source = readSource("main.js");
   const listener = source.slice(
