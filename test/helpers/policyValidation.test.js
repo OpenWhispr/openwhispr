@@ -95,6 +95,18 @@ test("rejects a malformed screenContextEnabled", () => {
   }
 });
 
+test("accepts desktopControlEnabled as an optional boolean and rejects malformed values", () => {
+  for (const value of [undefined, true, false, null, "off", 1]) {
+    const policy = validPolicy();
+    policy.features.desktopControlEnabled = value;
+    assert.equal(
+      isValidPolicyShape(policy),
+      value === undefined || typeof value === "boolean",
+      String(value)
+    );
+  }
+});
+
 test("accepts requiredLocalModels as an optional string list", () => {
   for (const value of [[], ["base"], ["base", "parakeet-tdt-0.6b-v3"]]) {
     const policy = validPolicy();

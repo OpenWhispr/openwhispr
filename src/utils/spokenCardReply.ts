@@ -1,3 +1,6 @@
+import { isVocalBackchannel } from "../services/voice/voiceLines.ts";
+import type { InteractionQuestion } from "../types/agentInteractions";
+
 // Words as Intl.Segmenter splits a lowercased reply, one string per language.
 const words = (byLanguage: Record<string, string>): Set<string> =>
   new Set(Object.values(byLanguage).flatMap((list) => list.split(" ")));
@@ -94,6 +97,30 @@ const FILLER = words({
 // and "s'il" start a statement ("vous envoyez le message") and "من" asks who.
 const PLEASE = /s'il (?:te|vous) pla[iî]t|من فضلك/g;
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
+/** Echo cancellation can leave a lone word when the user talks over a question.
+ * Ask for a repeat unless it clearly answers the card. */
+export function ambiguousOverlappingAnswer(text: string, question: InteractionQuestion): boolean {
+  if (!isVocalBackchannel(text)) {
+    let words = 0;
+    for (const { isWordLike } of segmenter.segment(text)) {
+      if (isWordLike && ++words > 1) return false;
+    }
+  }
+  if (spokenCardReply(text)) return false;
+  // Hindi is a call language. Recognize its answers here without expanding
+  // the set of words that can authorize a send or a destructive action.
+  if (/^(?:हाँ|हां|नहीं)[।.!]*$/u.test(text.trim())) return false;
+  return !question.options?.some(
+    ({ label }) =>
+      label.localeCompare(text.trim(), undefined, {
+        sensitivity: "base",
+        ignorePunctuation: true,
+      }) === 0
+  );
+}
+
 /**
  * Whether a short spoken reply to a waiting card is a clear yes or no: every
  * word is a yes, no, negation or filler word in one of the app's languages
@@ -104,7 +131,6 @@ const PLEASE = /s'il (?:te|vous) pla[iî]t|من فضلك/g;
  * or says anything else ("send it to Sam") is no answer.
  */
 export function spokenCardReply(text: string): "yes" | "no" | null {
-  const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   let yes = 0;
   let no = false;
   // A no that negates a send word, which a word for when never softens.

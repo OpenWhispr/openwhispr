@@ -1552,6 +1552,7 @@ export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  elementSummary?: string;
   activeWindow?: ScreenContextActiveWindow;
 }
 
@@ -1733,6 +1734,16 @@ export interface PasteToolsResult {
 }
 
 export type GpuBackend = "vulkan" | "cpu" | "metal" | null;
+
+export interface ControlWarmupPrompt {
+  messages: { role: "system" | "user"; content: string }[];
+  tools: {
+    type: "function";
+    function: { name: string; description?: string; parameters: unknown };
+  }[];
+  chat_template_kwargs?: { enable_thinking: false } | { reasoning_effort: string };
+  think?: false;
+}
 
 export interface LlamaServerStatus {
   available: boolean;
@@ -2098,6 +2109,7 @@ export interface AgentWindowCommand {
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: {
+    screenRoute?: string;
     image: string;
     mediaType: string;
     captureId?: string;
@@ -2638,7 +2650,8 @@ declare global {
         limit?: number,
         spaceId?: number | null,
         folderId?: number | null,
-        spaceIds?: number[] | null
+        spaceIds?: number[] | null,
+        titleOnly?: boolean
       ) => Promise<NoteItem[]>;
       // spaceIds: the spaces the assistant may read; an empty list reads nothing.
       semanticSearchNotes: (
@@ -3280,6 +3293,7 @@ declare global {
       };
 
       takeLocalDataWipeNotice: () => Promise<"workspace-removal" | null>;
+      desktopAgent?: import("./desktopAgent").DesktopAgentBridge;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
@@ -3456,7 +3470,12 @@ declare global {
         modelId: string,
         requestId?: string
       ) => Promise<{ success: boolean; port?: number; error?: string; code?: string }>;
-      /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
+      llamaServerPrewarmControl: (
+        modelId: string,
+        requestId: string,
+        prompt?: ControlWarmupPrompt
+      ) => Promise<boolean>;
+      /** Cancel a pending server start or control warmup. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
       llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;
@@ -3941,6 +3960,7 @@ declare global {
         atCursor?: boolean;
         preuploadCloud?: boolean;
       }) => Promise<ScreenContextImage | null>;
+      invalidateScreenContext?: () => void;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;

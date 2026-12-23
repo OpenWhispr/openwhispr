@@ -719,6 +719,8 @@ export default function ReasoningModelSelector({
         name: model.name,
         size: model.size,
         sizeBytes: model.sizeBytes,
+        draftSizeBytes: model.draftSizeBytes,
+        supportsTools: model.supportsTools,
         description: model.description,
         descriptionKey: model.descriptionKey,
         specUrl: model.hfRepo ? `https://huggingface.co/${model.hfRepo}` : undefined,

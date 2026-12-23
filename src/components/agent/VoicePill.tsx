@@ -66,6 +66,7 @@ const CAP_PATH = "M0 28C13 28 14 1 39 1H157C182 1 183 28 196 28";
 
 interface VoicePillProps {
   status: VoiceCallStatus;
+  geminiLive?: boolean;
   /** Said in the cap for a moment in place of the status (already translated). */
   notice?: string | null;
   /** The reply's or the microphone's level, for the Sound bars and the speaking glow. */
@@ -99,6 +100,7 @@ interface VoicePillProps {
 /** A voice call's pill: its status above, then sound, Settings, Expand (or Minimize), Microphone and End. */
 export function VoicePill({
   status,
+  geminiLive = false,
   notice = null,
   readLevel,
   waveformActive,
@@ -117,7 +119,7 @@ export function VoicePill({
 }: VoicePillProps) {
   const { t } = useTranslation();
   const dragHandlers = useAgentWindowDrag();
-  const label = notice ?? t(STATUS_LABELS[status]);
+  const label = notice ?? (geminiLive ? "Gemini Live" : t(STATUS_LABELS[status]));
   const working = status === "working" && !notice;
   const dots = useWorkingDots(working);
   const starting = status === "starting";
@@ -125,7 +127,7 @@ export function VoicePill({
   const live = status === "listening" || status === "speaking";
   // A turn at work: a blue wave runs across the bars, as the shimmer does across "Thinking…".
   const busy = status === "working" || status === "sendingEmail" || status === "sendingMessage";
-  const glow = !inModal && status === "speaking" && !notice;
+  const glow = !geminiLive && !inModal && status === "speaking" && !notice;
   const pillRef = useRef<HTMLDivElement>(null);
   // The Sound bars and the glow follow the reply or the microphone as it is
   // heard (--voice-level) while the call listens or speaks.
@@ -236,18 +238,20 @@ export function VoicePill({
           </button>
         ) : (
           <div className="ms-auto flex items-center gap-0.5">
-            <button
-              type="button"
-              data-voice-settings-trigger
-              onClick={onSettings}
-              disabled={starting}
-              aria-label={t("agentWindow.call.actions.settings")}
-              aria-pressed={settingsOpen}
-              title={t("agentWindow.call.actions.settings")}
-              className={cn(ICON_BUTTON, settingsOpen && "bg-text-primary/10 text-primary")}
-            >
-              <Settings size={15} />
-            </button>
+            {!geminiLive && (
+              <button
+                type="button"
+                data-voice-settings-trigger
+                onClick={onSettings}
+                disabled={starting}
+                aria-label={t("agentWindow.call.actions.settings")}
+                aria-pressed={settingsOpen}
+                title={t("agentWindow.call.actions.settings")}
+                className={cn(ICON_BUTTON, settingsOpen && "bg-text-primary/10 text-primary")}
+              >
+                <Settings size={15} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onTranscript}
@@ -275,7 +279,7 @@ export function VoicePill({
             >
               {micMuted ? <MicOff size={15} /> : <Mic size={15} />}
             </button>
-            {sessionControl === "stopReply" ? (
+            {sessionControl === "stopReply" && (
               <button
                 key="stopReply"
                 type="button"
@@ -286,7 +290,8 @@ export function VoicePill({
               >
                 <span className="size-2.5 rounded-[2px] bg-current" aria-hidden="true" />
               </button>
-            ) : (
+            )}
+            {(sessionControl === "end" || geminiLive) && (
               <button
                 key="end"
                 type="button"

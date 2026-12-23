@@ -3926,6 +3926,42 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "パフォーマンスをテスト",
+      "hint": "選択したモデルを読み込み、短いサンプルの処理時間を測定します。画面へのアクセスや操作は行いません。",
+      "result": "短いテストに {{seconds}} 秒かかりました。モデルを起動した場合はその時間も含みます。実際の操作にはさらに時間がかかる場合があります。",
+      "timeout": "30 秒以内に結果が得られませんでした。この PC ではコンピューター操作に時間がかかる場合があります。",
+      "failed": "選択したモデルをテストできませんでした。ローカルモデルの設定を確認してください。",
+      "busy": "別のモデルが読み込まれています。アンロード後にもう一度お試しください。",
+      "rating": {
+        "fast": "高速",
+        "moderate": "標準",
+        "slow": "低速"
+      },
+      "advice": {
+        "fast": "まずは簡単な操作を試してください。",
+        "moderate": "各操作が完了するまで待つか、小さなモデルを試してください。",
+        "slow": "小さなモデルか、利用可能であれば GPU アクセラレーションを試してください。"
+      }
+    },
+    "computerControl": {
+      "windowsWarning": "Windows でのローカルコンピューター操作は試験的な機能です。GPU アクセラレーションに失敗したときなど、CPU で処理する場合は簡単な操作でも 1 分以上かかることがあります。",
+      "tryGpu": "お使いの PC が対応している場合は、GPU アクセラレーションをお試しください。",
+      "title": "パソコンの操作",
+      "hint": "アシスタントはアクセシビリティ情報を使ってボタンなどを操作します。スクリーンショットの読み取りにはビジョンモデルが必要です。",
+      "unsupported": "パソコンの操作に非対応",
+      "experimental": "パソコンの操作（試験的機能）",
+      "capable": "デスクトップツールを利用可能",
+      "memory": "このパソコンで利用できるメモリの推定容量に収まる推奨モデルはありません。",
+      "unknown": "メモリ容量を取得できませんでした。ダウンロード前に推奨メモリ容量をご確認ください。",
+      "slow": "このパソコンではローカルモデルによる操作に時間がかかる場合があります。",
+      "budget": "推奨メモリの目安は {{gb}} GB 以上",
+      "windowsTitle": "ローカルでのパソコン操作に時間がかかる場合があります",
+      "windowsHint": "速度はハードウェアによって異なります。Windows では GPU アクセラレーションを推奨します。",
+      "speedUnknown": "このパソコンでの速度は不明です。",
+      "speedMeasured": "テスト速度 · {{rating}}",
+      "speedHint": "モデルをダウンロードして選択し、「パフォーマンスをテスト」でこのパソコンでの速度を確認してください。"
+    },
     "learnMore": "詳細を見る",
     "noneAvailable": "利用可能なモデルがありません",
     "legacy": "旧モデル",
@@ -5940,7 +5976,11 @@
       "delete_skillStatus": "スキルを削除中…",
       "manageFolderName": "フォルダを管理",
       "manageFolderStatus": "フォルダを更新中",
-      "send_capture_to_appStatus": "アプリに送信中…"
+      "send_capture_to_appStatus": "アプリに送信中…",
+      "open_desktop_targetName": "アプリまたはリンクを開く",
+      "open_desktop_targetStatus": "コンピュータで開いています...",
+      "desktop_actionName": "デスクトップ操作",
+      "desktop_actionStatus": "デスクトップを操作しています..."
     },
     "turn": {
       "reasoning": "推論",
@@ -6243,6 +6283,88 @@
       "preview": "添付スクリーンショットをプレビュー",
       "edit": "画面の領域を再選択",
       "remove": "添付スクリーンショットを削除"
+    },
+    "openedTarget": "{{target}}を開きました。",
+    "previewInstantAction": "プレビューのみです。変更はありません。",
+    "desktopRoutineIncomplete": "すべての手順が完了する前にルーティンが停止しました。",
+    "desktopLaunchRequested": "システムに{{target}}を開くよう依頼しました。",
+    "desktopClickedButton": "「{{first}}」をクリックしました。",
+    "desktopTextVerified": "入力欄のテキストを確認しました。送信していません。",
+    "desktopClickedPair": "「{{first}}」をクリックし、次に「{{second}}」をクリックしました。",
+    "desktopStepsUnconfirmed": "すべての手順が完了したか確認できません。もう一度試す前にアプリの状態を確認してください。",
+    "desktopRoutineSharingDisabled": "このルーティンを実行するには、音声アシスタントの設定で画面コンテキストをオンにしてください。",
+    "desktopRoutineModeChanged": "モードが変更されました。モードを確認して、もう一度お試しください。",
+    "desktopTextInserted": "テキストが挿入されました。再試行する前に入力欄を確認してください。",
+    "desktopRoutineFailed": "ルーティンを実行できませんでした。",
+    "geminiLiveConsent": "この通話中、マイクの音声、画面の画像、操作項目のラベルを Google Gemini に送信しますか？先に機密情報を隠してください。特に別のウィンドウでは、パスワード欄が隠れずに表示される場合があります。ミュートで停止するのは音声のみです。共有を停止するには通話を終了してください。Live が利用できない場合は通常の音声通話が始まります。",
+    "startGeminiLive": "Gemini Live を開始",
+    "completedInstantAction": "完了しました。",
+    "desktopPausedForUser": "操作を検出したため一時停止しました",
+    "desktopApproval": {
+      "title": "デスクトップ操作の確認",
+      "titleWithApp": "{{app}}での操作を確認",
+      "approve": "承認",
+      "running": "操作を実行中…",
+      "approved": "操作を承認しました",
+      "cancelled": "操作をキャンセルしました",
+      "failed": "操作を完了できませんでした",
+      "expiresIn": "残り {{seconds}} 秒",
+      "openAccessibilitySettings": "アクセシビリティ設定を開く",
+      "reasons": {
+        "waitThenRetry": "少し待ってから、もう一度「承認」をクリックしてください。",
+        "physicalClickRequired": "マウスまたはトラックパッドで直接「承認」をクリックしてください。",
+        "expired": "承認の有効期限が切れました。もう一度リクエストしてください。",
+        "accessibilityRequired": "この操作を実行するにはアクセシビリティ権限が必要です。",
+        "secureFieldActive": "パスワードまたは保護された入力欄がアクティブになったためブロックされました。",
+        "targetChanged": "実行前に画面上の対象コントロールが変化しました。",
+        "manualInput": "手動入力が検出されたため一時停止しました。",
+        "emergencyStopped": "緊急停止により中断されました。"
+      }
+    },
+    "desktopModes": {
+      "modelUnsupported": "このローカルモデルは質問に回答できますが、パソコンは操作できません。",
+      "modelExperimental": "このローカルモデルによるパソコンの操作は試験的機能です。操作ごとに内容をご確認ください。",
+      "modelTools": "このモデルはアクセシビリティツールを使用できます。スクリーンショットの読み取りにはビジョンモデルが必要です。",
+      "viewRecommendedModels": "推奨モデルを表示",
+      "modelUnavailable": "利用不可",
+      "screenOff": "パソコンの操作には画面コンテキストが必要です。「音声アシスタント」の設定で共有の許可をご確認ください。",
+      "enableAssistantScreen": "パソコンを操作するには「音声アシスタント」を有効にし、画面コンテキストの設定をご確認ください。有効にすると、チャット用のモデルから音声アシスタント用のモデルに切り替わります。",
+      "menuTitle": "デスクトップ操作モード",
+      "ariaLabel": "デスクトップモード: {{mode}}",
+      "assist": {
+        "label": "アシスト",
+        "description": "質問への回答と指定されたアプリやリンクの起動"
+      },
+      "guide": {
+        "label": "ガイド",
+        "description": "クリックせずに画面上の操作対象を視覚的に強調表示"
+      },
+      "preview": {
+        "label": "プレビュー",
+        "description": "入力を送らずに操作予定の位置を表示"
+      },
+      "background": {
+        "label": "バックグラウンド",
+        "description": "カーソルやフォーカスを奪わずにアプリ内を操作"
+      },
+      "control": {
+        "label": "コントロール",
+        "description": "マウスとキーボードを操作（マウス移動または Esc ×2 で即座に中断）"
+      },
+      "targetAppSection": "対象アプリ",
+      "allApps": "アクティブなアプリ（固定なし）",
+      "scopedTo": "{{app}} に固定中",
+      "clearScope": "対象アプリの固定を解除",
+      "permissionsRequired": "{{mode}} モードに必要な権限:",
+      "grantAccessibility": "アクセシビリティを許可",
+      "grantScreenRecording": "画面収録を許可",
+      "savedRoutinesSection": "保存済みルーチン",
+      "runRoutine": "{{name}} を実行",
+      "deleteRoutine": "{{name}} を削除"
+    },
+    "desktopGuide": {
+      "clearAll": "ガイドを消去",
+      "dismissAnnotation": "ガイド項目を閉じる"
     }
   },
   "integrations": {

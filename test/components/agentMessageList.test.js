@@ -46,6 +46,17 @@ const MESSAGES = [
   message("m4", "assistant", "A shorter plan."),
 ];
 
+test("local control guidance has a dedicated model link without relabeling other settings", async (t) => {
+  const markup = await renderList(t, {
+    messages: ["dictationAgent", "agentMode", "llms"].map((settingsTarget, i) => ({
+      ...message(`m${i}`, "assistant", "Choose a model"),
+      error: { settingsTarget },
+    })),
+  });
+  assert.equal(markup.match(/agentWindow.desktopModes.viewRecommendedModels/g)?.length, 2);
+  assert.equal(markup.match(/providerErrors.openSettings/g)?.length, 1);
+});
+
 test("a regenerated reply still shows earlier private note and folder receipts", async (t) => {
   const call = { name: "create_note", arguments: "{}", startedAt: 5 };
   const toolCalls = [

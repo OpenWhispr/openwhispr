@@ -520,6 +520,35 @@ test("unmount cancels the dispatched transcription and still removes the recorde
   assert.deepEqual(harness.deleted, ["/tmp/take.webm"]);
 });
 
+test("a failed voice draft setup closes the audio context and lets the next take start", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: async (_constraints, stream) => stream,
+  });
+  const prototype = globalThis.AudioContext.prototype;
+  const close = t.mock.method(prototype, "close");
+  t.mock.method(
+    prototype,
+    "createAnalyser",
+    () => {
+      throw new Error("device lost");
+    },
+    { times: 1 }
+  );
+
+  await React.act(async () => {
+    assert.equal(await harness.voice().start(), false);
+  });
+  assert.equal(close.mock.callCount(), 1);
+  assert.deepEqual(harness.transcripts, ["mic:device lost"]);
+  await React.act(async () => {
+    assert.equal(await harness.voice().start(), true);
+  });
+  await React.act(async () => harness.voice().cancel());
+  assert.equal(close.mock.callCount(), 2);
+  assert.equal(harness.transcribed.length, 0);
+});
+
 test("a microphone that won't open is reported apart from a failed transcription", async (t) => {
   const harness = await mountVoiceDraft(t, {
     settings: SIGNED_IN_CLOUD,

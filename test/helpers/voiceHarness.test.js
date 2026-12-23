@@ -88,6 +88,30 @@ test("scoring: expected tool called, no tool when none expected, unavailable too
   );
 });
 
+test("a scripted stop must actually stop the reply without starting a new turn", () => {
+  const scenario = HARNESS_SCENARIOS.find((item) => item.bargeIn?.expectStop);
+  const stop = { ...scenario.bargeIn, calledTools: [], expectTools: [], bargeInMs: 280 };
+  assert.equal(scoreTurn({ ...stop, outcome: "stopped" }).status, "pass");
+  assert.equal(scoreTurn({ ...stop, outcome: "stopped", bargeInMs: null }).status, "fail");
+  assert.equal(scoreTurn({ ...stop, outcome: "stopped", bargeInMs: -10 }).status, "fail");
+  assert.equal(scoreTurn({ ...stop, outcome: "barge-in" }).status, "fail");
+  assert.equal(scoreTurn({ ...stop, outcome: "spoke" }).status, "fail");
+});
+
+test("a correction requires an update, not another note or repeated lookups", () => {
+  const scenario = HARNESS_SCENARIOS.find((item) => item.id === "note-correct");
+  const score = (calledTools) =>
+    scoreTurn({
+      ...scenario,
+      outcome: "spoke",
+      availableTools: ["search_notes", "create_note", "update_note"],
+      calledTools,
+    }).status;
+  assert.equal(score(["search_notes", "search_notes"]), "fail");
+  assert.equal(score(["create_note"]), "fail");
+  assert.equal(score(["search_notes", "get_note", "update_note"]), "pass");
+});
+
 test("percentile uses nearest rank and ignores missing values", () => {
   assert.equal(percentile([5, 1, 3, null, 4, 2], 50), 3);
   assert.equal(percentile([5, 1, 3, 4, 2], 90), 5);
@@ -110,6 +134,79 @@ const result = (overrides) => ({
   },
   answer: "Hi.",
   ...overrides,
+});
+
+test("a scripted redirect needs an interrupted reply and a measured pause", () => {
+  const redirect = result({ expectBargeIn: true, outcome: "barge-in", bargeInMs: 230 });
+  assert.equal(scoreTurn(redirect).status, "pass");
+  assert.equal(scoreTurn({ ...redirect, outcome: "spoke" }).status, "fail");
+  assert.equal(scoreTurn({ ...redirect, bargeInMs: null }).status, "fail");
+  assert.equal(summarizeHarness([redirect, { ...redirect, bargeInMs: -1 }]).bargeIn.n, 1);
+});
+
+test("transcript scoring ignores formatting and equivalent small English numbers", () => {
+  for (const [said, heard] of [
+    ["What's on my calendar?", "  WHAT’S  on my calendar. "],
+    ["Explain what RAG means in one sentence.", "Explain what R.A.G. means in 1 sentence!"],
+    ["Add eleven to that.", "Add 11 to that."],
+    ["What is 12 plus 34?", "What is twelve plus thirty-four?"],
+    ["Read back my standup snippet.", "Read back my stand-up snippet."],
+  ]) {
+    assert.equal(scoreTurn(result({ said, heard })).status, "pass", heard);
+  }
+});
+
+test("a wrong or missing transcript fails even when tool choice passes", () => {
+  for (const [said, heard] of [
+    ["Explain what RAG means in one sentence.", "Explain what Raj means in one sentence."],
+    ["Add eleven to that.", "Add a live to that."],
+    ["Add 11 to that.", "Add 12 to that."],
+    ["Add -11 to that.", "Add 11 to that."],
+    ["Read back my snippet.", "Redback my snippet."],
+    ["Tell me the time. Then add five minutes.", "Tell me the time."],
+    ["What's the capital?", ""],
+  ]) {
+    const score = scoreTurn(result({ said, heard }));
+    assert.equal(score.status, "fail", heard);
+    assert.match(score.reason, /transcript/);
+  }
+});
+
+test("transcripts and tool choices are checked independently, including skipped tools", () => {
+  const snippet = {
+    said: "Read back my standup snippet.",
+    heard: "Redback my standup snippet.",
+    expectTools: ["get_snippet"],
+  };
+  const results = [
+    result({ ...snippet, id: "unavailable" }),
+    result({ ...snippet, id: "recognized", heard: snippet.said }),
+    result({
+      ...snippet,
+      id: "called",
+      availableTools: ["get_snippet"],
+      calledTools: ["get_snippet"],
+    }),
+    result({ ...snippet, id: "missed", availableTools: ["get_snippet"] }),
+    result({ ...snippet, id: "timeout", outcome: "timeout", heard: "" }),
+  ];
+  const summary = summarizeHarness(results);
+  assert.equal(summary.passed, 0);
+  assert.equal(summary.failed, 3);
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.incomplete, 1);
+  assert.deepEqual(summary.recognition.failures, ["unavailable", "called", "missed"]);
+  assert.equal(summary.recognition.passed, 1);
+  assert.equal(summary.toolChoice.passed, 1);
+  assert.equal(summary.toolChoice.skipped, 2);
+  assert.deepEqual(summary.toolChoice.failures, ["missed"]);
+  const report = formatHarnessReport({ results, summary, environment: {} });
+  assert.match(
+    report,
+    /unavailable \| fail \(transcript mismatch\) \| skipped \| Read back my standup snippet\. \| Redback/
+  );
+  assert.match(report, /recognized \| skipped .* \| skipped \|/);
+  assert.match(report, /called \| fail \(transcript mismatch\) \| pass \|/);
 });
 
 test("summary counts pass/fail/skip and reports latency percentiles", () => {
@@ -137,13 +234,19 @@ test("summary counts pass/fail/skip and reports latency percentiles", () => {
 test("summary includes the full wait the user feels: turn-end detection plus first audio", () => {
   const summary = summarizeHarness([
     result({
-      metrics: { speechEndToFirstAudioMs: 1000, endpointMs: 260, userStopToFirstAudioMs: 1260 },
+      metrics: {
+        speechEndToFirstAudioMs: 1000,
+        endpointMs: 260,
+        userStopToFirstAudioMs: 1260,
+        userStopToFirstTextMs: 3900,
+      },
     }),
     result({
       metrics: { speechEndToFirstAudioMs: 2000, endpointMs: 1200, userStopToFirstAudioMs: 3200 },
     }),
   ]);
   assert.equal(summary.userStop.p50, 1260);
+  assert.deepEqual(summary.userStopToText, { p50: 3900, p90: 3900, n: 1 });
   assert.equal(summary.endpoint.p90, 1200);
 });
 
@@ -189,7 +292,7 @@ test("the report has a Ran column showing executed writes, separate from Called"
   });
   assert.match(
     report,
-    /\| Scenario \| Result \| Heard \| Expected \| Called \| Ran \| First audio \| Answer \|/
+    /\| Scenario \| Result \| Tool choice \| Said \| Heard \| Expected \| Called \| Ran \| First audio \| Answer \|/
   );
   const noteCreateRow = report.split("\n").find((line) => line.startsWith("| note-create |"));
   assert.match(noteCreateRow, /create_note, create_note \| create_note \|/);

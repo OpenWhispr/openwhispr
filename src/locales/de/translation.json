@@ -4020,6 +4020,42 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Leistung testen",
+      "hint": "Lädt das ausgewählte Modell und misst die Dauer eines kurzen Tests. Kein Bildschirmzugriff und keine Aktionen.",
+      "result": "Der kurze Test dauerte {{seconds}} s, ggf. inklusive Modellstart. Echte Aufgaben können länger dauern.",
+      "timeout": "Nach 30 Sekunden lag kein Ergebnis vor. Die Computersteuerung kann auf diesem PC langsam sein.",
+      "failed": "Das ausgewählte Modell konnte nicht getestet werden. Prüfe die lokalen Modelleinstellungen.",
+      "busy": "Ein anderes Modell ist geladen. Versuche es erneut, sobald es entladen ist.",
+      "rating": {
+        "fast": "Schnell",
+        "moderate": "Mittel",
+        "slow": "Langsam"
+      },
+      "advice": {
+        "fast": "Probiere zuerst eine einfache Aktion aus.",
+        "moderate": "Plane Zeit für jeden Schritt ein oder probiere ein kleineres Modell aus.",
+        "slow": "Teste ein kleineres Modell oder die GPU-Beschleunigung, falls verfügbar."
+      }
+    },
+    "computerControl": {
+      "windowsWarning": "Die lokale Computersteuerung unter Windows ist experimentell. Auf der CPU können selbst einfache Aktionen über eine Minute dauern, auch wenn die GPU-Beschleunigung ausfällt.",
+      "tryGpu": "Probiere die GPU-Beschleunigung aus, wenn dein PC sie unterstützt.",
+      "title": "Computersteuerung",
+      "hint": "Der Assistent nutzt Daten der Bedienungshilfen, um Steuerelemente zu bedienen. Zum Lesen von Screenshots ist ein Vision-Modell erforderlich.",
+      "unsupported": "Keine Computersteuerung",
+      "experimental": "Experimentelle Computersteuerung",
+      "capable": "Desktop-Werkzeuge verfügbar",
+      "memory": "Der geschätzte verfügbare Arbeitsspeicher reicht für keines der vorgeschlagenen Modelle aus.",
+      "unknown": "Der Arbeitsspeicher konnte nicht ermittelt werden. Prüfe vor dem Herunterladen die Speicherempfehlung.",
+      "slow": "Die lokale Steuerung kann auf diesem Computer langsam reagieren.",
+      "budget": "Etwa {{gb}} GB Arbeitsspeicher oder mehr empfohlen",
+      "windowsTitle": "Die lokale Computersteuerung kann langsam sein",
+      "windowsHint": "Die Leistung hängt von deiner Hardware ab. Unter Windows wird GPU-Beschleunigung empfohlen.",
+      "speedUnknown": "Geschwindigkeit auf diesem PC unbekannt.",
+      "speedMeasured": "Testergebnis · {{rating}}",
+      "speedHint": "Lade ein Modell herunter, wähle es aus und klicke auf „Leistung testen“, um die Geschwindigkeit auf diesem PC zu prüfen."
+    },
     "learnMore": "Mehr erfahren",
     "noneAvailable": "Keine Modelle verfügbar",
     "legacy": "Veraltet",
@@ -6310,7 +6346,11 @@
       "delete_skillStatus": "Skill wird gelöscht…",
       "manageFolderName": "Ordner verwalten",
       "manageFolderStatus": "Ordner werden aktualisiert",
-      "send_capture_to_appStatus": "Wird an App gesendet…"
+      "send_capture_to_appStatus": "Wird an App gesendet…",
+      "open_desktop_targetName": "App oder Link öffnen",
+      "open_desktop_targetStatus": "Wird auf deinem Computer geöffnet...",
+      "desktop_actionName": "Desktop-Aktion",
+      "desktop_actionStatus": "Interagiere mit deinem Desktop..."
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -6613,6 +6653,88 @@
       "preview": "Angehängten Screenshot anzeigen",
       "edit": "Bildschirmbereich neu auswählen",
       "remove": "Angehängten Screenshot entfernen"
+    },
+    "openedTarget": "{{target}} geöffnet.",
+    "previewInstantAction": "Nur Vorschau. Es wurde nichts geändert.",
+    "desktopRoutineIncomplete": "Die Routine wurde angehalten, bevor alle Schritte abgeschlossen waren.",
+    "desktopLaunchRequested": "Ich habe das System gebeten, {{target}} zu öffnen.",
+    "desktopClickedButton": "Ich habe auf „{{first}}“ geklickt.",
+    "desktopTextVerified": "Ich habe den Text im Feld überprüft und nicht abgeschickt.",
+    "desktopClickedPair": "Ich habe auf „{{first}}“ und dann auf „{{second}}“ geklickt.",
+    "desktopStepsUnconfirmed": "Ich kann nicht bestätigen, dass alle Schritte abgeschlossen wurden. Prüfe die App, bevor du es erneut versuchst.",
+    "desktopRoutineSharingDisabled": "Aktiviere den Bildschirmkontext in den Einstellungen des Sprachassistenten, um diese Routine auszuführen.",
+    "desktopRoutineModeChanged": "Der Modus wurde geändert. Prüfe den Modus und versuche es erneut.",
+    "desktopTextInserted": "Text wurde eingefügt. Prüfe das Feld, bevor du es erneut versuchst.",
+    "desktopRoutineFailed": "Die Routine konnte nicht ausgeführt werden.",
+    "geminiLiveConsent": "Mikrofonton, Bildschirmbilder und Beschriftungen der Bedienelemente für diesen Anruf an Google Gemini senden? Blende zuerst vertrauliche Inhalte aus. Manche Passwortfelder können sichtbar bleiben, besonders in anderen Fenstern. Stummschalten stoppt nur den Ton. Beende den Anruf, um die Freigabe zu stoppen. Ist Live nicht verfügbar, startet ein normaler Sprachanruf.",
+    "startGeminiLive": "Gemini Live starten",
+    "completedInstantAction": "Erledigt.",
+    "desktopPausedForUser": "Für deine Eingabe pausiert",
+    "desktopApproval": {
+      "title": "Desktop-Aktion bestätigen",
+      "titleWithApp": "Aktion in {{app}} bestätigen",
+      "approve": "Genehmigen",
+      "running": "Aktion wird ausgeführt…",
+      "approved": "Aktion genehmigt",
+      "cancelled": "Aktion abgebrochen",
+      "failed": "Aktion konnte nicht abgeschlossen werden",
+      "expiresIn": "Läuft ab in {{seconds}} s",
+      "openAccessibilitySettings": "Bedienungshilfen öffnen",
+      "reasons": {
+        "waitThenRetry": "Warte kurz und klicke dann erneut auf Genehmigen.",
+        "physicalClickRequired": "Klicke direkt mit Maus oder Trackpad auf Genehmigen.",
+        "expired": "Genehmigung abgelaufen. Bitte erneut anfragen.",
+        "accessibilityRequired": "Für diese Aktion ist die Berechtigung für Bedienungshilfen erforderlich.",
+        "secureFieldActive": "Blockiert, da ein Passwort- oder sicheres Eingabefeld aktiv wurde.",
+        "targetChanged": "Das Zielelement auf dem Bildschirm hat sich vor der Ausführung geändert.",
+        "manualInput": "Pausiert, da eine manuelle Eingabe erkannt wurde.",
+        "emergencyStopped": "Durch Not-Stopp beendet."
+      }
+    },
+    "desktopModes": {
+      "modelUnsupported": "Dieses lokale Modell kann Fragen beantworten, aber den Computer nicht steuern.",
+      "modelExperimental": "Die Computersteuerung ist mit diesem lokalen Modell experimentell. Prüfe jede Aktion.",
+      "modelTools": "Dieses Modell kann Bedienungshilfen nutzen. Zum Lesen von Screenshots ist ein Vision-Modell erforderlich.",
+      "viewRecommendedModels": "Empfohlene Modelle anzeigen",
+      "modelUnavailable": "Nicht verfügbar",
+      "screenOff": "Die Computersteuerung benötigt den Bildschirmkontext. Prüfe diese Berechtigung in den Einstellungen des Sprachassistenten.",
+      "enableAssistantScreen": "Aktiviere für die Computersteuerung den Sprachassistenten und prüfe dann den Bildschirmkontext. Damit wechselst du vom Chat-Modell zum Modell des Sprachassistenten.",
+      "menuTitle": "Desktop-Steuerungsmodus",
+      "ariaLabel": "Desktop-Modus: {{mode}}",
+      "assist": {
+        "label": "Assistent",
+        "description": "Fragen beantworten und angeforderte Apps oder Links öffnen"
+      },
+      "guide": {
+        "label": "Anleitung",
+        "description": "Elemente visuell auf dem Bildschirm markieren ohne Klicks"
+      },
+      "preview": {
+        "label": "Vorschau",
+        "description": "Zielposition anzeigen, ohne Eingaben auszuführen"
+      },
+      "background": {
+        "label": "Hintergrund",
+        "description": "In Apps handeln, ohne Mauszeiger oder Fokus zu übernehmen"
+      },
+      "control": {
+        "label": "Steuerung",
+        "description": "Maus und Tastatur steuern; Mausbewegung oder Esc ×2 übernimmt sofort"
+      },
+      "targetAppSection": "Ziel-App",
+      "allApps": "Aktive App (nicht fixiert)",
+      "scopedTo": "Fixiert auf {{app}}",
+      "clearScope": "Ziel-App aufheben",
+      "permissionsRequired": "Berechtigungen für Modus {{mode}} erforderlich:",
+      "grantAccessibility": "Bedienungshilfen aktivieren",
+      "grantScreenRecording": "Bildschirmaufnahme aktivieren",
+      "savedRoutinesSection": "Gespeicherte Routinen",
+      "runRoutine": "{{name}} ausführen",
+      "deleteRoutine": "{{name}} löschen"
+    },
+    "desktopGuide": {
+      "clearAll": "Anleitung löschen",
+      "dismissAnnotation": "Anleitungsschritt schließen"
     }
   },
   "integrations": {

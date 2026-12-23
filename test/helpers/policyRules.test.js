@@ -952,6 +952,36 @@ test("screen context is allowed unless a managed policy turns it off", async () 
   );
 });
 
+test("isDesktopControlAllowed requires agent and screen context and honors optional desktopControlEnabled", async () => {
+  const { isDesktopControlAllowed, isDesktopControlBlockedByOrg } = await load();
+  const managed = (features) => ({
+    status: "managed",
+    policy: { ...policy, features: { ...policy.features, ...features } },
+    appVersion: "1.8.1",
+  });
+
+  assert.equal(
+    isDesktopControlAllowed({ status: "unmanaged", policy: null, appVersion: null }),
+    true
+  );
+  assert.equal(
+    isDesktopControlAllowed({ status: "loading", policy: null, appVersion: null }),
+    false
+  );
+  assert.equal(isDesktopControlAllowed(managed({})), true);
+  assert.equal(isDesktopControlAllowed(managed({ desktopControlEnabled: true })), true);
+  assert.equal(isDesktopControlAllowed(managed({ desktopControlEnabled: false })), false);
+  assert.equal(isDesktopControlAllowed(managed({ screenContextEnabled: false })), false);
+  assert.equal(isDesktopControlAllowed(managed({ agentEnabled: false })), false);
+
+  assert.equal(isDesktopControlBlockedByOrg(managed({ desktopControlEnabled: false })), true);
+  assert.equal(isDesktopControlBlockedByOrg(managed({})), false);
+  assert.equal(
+    isDesktopControlBlockedByOrg({ status: "loading", policy: null, appVersion: "1.8.1" }),
+    false
+  );
+});
+
 test("only a resolved managed policy reports web search as turned off by the org", async () => {
   const { isWebSearchBlockedByOrg } = await load();
   const managed = (features) => ({

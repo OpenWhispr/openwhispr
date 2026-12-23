@@ -231,7 +231,10 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
           onClick={() => openProviderSettings(message.error!.settingsTarget!)}
           className="self-start rounded-sm text-xs font-medium text-brand-solid hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
         >
-          {t("providerErrors.openSettings")}
+          {message.error.settingsTarget === "dictationAgent" ||
+          message.error.settingsTarget === "agentMode"
+            ? t("agentWindow.desktopModes.viewRecommendedModels")
+            : t("providerErrors.openSettings")}
         </button>
       )}
       {message.error?.technicalDetails && (

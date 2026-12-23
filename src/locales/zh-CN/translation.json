@@ -3926,6 +3926,42 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "测试性能",
+      "hint": "加载所选模型并测量简短示例的处理时间。不会访问屏幕或执行操作。",
+      "result": "简短测试耗时 {{seconds}} 秒，包含可能需要的模型启动时间。实际任务可能需要更长时间。",
+      "timeout": "30 秒内未返回结果。在此电脑上使用电脑控制可能较慢。",
+      "failed": "无法测试所选模型。请检查本地模型设置。",
+      "busy": "已加载其他模型。请在其卸载后重试。",
+      "rating": {
+        "fast": "快",
+        "moderate": "中等",
+        "slow": "慢"
+      },
+      "advice": {
+        "fast": "请先尝试简单操作。",
+        "moderate": "请耐心等待每一步完成，或尝试更小的模型。",
+        "slow": "请尝试更小的模型，或在支持时启用 GPU 加速。"
+      }
+    },
+    "computerControl": {
+      "windowsWarning": "Windows 上的本地电脑控制仍是实验性功能。使用 CPU 时，即使简单操作也可能耗时超过一分钟，GPU 加速失败后回退到 CPU 时也是如此。",
+      "tryGpu": "如果电脑支持，可以尝试启用 GPU 加速。",
+      "title": "电脑控制",
+      "hint": "助手通过辅助功能数据操作控件。读取截图需要视觉模型。",
+      "unsupported": "不支持电脑控制",
+      "experimental": "电脑控制（实验性）",
+      "capable": "可使用桌面工具",
+      "memory": "根据估算，这台电脑的可用内存不足以运行任何推荐模型。",
+      "unknown": "无法读取内存容量。请在下载前查看建议的内存配置。",
+      "slow": "在这台电脑上使用本地模型控制电脑时，响应可能较慢。",
+      "budget": "建议配备约 {{gb}} GB 或更多内存",
+      "windowsTitle": "本地控制电脑可能较慢",
+      "windowsHint": "性能取决于硬件。建议在 Windows 上使用 GPU 加速。",
+      "speedUnknown": "在这台电脑上的速度未知。",
+      "speedMeasured": "测试速度 · {{rating}}",
+      "speedHint": "下载并选择模型后，点击“测试性能”即可测量在这台电脑上的速度。"
+    },
     "learnMore": "了解更多",
     "noneAvailable": "没有可用的模型",
     "legacy": "旧版",
@@ -5940,7 +5976,11 @@
       "delete_skillStatus": "正在删除技能…",
       "manageFolderName": "管理文件夹",
       "manageFolderStatus": "正在更新文件夹",
-      "send_capture_to_appStatus": "正在发送到应用…"
+      "send_capture_to_appStatus": "正在发送到应用…",
+      "open_desktop_targetName": "打开应用或链接",
+      "open_desktop_targetStatus": "正在电脑上打开...",
+      "desktop_actionName": "桌面操作",
+      "desktop_actionStatus": "正在与桌面交互..."
     },
     "turn": {
       "reasoning": "推理过程",
@@ -6243,6 +6283,88 @@
       "preview": "预览已附加截图",
       "edit": "重新选择屏幕区域",
       "remove": "移除已附加截图"
+    },
+    "openedTarget": "已打开 {{target}}。",
+    "previewInstantAction": "仅预览。未做任何更改。",
+    "desktopRoutineIncomplete": "例程在完成所有步骤之前已停止。",
+    "desktopLaunchRequested": "已请求系统打开 {{target}}。",
+    "desktopClickedButton": "已点击“{{first}}”。",
+    "desktopTextVerified": "我已核对输入框中的文本，未提交。",
+    "desktopClickedPair": "已先点击“{{first}}”，再点击“{{second}}”。",
+    "desktopStepsUnconfirmed": "我无法确认是否已完成所有步骤。请先检查应用中的实际情况，再决定是否重试。",
+    "desktopRoutineSharingDisabled": "请在语音助手设置中开启屏幕上下文，以运行此例程。",
+    "desktopRoutineModeChanged": "模式已更改。请检查模式并重试。",
+    "desktopTextInserted": "已插入文本。请先检查输入框，再重试。",
+    "desktopRoutineFailed": "无法运行例程。",
+    "geminiLiveConsent": "在本次通话中向 Google Gemini 发送麦克风音频、屏幕图像和控件标签吗？请先隐藏敏感内容。部分密码框可能不会被遮挡，尤其是其他窗口中的密码框。静音只会停止发送音频。结束通话即可停止共享。如果 Live 不可用，将开始普通语音通话。",
+    "startGeminiLive": "启动 Gemini Live",
+    "completedInstantAction": "已完成。",
+    "desktopPausedForUser": "已因您的操作暂停",
+    "desktopApproval": {
+      "title": "确认桌面操作",
+      "titleWithApp": "确认在 {{app}} 中的操作",
+      "approve": "批准",
+      "running": "正在执行操作…",
+      "approved": "已批准操作",
+      "cancelled": "已取消操作",
+      "failed": "无法完成操作",
+      "expiresIn": "{{seconds}} 秒后过期",
+      "openAccessibilitySettings": "打开辅助功能设置",
+      "reasons": {
+        "waitThenRetry": "请稍候片刻，然后再次点击“批准”。",
+        "physicalClickRequired": "请使用鼠标或触控板直接点击“批准”。",
+        "expired": "批准已过期，请重新发起请求。",
+        "accessibilityRequired": "执行此操作需要辅助功能权限。",
+        "secureFieldActive": "因密码或安全输入框处于活动状态而已拦截。",
+        "targetChanged": "屏幕上的目标控件在执行前已发生变化。",
+        "manualInput": "检测到手动输入，已暂停。",
+        "emergencyStopped": "已通过紧急停止中断。"
+      }
+    },
+    "desktopModes": {
+      "modelUnsupported": "此本地模型可以回答问题，但无法控制电脑。",
+      "modelExperimental": "此本地模型的电脑控制功能尚处于实验阶段。请逐一检查每项操作。",
+      "modelTools": "此模型可以使用辅助功能工具。读取截图需要视觉模型。",
+      "viewRecommendedModels": "查看推荐模型",
+      "modelUnavailable": "不可用",
+      "screenOff": "控制电脑需要屏幕上下文。请在“语音助手”设置中检查共享权限。",
+      "enableAssistantScreen": "如需控制电脑，请先开启“语音助手”，再检查屏幕上下文设置。开启后将从聊天模型切换到语音助手模型。",
+      "menuTitle": "桌面控制模式",
+      "ariaLabel": "桌面模式：{{mode}}",
+      "assist": {
+        "label": "助手",
+        "description": "回答问题并打开请求的应用或链接"
+      },
+      "guide": {
+        "label": "引导",
+        "description": "在屏幕上高亮标记控件但不执行点击"
+      },
+      "preview": {
+        "label": "预览",
+        "description": "仅指示将要操作的位置而不发送输入"
+      },
+      "background": {
+        "label": "后台",
+        "description": "在应用后台执行操作，不抢占光标或窗口焦点"
+      },
+      "control": {
+        "label": "接管控制",
+        "description": "驱动光标与键盘；移动鼠标或连按两次 Esc 即可立即接管"
+      },
+      "targetAppSection": "目标应用",
+      "allApps": "当前活动应用（未锁定）",
+      "scopedTo": "已锁定至 {{app}}",
+      "clearScope": "清除目标应用",
+      "permissionsRequired": "{{mode}} 模式需要以下权限：",
+      "grantAccessibility": "开启辅助功能",
+      "grantScreenRecording": "开启屏幕录制",
+      "savedRoutinesSection": "已保存流程",
+      "runRoutine": "运行 {{name}}",
+      "deleteRoutine": "删除 {{name}}"
+    },
+    "desktopGuide": {
+      "clearAll": "清除引导",
+      "dismissAnnotation": "关闭引导提示"
     }
   },
   "integrations": {

@@ -68,6 +68,9 @@ Module._load = function loadWithElectronStub(request, parent, isMain) {
   if (request === "./debugLogger" || request === "../helpers/debugLogger") {
     return new Proxy({}, { get: () => () => {} });
   }
+  if (parent?.filename === handlersModulePath && request === "./annotateDelivery") {
+    return { annotateTempDirs: () => [path.join(setupUserData, "openwhispr-annotate")] };
+  }
   if (parent?.filename === handlersModulePath && request === "./tokenStore") {
     return { get: () => null, getState: () => tokenState, subscribe: () => () => {} };
   }

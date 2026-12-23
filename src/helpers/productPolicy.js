@@ -163,6 +163,12 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
     mode === "local"
       ? rules.isModeAllowedByPolicy(state, "llm", "local")
       : rules.isLlmSelectionAllowed(state, { mode, provider });
+  if (channel === "desktop-agent:start-live-session")
+    return (
+      rules.isDesktopControlAllowed(state) &&
+      transcription({ mode: "providers", provider: "gemini" }) &&
+      llm("providers", "gemini")
+    );
   if (channel === "batch-transcription") return transcription(args[0]);
   if (["cloud-transcribe", "transcribe-audio-file-cloud"].includes(channel))
     return transcription({ mode: "openwhispr", provider: "" });

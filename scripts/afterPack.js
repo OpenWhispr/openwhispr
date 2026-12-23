@@ -313,6 +313,46 @@ function verifyWindowsFastPaste(binDir) {
   }
 }
 
+function verifyWindowsAppLauncher(binDir) {
+  const helperPath = path.join(binDir, "windows-app-launcher.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:win-app-launcher on Windows; Store/UWP and Start Menu app launching would be degraded`
+    );
+  }
+}
+
+function verifyWindowsDesktopAgent(binDir) {
+  const helperPath = path.join(binDir, "windows-desktop-agent.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:win-desktop-agent on Windows; Windows desktop observation and actions would be unavailable`
+    );
+  }
+}
+
+function verifyMacDesktopHelper(binDir, binaryName, expectedArch, compileCmd) {
+  const { verifyBinaryArch } = require("./lib/build-macos-swift-binary");
+  const helperPath = path.join(binDir, binaryName);
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(`afterPack: missing ${helperPath} — run ${compileCmd} before packaging macOS`);
+  }
+  if (expectedArch && !verifyBinaryArch(helperPath, expectedArch)) {
+    throw new Error(
+      `afterPack: ${helperPath} does not match target macOS arch "${expectedArch}" — rebuild with TARGET_ARCH=${expectedArch} ${compileCmd}`
+    );
+  }
+}
+
+function verifyLinuxDesktopAgent(binDir) {
+  const helperPath = path.join(binDir, "linux-desktop-agent");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:linux-desktop-agent on Linux; Linux desktop observation and actions would be unavailable`
+    );
+  }
+}
+
 // whisper-server's ggml_backend_load_all() loads every ggml library in its own
 // folder. llama.cpp's, built against another ggml version, abort it at startup
 // on Windows (1.12.1), so they belong in bin/llama (download-llama-server.js).
@@ -383,7 +423,29 @@ function verifyUnpackedBinaries(context) {
     verifyWindowsOnnxRuntimePrivatized(binDir);
     verifyWindowsKeyListener(binDir);
     verifyWindowsFastPaste(binDir);
+    verifyWindowsAppLauncher(binDir);
+    verifyWindowsDesktopAgent(binDir);
     verifyWindowsLlamaRuntime(binDir);
+  } else if (context.electronPlatformName === "linux" && process.env.CI) {
+    const binDir = path.join(resolveResourcesDir(context), "bin");
+    verifyLinuxDesktopAgent(binDir);
+  }
+
+  if (context.electronPlatformName === "darwin") {
+    const binDir = path.join(resolveResourcesDir(context), "bin");
+    const targetArch = Arch[context.arch];
+    verifyMacDesktopHelper(
+      binDir,
+      "macos-app-launcher",
+      targetArch,
+      "npm run compile:app-launcher"
+    );
+    verifyMacDesktopHelper(
+      binDir,
+      "macos-desktop-agent",
+      targetArch,
+      "npm run compile:macos-desktop-agent"
+    );
   }
 
   console.log("  afterPack: verified unpacked bundled binaries");
@@ -487,6 +549,10 @@ exports.default = async function (context) {
 exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
 exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
+exports.verifyWindowsAppLauncher = verifyWindowsAppLauncher;
+exports.verifyWindowsDesktopAgent = verifyWindowsDesktopAgent;
+exports.verifyMacDesktopHelper = verifyMacDesktopHelper;
+exports.verifyLinuxDesktopAgent = verifyLinuxDesktopAgent;
 exports.requiredOrtBindings = requiredOrtBindings;
 exports.prepareVoiceDependencies = prepareVoiceDependencies;
 exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;

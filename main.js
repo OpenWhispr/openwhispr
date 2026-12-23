@@ -902,6 +902,7 @@ function registerSidecars() {
   sidecarRegistry.register("onnx", () => onnxWorkerClient.stop());
   const voiceWorkerClient = require("./src/helpers/voiceWorkerClient");
   sidecarRegistry.register("voice", () => voiceWorkerClient.stop());
+  sidecarRegistry.register("desktopAgent", () => ipcHandlers?.desktopAgent?.observer?.stop());
 }
 
 // Phase 2: Non-critical setup after windows are visible
@@ -921,6 +922,7 @@ function initializeDeferredManagers() {
     // Lets the listener put the user's macOS Globe action back after a crash.
     preferenceStatePath: path.join(app.getPath("userData"), "globe-preference-state.json"),
   });
+  ipcHandlers?.attachGlobeKeyManager?.(globeKeyManager);
 
   if (process.platform === "darwin") {
     globeKeyManager.on("error", (error) => {
@@ -3067,9 +3069,11 @@ if (gotSingleInstanceLock) {
         windowManager.createControlPanelWindow();
       }
 
-      // Ensure dictation panel maintains its always-on-top status
+      // Ensure dictation panel exists and maintains its always-on-top status
       if (windowManager && isLiveWindow(windowManager.mainWindow)) {
         windowManager.enforceMainWindowOnTop();
+      } else if (windowManager) {
+        windowManager.createMainWindow();
       }
     }
   });
@@ -3166,7 +3170,10 @@ function performSyncTeardown() {
   if (windowsLoopbackAudioManager) windowsLoopbackAudioManager.stop().catch(() => {});
   if (meetingAecManager) meetingAecManager.stop().catch(() => {});
   require("./src/helpers/mediaPlayer").close();
-  if (ipcHandlers) ipcHandlers._cleanupTextEditMonitor();
+  if (ipcHandlers) {
+    ipcHandlers._cleanupTextEditMonitor();
+    ipcHandlers.desktopAgent?.dispose?.();
+  }
   if (textEditMonitor) textEditMonitor.stopMonitoring();
   if (updateManager) updateManager.cleanup();
 }

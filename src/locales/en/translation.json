@@ -4020,6 +4020,42 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Test performance",
+      "hint": "Loads the selected model and times a short sample. No screen access or actions.",
+      "result": "The short sample took {{seconds}} s, including any model startup. Real tasks may take longer.",
+      "timeout": "No result in 30 seconds. Computer control may be slow on this PC.",
+      "failed": "Couldn’t test the selected model. Check the local model settings.",
+      "busy": "Another model is loaded. Try again when it unloads.",
+      "rating": {
+        "fast": "Fast",
+        "moderate": "Moderate",
+        "slow": "Slow"
+      },
+      "advice": {
+        "fast": "Try a simple action first.",
+        "moderate": "Allow time for each step or try a smaller model.",
+        "slow": "Try a smaller model or GPU acceleration if available."
+      }
+    },
+    "computerControl": {
+      "windowsWarning": "Local computer control on Windows is experimental. Even simple actions can take over a minute on the CPU, including when GPU acceleration fails.",
+      "tryGpu": "Try GPU acceleration if your PC supports it.",
+      "title": "Computer control",
+      "hint": "The assistant uses accessibility data to operate controls. Reading screenshots requires a vision model.",
+      "unsupported": "No computer control",
+      "experimental": "Experimental computer control",
+      "capable": "Desktop tools available",
+      "memory": "No suggested model fits the estimated memory budget on this computer.",
+      "unknown": "Memory could not be read. Check the suggested RAM before downloading.",
+      "slow": "Local control may respond slowly on this computer.",
+      "budget": "Suggested RAM of about {{gb}} GB or more",
+      "windowsTitle": "Local computer control may be slow",
+      "windowsHint": "Performance depends on your hardware. GPU acceleration is recommended on Windows.",
+      "speedUnknown": "Speed on this PC is unknown.",
+      "speedMeasured": "Sample speed · {{rating}}",
+      "speedHint": "Download and select a model, then choose “Test performance” to check its speed on this PC."
+    },
     "learnMore": "Learn more",
     "noneAvailable": "No models available",
     "legacy": "Legacy",
@@ -6310,7 +6346,11 @@
       "delete_skillStatus": "Deleting skill…",
       "manageFolderName": "Manage folder",
       "manageFolderStatus": "Updating folders",
-      "send_capture_to_appStatus": "Sending to app…"
+      "send_capture_to_appStatus": "Sending to app…",
+      "open_desktop_targetName": "Open app or link",
+      "open_desktop_targetStatus": "Opening on your computer...",
+      "desktop_actionName": "Desktop action",
+      "desktop_actionStatus": "Interacting with your desktop..."
     },
     "turn": {
       "reasoning": "Reasoning",
@@ -6613,6 +6653,88 @@
       "preview": "Preview attached screenshot",
       "edit": "Re-select screen region",
       "remove": "Remove attached screenshot"
+    },
+    "openedTarget": "Opened {{target}}.",
+    "previewInstantAction": "Preview only. Nothing changed.",
+    "desktopRoutineIncomplete": "Routine stopped before all steps finished.",
+    "desktopLaunchRequested": "I asked the system to open {{target}}.",
+    "desktopClickedButton": "I clicked “{{first}}”.",
+    "desktopTextVerified": "I verified the text in the field. I didn’t submit it.",
+    "desktopClickedPair": "I clicked “{{first}}” and then “{{second}}”.",
+    "desktopStepsUnconfirmed": "I can’t confirm that all the steps were completed. Check the app before trying again.",
+    "desktopRoutineSharingDisabled": "Turn on Screen Context in Voice Assistant settings to run this routine.",
+    "desktopRoutineModeChanged": "The mode changed. Check the mode and try again.",
+    "desktopTextInserted": "Text was inserted. Check the field before trying again.",
+    "desktopRoutineFailed": "Could not run the routine.",
+    "geminiLiveConsent": "Send microphone audio, screen images and control labels to Google Gemini for this call? Hide sensitive content first. Password masking can miss fields, especially in other windows. Muting only stops audio. End the call to stop sharing. If Live is unavailable, a regular voice call will start.",
+    "startGeminiLive": "Start Gemini Live",
+    "completedInstantAction": "Done.",
+    "desktopPausedForUser": "Paused for your input",
+    "desktopApproval": {
+      "title": "Confirm desktop action",
+      "titleWithApp": "Confirm action in {{app}}",
+      "approve": "Approve",
+      "running": "Running action…",
+      "approved": "Action approved",
+      "cancelled": "Action cancelled",
+      "failed": "Action could not be completed",
+      "expiresIn": "Expires in {{seconds}}s",
+      "openAccessibilitySettings": "Open Accessibility Settings",
+      "reasons": {
+        "waitThenRetry": "Wait a moment, then click Approve again.",
+        "physicalClickRequired": "Click Approve directly with your mouse or trackpad.",
+        "expired": "Approval expired. Ask again to retry.",
+        "accessibilityRequired": "Accessibility permission is required to perform this action.",
+        "secureFieldActive": "Blocked because a password or secure input field became active.",
+        "targetChanged": "The target control on screen changed before the action could run.",
+        "manualInput": "Paused because manual input was detected.",
+        "emergencyStopped": "Stopped by emergency stop."
+      }
+    },
+    "desktopModes": {
+      "modelUnsupported": "This local model can answer questions, but it can’t use computer controls.",
+      "modelExperimental": "Computer control is experimental with this local model. Check each action.",
+      "modelTools": "This model can use accessibility tools. Reading screenshots requires a vision model.",
+      "viewRecommendedModels": "View recommended models",
+      "modelUnavailable": "Unavailable",
+      "screenOff": "Computer control needs screen context. Review this permission in Voice Assistant settings.",
+      "enableAssistantScreen": "To use computer control, turn on Voice Assistant, then review screen context. This switches from the Chat model to the Voice Assistant model.",
+      "menuTitle": "Desktop control mode",
+      "ariaLabel": "Desktop mode: {{mode}}",
+      "assist": {
+        "label": "Assist",
+        "description": "Answer questions and open requested apps or links"
+      },
+      "guide": {
+        "label": "Guide",
+        "description": "Highlight controls visually on screen without clicking"
+      },
+      "preview": {
+        "label": "Preview",
+        "description": "Show where OpenWhispr would act without sending input"
+      },
+      "background": {
+        "label": "Background",
+        "description": "Act inside apps without moving your cursor or focus"
+      },
+      "control": {
+        "label": "Control",
+        "description": "Drive cursor and keyboard; move mouse or Esc ×2 to take over"
+      },
+      "targetAppSection": "Target app",
+      "allApps": "Active app (unscoped)",
+      "scopedTo": "Locked to {{app}}",
+      "clearScope": "Clear target app",
+      "permissionsRequired": "Permissions needed for {{mode}} mode:",
+      "grantAccessibility": "Enable Accessibility",
+      "grantScreenRecording": "Enable Screen Recording",
+      "savedRoutinesSection": "Saved routines",
+      "runRoutine": "Run {{name}}",
+      "deleteRoutine": "Delete {{name}}"
+    },
+    "desktopGuide": {
+      "clearAll": "Clear guide",
+      "dismissAnnotation": "Dismiss guide step"
     }
   },
   "integrations": {

@@ -80,49 +80,57 @@ export async function startMicStream({
   onEnded,
 }: MicStreamOptions): Promise<MicStream> {
   const stream = await openEchoCancelledMic(deviceId);
-  const context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "interactive" });
+  let context: AudioContext | undefined;
   const release = async () => {
     for (const track of stream.getTracks()) track.stop();
-    await context.close().catch(() => {});
+    await context?.close().catch(() => {});
   };
-  // A Call after a take starts from an effect, not a click, so Chromium may create
-  // it suspended and the worklet would never run. Not awaited: resume() can hang
-  // when the audio device is wedged, and the worklet starts whenever it resolves.
-  if (context.state === "suspended") context.resume().catch(() => {});
-  let source: MediaStreamAudioSourceNode;
-  let node: AudioWorkletNode;
-  const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "application/javascript" }));
   try {
-    await context.audioWorklet.addModule(url);
-    source = context.createMediaStreamSource(stream);
-    node = new AudioWorkletNode(context, "voice-conversation-frames", {
+    context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "interactive" });
+    // A Call after a take starts from an effect, not a click, so Chromium may create
+    // it suspended and the worklet would never run. Not awaited: resume() can hang
+    // when the audio device is wedged, and the worklet starts whenever it resolves.
+    if (context.state === "suspended") context.resume().catch(() => {});
+    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "application/javascript" }));
+    try {
+      await context.audioWorklet.addModule(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    // The track can end while the worklet loads, before the listener is attached.
+    const [track] = stream.getAudioTracks();
+    if (!track || track.readyState === "ended") {
+      throw new Error("Microphone unavailable during call startup");
+    }
+    const source = context.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(context, "voice-conversation-frames", {
       channelCount: 1,
       channelCountMode: "explicit",
     });
+    node.port.onmessage = (event: MessageEvent<Float32Array>) => onFrame(event.data);
+    source.connect(node);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    const levelBuffer: { current: Float32Array<ArrayBuffer> | null } = { current: null };
+    const handleEnded = () => onEnded?.();
+    track.addEventListener("ended", handleEnded);
+
+    return {
+      async stop() {
+        track.removeEventListener("ended", handleEnded);
+        node.port.onmessage = null;
+        try {
+          source.disconnect();
+          node.disconnect();
+        } finally {
+          await release();
+        }
+      },
+      readLevel: () => analyserRms(analyser, levelBuffer),
+    };
   } catch (error) {
     await release();
     throw error;
-  } finally {
-    URL.revokeObjectURL(url);
   }
-  node.port.onmessage = (event: MessageEvent<Float32Array>) => onFrame(event.data);
-  source.connect(node);
-  const analyser = context.createAnalyser();
-  analyser.fftSize = 512;
-  source.connect(analyser);
-  const levelBuffer: { current: Float32Array<ArrayBuffer> | null } = { current: null };
-  const [track] = stream.getAudioTracks();
-  const handleEnded = () => onEnded?.();
-  track?.addEventListener("ended", handleEnded);
-
-  return {
-    async stop() {
-      track?.removeEventListener("ended", handleEnded);
-      node.port.onmessage = null;
-      source.disconnect();
-      node.disconnect();
-      await release();
-    },
-    readLevel: () => analyserRms(analyser, levelBuffer),
-  };
 }

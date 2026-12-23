@@ -1,21 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSettings, useSettingsStore } from "../../stores/settingsStore";
 import { resolveChatStreamingInference } from "../../helpers/dictationAgentInference.js";
+import { isVoiceStopCommand } from "../../helpers/desktop/voiceStop.mjs";
 import { resolvePreferredMicrophone } from "../../helpers/microphoneSelection";
 import logger from "../../utils/logger";
 import { createSpeechChunker } from "../../services/voice/speechChunker";
 import { spellOutDates } from "../../services/voice/spokenDates";
 import { playCallEndCue, playCallStartCue } from "../../utils/dictationCues";
 import { createPcmPlayer, type PcmPlayer } from "../../services/voice/pcmPlayer";
-import { startMicStream, type MicStream } from "../../services/voice/micStream";
 import {
+  float32FramesToPcm16Base64,
+  parseLiveAudioSampleRate,
+  pcm16Base64ToFloat32,
+} from "../../services/voice/desktopLiveCallAdapter";
+import { startMicStream, type MicStream } from "../../services/voice/micStream";
+import type { DesktopLiveSessionStartRequest } from "../../types/desktopAgent";
+import {
+  DANGLING_CLAUSE_HOLD_MS,
+  FILLER_GRACE_MS,
+  STILL_WORKING_FILLER_MS,
+  danglingInterruptionKind,
   detectSpokenLanguage,
   interruptionKind,
+  isDanglingSpokenClause,
   isSpokenLanguage,
   moreInChatLine,
   onScreenLine,
   preparedLines,
   questionLine,
+  stillWorkingLine,
   toolFiller,
   type SpokenLanguage,
 } from "../../services/voice/voiceLines";
@@ -28,6 +41,8 @@ import type {
   VoiceTurnEndpoint,
 } from "../../services/voice/types";
 import type { TurnSpeechObserver } from "../chat/chatTurnEngine";
+
+export { DANGLING_CLAUSE_HOLD_MS, FILLER_GRACE_MS, STILL_WORKING_FILLER_MS };
 
 /** off → starting → active, and back to off when the call ends or fails to start. */
 type VoiceCallSession = "off" | "starting" | "active";
@@ -42,6 +57,12 @@ export type VoiceCallEndReason = "meeting" | "worker" | "idle" | "mic-lost";
 
 /** A spoken turn: its text, and the observer that speaks its reply. */
 export interface VoiceCallTurn {
+  /** Unique identifier of this spoken turn. */
+  id?: string;
+  /** Prior turn identifier when `joinedRequest` continues an interrupted request. */
+  replacesTurnId?: string | null;
+  /** True when the turn's effective transcript ends mid-clause and may continue after a breath. */
+  isDangling?: boolean;
   /** What the user said: the message the chat shows. */
   text: string;
   speech: TurnSpeechObserver;
@@ -58,6 +79,8 @@ export interface VoiceCallTurn {
    * finished or was dropped without ever playing audio (e.g. TTS failed or barge-in).
    */
   heard: Promise<boolean>;
+  /** Resolves immediately when no user speech is currently active, or once the hold clears. */
+  waitForSpeechIdle?: () => Promise<void>;
 }
 
 interface UseVoiceCallOptions {
@@ -65,19 +88,25 @@ interface UseVoiceCallOptions {
    * What the user said answers the question card a turn waits on: true when it
    * did, and that turn's reply goes on being spoken as it resumes.
    */
-  answersCard: (text: string) => boolean;
+  answersCard: (text: string, explicitStop: boolean) => boolean;
   /** The user started speaking (not in the harness): a turn may follow. */
-  onSpeechStart: () => void;
+  onSpeechStart: (overQuestion: boolean) => void;
   /** A finished spoken turn that starts a request. */
   onUserTurn: (turn: VoiceCallTurn) => void;
   /** The reply being spoken was dropped (barge-in or Stop): its turn should stop too. */
-  onReplyDropped: () => void;
+  onReplyDropped: (source?: "live_interruption") => void;
   /** The call ended on its own; the caller says why. */
   onEnded: (reason: VoiceCallEndReason) => void;
   /** A spoken turn couldn't be transcribed. */
   onTranscriptionFailed: () => void;
   /** Something besides speech keeps the call from idling out (a reply running, a card waiting). */
   isBusy: () => boolean;
+  /** Post-tool-call grace window (ms) before speaking a waiting filler; 0 speaks immediately. */
+  fillerGraceMs?: number;
+  /** Delay (ms) after the initial filler before speaking a one-time progress line on long tools. */
+  stillWorkingMs?: number;
+  /** Tools that immediately prompt via UI/announce and should not play a tool-wait filler. */
+  isSilentTool?: (toolName: string) => boolean;
 }
 
 interface TurnMetrics {
@@ -87,6 +116,7 @@ interface TurnMetrics {
   sttMs: number;
   transcriptAt: number;
   firstTextAt?: number;
+  firstReplyChunkAt?: number;
   firstChunkSentAt?: number;
   firstAudioAt?: number;
   /** First chunk only: waiting in the worker's TTS queue, then generating to first audio. */
@@ -115,6 +145,9 @@ const IDLE_STOP_MS = 150_000;
 const SESSION_TICK_MS = 10_000;
 // Re-warm a local model every minute, well inside llama-server's 5-minute idle stop.
 const KEEP_WARM_TICKS = 6;
+// A pause in "Stop. That's enough. Thanks." can produce three transcripts.
+const STOP_TAIL_GAP_MS = 1000;
+const STOP_TAIL = /^(?:please|thanks|thank you|fine)[.!?,…\s]*$/iu;
 
 const since = (from: number, to: number | undefined) =>
   to === undefined ? null : Math.round(to - from);
@@ -153,8 +186,12 @@ export function useVoiceCall({
   onEnded,
   onTranscriptionFailed,
   isBusy,
+  fillerGraceMs = 0,
+  stillWorkingMs = 0,
+  isSilentTool,
 }: UseVoiceCallOptions) {
   const [session, setSession] = useState<VoiceCallSession>("off");
+  const [liveRequest, setLiveRequest] = useState<DesktopLiveSessionStartRequest | null>(null);
   const [micMuted, setMicMutedState] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [failure, setFailure] = useState<VoiceCallStartFailure | null>(null);
@@ -180,9 +217,19 @@ export function useVoiceCall({
   const resolveHeardRef = useRef<(played: boolean) => void>(() => {});
   // When the user last started speaking, on main's clock (as a transcript's endedAt).
   const lastSpeechStartAtRef = useRef(0);
+  const spokenStopAtRef = useRef<number | null>(null);
   const profileRef = useRef<VoiceSpeechProfile | null>(null);
   const responseDoneRef = useRef(false);
   const chunkIndexRef = useRef(0);
+  const firstFillerAtRef = useRef(0);
+  const spokeProgressRef = useRef(false);
+  const pendingFillerRef = useRef<{
+    utteranceId: string;
+    toolNames: string[];
+    timer: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
+  const stillWorkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechIdleResolversRef = useRef<Array<() => void>>([]);
   // The reply's own sentences spoken, which MAX_SPOKEN_CHUNKS caps (not fillers or a card's question).
   const replyChunksRef = useRef(0);
   // The reply ran past what a reply may say aloud.
@@ -200,6 +247,12 @@ export function useVoiceCall({
   const askingRef = useRef(false);
   const heardLanguageRef = useRef<SpokenLanguage | null>(null);
   const harnessRef = useRef(false);
+  const liveMultimodalActiveRef = useRef(false);
+  const liveSessionIdRef = useRef<number | null>(null);
+  const liveServerTurnOpenRef = useRef(false);
+  const liveMuteCurrentTurnRef = useRef(false);
+  const liveUnsubRef = useRef<(() => void) | null>(null);
+  const livePendingFramesRef = useRef<Float32Array[]>([]);
   const lastActivityRef = useRef(0);
   const sessionTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const turnRef = useRef<TurnMetrics | null>(null);
@@ -214,6 +267,9 @@ export function useVoiceCall({
     onEnded,
     onTranscriptionFailed,
     isBusy,
+    fillerGraceMs,
+    stillWorkingMs,
+    isSilentTool,
   };
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
@@ -226,6 +282,23 @@ export function useVoiceCall({
       .then((value) => setHarnessAvailable(Boolean(value)))
       .catch(() => {});
   }, [api]);
+
+  const notifySpeechIdle = useCallback(() => {
+    const resolvers = speechIdleResolversRef.current;
+    if (resolvers.length === 0) return;
+    speechIdleResolversRef.current = [];
+    for (const resolve of resolvers) resolve();
+  }, []);
+
+  const waitForSpeechIdle = useCallback(
+    () =>
+      heldForSpeechRef.current
+        ? new Promise<void>((resolve) => {
+            speechIdleResolversRef.current.push(resolve);
+          })
+        : Promise.resolve(),
+    []
+  );
 
   // The language this call speaks: its setting, or for Auto the one the reply is
   // written in, then the one last heard, then the UI's.
@@ -255,22 +328,25 @@ export function useVoiceCall({
       const turn = turnRef.current;
       if (!turn) return;
       turnRef.current = null;
+      // A tool filler can be heard long before the first model text arrives.
+      const fromUserStop = (at?: number) =>
+        turn.endpoint && at !== undefined
+          ? turn.endpoint.endpointMs + Math.round(at - turn.endedAt)
+          : null;
       const metrics = {
         speechMs: turn.speechMs,
         sttMs: turn.sttMs,
         transcriptToFirstTextMs: since(turn.transcriptAt, turn.firstTextAt),
         firstTextToFirstChunkMs: turn.firstTextAt
-          ? since(turn.firstTextAt, turn.firstChunkSentAt)
+          ? since(turn.firstTextAt, turn.firstReplyChunkAt)
           : null,
         firstChunkToFirstAudioMs: turn.firstChunkSentAt
           ? since(turn.firstChunkSentAt, turn.firstAudioAt)
           : null,
         speechEndToFirstAudioMs: since(turn.endedAt, turn.firstAudioAt),
         // Adds the end-of-turn wait, which speechEndToFirstAudioMs starts after.
-        userStopToFirstAudioMs:
-          turn.endpoint && turn.firstAudioAt !== undefined
-            ? turn.endpoint.endpointMs + Math.round(turn.firstAudioAt - turn.endedAt)
-            : null,
+        userStopToFirstAudioMs: fromUserStop(turn.firstAudioAt),
+        userStopToFirstTextMs: fromUserStop(turn.firstTextAt),
         endpointMs: turn.endpoint?.endpointMs ?? null,
         ttsQueueWaitMs: turn.ttsQueueWaitMs ?? null,
         ttsGenerateMs: turn.ttsGenerateMs ?? null,
@@ -304,13 +380,14 @@ export function useVoiceCall({
     (held: boolean) => {
       if (heldForSpeechRef.current === held) return;
       heldForSpeechRef.current = held;
+      if (!held) notifySpeechIdle();
       const sessionId = sessionIdRef.current;
       const audible =
         !askingRef.current &&
         (Boolean(playerRef.current?.isPlaying()) || pendingSpeaksRef.current > 0);
       if (sessionId !== null && (!held || audible)) api?.holdReply(sessionId, held);
     },
-    [api]
+    [api, notifySpeechIdle]
   );
 
   // A turn ends only when the answer is complete, every chunk is synthesized and
@@ -334,6 +411,18 @@ export function useVoiceCall({
     setSpeaking(false);
     logTurn(turnRef.current?.failure ?? (chunkIndexRef.current === 0 ? "empty" : "spoke"));
   }, [holdForSpeech, logTurn]);
+
+  const clearTurnTimers = useCallback(() => {
+    const pending = pendingFillerRef.current;
+    if (pending) {
+      if (pending.timer) clearTimeout(pending.timer);
+      pendingFillerRef.current = null;
+    }
+    if (stillWorkingTimerRef.current) {
+      clearTimeout(stillWorkingTimerRef.current);
+      stillWorkingTimerRef.current = null;
+    }
+  }, []);
 
   const speakChunk = useCallback(
     (text: string, { lockProfile = true }: { lockProfile?: boolean } = {}) => {
@@ -396,19 +485,23 @@ export function useVoiceCall({
         return;
       }
       if (replyChunksRef.current < MAX_SPOKEN_CHUNKS) {
+        clearTurnTimers();
         // A line that introduces a list ("Here are four tips:") doesn't count: its items do.
         if (!chunk.endsWith(":")) replyChunksRef.current += 1;
+        if (turnRef.current) turnRef.current.firstReplyChunkAt ??= Date.now();
         speakChunk(chunk);
       } else {
         cutShortRef.current = true;
       }
     },
-    [speakChunk]
+    [clearTurnTimers, speakChunk]
   );
 
   /** Drops the answer in progress: the user interrupted it, stopped it, or ended the call. */
   const dropAnswer = useCallback(
     (outcome: "barge-in" | "stopped") => {
+      clearTurnTimers();
+      const wasPlaying = Boolean(playerRef.current?.isPlaying());
       const utteranceId = utteranceRef.current;
       const speechId = speechIdRef.current ?? utteranceId;
       utteranceRef.current = null;
@@ -422,12 +515,105 @@ export function useVoiceCall({
       chunker.reset();
       playerRef.current?.flush();
       setSpeaking(false);
+      if (liveMultimodalActiveRef.current) {
+        if (liveServerTurnOpenRef.current) {
+          liveMuteCurrentTurnRef.current = true;
+        }
+        if (wasPlaying) callbacksRef.current.onReplyDropped();
+        return;
+      }
       if (!utteranceId) return;
       if (speechId) void api?.cancelSpeech(speechId).catch(() => {});
       if (!responseDoneRef.current) callbacksRef.current.onReplyDropped();
       logTurn(outcome);
     },
-    [api, chunker, holdForSpeech, logTurn]
+    [api, chunker, clearTurnTimers, holdForSpeech, logTurn]
+  );
+
+  const scheduleOrSpeakFiller = useCallback(
+    (utteranceId: string, rawToolNames: readonly string[]) => {
+      const silentCheck = callbacksRef.current.isSilentTool;
+      const toolNames = silentCheck
+        ? rawToolNames.filter((name) => !silentCheck(name))
+        : [...rawToolNames];
+      if (toolNames.length === 0) return;
+      if (
+        !activeRef.current ||
+        utteranceRef.current !== utteranceId ||
+        responseDoneRef.current ||
+        chunkIndexRef.current > 0 ||
+        heldChunksRef.current
+      ) {
+        return;
+      }
+      const existing =
+        pendingFillerRef.current?.utteranceId === utteranceId ? pendingFillerRef.current : null;
+      if (existing?.timer) clearTimeout(existing.timer);
+      const mergedTools = existing ? [...existing.toolNames, ...toolNames] : toolNames;
+
+      const armStillWorkingTimer = () => {
+        const progressDelay = callbacksRef.current.stillWorkingMs;
+        if (harnessRef.current || progressDelay <= 0 || spokeProgressRef.current) return;
+        if (stillWorkingTimerRef.current) clearTimeout(stillWorkingTimerRef.current);
+        stillWorkingTimerRef.current = setTimeout(() => {
+          stillWorkingTimerRef.current = null;
+          if (
+            !activeRef.current ||
+            utteranceRef.current !== utteranceId ||
+            responseDoneRef.current ||
+            spokeProgressRef.current ||
+            replyChunksRef.current > 0 ||
+            answerRef.current.trim().length > 0 ||
+            heldChunksRef.current ||
+            heldForSpeechRef.current ||
+            askingRef.current
+          ) {
+            return;
+          }
+          spokeProgressRef.current = true;
+          speakChunk(stillWorkingLine(spokenLanguageFor(answerRef.current)), {
+            lockProfile: getSettings().voiceCallLanguage !== "auto",
+          });
+        }, progressDelay);
+      };
+
+      const flush = () => {
+        if (pendingFillerRef.current?.utteranceId === utteranceId) {
+          pendingFillerRef.current = null;
+        }
+        if (
+          !activeRef.current ||
+          utteranceRef.current !== utteranceId ||
+          responseDoneRef.current ||
+          chunkIndexRef.current > 0 ||
+          heldChunksRef.current ||
+          heldForSpeechRef.current
+        ) {
+          return;
+        }
+        firstFillerAtRef.current = Date.now();
+        speakChunk(toolFiller(mergedTools, spokenLanguageFor(answerRef.current)), {
+          lockProfile: getSettings().voiceCallLanguage !== "auto",
+        });
+        armStillWorkingTimer();
+      };
+
+      const graceMs = harnessRef.current ? 0 : Math.max(0, callbacksRef.current.fillerGraceMs);
+      if (heldForSpeechRef.current && graceMs > 0) {
+        pendingFillerRef.current = { utteranceId, toolNames: mergedTools, timer: null };
+        return;
+      }
+      if (graceMs === 0) {
+        flush();
+        return;
+      }
+      pendingFillerRef.current = {
+        utteranceId,
+        toolNames: mergedTools,
+        timer: setTimeout(flush, graceMs),
+      };
+    },
+    [speakChunk, spokenLanguageFor]
   );
 
   const createTurnSpeech = useCallback(
@@ -436,6 +622,7 @@ export function useVoiceCall({
       return {
         onText: (delta, isUnbacked) => {
           if (!current()) return;
+          if (delta.trim().length > 0) clearTurnTimers();
           // The reply goes on, so a card's question it waited on was answered.
           askingRef.current = false;
           claimCheckRef.current = isUnbacked;
@@ -473,14 +660,31 @@ export function useVoiceCall({
           // it said nothing yet, cover the wait with a short line.
           const pending = chunker.flush();
           for (const chunk of pending) offerChunk(chunk);
-          if (pending.length === 0 && chunkIndexRef.current === 0 && !heldChunksRef.current) {
-            speakChunk(toolFiller(toolNames, spokenLanguageFor(answerRef.current)), {
-              lockProfile: getSettings().voiceCallLanguage !== "auto",
-            });
+          if (pending.length === 0 && !heldChunksRef.current) {
+            if (chunkIndexRef.current === 0) {
+              scheduleOrSpeakFiller(utteranceId, toolNames);
+            } else if (
+              !spokeProgressRef.current &&
+              replyChunksRef.current === 0 &&
+              answerRef.current.trim().length === 0 &&
+              firstFillerAtRef.current > 0 &&
+              Date.now() - firstFillerAtRef.current >= STILL_WORKING_FILLER_MS &&
+              !heldForSpeechRef.current
+            ) {
+              if (stillWorkingTimerRef.current) {
+                clearTimeout(stillWorkingTimerRef.current);
+                stillWorkingTimerRef.current = null;
+              }
+              spokeProgressRef.current = true;
+              speakChunk(stillWorkingLine(spokenLanguageFor(answerRef.current)), {
+                lockProfile: getSettings().voiceCallLanguage !== "auto",
+              });
+            }
           }
         },
         onEnd: (outcome) => {
           if (!current() || responseDoneRef.current) return;
+          clearTurnTimers();
           for (const chunk of chunker.flush()) offerChunk(chunk);
           const held = heldChunksRef.current;
           heldChunksRef.current = null;
@@ -504,7 +708,16 @@ export function useVoiceCall({
         },
       };
     },
-    [chunker, finishUtteranceIfDrained, logTurn, offerChunk, speakChunk, spokenLanguageFor]
+    [
+      chunker,
+      clearTurnTimers,
+      finishUtteranceIfDrained,
+      logTurn,
+      offerChunk,
+      scheduleOrSpeakFiller,
+      speakChunk,
+      spokenLanguageFor,
+    ]
   );
 
   // A cough or a sound the VAD mistook for speech transcribes to nothing, so talking
@@ -518,9 +731,18 @@ export function useVoiceCall({
       const resolveHeard = resolveHeardRef.current;
       resolveHeardRef.current = () => {};
       resolveHeard(true);
+    } else if (
+      pendingFillerRef.current &&
+      utteranceRef.current === pendingFillerRef.current.utteranceId &&
+      !responseDoneRef.current &&
+      chunkIndexRef.current === 0
+    ) {
+      const { utteranceId, toolNames } = pendingFillerRef.current;
+      pendingFillerRef.current = null;
+      scheduleOrSpeakFiller(utteranceId, toolNames);
     }
     finishUtteranceIfDrained();
-  }, [finishUtteranceIfDrained, holdForSpeech]);
+  }, [finishUtteranceIfDrained, holdForSpeech, scheduleOrSpeakFiller]);
 
   const releaseMic = useCallback(async () => {
     const mic = micRef.current;
@@ -548,6 +770,9 @@ export function useVoiceCall({
       void playCallEndCue();
     }
     dropAnswer("stopped");
+    notifySpeechIdle();
+    lastSpeechStartAtRef.current = 0;
+    spokenStopAtRef.current = null;
     if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
     sessionTimerRef.current = null;
     const player = playerRef.current;
@@ -559,18 +784,32 @@ export function useVoiceCall({
     // teardown so an immediate Call, Mic, or Hotkey press isn't blocked by
     // AudioContext.close() or main IPC stop().
     releaseVoiceState();
+    const wasLiveMultimodal = liveMultimodalActiveRef.current;
+    const endedLiveSessionId = liveSessionIdRef.current;
+    liveMultimodalActiveRef.current = false;
+    liveSessionIdRef.current = null;
+    liveServerTurnOpenRef.current = false;
+    liveMuteCurrentTurnRef.current = false;
+    livePendingFramesRef.current = [];
+    liveUnsubRef.current?.();
+    liveUnsubRef.current = null;
     harnessRef.current = false;
     micMutedRef.current = false;
+    setLiveRequest(null);
     setMicMutedState(false);
     setSpeaking(false);
     setSession("off");
     await Promise.all([
       micStopped,
       player?.close().catch(() => {}),
-      api?.stop(endedSessionId).catch(() => {}),
+      wasLiveMultimodal
+        ? window.electronAPI?.desktopAgent
+            ?.stopLiveSession?.({ sessionId: endedLiveSessionId })
+            .catch(() => {})
+        : api?.stop(endedSessionId).catch(() => {}),
     ]);
     logger.info("Voice call ended", {}, "voice-call");
-  }, [api, dropAnswer, releaseMic, releaseVoiceState]);
+  }, [api, dropAnswer, notifySpeechIdle, releaseMic, releaseVoiceState]);
   const endRef = useRef(end);
   endRef.current = end;
 
@@ -589,6 +828,7 @@ export function useVoiceCall({
     const mic = await startMicStream({
       deviceId: resolution?.device?.deviceId || null,
       onFrame: (frame) => {
+        if (!activeRef.current || micRef.current !== mic) return;
         // One diagnostic line ~2 s in: frames flow and the mic isn't silent.
         if (frames < 64) {
           frames += 1;
@@ -597,7 +837,30 @@ export function useVoiceCall({
             logger.info("Voice call mic check", { peak: peak.toFixed(4) }, "voice-call");
           }
         }
-        if (!inputHeldRef.current) api?.sendMic(frame);
+        if (!inputHeldRef.current && !micMutedRef.current) {
+          if (liveMultimodalActiveRef.current) {
+            livePendingFramesRef.current.push(new Float32Array(frame));
+            if (livePendingFramesRef.current.length >= 2) {
+              const batch = livePendingFramesRef.current;
+              livePendingFramesRef.current = [];
+              const desktop = window.electronAPI?.desktopAgent;
+              if (!desktop?.sendLiveAudio) return endOnItsOwn("worker");
+              void desktop
+                .sendLiveAudio({
+                  pcmBase64: float32FramesToPcm16Base64(batch),
+                  sampleRate: 16000,
+                })
+                .catch(() => ({ ok: false }))
+                .then(({ ok }) => {
+                  // A dropped batch could clip a command. A late failure from
+                  // an earlier microphone must not end its replacement.
+                  if (!ok && activeRef.current && micRef.current === mic) endOnItsOwn("worker");
+                });
+            }
+          } else {
+            api?.sendMic(frame);
+          }
+        }
       },
       onEnded: () => {
         if (activeRef.current && micRef.current === mic) endOnItsOwn("mic-lost");
@@ -608,6 +871,10 @@ export function useVoiceCall({
 
   const pauseInput = useCallback(
     (paused: boolean) => {
+      if (paused) {
+        lastSpeechStartAtRef.current = 0;
+        spokenStopAtRef.current = null;
+      }
       const sessionId = sessionIdRef.current;
       if (sessionId !== null) void api?.pauseInput(sessionId, paused).catch(() => {});
     },
@@ -622,6 +889,7 @@ export function useVoiceCall({
       setMicMutedState(muted);
       pauseInput(muted || inputHeldRef.current);
       if (muted) {
+        livePendingFramesRef.current = [];
         // No words can follow to decide a reply paused for the user's speech.
         releaseHold();
         await releaseMic();
@@ -629,6 +897,7 @@ export function useVoiceCall({
       }
       if (harnessRef.current) return;
       const sessionId = sessionIdRef.current;
+      const callGeneration = startGenerationRef.current;
       const attempt = ++micReopenAttemptRef.current;
       try {
         const mic = await openMic();
@@ -636,6 +905,7 @@ export function useVoiceCall({
         // unmute attempt superseded this one.
         if (
           !activeRef.current ||
+          startGenerationRef.current !== callGeneration ||
           sessionIdRef.current !== sessionId ||
           micReopenAttemptRef.current !== attempt ||
           micMutedRef.current ||
@@ -654,6 +924,7 @@ export function useVoiceCall({
         // Only the latest unmute attempt of the call that asked, still unmuted with no mic.
         if (
           activeRef.current &&
+          startGenerationRef.current === callGeneration &&
           sessionIdRef.current === sessionId &&
           micReopenAttemptRef.current === attempt &&
           !micMutedRef.current &&
@@ -672,7 +943,10 @@ export function useVoiceCall({
       if (inputHeldRef.current === held) return;
       inputHeldRef.current = held;
       if (!activeRef.current) return;
-      if (held) releaseHold();
+      if (held) {
+        livePendingFramesRef.current = [];
+        releaseHold();
+      }
       pauseInput(held || micMutedRef.current);
     },
     [pauseInput, releaseHold]
@@ -683,14 +957,20 @@ export function useVoiceCall({
 
   /** Stops only what is being said; the turn goes on, and what it says next is spoken. */
   const stopSpeech = useCallback(() => {
+    clearTurnTimers();
     const previous = speechIdRef.current;
     if (utteranceRef.current) speechIdRef.current = crypto.randomUUID();
     pendingSpeaksRef.current = 0;
+    if (liveMultimodalActiveRef.current && liveServerTurnOpenRef.current) {
+      liveMuteCurrentTurnRef.current = true;
+    }
     holdForSpeech(false);
     playerRef.current?.flush();
     setSpeaking(false);
     if (previous) void api?.cancelSpeech(previous).catch(() => {});
-  }, [api, holdForSpeech]);
+    // Flushing before the first audio arrives fires no player idle event.
+    finishUtteranceIfDrained();
+  }, [api, clearTurnTimers, finishUtteranceIfDrained, holdForSpeech]);
 
   /** Stops an ongoing question read-out if the user answered or dismissed the card directly. */
   const stopQuestionSpeech = useCallback(() => {
@@ -708,15 +988,18 @@ export function useVoiceCall({
     ({
       question,
       awaitsSend = false,
+      awaitsApprove = false,
     }: {
       question?: InteractionQuestion;
       awaitsSend?: boolean;
+      awaitsApprove?: boolean;
     }) => {
       if (!utteranceRef.current) return;
+      clearTurnTimers();
       askingRef.current = Boolean(question);
       const language = spokenLanguageFor(answerRef.current);
       if (!question) {
-        speakChunk(onScreenLine(language, awaitsSend));
+        speakChunk(onScreenLine(language, { awaitsSend, awaitsApprove }));
         return;
       }
       const lines = createSpeechChunker();
@@ -724,7 +1007,7 @@ export function useVoiceCall({
         speakChunk(chunk);
       }
     },
-    [speakChunk, spokenLanguageFor]
+    [clearTurnTimers, speakChunk, spokenLanguageFor]
   );
 
   const handleEvent = useCallback(
@@ -732,10 +1015,29 @@ export function useVoiceCall({
       if (!activeRef.current) return;
       // A late event of an earlier session (End, then Call again) is not this call's.
       if ("sessionId" in event && event.sessionId !== sessionIdRef.current) return;
+      // Mic input already in flight when the user muted or a secret card opened.
+      if (
+        (micMutedRef.current || inputHeldRef.current) &&
+        (event.type === "speech-start" ||
+          event.type === "transcript" ||
+          (event.type === "error" && event.stage === "stt"))
+      )
+        return;
       if (event.type !== "error") lastActivityRef.current = Date.now();
+      // Recognition can trail the microphone. An earlier acknowledgment or
+      // decoding failure mustn't resume playback over speech already in progress.
+      const speakingAgain = "endedAt" in event && lastSpeechStartAtRef.current > event.endedAt;
       if (event.type === "speech-start") {
         lastSpeechStartAtRef.current = event.at;
-        if (!harnessRef.current) callbacksRef.current.onSpeechStart();
+        if (pendingFillerRef.current?.timer) {
+          clearTimeout(pendingFillerRef.current.timer);
+          pendingFillerRef.current.timer = null;
+        }
+        if (!harnessRef.current) {
+          callbacksRef.current.onSpeechStart(
+            askingRef.current && Boolean(playerRef.current?.isPlaying())
+          );
+        }
         if (utteranceRef.current && !heldForSpeechRef.current) {
           // Held, the reply still reads as speaking: Stop and Esc stop it meanwhile.
           holdForSpeech(true);
@@ -744,34 +1046,76 @@ export function useVoiceCall({
         }
       } else if (event.type === "transcript") {
         if (!event.text) {
-          releaseHold();
+          if (!speakingAgain) releaseHold();
           return;
         }
+        // "No" and "Cancel" can be valid choices. An explicit stop silences the
+        // read-out without putting the command or its trailing words in the answer.
+        const explicitStop = isVoiceStopCommand(event.text, { cancelIsAnswer: true });
+        const stoppedAt = spokenStopAtRef.current;
+        if (
+          stoppedAt !== null &&
+          event.endedAt >= stoppedAt &&
+          // Measure the pause before the phrase, excluding the phrase itself.
+          event.endedAt - event.speechMs - stoppedAt <= STOP_TAIL_GAP_MS &&
+          (explicitStop || STOP_TAIL.test(event.text.trim()))
+        ) {
+          spokenStopAtRef.current = event.endedAt;
+          if (!speakingAgain) releaseHold();
+          return;
+        }
+        spokenStopAtRef.current = null;
         // The harness's scripted lines are separate requests, never answers to a card.
-        if (!harnessRef.current && callbacksRef.current.answersCard(event.text)) {
-          // The question needn't be heard out; its turn goes on speaking as it resumes.
+        if (!harnessRef.current && callbacksRef.current.answersCard(event.text, explicitStop)) {
+          if (explicitStop) spokenStopAtRef.current = event.endedAt;
           askingRef.current = false;
           stopSpeech();
           return;
         }
+        const { voiceCallLanguage, uiLanguage } = getSettings();
+        const getDanglingLangOption = () =>
+          voiceCallLanguage !== "auto"
+            ? { language: voiceCallLanguage as SpokenLanguage, fixedLanguage: true }
+            : { language: heardLanguageRef.current ?? uiSpokenLanguage(uiLanguage) };
         let joinedRequest: string | null = null;
+        let replacesTurnId: string | null = null;
         if (utteranceRef.current) {
+          const priorUtteranceId = utteranceRef.current;
           // Over a reply, one word is a backchannel ("okay", "please"), a noise
-          // or a stop; only more than that is a new request. Before any of the
-          // reply was heard, and before its turn called a tool, the words go on
-          // with the request they follow (a pause cut it); a turn that may have
-          // acted is never asked again.
-          const kind = interruptionKind(event.text);
+          // or a stop; only more than that is a new request. However, when the
+          // prior turn ended mid-clause with nothing spoken or acted yet, a
+          // content word or button name ("Sound.", "Cancel.", "No.") completes it.
+          const priorTurn = turnRef.current;
+          const canCompleteDangling =
+            !replyHeardRef.current &&
+            chunkIndexRef.current === 0 &&
+            priorTurn !== null &&
+            priorTurn.calledTools.length === 0 &&
+            priorTurn.ranWrites.length === 0 &&
+            isDanglingSpokenClause(priorTurn.transcript, getDanglingLangOption());
+          const kind = canCompleteDangling
+            ? danglingInterruptionKind(priorTurn.transcript, event.text)
+            : interruptionKind(event.text);
           if (kind === "stop") {
+            if (explicitStop) spokenStopAtRef.current = event.endedAt;
             dropAnswer("stopped");
             return;
           }
           if (kind === "ignore") {
-            releaseHold();
+            if (!speakingAgain) releaseHold();
             return;
           }
-          if (!replyHeardRef.current && turnRef.current?.calledTools.length === 0) {
-            joinedRequest = `${turnRef.current.transcript} ${event.text}`;
+          if (
+            !replyHeardRef.current &&
+            priorTurn?.calledTools.length === 0 &&
+            priorTurn.ranWrites.length === 0
+          ) {
+            const rawPrior = priorTurn.transcript;
+            const cleanPrior = canCompleteDangling
+              ? rawPrior.replace(/[.。]+$/u, "").trim() || rawPrior
+              : rawPrior;
+            joinedRequest = `${cleanPrior} ${event.text}`;
+            replacesTurnId = priorUtteranceId;
           }
           dropAnswer("barge-in");
         }
@@ -785,13 +1129,16 @@ export function useVoiceCall({
           resolveHeardRef.current = resolve;
         });
         // The user is talking again already: the reply waits on what they say.
-        if (lastSpeechStartAtRef.current > event.endedAt) {
+        if (speakingAgain) {
           holdForSpeech(true);
           playerRef.current?.pause();
         }
         profileRef.current = null;
         responseDoneRef.current = false;
         chunkIndexRef.current = 0;
+        firstFillerAtRef.current = 0;
+        spokeProgressRef.current = false;
+        clearTurnTimers();
         replyChunksRef.current = 0;
         cutShortRef.current = false;
         answerRef.current = "";
@@ -814,8 +1161,12 @@ export function useVoiceCall({
           transcript: text,
           answer: "",
         };
-        const { voiceCallLanguage } = getSettings();
+        const isDangling =
+          !harnessRef.current && isDanglingSpokenClause(text, getDanglingLangOption());
         callbacksRef.current.onUserTurn({
+          id: utteranceId,
+          replacesTurnId,
+          isDangling,
           text: event.text,
           speech: createTurnSpeech(utteranceId),
           replyLanguage: voiceCallLanguage === "auto" ? null : voiceCallLanguage,
@@ -823,6 +1174,7 @@ export function useVoiceCall({
           joinedRequest,
           isCurrent: () => utteranceRef.current === utteranceId,
           heard,
+          waitForSpeechIdle,
         });
       } else if (event.type === "tts-audio") {
         if (event.utteranceId !== speechIdRef.current) return;
@@ -850,7 +1202,7 @@ export function useVoiceCall({
           endOnItsOwn("worker");
         } else {
           // That speech never becomes a turn, so an answer it paused carries on.
-          releaseHold();
+          if (!speakingAgain) releaseHold();
           callbacksRef.current.onTranscriptionFailed();
         }
       } else if (event.type === "ended") {
@@ -860,12 +1212,14 @@ export function useVoiceCall({
     [
       api,
       chunker,
+      clearTurnTimers,
       createTurnSpeech,
       dropAnswer,
       endOnItsOwn,
       holdForSpeech,
       releaseHold,
       stopSpeech,
+      waitForSpeechIdle,
     ]
   );
   const handleEventRef = useRef(handleEvent);
@@ -878,25 +1232,66 @@ export function useVoiceCall({
 
   /** Resolves true once the call listens; false when it was refused or cancelled. */
   const start = useCallback(
-    async ({ harness = false }: { harness?: boolean } = {}): Promise<boolean> => {
-      if (activeRef.current || !api) return false;
+    async ({
+      harness = false,
+      liveMultimodal,
+    }: {
+      harness?: boolean;
+      liveMultimodal?: DesktopLiveSessionStartRequest;
+    } = {}): Promise<boolean> => {
+      const desktopApi = window.electronAPI?.desktopAgent;
+      if (activeRef.current || (!liveMultimodal && !api) || (liveMultimodal && !desktopApi)) {
+        return false;
+      }
       activeRef.current = true;
+      lastSpeechStartAtRef.current = 0;
       // end() can land during any await below; it has already reset state, so a
       // stale start only undoes what it opened itself.
       const generation = ++startGenerationRef.current;
       const isStale = () => startGenerationRef.current !== generation;
       let sessionId: number | null = null;
+      let sessionAssigned = false;
+      let liveSessionId: number | null = null;
+      let liveOpened = false;
+      let liveAssigned = false;
+      let localLiveUnsub: (() => void) | null = null;
+      let createdPlayer: PcmPlayer | null = null;
+      let playerAssigned = false;
       let mic: MicStream | null = null;
       const attempt = `call-${crypto.randomUUID()}`;
       const abandon = async () => {
+        localLiveUnsub?.();
+        localLiveUnsub = null;
+        if (!isStale()) {
+          liveUnsubRef.current = null;
+          liveMultimodalActiveRef.current = false;
+          liveSessionIdRef.current = null;
+          liveServerTurnOpenRef.current = false;
+          liveMuteCurrentTurnRef.current = false;
+          livePendingFramesRef.current = [];
+        }
+        const shouldClosePlayer =
+          Boolean(createdPlayer) && (!playerAssigned || playerRef.current === createdPlayer);
+        if (createdPlayer && playerRef.current === createdPlayer) {
+          playerRef.current = null;
+        }
         await mic?.stop().catch(() => {});
-        // Ends only the session this start opened, never a newer one.
-        if (sessionId !== null) await api.stop(sessionId).catch(() => {});
+        if (shouldClosePlayer) {
+          await createdPlayer?.close().catch(() => {});
+        }
+        // Ends only a session that end() hasn't already taken from the refs.
+        if (liveOpened && !liveAssigned) {
+          await desktopApi?.stopLiveSession?.({ sessionId: liveSessionId }).catch(() => {});
+        }
+        if (sessionId !== null && !sessionAssigned) {
+          await api?.stop(sessionId).catch(() => {});
+        }
         if (attemptRef.current === attempt) releaseVoiceState();
         return false;
       };
       const refuse = (refusal: VoiceCallStartFailure) => {
         logger.warn("Voice call not started", { reason: refusal.reason, harness }, "voice-call");
+        setLiveRequest(null);
         setFailure(refusal);
         activeRef.current = false;
         setSession("off");
@@ -904,6 +1299,7 @@ export function useVoiceCall({
       };
       harnessRef.current = harness;
       setFailure(null);
+      setLiveRequest(liveMultimodal ?? null);
       setSession("starting");
       try {
         // The call holds the mic like a take does, so dictation can't start under it.
@@ -919,11 +1315,92 @@ export function useVoiceCall({
 
         const settings = getSettings();
         const language = harness ? "en" : settings.voiceCallLanguage;
+
+        if (liveMultimodal && desktopApi) {
+          // End must cancel even a pending handshake, before a session ID exists.
+          liveMultimodalActiveRef.current = true;
+          const liveRes = await desktopApi.startLiveSession(liveMultimodal).catch(() => null);
+          liveOpened = Boolean(liveRes?.ok);
+          liveSessionId = typeof liveRes?.sessionId === "number" ? liveRes.sessionId : null;
+          if (isStale()) return abandon();
+          if (liveRes?.ok) {
+            liveSessionIdRef.current = liveSessionId;
+            liveAssigned = true;
+            liveServerTurnOpenRef.current = false;
+            liveMuteCurrentTurnRef.current = false;
+            livePendingFramesRef.current = [];
+            createdPlayer = createPcmPlayer({
+              sampleRate: parseLiveAudioSampleRate(),
+              onStart: () => setSpeaking(true),
+              onIdle: () => setSpeaking(false),
+            });
+            playerRef.current = createdPlayer;
+            playerAssigned = true;
+            localLiveUnsub = desktopApi.onLiveEvent((ev) => {
+              if (!activeRef.current || startGenerationRef.current !== generation) return;
+              lastActivityRef.current = Date.now();
+              if (ev.type === "audio" && ev.pcmBase64) {
+                liveServerTurnOpenRef.current = true;
+                if (!liveMuteCurrentTurnRef.current) {
+                  playerRef.current?.enqueue(
+                    pcm16Base64ToFloat32(ev.pcmBase64),
+                    parseLiveAudioSampleRate(ev.mimeType)
+                  );
+                }
+              } else if (ev.type === "turn_complete") {
+                liveServerTurnOpenRef.current = false;
+                liveMuteCurrentTurnRef.current = false;
+              } else if (ev.type === "interrupted") {
+                liveServerTurnOpenRef.current = false;
+                liveMuteCurrentTurnRef.current = false;
+                playerRef.current?.flush();
+                setSpeaking(false);
+                callbacksRef.current.onReplyDropped("live_interruption");
+              } else if (ev.type === "close" || ev.type === "error") {
+                endOnItsOwn(ev.type === "close" && ev.reason === "meeting" ? "meeting" : "worker");
+              }
+            });
+            liveUnsubRef.current = localLiveUnsub;
+            mic = harness ? null : await openMic();
+            if (isStale()) return abandon();
+            micRef.current = mic;
+            setSession("active");
+            startCuePlayedRef.current = true;
+            void playCallStartCue();
+            lastActivityRef.current = Date.now();
+            sessionTimerRef.current = setInterval(() => {
+              const busy = Boolean(playerRef.current?.isPlaying()) || callbacksRef.current.isBusy();
+              if (busy) lastActivityRef.current = Date.now();
+              else if (Date.now() - lastActivityRef.current >= IDLE_STOP_MS) {
+                endOnItsOwn("idle");
+              }
+            }, SESSION_TICK_MS);
+            return true;
+          }
+          liveMultimodalActiveRef.current = false;
+          setLiveRequest(null);
+          // A cancellation or policy refusal must never open a different microphone session.
+          if (!api || liveRes?.reason !== "live_connect_failed") {
+            releaseVoiceState();
+            return refuse({
+              ready: false,
+              reason:
+                liveRes?.reason === "meeting-recording" ? "meeting-recording" : "start-failed",
+            });
+          }
+          logger.warn(
+            "Live multimodal desktop session unavailable; falling back to local voice call",
+            { reason: liveRes.reason },
+            "voice-call"
+          );
+        }
+
+        const localApi = api!;
         const { config: brainConfig } = resolveChatStreamingInference(settings, {
           inferenceScope: "dictationAgent",
         });
         const recognizer = recognizerPreferences(settings);
-        const readiness = await api.getReadiness({
+        const readiness = await localApi.getReadiness({
           language,
           ...recognizer,
           brain: {
@@ -938,7 +1415,7 @@ export function useVoiceCall({
           releaseVoiceState();
           return refuse(readiness);
         }
-        const info = await api.start({
+        const info = await localApi.start({
           language,
           ...recognizer,
           brainModel: brainConfig.model || undefined,
@@ -946,11 +1423,12 @@ export function useVoiceCall({
         sessionId = info.sessionId;
         if (isStale()) return abandon();
         sessionIdRef.current = sessionId;
+        sessionAssigned = true;
         if (inputHeldRef.current) pauseInput(true);
         const latestSettings = getSettings();
         if (!harness && latestSettings.voiceCallLanguage !== language) {
           const targetLanguage = latestSettings.voiceCallLanguage;
-          void api
+          void localApi
             .setLanguage(sessionId, {
               language: targetLanguage,
               ...recognizerPreferences(latestSettings),
@@ -966,7 +1444,7 @@ export function useVoiceCall({
             .catch(() => {});
         }
         // end() closes this player if it lands while the mic is opening.
-        playerRef.current = createPcmPlayer({
+        createdPlayer = createPcmPlayer({
           // Supertonic synthesizes at 44.1 kHz.
           sampleRate: info.sampleRate || 44100,
           onStart: () => setSpeaking(true),
@@ -976,6 +1454,8 @@ export function useVoiceCall({
             finishUtteranceIfDrained();
           },
         });
+        playerRef.current = createdPlayer;
+        playerAssigned = true;
         // The harness plays synthesized speech into the VAD instead of the mic.
         mic = harness ? null : await openMic();
         if (isStale()) return abandon();
@@ -995,7 +1475,7 @@ export function useVoiceCall({
             inferenceScope: "dictationAgent",
           });
           if (config.mode === "local" && config.model) {
-            void api.keepModelWarm(config.model).catch(() => {});
+            void api?.keepModelWarm(config.model).catch(() => {});
           }
         };
         keepWarm();
@@ -1024,9 +1504,11 @@ export function useVoiceCall({
           { error: failed?.message || String(error), name: failed?.name },
           "voice-call"
         );
-        const player = playerRef.current;
+        const player = createdPlayer ?? playerRef.current;
         sessionIdRef.current = null;
-        playerRef.current = null;
+        if (!createdPlayer || playerRef.current === createdPlayer) {
+          playerRef.current = null;
+        }
         releaseVoiceState();
         const refused = refuse({
           ready: false,
@@ -1038,7 +1520,18 @@ export function useVoiceCall({
                 : "start-failed",
         });
         await mic?.stop().catch(() => {});
-        if (sessionId !== null) await api.stop(sessionId).catch(() => {});
+        localLiveUnsub?.();
+        localLiveUnsub = null;
+        liveUnsubRef.current = null;
+        liveMultimodalActiveRef.current = false;
+        liveSessionIdRef.current = null;
+        liveServerTurnOpenRef.current = false;
+        liveMuteCurrentTurnRef.current = false;
+        livePendingFramesRef.current = [];
+        if (liveOpened) {
+          await desktopApi?.stopLiveSession?.({ sessionId: liveSessionId }).catch(() => {});
+        }
+        if (sessionId !== null) await api?.stop(sessionId).catch(() => {});
         await player?.close().catch(() => {});
         return refused;
       }
@@ -1059,7 +1552,7 @@ export function useVoiceCall({
   useEffect(
     () =>
       useSettingsStore.subscribe((settings, previous) => {
-        if (!activeRef.current) return;
+        if (!activeRef.current || liveMultimodalActiveRef.current) return;
         if (settings.voiceCallLanguage !== previous.voiceCallLanguage) {
           // The next turn is heard by a model that knows the new language.
           const sessionId = sessionIdRef.current;
@@ -1128,6 +1621,7 @@ export function useVoiceCall({
   return useMemo(
     () => ({
       session,
+      liveRequest,
       micMuted,
       speaking,
       failure,
@@ -1148,6 +1642,7 @@ export function useVoiceCall({
       end,
       failure,
       harnessAvailable,
+      liveRequest,
       micMuted,
       readLevel,
       session,

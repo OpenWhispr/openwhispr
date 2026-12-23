@@ -156,6 +156,26 @@ const rejectOnAbort = (init) =>
     else init.signal.addEventListener("abort", fail, { once: true });
   });
 
+test("cloud reasoning checks screen consent and only sends the selected image", async () => {
+  const bodies = [];
+  fetchImpl = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({ text: "ok" });
+  };
+  const image = { mediaType: "image/png", data: "pixels" };
+  const request = (manual) =>
+    handlers.get("cloud-reason")(makeEvent(1), "hello", {
+      purpose: "assistant",
+      screenContext: { ...image, manual, label: "local window" },
+    });
+  const blocked = await request(false);
+  assert.equal(blocked.success, false);
+  assert.equal(blocked.code, "SCREEN_CONTEXT_REVOKED");
+  assert.equal(bodies.length, 0);
+  assert.equal((await request(true)).success, true);
+  assert.deepEqual(bodies[0].screenContext, image);
+});
+
 test("each purpose waits as long as its Cloud model chain needs", async (t) => {
   const timeouts = mockTimeouts(t);
   let sent;

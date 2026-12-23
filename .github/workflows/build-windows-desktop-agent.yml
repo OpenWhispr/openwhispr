@@ -1,0 +1,128 @@
+name: Build Windows Desktop Agent
+
+on:
+  push:
+    paths:
+      - 'resources/windows-desktop-agent.cpp'
+      - 'scripts/build-windows-desktop-agent.js'
+      - 'test/native/windowsDesktopExecutorFixture.cpp'
+      - '.github/workflows/build-windows-desktop-agent.yml'
+    branches:
+      - main
+  pull_request:
+    paths:
+      - 'resources/windows-desktop-agent.cpp'
+      - 'scripts/build-windows-desktop-agent.js'
+      - 'test/native/windowsDesktopExecutorFixture.cpp'
+      - '.github/workflows/build-windows-desktop-agent.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g., 1.0.0)'
+        required: false
+        default: '1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup MSVC
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile Windows Desktop Agent (C++17 static CRT /MT)
+        run: |
+          cl /std:c++17 /O2 /MT /EHsc /nologo resources/windows-desktop-agent.cpp /Fe:windows-desktop-agent.exe d3d11.lib dxgi.lib dwmapi.lib windowscodecs.lib ole32.lib oleaut32.lib user32.lib gdi32.lib advapi32.lib shlwapi.lib shcore.lib runtimeobject.lib uuid.lib
+        shell: cmd
+
+      - name: Verify capabilities, native selftest, and NDJSON daemon EOF exit
+        run: |
+          $capsRaw = & .\windows-desktop-agent.exe --capabilities
+          $caps = $capsRaw | ConvertFrom-Json
+          if ($caps.protocol -ne "desktop-agent-v1" -or $caps.platform -ne "windows") {
+            Write-Error "Unexpected capabilities output: $capsRaw"
+            exit 1
+          }
+
+          $selfTestRaw = & .\windows-desktop-agent.exe --selftest
+          $selfTest = $selfTestRaw | ConvertFrom-Json
+          if (-not $selfTest.ok -or $selfTest.testsPassed -lt 7) {
+            Write-Error "Native --selftest failed: $selfTestRaw"
+            exit 1
+          }
+          Write-Host "Passed $($selfTest.testsPassed) native Windows desktop agent self-tests"
+
+          $psi = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = (Resolve-Path .\windows-desktop-agent.exe).Path
+          $psi.Arguments = "--daemon --parent-pid $PID"
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.UseShellExecute = $false
+          $proc = [System.Diagnostics.Process]::Start($psi)
+
+          $helloLine = $proc.StandardOutput.ReadLine()
+          $hello = $helloLine | ConvertFrom-Json
+          if ($hello.type -ne "hello" -or $hello.protocol -ne "desktop-agent-v1") {
+            $proc.Kill()
+            Write-Error "Unexpected hello handshake: $helloLine"
+            exit 1
+          }
+
+          $proc.StandardInput.WriteLine('{"type":"ping","reqId":"ci-1"}')
+          $proc.StandardInput.Flush()
+          $pongLine = $proc.StandardOutput.ReadLine()
+          $pong = $pongLine | ConvertFrom-Json
+          if (-not $pong.ok -or $pong.reqId -ne "ci-1") {
+            $proc.Kill()
+            Write-Error "Unexpected ping reply: $pongLine"
+            exit 1
+          }
+
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $proc.StandardInput.Close()
+          if (-not $proc.WaitForExit(500)) {
+            $proc.Kill()
+            Write-Error "Daemon failed to exit cleanly on stdin EOF"
+            exit 1
+          }
+          $sw.Stop()
+          Write-Host "Daemon exited on stdin EOF in $($sw.ElapsedMilliseconds) ms"
+        shell: pwsh
+
+      - name: Compile and run Win32 E2E executor fixture
+        run: |
+          cl /std:c++17 /O2 /MT /EHsc /nologo test/native/windowsDesktopExecutorFixture.cpp /Fe:windows-desktop-executor-fixture.exe user32.lib && windows-desktop-executor-fixture.exe windows-desktop-agent.exe
+        shell: cmd
+
+      - name: Create zip archive
+        run: |
+          Compress-Archive -Path windows-desktop-agent.exe -DestinationPath windows-desktop-agent-win32-x64.zip
+        shell: pwsh
+
+      - name: Upload artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-desktop-agent
+          path: windows-desktop-agent-win32-x64.zip
+
+      - name: Create or update release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: windows-desktop-agent-v${{ inputs.version || '1.0.0' }}
+          name: Windows Desktop Agent v${{ inputs.version || '1.0.0' }}
+          body: |
+            Prebuilt static-CRT Windows desktop agent (`desktop-agent-v1`) providing Windows.Graphics.Capture + Direct3D 11 + WIC JPEG screen observation and bulk UI Automation element mapping with pre-JPEG password redaction.
+          files: windows-desktop-agent-win32-x64.zip
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

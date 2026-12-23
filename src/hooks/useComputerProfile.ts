@@ -20,12 +20,17 @@ function loadComputerProfile(): Promise<ComputerProfile | null> {
 
 /** The computer's name, chip, memory and graphics; null until main has answered. */
 export function useComputerProfile(): ComputerProfile | null {
-  const [profile, setProfile] = useState<ComputerProfile | null>(null);
+  return useComputerProfileResult() ?? null;
+}
+
+/** Distinguish a pending read (undefined) from a failed one (null). */
+export function useComputerProfileResult(): ComputerProfile | null | undefined {
+  const [profile, setProfile] = useState<ComputerProfile | null>();
 
   useEffect(() => {
     let cancelled = false;
     loadComputerProfile().then((value) => {
-      if (!cancelled) setProfile(value);
+      if (!cancelled) setProfile(value ?? null);
     });
     return () => {
       cancelled = true;

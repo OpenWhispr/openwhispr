@@ -1616,10 +1616,14 @@ test("open_settings carries the model scope of the chat that asked", async (t) =
 });
 
 test("the first Cloud request carries its screenshot without a look_at_screen step", async (t) => {
-  const { captured, reasoningService, offeredTools } = await renderChatStreaming(t, {
-    inferenceScope: "dictationAgent",
-    allowInteractions: true,
-  });
+  const { captured, reasoningService, offeredTools } = await renderChatStreaming(
+    t,
+    {
+      inferenceScope: "dictationAgent",
+      allowInteractions: true,
+    },
+    { settings: { voiceAgentScreenContext: true } }
+  );
   const configs = [];
   reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) => {
     configs.push(config);
@@ -1866,7 +1870,7 @@ test("cloud caret delivery follows the real IPC completion and recovers a reject
   const { captured, reasoningService, getMessages } = await renderChatStreaming(
     t,
     { inferenceScope: "dictationAgent", allowInteractions: true },
-    { electronAPI }
+    { electronAPI, settings: { voiceAgentScreenContext: true } }
   );
   reasoningService.processTextStreamingCloud.mock.restore();
   for (scenario of [

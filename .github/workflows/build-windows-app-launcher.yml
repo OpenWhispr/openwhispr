@@ -1,0 +1,90 @@
+name: Build Windows App Launcher Helper
+
+on:
+  push:
+    paths:
+      - 'resources/windows-app-launcher.c'
+      - 'scripts/build-windows-app-launcher.js'
+      - 'test/native/windowsAppLauncherTest.c'
+      - '.github/workflows/build-windows-app-launcher.yml'
+    branches:
+      - main
+  pull_request:
+    paths:
+      - 'resources/windows-app-launcher.c'
+      - 'scripts/build-windows-app-launcher.js'
+      - 'test/native/windowsAppLauncherTest.c'
+      - '.github/workflows/build-windows-app-launcher.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g., 1.0.0)'
+        required: false
+        default: '1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup MSVC
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile Windows App Launcher Helper (static CRT)
+        run: |
+          cl /O2 /MT /nologo resources/windows-app-launcher.c /Fe:windows-app-launcher.exe ole32.lib oleaut32.lib shell32.lib shlwapi.lib advapi32.lib user32.lib uuid.lib
+        shell: cmd
+
+      - name: Run native Windows App Launcher unit tests
+        run: |
+          cl /O2 /MT /nologo test/native/windowsAppLauncherTest.c /Fe:windows-app-launcher-test.exe ole32.lib oleaut32.lib shell32.lib shlwapi.lib advapi32.lib user32.lib uuid.lib && windows-app-launcher-test.exe
+        shell: cmd
+
+      - name: Verify binary capabilities and catalog JSON
+        run: |
+          $caps = & .\windows-app-launcher.exe --capabilities
+          if ($caps -notmatch "app-launcher-v1") {
+            Write-Error "Unexpected capabilities output: $caps"
+            exit 1
+          }
+          $catalogJson = & .\windows-app-launcher.exe --catalog
+          $entries = $catalogJson | ConvertFrom-Json
+          Write-Host "Enumerated $($entries.Count) Windows apps across AppsFolder, Start Menu, and App Paths"
+          if ($entries.Count -lt 3) {
+            Write-Error "Expected populated Windows app catalog, got $($entries.Count) entries"
+            exit 1
+          }
+        shell: pwsh
+
+      - name: Create zip archive
+        run: |
+          Compress-Archive -Path windows-app-launcher.exe -DestinationPath windows-app-launcher-win32-x64.zip
+        shell: pwsh
+
+      - name: Upload artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-app-launcher
+          path: windows-app-launcher-win32-x64.zip
+
+      - name: Create or update release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: windows-app-launcher-v${{ inputs.version || '1.0.0' }}
+          name: Windows App Launcher Helper v${{ inputs.version || '1.0.0' }}
+          body: |
+            Prebuilt static-CRT Windows app launcher helper for instant Store/UWP AUMID, Start Menu, Registry App Paths, and Explorer folder launching.
+          files: windows-app-launcher-win32-x64.zip
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

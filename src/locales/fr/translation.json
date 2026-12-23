@@ -4028,6 +4028,42 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Tester les performances",
+      "hint": "Charge le modèle sélectionné et chronomètre un court test, sans accéder à l’écran ni effectuer d’actions.",
+      "result": "Ce test rapide a pris {{seconds}} s, y compris le démarrage éventuel du modèle. Les tâches réelles peuvent prendre plus de temps.",
+      "timeout": "Aucun résultat après 30 secondes. Le contrôle de cet ordinateur peut être lent.",
+      "failed": "Impossible de tester le modèle sélectionné. Vérifiez les paramètres du modèle local.",
+      "busy": "Un autre modèle est chargé. Réessayez une fois qu’il aura été déchargé.",
+      "rating": {
+        "fast": "Rapide",
+        "moderate": "Moyenne",
+        "slow": "Lente"
+      },
+      "advice": {
+        "fast": "Essayez d’abord une action simple.",
+        "moderate": "Prévoyez du temps pour chaque étape ou essayez un modèle plus petit.",
+        "slow": "Essayez un modèle plus petit ou l’accélération GPU si elle est disponible."
+      }
+    },
+    "computerControl": {
+      "windowsWarning": "Le contrôle local de l’ordinateur sous Windows est expérimental. Sur le processeur, même une action simple peut prendre plus d’une minute, y compris en cas d’échec de l’accélération GPU.",
+      "tryGpu": "Essayez l’accélération GPU si votre PC la prend en charge.",
+      "title": "Contrôle de l’ordinateur",
+      "hint": "L’assistant utilise les données d’accessibilité pour actionner les commandes. Un modèle de vision est nécessaire pour lire les captures d’écran.",
+      "unsupported": "Pas de contrôle de l’ordinateur",
+      "experimental": "Contrôle expérimental de l’ordinateur",
+      "capable": "Outils de bureau disponibles",
+      "memory": "La mémoire disponible estimée sur cet ordinateur est insuffisante pour les modèles suggérés.",
+      "unknown": "Impossible de déterminer la quantité de mémoire. Vérifiez la mémoire vive recommandée avant le téléchargement.",
+      "slow": "Le contrôle local peut être lent sur cet ordinateur.",
+      "budget": "Environ {{gb}} Go de mémoire vive ou plus recommandés",
+      "windowsTitle": "Le contrôle local de l’ordinateur peut être lent",
+      "windowsHint": "Les performances dépendent de votre matériel. L’accélération GPU est recommandée sous Windows.",
+      "speedUnknown": "Vitesse inconnue sur ce PC.",
+      "speedMeasured": "Vitesse du test · {{rating}}",
+      "speedHint": "Téléchargez et sélectionnez un modèle, puis choisissez « Tester les performances » pour mesurer sa vitesse sur ce PC."
+    },
     "learnMore": "En savoir plus",
     "noneAvailable": "Aucun modèle disponible",
     "legacy": "Ancien",
@@ -6340,7 +6376,11 @@
       "delete_skillStatus": "Suppression de la compétence…",
       "manageFolderName": "Gérer le dossier",
       "manageFolderStatus": "Mise à jour des dossiers",
-      "send_capture_to_appStatus": "Envoi vers l’application…"
+      "send_capture_to_appStatus": "Envoi vers l’application…",
+      "open_desktop_targetName": "Ouvrir une application ou un lien",
+      "open_desktop_targetStatus": "Ouverture sur votre ordinateur...",
+      "desktop_actionName": "Action sur le bureau",
+      "desktop_actionStatus": "Interaction avec votre bureau..."
     },
     "turn": {
       "reasoning": "Raisonnement",
@@ -6643,6 +6683,88 @@
       "preview": "Aperçu de la capture jointe",
       "edit": "Resélectionner la zone d’écran",
       "remove": "Retirer la capture jointe"
+    },
+    "openedTarget": "{{target}} ouvert.",
+    "previewInstantAction": "Aperçu uniquement. Aucun changement effectué.",
+    "desktopRoutineIncomplete": "La routine s’est arrêtée avant la fin de toutes les étapes.",
+    "desktopLaunchRequested": "J’ai demandé au système d’ouvrir {{target}}.",
+    "desktopClickedButton": "J’ai cliqué sur « {{first}} ».",
+    "desktopTextVerified": "J’ai vérifié le texte dans le champ sans l’envoyer.",
+    "desktopClickedPair": "J’ai cliqué sur « {{first}} », puis sur « {{second}} ».",
+    "desktopStepsUnconfirmed": "Je ne peux pas confirmer que toutes les étapes ont été effectuées. Vérifiez l’application avant de réessayer.",
+    "desktopRoutineSharingDisabled": "Activez le contexte d’écran dans les réglages de l’assistant vocal pour lancer cette routine.",
+    "desktopRoutineModeChanged": "Le mode a changé. Vérifiez le mode et réessayez.",
+    "desktopTextInserted": "Du texte a été inséré. Vérifiez le champ avant de réessayer.",
+    "desktopRoutineFailed": "Impossible d’exécuter la routine.",
+    "geminiLiveConsent": "Envoyer le son du micro, des images de l’écran et les libellés des commandes à Google Gemini pendant cet appel ? Masquez d’abord les données sensibles. Certains champs de mot de passe peuvent rester visibles, surtout dans les autres fenêtres. Couper le micro arrête uniquement le son. Terminez l’appel pour arrêter le partage. Si Live est indisponible, un appel vocal classique démarrera.",
+    "startGeminiLive": "Démarrer Gemini Live",
+    "completedInstantAction": "Terminé.",
+    "desktopPausedForUser": "Mis en pause pour votre saisie",
+    "desktopApproval": {
+      "title": "Confirmer l’action sur le bureau",
+      "titleWithApp": "Confirmer l’action dans {{app}}",
+      "approve": "Approuver",
+      "running": "Exécution de l’action…",
+      "approved": "Action approuvée",
+      "cancelled": "Action annulée",
+      "failed": "L’action n’a pas pu être effectuée",
+      "expiresIn": "Expire dans {{seconds}} s",
+      "openAccessibilitySettings": "Ouvrir les réglages d’Accessibilité",
+      "reasons": {
+        "waitThenRetry": "Patientez un instant, puis cliquez à nouveau sur Approuver.",
+        "physicalClickRequired": "Cliquez directement sur Approuver avec votre souris ou pavé tactile.",
+        "expired": "L’approbation a expiré. Redemandez pour réessayer.",
+        "accessibilityRequired": "L’autorisation Accessibilité est requise pour effectuer cette action.",
+        "secureFieldActive": "Bloqué car un champ de mot de passe ou de saisie sécurisée est actif.",
+        "targetChanged": "L’élément ciblé à l’écran a changé avant l’exécution de l’action.",
+        "manualInput": "Mis en pause suite à une action manuelle.",
+        "emergencyStopped": "Interrompu par l’arrêt d’urgence."
+      }
+    },
+    "desktopModes": {
+      "modelUnsupported": "Ce modèle local peut répondre aux questions, mais il ne peut pas contrôler l’ordinateur.",
+      "modelExperimental": "Le contrôle de l’ordinateur est expérimental avec ce modèle local. Vérifiez chaque action.",
+      "modelTools": "Ce modèle peut utiliser les outils d’accessibilité. Un modèle de vision est nécessaire pour lire les captures d’écran.",
+      "viewRecommendedModels": "Voir les modèles recommandés",
+      "modelUnavailable": "Indisponible",
+      "screenOff": "Le contrôle de l’ordinateur nécessite le contexte d’écran. Vérifiez cette autorisation dans les réglages de l’Assistant vocal.",
+      "enableAssistantScreen": "Pour contrôler l’ordinateur, activez l’Assistant vocal, puis vérifiez le partage du contexte d’écran. Vous passerez du modèle de Chat à celui de l’Assistant vocal.",
+      "menuTitle": "Mode de contrôle du bureau",
+      "ariaLabel": "Mode bureau : {{mode}}",
+      "assist": {
+        "label": "Assistance",
+        "description": "Répondre aux questions et ouvrir les applications ou liens demandés"
+      },
+      "guide": {
+        "label": "Guide",
+        "description": "Mettre en évidence les commandes à l’écran sans cliquer"
+      },
+      "preview": {
+        "label": "Aperçu",
+        "description": "Montrer où OpenWhispr agirait sans envoyer de saisie"
+      },
+      "background": {
+        "label": "Arrière-plan",
+        "description": "Agir dans les applications sans déplacer le curseur ni le focus"
+      },
+      "control": {
+        "label": "Contrôle",
+        "description": "Piloter curseur et clavier ; bougez la souris ou Échap ×2 pour reprendre"
+      },
+      "targetAppSection": "Application cible",
+      "allApps": "Application active (non verrouillée)",
+      "scopedTo": "Verrouillé sur {{app}}",
+      "clearScope": "Effacer l’application cible",
+      "permissionsRequired": "Autorisations requises pour le mode {{mode}} :",
+      "grantAccessibility": "Activer Accessibilité",
+      "grantScreenRecording": "Activer Enregistrement de l’écran",
+      "savedRoutinesSection": "Routines enregistrées",
+      "runRoutine": "Exécuter {{name}}",
+      "deleteRoutine": "Supprimer {{name}}"
+    },
+    "desktopGuide": {
+      "clearAll": "Effacer le guide",
+      "dismissAnnotation": "Fermer l’étape du guide"
     }
   },
   "integrations": {

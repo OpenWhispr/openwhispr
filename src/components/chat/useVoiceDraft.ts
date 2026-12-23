@@ -361,6 +361,7 @@ export function useVoiceDraft({
         return false;
       }
       const context = new AudioContext();
+      contextRef.current = context;
       const source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
       analyser.fftSize = 2048;
@@ -391,7 +392,6 @@ export function useVoiceDraft({
         recorderRef.current = recorder;
       }
 
-      contextRef.current = context;
       analyserRef.current = analyser;
       setStatus("recording");
       // Ready main's view of the hosted pilot before this take uploads.

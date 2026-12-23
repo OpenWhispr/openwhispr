@@ -3926,6 +3926,42 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "測試效能",
+      "hint": "載入所選模型並測量簡短範例的處理時間。不會存取螢幕或執行操作。",
+      "result": "簡短測試耗時 {{seconds}} 秒，包含可能需要的模型啟動時間。實際工作可能需要更長時間。",
+      "timeout": "30 秒內未傳回結果。在這台電腦上使用電腦控制可能較慢。",
+      "failed": "無法測試所選模型。請檢查本機模型設定。",
+      "busy": "已載入其他模型。請在其卸載後再試一次。",
+      "rating": {
+        "fast": "快",
+        "moderate": "中等",
+        "slow": "慢"
+      },
+      "advice": {
+        "fast": "請先嘗試簡單的操作。",
+        "moderate": "請等待每個步驟完成，或試用較小的模型。",
+        "slow": "請試用較小的模型，或在支援時啟用 GPU 加速。"
+      }
+    },
+    "computerControl": {
+      "windowsWarning": "Windows 上的本機電腦控制仍是實驗性功能。使用 CPU 時，即使是簡單的操作也可能耗時超過一分鐘，GPU 加速失敗後改用 CPU 時也是如此。",
+      "tryGpu": "如果電腦支援，可以嘗試啟用 GPU 加速。",
+      "title": "電腦控制",
+      "hint": "助理會透過輔助使用資訊操作控制項。讀取螢幕截圖需要視覺模型。",
+      "unsupported": "不支援電腦控制",
+      "experimental": "電腦控制（實驗性功能）",
+      "capable": "可使用桌面工具",
+      "memory": "根據估算，這台電腦的可用記憶體不足以執行任何建議模型。",
+      "unknown": "無法讀取記憶體容量。請在下載前查看建議的記憶體容量。",
+      "slow": "在這台電腦上使用本機模型控制電腦時，反應可能較慢。",
+      "budget": "建議配備約 {{gb}} GB 以上的記憶體",
+      "windowsTitle": "使用本機模型控制電腦可能較慢",
+      "windowsHint": "效能取決於硬體。建議在 Windows 上使用 GPU 加速。",
+      "speedUnknown": "在這台電腦上的速度未知。",
+      "speedMeasured": "測試速度 · {{rating}}",
+      "speedHint": "下載並選取模型後，按一下「測試效能」即可測量在這台電腦上的速度。"
+    },
     "learnMore": "瞭解更多",
     "noneAvailable": "沒有可用的模型",
     "legacy": "舊版",
@@ -5940,7 +5976,11 @@
       "delete_skillStatus": "正在刪除技能…",
       "manageFolderName": "管理資料夾",
       "manageFolderStatus": "正在更新資料夾",
-      "send_capture_to_appStatus": "正在傳送到應用程式…"
+      "send_capture_to_appStatus": "正在傳送到應用程式…",
+      "open_desktop_targetName": "開啟應用程式或連結",
+      "open_desktop_targetStatus": "正在電腦上開啟...",
+      "desktop_actionName": "桌面操作",
+      "desktop_actionStatus": "正在與桌面互動..."
     },
     "turn": {
       "reasoning": "推理過程",
@@ -6243,6 +6283,88 @@
       "preview": "預覽已附加截圖",
       "edit": "重新選取螢幕區域",
       "remove": "移除已附加截圖"
+    },
+    "openedTarget": "已開啟 {{target}}。",
+    "previewInstantAction": "僅供預覽。未做任何變更。",
+    "desktopRoutineIncomplete": "例行程序在完成所有步驟之前已停止。",
+    "desktopLaunchRequested": "已要求系統開啟 {{target}}。",
+    "desktopClickedButton": "已點擊「{{first}}」。",
+    "desktopTextVerified": "我已核對輸入欄位中的文字，未送出。",
+    "desktopClickedPair": "已先點擊「{{first}}」，再點擊「{{second}}」。",
+    "desktopStepsUnconfirmed": "我無法確認是否已完成所有步驟。請先查看應用程式的狀態，再決定是否重試。",
+    "desktopRoutineSharingDisabled": "請在語音助理設定中開啟螢幕內容，以執行此例行程序。",
+    "desktopRoutineModeChanged": "模式已變更。請確認模式後再試一次。",
+    "desktopTextInserted": "已插入文字。請先檢查輸入欄位，再重試。",
+    "desktopRoutineFailed": "無法執行例行程序。",
+    "geminiLiveConsent": "在這次通話中向 Google Gemini 傳送麥克風音訊、螢幕影像和控制項標籤嗎？請先隱藏敏感內容。部分密碼欄位可能不會被遮蔽，尤其是其他視窗中的密碼欄位。靜音只會停止傳送音訊。結束通話即可停止分享。如果 Live 無法使用，將開始一般語音通話。",
+    "startGeminiLive": "啟動 Gemini Live",
+    "completedInstantAction": "已完成。",
+    "desktopPausedForUser": "已因您的操作暫停",
+    "desktopApproval": {
+      "title": "確認桌面操作",
+      "titleWithApp": "確認在 {{app}} 中的操作",
+      "approve": "核准",
+      "running": "正在執行操作…",
+      "approved": "已核准操作",
+      "cancelled": "已取消操作",
+      "failed": "無法完成操作",
+      "expiresIn": "{{seconds}} 秒後過期",
+      "openAccessibilitySettings": "打開輔助使用設定",
+      "reasons": {
+        "waitThenRetry": "請稍候片刻，然後再次點擊「核准」。",
+        "physicalClickRequired": "請使用滑鼠或觸控式軌跡板直接點擊「核准」。",
+        "expired": "核准已過期，請重新發起請求。",
+        "accessibilityRequired": "執行此動作需要輔助使用權限。",
+        "secureFieldActive": "因密碼或安全輸入欄位處於作用中狀態而已攔截。",
+        "targetChanged": "畫面上的目標控制項在執行前已變更。",
+        "manualInput": "偵測到手動輸入，已暫停。",
+        "emergencyStopped": "已透過緊急停止中斷。"
+      }
+    },
+    "desktopModes": {
+      "modelUnsupported": "此本機模型可以回答問題，但無法控制電腦。",
+      "modelExperimental": "此本機模型的電腦控制功能仍在實驗階段。請逐一確認每項操作。",
+      "modelTools": "此模型可以使用輔助使用工具。讀取螢幕截圖需要視覺模型。",
+      "viewRecommendedModels": "查看建議模型",
+      "modelUnavailable": "無法使用",
+      "screenOff": "控制電腦需要分享螢幕內容。請在「語音助理」設定中確認這項權限。",
+      "enableAssistantScreen": "如要控制電腦，請先開啟「語音助理」，再確認螢幕內容分享設定。開啟後會從聊天模型切換為語音助理模型。",
+      "menuTitle": "桌面控制模式",
+      "ariaLabel": "桌面模式：{{mode}}",
+      "assist": {
+        "label": "助理",
+        "description": "回答問題並開啟指定應用程式或連結"
+      },
+      "guide": {
+        "label": "引導",
+        "description": "在畫面上醒目標示控制項而不執行點擊"
+      },
+      "preview": {
+        "label": "預覽",
+        "description": "僅顯示預計操作的位置而不傳送輸入"
+      },
+      "background": {
+        "label": "背景",
+        "description": "在應用程式背景執行操作，不搶佔游標或視窗焦點"
+      },
+      "control": {
+        "label": "接管控制",
+        "description": "控制游標與鍵盤；移動滑鼠或連按兩次 Esc 即可立即接管"
+      },
+      "targetAppSection": "目標應用程式",
+      "allApps": "目前作用中應用程式（未鎖定）",
+      "scopedTo": "已鎖定至 {{app}}",
+      "clearScope": "清除目標應用程式",
+      "permissionsRequired": "{{mode}} 模式需要以下權限：",
+      "grantAccessibility": "開啟輔助使用",
+      "grantScreenRecording": "開啟螢幕錄製",
+      "savedRoutinesSection": "已儲存流程",
+      "runRoutine": "執行 {{name}}",
+      "deleteRoutine": "刪除 {{name}}"
+    },
+    "desktopGuide": {
+      "clearAll": "清除引導",
+      "dismissAnnotation": "關閉引導提示"
     }
   },
   "integrations": {

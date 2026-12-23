@@ -71,6 +71,9 @@ const electronStub = {
 
 Module._load = function loadWithElectronStub(request, parent, isMain) {
   if (request === "electron") return electronStub;
+  if (parent?.filename === handlersModulePath && request === "./annotateDelivery") {
+    return { annotateTempDirs: () => [path.join(userData, "openwhispr-annotate")] };
+  }
   if (parent?.filename === handlersModulePath && request === "./tokenStore") {
     return {
       get: () => tokenState.token,

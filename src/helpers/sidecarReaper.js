@@ -8,6 +8,7 @@ const EXPECTED_BINARY_FRAGMENTS = {
   llama: ["llama-server"],
   qdrant: ["qdrant"],
   diarization: ["sherpa-onnx-diarize"],
+  desktopAgent: ["macos-desktop-agent", "windows-desktop-agent", "linux-desktop-agent"],
 };
 
 // A wedged sidecar can ignore SIGTERM entirely (observed with qdrant spinning

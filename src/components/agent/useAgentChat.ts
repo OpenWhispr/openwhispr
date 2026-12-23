@@ -171,6 +171,75 @@ export function useAgentChat({
     [conversationId, forkOrigin, sendWithSkill]
   );
 
+  const recordInstantTurn = useCallback(
+    (
+      userText: string,
+      assistantText: string,
+      options?: { onAssistantId?: (id: string) => void }
+    ): Promise<boolean> =>
+      track(
+        (async () => {
+          const version = getSessionVersion();
+          const isCurrent = () => version === getSessionVersion();
+          if (!(await canSendInNoteScope())) return false;
+          setSubmissionInFlight(true);
+          let claim: Awaited<ReturnType<typeof claimConversation>> = false;
+          try {
+            const convId =
+              (conversationId === persistence.conversationId ? conversationId : null) ??
+              (await createConversation(userText));
+            if (!isCurrent()) return false;
+            claim = await claimConversation(convId);
+            if (claim === false || !isCurrent()) return false;
+
+            const nowMs = Date.now();
+            const turn = {
+              startedAt: nowMs,
+              finishedAt: nowMs,
+              status: "complete" as const,
+            };
+            const userMessage: Message = {
+              id: crypto.randomUUID(),
+              role: "user",
+              content: userText,
+              isStreaming: false,
+            };
+            const assistantMessage: Message = {
+              id: crypto.randomUUID(),
+              role: "assistant",
+              content: assistantText,
+              isStreaming: false,
+              turn,
+            };
+
+            options?.onAssistantId?.(assistantMessage.id);
+            setMessages((prev) => [...prev, userMessage, assistantMessage]);
+            await persistence.saveUserMessage(userText, { messageId: userMessage.id });
+            await persistence.saveAssistantMessage(assistantMessage.id, assistantText, undefined, {
+              conversationId: convId,
+              turn,
+            });
+            return true;
+          } finally {
+            if (claim !== false) {
+              await claim.release().catch(noop);
+            }
+            setSubmissionInFlight(false);
+          }
+        })()
+      ),
+    [
+      canSendInNoteScope,
+      claimConversation,
+      conversationId,
+      createConversation,
+      getSessionVersion,
+      persistence,
+      setMessages,
+      track,
+    ]
+  );
+
   // A spoken request a pause cut short, said whole. While its first half is
   // still the last request, that request is rewritten and its reply (if it
   // had one yet) answered again in place, as a regenerate does, so the chat
@@ -355,6 +424,7 @@ export function useAgentChat({
     busy,
     send,
     sendJoined,
+    recordInstantTurn,
     settled,
     cancel: cancelStream,
     switchChat,

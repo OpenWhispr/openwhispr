@@ -66,8 +66,35 @@ const registerListener = (channel, handlerFactory) => {
   };
 };
 
-contextBridge.exposeInMainWorld("electronAPI", {
-  initialModelRegistrySnapshot: ipcRenderer.sendSync?.("model-registry-initial"),
+const isGuideOverlayContext = /(?:^\?|&)guide-overlay=true(?:&|$)/.test(
+  String(globalThis.location?.search || "")
+);
+
+const guideOverlayElectronApi = {
+  getUiLanguage: () => ipcRenderer.invoke("get-ui-language"),
+  onSettingUpdated: registerListener("setting-updated", (callback) => (_event, data) => {
+    if (data?.key === "uiLanguage" || data?.key === "theme") {
+      callback(data);
+    }
+  }),
+  desktopAgent: {
+    getGuideState: () => ipcRenderer.invoke("desktop-agent:get-guide-state"),
+    setGuideInteractive: (interactive) =>
+      ipcRenderer.invoke("desktop-agent:set-guide-interactive", { interactive }),
+    dismissGuideAnnotation: (id) =>
+      ipcRenderer.invoke("desktop-agent:dismiss-guide-annotation", { id }),
+    clearGuide: () => ipcRenderer.invoke("desktop-agent:clear-guide"),
+    onGuideOverlayState: registerListener(
+      "desktop-agent:guide-overlay-state",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+  },
+};
+
+const fullElectronApi = {
+  initialModelRegistrySnapshot: isGuideOverlayContext
+    ? null
+    : ipcRenderer.sendSync?.("model-registry-initial"),
   getModelRegistry: () => ipcRenderer.invoke("get-model-registry"),
   onModelRegistryUpdated: registerListener(
     "model-registry-updated",
@@ -358,8 +385,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   exportTranscript: (noteId, format, options) =>
     ipcRenderer.invoke("export-transcript", noteId, format, options),
   exportDictionary: (words) => ipcRenderer.invoke("export-dictionary", words),
-  searchNotes: (query, limit, spaceId, folderId, spaceIds) =>
-    ipcRenderer.invoke("db-search-notes", query, limit, spaceId, folderId, spaceIds),
+  searchNotes: (query, limit, spaceId, folderId, spaceIds, titleOnly) =>
+    ipcRenderer.invoke("db-search-notes", query, limit, spaceId, folderId, spaceIds, titleOnly),
   semanticSearchNotes: (query, limit, spaceId, folderId, spaceIds) =>
     ipcRenderer.invoke("db-semantic-search-notes", query, limit, spaceId, folderId, spaceIds),
   updateNoteCloudId: (id, cloudId) => ipcRenderer.invoke("db-update-note-cloud-id", id, cloudId),
@@ -660,6 +687,70 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ),
     onEvent: registerListener(
       "voice-conversation:event",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+  },
+
+  desktopAgent: {
+    evaluateInstant: (request) => ipcRenderer.invoke("desktop-agent:evaluate-instant", request),
+    openTarget: (request) => ipcRenderer.invoke("desktop-agent:open-target", request),
+    executeStep: (request) => ipcRenderer.invoke("desktop-agent:execute-step", request),
+    runPlan: (request) => ipcRenderer.invoke("desktop-agent:run-plan", request),
+    inspectRegion: (request) => ipcRenderer.invoke("desktop-agent:inspect-region", request),
+    listRoutines: (request) => ipcRenderer.invoke("desktop-agent:list-routines", request),
+    saveRoutine: (request) => ipcRenderer.invoke("desktop-agent:save-routine", request),
+    deleteRoutine: (request) => ipcRenderer.invoke("desktop-agent:delete-routine", request),
+    replayRoutine: (request) => ipcRenderer.invoke("desktop-agent:replay-routine", request),
+    startLiveSession: (request) => ipcRenderer.invoke("desktop-agent:start-live-session", request),
+    stopLiveSession: (request) => ipcRenderer.invoke("desktop-agent:stop-live-session", request),
+    sendLiveAudio: (request) => ipcRenderer.invoke("desktop-agent:send-live-audio", request),
+    getLiveSessionState: () => ipcRenderer.invoke("desktop-agent:get-live-session-state"),
+    confirmApproval: (request) => ipcRenderer.invoke("desktop-agent:confirm-approval", request),
+    cancelApproval: (request) => ipcRenderer.invoke("desktop-agent:cancel-approval", request),
+    waitForApproval: (request) => ipcRenderer.invoke("desktop-agent:wait-for-approval", request),
+    abortExecution: (request) => ipcRenderer.invoke("desktop-agent:abort-execution", request),
+    getMode: () => ipcRenderer.invoke("desktop-agent:get-mode"),
+    setMode: (request) => ipcRenderer.invoke("desktop-agent:set-mode", request),
+    listRunningApps: () => ipcRenderer.invoke("desktop-agent:list-running-apps"),
+    setWindowActive: (active) => ipcRenderer.invoke("desktop-agent:set-window-active", { active }),
+    getGuideState: () => ipcRenderer.invoke("desktop-agent:get-guide-state"),
+    setGuideInteractive: (interactive) =>
+      ipcRenderer.invoke("desktop-agent:set-guide-interactive", { interactive }),
+    dismissGuideAnnotation: (id) =>
+      ipcRenderer.invoke("desktop-agent:dismiss-guide-annotation", { id }),
+    clearGuide: () => ipcRenderer.invoke("desktop-agent:clear-guide"),
+    startObserver: (options) => ipcRenderer.invoke("desktop-agent:start-observer", options),
+    stopObserver: () => ipcRenderer.invoke("desktop-agent:stop-observer"),
+    getObservation: (options) => ipcRenderer.invoke("desktop-agent:get-observation", options),
+    reportEscape: () => ipcRenderer.invoke("desktop-agent:report-escape"),
+    getKillswitchState: () => ipcRenderer.invoke("desktop-agent:get-killswitch-state"),
+    resetKillswitch: () => ipcRenderer.invoke("desktop-agent:reset-killswitch"),
+    onEmergencyStop: registerListener(
+      "desktop-agent:emergency-stop",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onHumanTakeover: registerListener(
+      "desktop-agent:human-takeover",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onApprovalRequested: registerListener(
+      "desktop-agent:approval-requested",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onApprovalResolved: registerListener(
+      "desktop-agent:approval-resolved",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onModeChanged: registerListener(
+      "desktop-agent:mode-changed",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onGuideOverlayState: registerListener(
+      "desktop-agent:guide-overlay-state",
+      (callback) => (_event, payload) => callback(payload)
+    ),
+    onLiveEvent: registerListener(
+      "desktop-agent:live-event",
       (callback) => (_event, payload) => callback(payload)
     ),
   },
@@ -981,6 +1072,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // llama-server
   llamaServerStart: (modelId, requestId) =>
     ipcRenderer.invoke("llama-server-start", modelId, requestId),
+  llamaServerPrewarmControl: (modelId, requestId, prompt) =>
+    ipcRenderer.invoke("llama-server-prewarm-control", modelId, requestId, prompt),
   llamaServerCancelStart: (requestId) => ipcRenderer.invoke("llama-server-cancel-start", requestId),
   llamaServerStatus: () => ipcRenderer.invoke("llama-server-status"),
   llamaGpuReset: () => ipcRenderer.invoke("llama-gpu-reset"),
@@ -1033,6 +1126,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     options === undefined
       ? ipcRenderer.invoke("capture-screen-context")
       : ipcRenderer.invoke("capture-screen-context", options),
+  invalidateScreenContext: () => ipcRenderer.send("screen-context-invalidate"),
   setScreenContextEnabled: (enabled) => ipcRenderer.invoke("screen-context-set-enabled", enabled),
   toggleMediaPlayback: () => ipcRenderer.invoke("toggle-media-playback"),
   pauseMediaPlayback: (sessionId) => ipcRenderer.invoke("pause-media-playback", sessionId),
@@ -1958,4 +2052,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "note-navigation-pending",
     (callback) => () => callback()
   ),
-});
+};
+
+contextBridge.exposeInMainWorld(
+  "electronAPI",
+  isGuideOverlayContext ? guideOverlayElectronApi : fullElectronApi
+);

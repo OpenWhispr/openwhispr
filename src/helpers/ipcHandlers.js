@@ -92,6 +92,7 @@ const {
   requiresParticipantNotification,
 } = require("./meetingRecordingPolicy");
 const { createEffectivePolicyManager } = require("./effectivePolicyManager");
+const { registerDesktopAgentIpc } = require("./desktop/desktopIpc");
 const { devicePolicyNetworkAllowed } = require("./devicePolicyNetwork");
 const {
   policyRefusalKey,
@@ -2748,6 +2749,7 @@ class IPCHandlers {
       this.googleCalendarManager?.stop();
       this.microsoftCalendarManager?.stop();
       this._remoteCalendarsStarted = false;
+      this.desktopAgent?.resetSession?.({ reason: "account_changed" });
     }
   }
 
@@ -2782,18 +2784,55 @@ class IPCHandlers {
     if (snapshot.success && !snapshot.localOnly) this._startRemoteProductWork();
   }
 
+  attachGlobeKeyManager(globeKeyManager) {
+    this.desktopAgent?.attachGlobeKeyManager?.(globeKeyManager);
+  }
+
   setupHandlers() {
     let meetingTranscriptionStartInProgress = false;
+    // A meeting still starting holds the mic as one recording does.
+    const isMeetingRecording = () =>
+      meetingTranscriptionStartInProgress ||
+      Boolean(this.meetingDetectionEngine?.isRecordingMeeting());
 
     this.voiceConversation = registerVoiceConversationIpc({
       parakeetManager: this.parakeetManager,
       whisperManager: this.whisperManager,
       isFromCallWindow: (event) => isFromWindow(event, this.windowManager.agentWindow?.window),
       warmSemanticSearch: () => this.getSemanticSearch?.()?.warmUp(),
-      // A meeting still starting holds the mic as one recording does.
-      isMeetingRecording: () =>
-        meetingTranscriptionStartInProgress ||
-        Boolean(this.meetingDetectionEngine?.isRecordingMeeting()),
+      isMeetingRecording,
+    });
+
+    let screenContextEnabled = false;
+    const canStreamScreen = () =>
+      screenContextEnabled &&
+      !isScreenContextBlocked(this.effectivePolicyManager.getCurrent()) &&
+      screenContextCapture.getAccessResult().supported;
+    this.desktopAgent = registerDesktopAgentIpc({
+      isAllowedSender: (event) =>
+        isFromWindow(event, this.windowManager?.agentWindow?.window) ||
+        isFromWindow(event, this.windowManager?.controlPanelWindow) ||
+        isFromWindow(event, this.windowManager?.mainWindow),
+      getPolicySnapshot: () => this.effectivePolicyManager?.getCurrent?.(),
+      canStreamScreen,
+      isMeetingRecording,
+      canUseLive: () => {
+        const snapshot = this.effectivePolicyManager.getCurrent();
+        return (
+          snapshot.success &&
+          !snapshot.localOnly &&
+          productOperationAllowed(snapshot, app.getVersion(), "desktop-agent:start-live-session")
+        );
+      },
+      getAccountScope: () =>
+        accountScopeBinding.resolveActiveAccountScope({
+          ...tokenStore.getState(),
+          binding: accountScopeBinding.read(),
+        })?.accountId ??
+        this.databaseManager?.activeAccountId ??
+        null,
+      getGeminiApiKey: () => this.environmentManager?.getGeminiKey?.() || null,
+      windowsKeyManager: this.windowsKeyManager,
     });
 
     ipcMain.handle("settings-document-id", (event) =>
@@ -2918,6 +2957,7 @@ class IPCHandlers {
       this.googleCalendarManager?.stop();
       this.microsoftCalendarManager?.stop();
       this._remoteCalendarsStarted = false;
+      this.desktopAgent?.resetSession?.({ reason: "account_changed" });
       for (const [property, operation] of this._remoteStreamPolicies) {
         if (operation.accountId !== accountId) continue;
         if (operation.pending) {
@@ -4404,15 +4444,19 @@ class IPCHandlers {
       return this.deleteNoteInternal(id);
     });
 
-    ipcMain.handle("db-search-notes", async (event, query, limit, spaceId, folderId, spaceIds) => {
-      return this.databaseManager.searchNotes(
-        query,
-        limit,
-        spaceId,
-        folderId,
-        spaceIdsArgument(spaceIds)
-      );
-    });
+    ipcMain.handle(
+      "db-search-notes",
+      async (event, query, limit, spaceId, folderId, spaceIds, titleOnly) => {
+        return this.databaseManager.searchNotes(
+          query,
+          limit,
+          spaceId,
+          folderId,
+          spaceIdsArgument(spaceIds),
+          titleOnly === true
+        );
+      }
+    );
 
     ipcMain.handle(
       "db-semantic-search-notes",
@@ -5050,6 +5094,7 @@ class IPCHandlers {
             productEventsFailure = error;
           }
           this._calendarAccountsChanged();
+          this.desktopAgent?.resetSession?.({ reason: "account_deleted" });
           this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
           if (Array.isArray(result.deletedCaptureFiles) && result.deletedCaptureFiles.length > 0) {
             const { deleteCaptureFiles } = require("./captureStorage");
@@ -5062,6 +5107,15 @@ class IPCHandlers {
             }
           } catch {}
           this.metaActivation?.purge(accountId);
+          try {
+            this.desktopAgent?.deleteAccountRoutines?.(accountId, {
+              erasingDevice: options?.erasingDevice === true,
+            });
+          } catch (error) {
+            debugLogger.warn("Desktop routines account cleanup failed", {
+              error: error.message,
+            });
+          }
           this.notifyVectorChanges();
           for (const noteId of result.deletedNoteIds) {
             this._asyncMirrorDelete(noteId, snapshots);
@@ -7384,6 +7438,15 @@ class IPCHandlers {
         errors.push(`Activation data cleanup: ${e.message}`);
       }
       try {
+        this.desktopAgent?.resetSession?.();
+        this.desktopAgent?.closeRoutinesStore?.();
+        const routinesPath = path.join(app.getPath("userData"), "desktop-routines.db");
+        for (const suffix of ["", "-wal", "-shm", "-journal"])
+          fs.rmSync(routinesPath + suffix, { force: true });
+      } catch (e) {
+        errors.push(`Desktop routines cleanup: ${e.message}`);
+      }
+      try {
         this.productEvents?.dispose();
         this.productEvents = null;
         createProductEventsStore(productEventsFile()).erase();
@@ -9530,6 +9593,28 @@ class IPCHandlers {
       }
     });
 
+    ipcMain.handle("llama-server-prewarm-control", async (event, modelId, requestId, prompt) => {
+      if (process.platform !== "win32" || !requestId || this.llamaServerStartAborts.has(requestId))
+        return false;
+      const session = this.desktopAgent.controlWarmupSignal(event);
+      if (!session) return false;
+      const controller = new AbortController();
+      this.llamaServerStartAborts.set(requestId, controller);
+      try {
+        const modelManager = require("./modelManagerBridge").default;
+        return await modelManager.prewarmControl(
+          modelId,
+          prompt,
+          AbortSignal.any([session, controller.signal])
+        );
+      } catch {
+        // An idle slot and an allowed local model are both optional for warmup.
+        return false;
+      } finally {
+        this.llamaServerStartAborts.delete(requestId);
+      }
+    });
+
     ipcMain.handle("llama-server-cancel-start", (event, requestId) => {
       this.llamaServerStartAborts.get(requestId)?.abort();
     });
@@ -9806,11 +9891,31 @@ class IPCHandlers {
         ...(urlHost ? { urlHost } : {}),
       };
     };
+    const preuploadedScreenContexts = new Map();
+    let screenRoute = new AbortController();
+    const invalidateScreenContext = () => {
+      screenRoute.abort();
+      screenRoute = new AbortController();
+      preuploadedScreenContexts.clear();
+    };
+    ipcMain.on("screen-context-invalidate", invalidateScreenContext);
     let beginScreenContextPreupload = null;
     ipcMain.handle("capture-screen-context", async (event, options) => {
+      const captureRoute = screenRoute.signal;
+      if (options?.preuploadCloud && !canStreamScreen()) return null;
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
+      const rawInitialMode = this.desktopAgent?.guideOverlay?.mode;
+      const initialDesktopMode = typeof rawInitialMode === "string" ? rawInitialMode : "assist";
+      if (
+        initialDesktopMode !== "assist" &&
+        this.desktopAgent?.observer?.framesHeld === true &&
+        this.desktopAgent?.observer?.client?.isRunning === true &&
+        (this.desktopAgent?.observer?._config?.fps ?? 0) > 0
+      ) {
+        return null;
+      }
       const panel = this.windowManager.controlPanelWindow;
       const panelVisible =
         Boolean(panel) && !panel.isDestroyed?.() && panel.isVisible() && !panel.isMinimized();
@@ -9849,19 +9954,44 @@ class IPCHandlers {
         // A look the assistant takes mid-turn (atCursor) has no press of its own: the last
         // press's target may be on another display by now, so the cursor's display is used.
         const targetPid = options?.atCursor ? null : this.textEditMonitor?.lastTargetPid;
-        const capturePromise = Promise.resolve(
-          panelBounds ??
-            (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)
-        )
-          .catch(() => null)
-          .then((targetBounds) => screenContextCapture.captureActiveDisplay(targetBounds));
-        const appContextPromise = panelBounds
-          ? Promise.resolve(null)
-          : Promise.resolve(
-              targetPid
-                ? this.textEditMonitor?.getAppContext?.(targetPid)
-                : this.selectionManager?.getTargetAppContext?.()
-            ).catch(() => null);
+        // Only Background needs the scoped helper. Ordinary captures must follow the
+        // press target or cursor, including on a second or ultrawide display.
+        const readScope = () => {
+          const scope = this.desktopAgent?.guideOverlay?.scopedApp;
+          return typeof scope === "string" && scope ? scope : null;
+        };
+        const scope = readScope();
+        const capturePromise = (async () => {
+          if (scope) {
+            if (!canStreamScreen()) return null;
+            const obs = await this.desktopAgent.observer
+              .getObservation({
+                forceFresh: true,
+                scopedApp: scope,
+              })
+              .catch(() => null);
+            if (!obs?.ok || obs.held || obs.frame?.scopedApp !== scope || !obs.frame.jpegBase64)
+              return null;
+            return {
+              mediaType: "image/jpeg",
+              data: obs.frame.jpegBase64,
+              ...(obs.elementSummary ? { elementSummary: obs.elementSummary } : {}),
+            };
+          }
+          const targetBounds = await Promise.resolve(
+            panelBounds ??
+              (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)
+          ).catch(() => null);
+          return screenContextCapture.captureActiveDisplay(targetBounds);
+        })();
+        const appContextPromise =
+          panelBounds || scope
+            ? Promise.resolve(null)
+            : Promise.resolve(
+                targetPid
+                  ? this.textEditMonitor?.getAppContext?.(targetPid)
+                  : this.selectionManager?.getTargetAppContext?.()
+              ).catch(() => null);
         let snapshot;
         let timer;
         try {
@@ -9879,7 +10009,13 @@ class IPCHandlers {
           clearTimeout(timer);
         }
         const [captured, rawAppContext] = await Promise.all([capturePromise, appContextPromise]);
-        if (!captured) return null;
+        if (
+          !captured ||
+          scope !== readScope() ||
+          ((scope || options?.preuploadCloud) && (captureRoute.aborted || !canStreamScreen())) ||
+          this.desktopAgent?.observer?.framesHeld === true
+        )
+          return null;
         if (options?.preuploadCloud === true) {
           beginScreenContextPreupload?.(event, captured, snapshot);
         }
@@ -9919,6 +10055,11 @@ class IPCHandlers {
     // temporarily disabled for screen recording.
     ipcMain.handle("screen-context-set-enabled", (event, enabled) => {
       this.windowManager?.setScreenContextProtection(enabled);
+      if (screenContextEnabled !== (enabled === true)) {
+        screenContextEnabled = enabled === true;
+        if (!screenContextEnabled) invalidateScreenContext();
+        this.desktopAgent?.refreshScreenConsent?.();
+      }
       return { success: true };
     });
 
@@ -10305,7 +10446,6 @@ class IPCHandlers {
     const withPolicyHeaders = (headers) =>
       withPolicyRequestHeaders(headers, app.getVersion(), this.databaseManager.activeWorkspaceId);
 
-    const preuploadedScreenContexts = new Map();
     const MAX_PREUPLOADED_SCREEN_CONTEXTS = 4;
     const PREUPLOAD_TTL_MS = 150_000;
     const PREUPLOAD_AWAIT_BUDGET_MS = 80;
@@ -10315,6 +10455,7 @@ class IPCHandlers {
       return `${accountId}:${screenContext.mediaType}:${hash}`;
     };
     beginScreenContextPreupload = (event, screenContext, snapshot) => {
+      const route = screenRoute.signal;
       const accountId = snapshot?.accountId;
       if (!accountId || snapshot?.localOnly || isScreenContextBlocked(snapshot)) return;
       const key = screenContextDigestKey(accountId, screenContext);
@@ -10338,7 +10479,7 @@ class IPCHandlers {
           const apiUrl = getApiUrl();
           if (!apiUrl) return null;
           const authHeader = await getAuthHeader(event);
-          if (!Object.keys(authHeader).length) return null;
+          if (!Object.keys(authHeader).length || route.aborted || !canStreamScreen()) return null;
           const response = await proxyFetch(`${apiUrl}/api/agent/screen-context`, {
             method: "POST",
             headers: withPolicyHeaders({
@@ -10351,7 +10492,7 @@ class IPCHandlers {
                 data: screenContext.data,
               },
             }),
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
+            signal: AbortSignal.any([controller.signal, route, AbortSignal.timeout(8_000)]),
           });
           if (!response.ok) return null;
           const payload = await response.json().catch(() => null);
@@ -10602,6 +10743,7 @@ class IPCHandlers {
         if (snapshot.status !== "loading" || !snapshot.deviceReady || snapshot.policy)
           this._audioFeaturePolicy?.update(snapshot);
         if (snapshot.success || snapshot.policy) this._meetingAdmission?.recheck();
+        this.desktopAgent?.refreshScreenConsent?.();
         if (snapshot.workspaceRequired || snapshot.authGeneration === credentialsGeneration)
           this._localModelPolicy?.update(snapshot);
         // The updater would take a verdict still loading for a failed lookup.
@@ -10617,6 +10759,7 @@ class IPCHandlers {
           if (snapshot.success) this._startRemoteProductWork();
         }
         if (snapshot.status === "error" || isScreenContextBlocked(snapshot)) {
+          invalidateScreenContext();
           this._retireAnnotateForPolicy();
         } else if (snapshot.status !== "loading") {
           this._restoreAnnotateForPolicy();
@@ -17075,6 +17218,7 @@ class IPCHandlers {
 
       if (typeof clearMeetingPreparedIdleTimer === "function") clearMeetingPreparedIdleTimer();
       meetingTranscriptionStartInProgress = true;
+      this.desktopAgent?.endLiveSessionForMeeting();
       let selfHostedRoute = null;
       if (options.provider === "local" || options.provider === "self-hosted") {
         try {
@@ -18692,10 +18836,29 @@ class IPCHandlers {
       }
     });
 
+    // Authentication and preupload lookup can both outlive a change of consent.
+    // Only send the image fields, never renderer-only provenance or control labels.
+    const screenPayload = (screen, route, cachedId) => {
+      if (!screen) return {};
+      const policy = this.effectivePolicyManager.getCurrent();
+      if (
+        policy.status === "error" ||
+        isScreenContextBlocked(policy) ||
+        (screen.manual !== true && (route.aborted || !canStreamScreen()))
+      ) {
+        throw Object.assign(new Error("Screen sharing stopped"), {
+          code: "SCREEN_CONTEXT_REVOKED",
+        });
+      }
+      return cachedId
+        ? { screenContextId: cachedId }
+        : { screenContext: { mediaType: screen.mediaType, data: screen.data } };
+    };
+
     const cloudReasonCancelledError = () =>
       Object.assign(new Error("Cancelled"), { code: "REASON_CANCELLED" });
 
-    const executeCloudReason = async (event, text, opts = {}, controller) => {
+    const executeCloudReason = async (event, text, opts = {}, controller, route) => {
       const timeoutSeconds = opts.timeoutSeconds ?? getCloudReasonTimeoutSeconds(opts.purpose);
       const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
       const startTime = Date.now();
@@ -18753,9 +18916,7 @@ class IPCHandlers {
               purpose: opts.purpose,
               cleanupScript: opts.cleanupScript,
               cleanupEnglishVariant: opts.cleanupEnglishVariant,
-              ...(usePreuploadedId
-                ? { screenContextId: usePreuploadedId }
-                : { screenContext: opts.screenContext }),
+              ...screenPayload(opts.screenContext, route, usePreuploadedId),
               tone: opts.tone,
               appCategory: opts.appCategory,
               language: opts.language,
@@ -18885,6 +19046,8 @@ class IPCHandlers {
     // Register before the product-policy check can await a verdict so cancelling
     // during policy loading never dispatches a billed /api/reason request.
     ipcMain.handle("cloud-reason", async (event, text, opts = {}) => {
+      // Capture consent before the policy check, even if the user opts back in during it.
+      const route = screenRoute.signal;
       const sender = event.sender;
       const senderId = sender.id;
       const requestId =
@@ -18902,7 +19065,7 @@ class IPCHandlers {
           return { success: false, ...ipcErrorFields(cloudReasonCancelledError()) };
         const runCloudReason = createProductHandler(
           "cloud-reason",
-          (ev, txt, options) => executeCloudReason(ev, txt, options, controller),
+          (ev, txt, options) => executeCloudReason(ev, txt, options, controller, route),
           true,
           controller.signal
         );
@@ -18923,6 +19086,7 @@ class IPCHandlers {
     });
 
     ipcMain.on("cloud-agent-stream-start", async (event, requestId, messages, opts = {}) => {
+      const route = screenRoute.signal;
       if (typeof requestId !== "string" || !requestId.trim()) return;
 
       const sender = event.sender;
@@ -18985,11 +19149,7 @@ class IPCHandlers {
               messages,
               systemPrompt: opts.systemPrompt,
               tools: opts.tools,
-              ...(usePreuploadedId
-                ? { screenContextId: usePreuploadedId }
-                : opts.screenContext
-                  ? { screenContext: opts.screenContext }
-                  : {}),
+              ...screenPayload(opts.screenContext, route, usePreuploadedId),
               sessionId: this.sessionId,
               clientType: "desktop",
               appVersion: app.getVersion(),

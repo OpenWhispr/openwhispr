@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { readSource } = require("./harness/sourceText");
 
 const sandbox = require("../../src/helpers/windowsSandboxStartup");
 const { SANDBOX_REPAIRED_FLAG, HIDDEN_LAUNCH_FLAG } = require("../../src/helpers/autoStartPolicy");
@@ -730,7 +731,7 @@ test("redaction covers encoded profile names and Unix home directories", () => {
 
 test("a repair resumes the first validated launch action once, never an OAuth callback", () => {
   const vm = require("node:vm");
-  const source = require("./harness/sourceText.js").readSource("main.js");
+  const source = readSource("main.js");
   const context = vm.createContext({
     URL,
     OAUTH_PROTOCOL: "openwhispr",
@@ -743,7 +744,9 @@ test("a repair resumes the first validated launch action once, never an OAuth ca
     "parseNoteCloudId",
   ]) {
     const start = source.indexOf(`function ${name}(`);
-    vm.runInContext(source.slice(start, source.indexOf("\n}\n", start) + 2), context);
+    const end = source.indexOf("\n}\n", start);
+    assert.ok(start >= 0 && end > start, `Could not extract ${name} from main.js`);
+    vm.runInContext(source.slice(start, end + 2), context);
   }
   const resume = (...links) =>
     sandbox.relaunchArgsAfterRepair({
