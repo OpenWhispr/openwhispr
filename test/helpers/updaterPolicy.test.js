@@ -569,7 +569,8 @@ test("managed mode reports an earlier macOS staged update without offering insta
 test("an update installs only once the app's unsaved work is stored or given up", async () => {
   let answer;
   const { manager, autoUpdater, setPolicy } = setup({
-    saveBeforeInstall: () => new Promise((resolve) => (answer = resolve)),
+    saveBeforeInstall: async (install) =>
+      (await new Promise((resolve) => (answer = resolve))) ? install() : false,
   });
   await manager.refreshPolicy();
   manager.updateDownloaded = true;
