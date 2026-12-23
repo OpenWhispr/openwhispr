@@ -69,6 +69,24 @@ for (const [name, input] of [
   });
 }
 
+test("wavToFloat32Samples decodes what a cut-off WAV still holds", () => {
+  const samples = [1000, -2000, 3000, -4000];
+  const complete = pcm16Mono16kWav(samples);
+  // Drops the last sample and half of the one before it.
+  const decoded = wavToFloat32Samples(complete.subarray(0, complete.length - 3));
+  assert.deepEqual(
+    [0, 1].map((index) => decoded.readFloatLE(index * 4)),
+    [1000 / 32768, -2000 / 32768]
+  );
+  assert.equal(decoded.length, 2 * 4);
+});
+
+test("wavToFloat32Samples decodes a streamed WAV with no known length", () => {
+  const streamed = pcm16Mono16kWav([1000, -2000]);
+  streamed.writeUInt32LE(0xffffffff, 40);
+  assert.equal(wavToFloat32Samples(streamed).length, 2 * 4);
+});
+
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
