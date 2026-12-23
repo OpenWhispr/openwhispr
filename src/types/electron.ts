@@ -2126,6 +2126,7 @@ declare global {
   interface Window {
     commitHeldSpaceDeletes?: () => Promise<void>;
     savePendingNoteEdits?: () => Promise<void>;
+    saveLiveTranscript?: () => Promise<void>;
     electronAPI: {
       // Basic window operations
       setOnboardingWindowMode?: (

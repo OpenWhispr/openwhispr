@@ -4154,6 +4154,8 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     void persistLiveTranscript();
   });
+  // Main calls this at quit: its before-quit ends in app.exit, which skips beforeunload.
+  window.saveLiveTranscript = persistLiveTranscript;
 }
 
 // Throttled resize listener — keeps layout reflows during drag from thrashing

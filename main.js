@@ -3115,12 +3115,13 @@ if (gotSingleInstanceLock) {
         ipcHandlers?.metaActivation?.shutdown(),
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
-      // The open note's edits still waiting for their delayed save, and a teamspace delete still
-      // in its Undo window, which the toast already reported as done.
+      // The open note's edits still waiting for their delayed save, a live meeting's transcript
+      // since its last 30-second save, and a teamspace delete still in its Undo window, which
+      // the toast already reported as done.
       Promise.race([
         isLiveWindow(windowManager?.controlPanelWindow)
           ? windowManager.controlPanelWindow.webContents.executeJavaScript(
-              "Promise.allSettled([window.savePendingNoteEdits?.(), window.commitHeldSpaceDeletes?.()])"
+              "Promise.allSettled([window.savePendingNoteEdits?.(), window.saveLiveTranscript?.(), window.commitHeldSpaceDeletes?.()])"
             )
           : undefined,
         new Promise((resolve) => setTimeout(resolve, 1500)),

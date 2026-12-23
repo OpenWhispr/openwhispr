@@ -1455,6 +1455,7 @@ function mockQuitRequire(closeMediaPlayer) {
 const QUIT_HOOKS = {
   "held delete": "commitHeldSpaceDeletes",
   "unsaved note edit": "savePendingNoteEdits",
+  "live transcript": "saveLiveTranscript",
 };
 
 for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
