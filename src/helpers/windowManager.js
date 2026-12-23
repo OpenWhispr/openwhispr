@@ -27,6 +27,7 @@ const {
 const { pathToFileURL } = require("url");
 const dockManager = require("./dockManager");
 const { i18nMain } = require("./i18nMain");
+const { isSavingBeforeQuit } = require("./quitSave");
 const { MAIN_WINDOW_LOAD_STAGE } = require("./windowsSandboxStartup");
 const { NotificationDismissTimer, getNotificationTimeoutMs } = require("./notificationTimer");
 const {
@@ -150,6 +151,7 @@ class WindowManager {
     this._pendingNoteNavigation = null;
 
     app.on("before-quit", () => {
+      if (isSavingBeforeQuit()) return;
       this.isQuitting = true;
       this._stopIdleScreenFollow();
       this.hotkeyManager.unregisterAll();

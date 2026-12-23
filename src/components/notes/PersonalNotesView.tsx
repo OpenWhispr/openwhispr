@@ -123,6 +123,11 @@ import {
   type PendingEnhancedSnapshot,
   type PendingNoteWrite,
 } from "../../lib/noteEditorPendingSave";
+import {
+  dropUnsavedNoteWrites,
+  sendNoteWrite,
+  setNoteEditorFlush,
+} from "../../lib/unsavedNoteWrites";
 
 function makeContentHash(content: string): string {
   return String(content.length) + "-" + content.slice(0, 50);
@@ -334,14 +339,16 @@ export default function PersonalNotesView({
 
   // A save refused because its note is gone (deleted on another device, with its folder, or
   // with a teamspace the user lost) would drop what was typed since the last save. Those edits
-  // go to a new note in Private instead, unless the note was deleted here.
+  // go to a new note in Private instead, unless the note was deleted here. False when they are
+  // stored nowhere.
   const rescueLostNoteWrite = useCallback(
-    async (write: PendingNoteWrite, context: LostNoteContext, error?: string): Promise<void> => {
+    async (write: PendingNoteWrite, context: LostNoteContext, error?: string): Promise<boolean> => {
       const api = window.electronAPI;
       const row = await api.getNote(write.noteId).catch(() => undefined);
-      if (row === undefined || (row && !row.deleted_at) || wasNoteDeletedHere(write.noteId)) {
+      const stillThere = row === undefined || (row && !row.deleted_at);
+      if (stillThere || wasNoteDeletedHere(write.noteId)) {
         logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
-        return;
+        return !stillThere;
       }
       // The note being recorded: the edits join the copy the recording goes on in.
       const recordingCopyId = await rescueRecordingNote(write.noteId);
@@ -350,7 +357,7 @@ export default function PersonalNotesView({
         if (!result?.success) {
           logger.warn("Failed to save edits to a recording's new note", { error }, "notes");
         }
-        return;
+        return result?.success === true;
       }
       const copies = lostNoteCopiesRef.current;
       const earlier = copies.get(write.noteId);
@@ -360,11 +367,11 @@ export default function PersonalNotesView({
         if (!result?.success) {
           logger.warn("Failed to save edits to a vanished note's copy", { error }, "notes");
         }
-        return;
+        return result?.success === true;
       }
       if (!carriesTypedText(write.updates)) {
         logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
-        return;
+        return true;
       }
       // The first refusal, or the earlier copy failed: this write makes the copy.
       const attempt = copyLostNote(write, context);
@@ -373,7 +380,7 @@ export default function PersonalNotesView({
       if (!copy) {
         if (copies.get(write.noteId) === attempt) copies.delete(write.noteId);
         logger.warn("Could not save a vanished note's edits", { noteId: write.noteId }, "notes");
-        return;
+        return false;
       }
       toast({
         title: t("notes.editor.lostNoteCopy.title"),
@@ -383,33 +390,37 @@ export default function PersonalNotesView({
         duration: 10000,
         actions: [{ label: t("notes.editor.lostNoteCopy.open"), onClick: () => openNote(copy) }],
       });
+      return true;
     },
     [copyLostNote, t, toast]
   );
 
-  // Saves sent but not finished, which a quit waits for.
-  const runningSavesRef = useRef(new Set<Promise<unknown>>());
-
   // Sends a save; one refused because its note is gone has its edits rescued.
   const writePendingSave = useCallback(
     (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
-      const send = async () => {
-        const context = lostNoteContext(write.noteId);
-        const result = await window.electronAPI.updateNote(write.noteId, write.updates);
-        if (result && !result.success) await rescueLostNoteWrite(write, context, result.error);
-        return result ?? null;
-      };
-      const save = send().finally(() => runningSavesRef.current.delete(save));
-      runningSavesRef.current.add(save);
-      return save;
+      const context = lostNoteContext(write.noteId);
+      return sendNoteWrite(
+        write,
+        async (current) => {
+          const result = await window.electronAPI.updateNote(current.noteId, current.updates);
+          const refused = result && !result.success;
+          return {
+            result: result ?? null,
+            kept: !refused || (await rescueLostNoteWrite(current, context, result.error)),
+          };
+        },
+        async (current) =>
+          !carriesTypedText(current.updates) || (await copyLostNote(current, context)) !== null
+      );
     },
-    [lostNoteContext, rescueLostNoteWrite]
+    [copyLostNote, lostNoteContext, rescueLostNoteWrite]
   );
 
   // Conflict-banner Refresh applies an external cloud copy: a queued
   // debounced save would clobber it with the pre-refresh buffer, so the
   // editor cancels pending saves for that note before the copy is applied.
   const cancelPendingSaves = useCallback((noteId: number) => {
+    dropUnsavedNoteWrites(noteId);
     const document = pendingDocumentRef.current;
     if (document?.noteId === noteId) {
       clearTimeout(document.timer);
@@ -433,6 +444,7 @@ export default function PersonalNotesView({
     for (const write of collectPendingNoteWrites(document, enhanced)) {
       const result = await window.electronAPI.updateNote(write.noteId, write.updates);
       if (!result?.success) throw new Error(result?.error ?? "Note save failed");
+      dropUnsavedNoteWrites(noteId, Object.keys(write.updates));
     }
     // Retire only the saves just written; an edit made meanwhile stays pending.
     if (document && pendingDocumentRef.current === document) {
@@ -874,20 +886,8 @@ export default function PersonalNotesView({
   }, [flushPendingSaves]);
 
   useEffect(() => {
-    const saveNow = async () => {
-      await flushPendingSaves("quit");
-      await Promise.allSettled(runningSavesRef.current);
-    };
-    const saveBeforeUnload = () => {
-      void saveNow();
-    };
-    // Main calls this at quit: its before-quit ends in app.exit, which skips beforeunload.
-    window.savePendingNoteEdits = saveNow;
-    window.addEventListener("beforeunload", saveBeforeUnload);
-    return () => {
-      delete window.savePendingNoteEdits;
-      window.removeEventListener("beforeunload", saveBeforeUnload);
-    };
+    setNoteEditorFlush(() => void flushPendingSaves("quit"));
+    return () => setNoteEditorFlush(null);
   }, [flushPendingSaves]);
 
   const { createNote, createNoteIn } = useCreateNote(canAutoStartMeeting);

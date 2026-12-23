@@ -230,6 +230,13 @@
     "unavailable": "Window not available"
   },
   "dialog": {
+    "unsavedChanges": {
+      "title": "Unsaved changes",
+      "message": "Some of your latest changes aren't saved",
+      "detail": "OpenWhispr couldn't save your latest note edits or meeting transcript. Keep it open to copy them somewhere safe, or quit and lose them.",
+      "stay": "Keep OpenWhispr Open",
+      "quit": "Quit Anyway"
+    },
     "openLink": {
       "title": "Unable to Open Link",
       "message": "Failed to open the link in your browser:\n{{url}}\n\nError: {{error}}"

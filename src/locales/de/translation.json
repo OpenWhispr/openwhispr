@@ -230,6 +230,13 @@
     "unavailable": "Fenster nicht verfügbar"
   },
   "dialog": {
+    "unsavedChanges": {
+      "title": "Nicht gespeicherte Änderungen",
+      "message": "Einige deiner letzten Änderungen sind nicht gespeichert",
+      "detail": "OpenWhispr konnte deine letzten Notizänderungen oder das Meeting-Transkript nicht speichern. Lass die App geöffnet, um sie zu sichern, oder beende sie und verliere die Änderungen.",
+      "stay": "OpenWhispr geöffnet lassen",
+      "quit": "Trotzdem beenden"
+    },
     "openLink": {
       "title": "Link konnte nicht geöffnet werden",
       "message": "Der Link konnte im Browser nicht geöffnet werden:\n{{url}}\n\nFehler: {{error}}"

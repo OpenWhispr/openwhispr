@@ -170,6 +170,7 @@ function getOAuthProtocol() {
 const OAUTH_PROTOCOL = getOAuthProtocol();
 
 const { registerLinuxUrlSchemeHandler } = require("./src/helpers/linuxUrlSchemeHandler");
+const { createQuitSave } = require("./src/helpers/quitSave");
 const { resolveProtocolAppPath } = require("./src/helpers/protocolAppPath");
 
 function shouldRegisterProtocolWithAppArg() {
@@ -286,6 +287,16 @@ if (!gotSingleInstanceLock) {
 }
 
 const isLiveWindow = (window) => window && !window.isDestroyed();
+
+const quitSave = createQuitSave({
+  getPage: () =>
+    isLiveWindow(windowManager?.controlPanelWindow) ? windowManager.controlPanelWindow : null,
+  // Reset app data closes the database before it restarts the app.
+  canSave: () => ipcHandlers?.databaseManager?.db?.open !== false,
+  showMessageBox: (...args) => dialog.showMessageBox(...args),
+  t: (key) => i18nMain.t(key),
+  onStay: () => void windowManager.showControlPanel(),
+});
 
 // Ensure macOS menus use the proper casing for the app name
 if (process.platform === "darwin" && app.getName() !== "OpenWhispr") {
@@ -795,8 +806,10 @@ function initializeCoreManagers() {
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
   updateManager = new UpdateManager({
     getPolicy: (options) => ipcHandlers?.getUpdatePolicy?.(options) ?? { success: false },
+    saveBeforeInstall: () => quitSave.confirm(),
   });
   updateManager.setWindowManager(windowManager);
+  ipcHandlers.saveBeforeRelaunch = () => quitSave.confirm();
   windowsKeyManager = new WindowsKeyManager();
   linuxKeyManager = new LinuxKeyManager();
   textEditMonitor = new TextEditMonitor();
@@ -3077,10 +3090,21 @@ if (gotSingleInstanceLock) {
   let isShuttingDown = false;
   // Only while the exit is sure to come, so a shutdown that fails can still be quit again.
   let exitPending = false;
+  let pagesSaved = false;
   app.on("before-quit", (event) => {
     if (isShuttingDown) {
       // Letting a second quit through would close the windows while the first still waits on them.
       if (exitPending && !updateManager?.isQuittingForUpdate) event.preventDefault();
+      return;
+    }
+    // Nothing is shut down until the pages' work is saved, so the user can still stay.
+    if (!pagesSaved && !updateManager?.isQuittingForUpdate && quitSave.needed()) {
+      event.preventDefault();
+      void quitSave.confirm().then((quit) => {
+        if (!quit || isShuttingDown) return;
+        pagesSaved = true;
+        app.quit();
+      });
       return;
     }
     isShuttingDown = true;
@@ -3117,23 +3141,23 @@ if (gotSingleInstanceLock) {
         ipcHandlers?.metaActivation?.shutdown(),
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
-      // The open note's edits still waiting for their delayed save, a live meeting's transcript
-      // since its last 30-second save, and a teamspace delete still in its Undo window, which
-      // the toast already reported as done.
+      // A teamspace delete still in its Undo window, which the toast already reported as done.
       Promise.race([
         isLiveWindow(windowManager?.controlPanelWindow)
           ? windowManager.controlPanelWindow.webContents.executeJavaScript(
-              "Promise.allSettled([window.savePendingNoteEdits?.(), window.saveLiveTranscript?.(), window.commitHeldSpaceDeletes?.()])"
+              "window.commitHeldSpaceDeletes?.()"
             )
           : undefined,
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
-    ]).finally(() => {
-      exitPending = false;
-      ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
-      ipcHandlers?._noteFilesSync?.flushSync();
-      app.exit(0);
-    });
+    ])
+      .then(() => quitSave.finish())
+      .finally(() => {
+        exitPending = false;
+        ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
+        ipcHandlers?._noteFilesSync?.flushSync();
+        app.exit(0);
+      });
     exitPending = true;
   });
 }

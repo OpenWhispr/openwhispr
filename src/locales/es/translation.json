@@ -230,6 +230,13 @@
     "unavailable": "Ventana no disponible"
   },
   "dialog": {
+    "unsavedChanges": {
+      "title": "Cambios sin guardar",
+      "message": "Algunos de tus últimos cambios no se han guardado",
+      "detail": "OpenWhispr no ha podido guardar tus últimas ediciones de notas o la transcripción de la reunión. Mantenlo abierto para copiarlas en un lugar seguro, o sal y piérdelas.",
+      "stay": "Mantener OpenWhispr abierto",
+      "quit": "Salir de todos modos"
+    },
     "openLink": {
       "title": "No se pudo abrir el enlace",
       "message": "No se pudo abrir el enlace en tu navegador:\n{{url}}\n\nError: {{error}}"

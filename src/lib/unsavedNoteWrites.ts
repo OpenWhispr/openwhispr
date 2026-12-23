@@ -1,0 +1,135 @@
+import type { NoteItem } from "../types/electron";
+import type { PendingNoteUpdates, PendingNoteWrite } from "./noteEditorPendingSave";
+
+// Note saves sent but not known to be stored. One that fails is kept here, past the editor that
+// made it, and tried again at quit; a newer save of the same fields replaces it.
+
+const TEXT_FIELDS = ["title", "content", "enhanced_content"] as const;
+type StoredText = Pick<NoteItem, (typeof TEXT_FIELDS)[number]>;
+
+interface UnsavedWrite {
+  readonly noteId: number;
+  updates: PendingNoteUpdates;
+  readonly send: SendNoteWrite<unknown>;
+  readonly copy: (write: PendingNoteWrite) => Promise<boolean>;
+  failed: boolean;
+  /** The note as stored when the save failed; undefined when it couldn't be read. */
+  stored?: StoredText;
+}
+
+/** `kept`: the text is stored, in the note or a copy of it, or the user deleted the note. */
+type SendNoteWrite<T> = (write: PendingNoteWrite) => Promise<{ result: T; kept: boolean }>;
+
+const unsaved = new Set<UnsavedWrite>();
+const running = new Set<Promise<unknown>>();
+let flushEditor: (() => void) | null = null;
+
+const readStored = async (noteId: number): Promise<NoteItem | null | undefined> => {
+  try {
+    return await window.electronAPI.getNote(noteId);
+  } catch {
+    return undefined;
+  }
+};
+
+/** A newer save, or a discard of the note's edits (no fields named), takes these over. */
+export function dropUnsavedNoteWrites(
+  noteId: number,
+  fields: readonly string[] = TEXT_FIELDS
+): void {
+  for (const entry of unsaved) {
+    if (entry.noteId !== noteId) continue;
+    const { clear_fields: clears, ...updates } = entry.updates;
+    const left = Object.entries(updates).filter(([field]) => !fields.includes(field));
+    if (left.length === 0) {
+      unsaved.delete(entry);
+      continue;
+    }
+    const clearsLeft = clears?.filter((field) => !fields.includes(field)) ?? [];
+    entry.updates = {
+      ...Object.fromEntries(left),
+      ...(clearsLeft.length > 0 && { clear_fields: clearsLeft }),
+    };
+  }
+}
+
+function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>): Promise<T> {
+  entry.failed = false;
+  const attempt = async () => {
+    let kept = false;
+    try {
+      const sent = await send({ noteId: entry.noteId, updates: entry.updates });
+      kept = sent.kept;
+      return sent.result;
+    } finally {
+      if (kept) {
+        unsaved.delete(entry);
+      } else {
+        entry.stored = (await readStored(entry.noteId)) ?? undefined;
+        entry.failed = true;
+      }
+    }
+  };
+  const save = attempt().finally(() => running.delete(save));
+  running.add(save);
+  return save;
+}
+
+export function sendNoteWrite<T>(
+  write: PendingNoteWrite,
+  send: SendNoteWrite<T>,
+  copy: (write: PendingNoteWrite) => Promise<boolean>
+): Promise<T> {
+  dropUnsavedNoteWrites(write.noteId, Object.keys(write.updates));
+  const entry: UnsavedWrite = { ...write, send, copy, failed: false };
+  unsaved.add(entry);
+  return run(entry, send);
+}
+
+// A note changed since (another device's edit) keeps that text; these edits go to a copy.
+function retry(entry: UnsavedWrite): void {
+  const { stored } = entry;
+  const send: SendNoteWrite<unknown> = async (write) => {
+    const note = stored && (await readStored(write.noteId));
+    const changed =
+      note &&
+      !note.deleted_at &&
+      TEXT_FIELDS.some(
+        (field) => field in write.updates && (note[field] ?? "") !== (stored[field] ?? "")
+      );
+    return changed ? { result: null, kept: await entry.copy(write) } : entry.send(write);
+  };
+  // A failure is kept again, and saveNoteEdits reports it.
+  void run(entry, send).catch(() => {});
+}
+
+/** The open editor's own pending edits; null when no editor is open. */
+export function setNoteEditorFlush(flush: (() => void) | null): void {
+  flushEditor = flush;
+}
+
+/** Saves every note edit, trying a failed one once more. False when one still isn't stored. */
+export async function saveNoteEdits(): Promise<boolean> {
+  let retried = false;
+  for (;;) {
+    flushEditor?.();
+    if (running.size > 0) {
+      await Promise.allSettled(running);
+      continue;
+    }
+    const failed = [...unsaved].filter((entry) => entry.failed);
+    if (failed.length === 0) return true;
+    if (retried) return false;
+    retried = true;
+    failed.forEach(retry);
+  }
+}
+
+if (typeof window !== "undefined") {
+  // Never return a value from this listener: Electron treats one as refusing the unload.
+  window.addEventListener("beforeunload", () => {
+    void saveNoteEdits();
+  });
+  // Main calls this at quit: its before-quit ends in app.exit, which skips beforeunload.
+  window.savePendingNoteEdits = saveNoteEdits;
+}

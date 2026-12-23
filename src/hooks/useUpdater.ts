@@ -289,6 +289,10 @@ export function useUpdater() {
       if (!result.success && result.code) {
         throw Object.assign(new Error(result.message), { code: result.code });
       }
+      if (result.cancelled && installTimeout === timer) {
+        clearTimeout(timer);
+        updateGlobalState({ isInstalling: false, installStalled: false });
+      }
     } catch (error) {
       if (installTimeout === timer) updateGlobalState({ isInstalling: false });
       throw error;

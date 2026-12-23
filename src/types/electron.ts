@@ -1590,6 +1590,8 @@ export interface UpdateInfoResult {
 
 export interface UpdateResult {
   code?: string;
+  /** The user kept the app open to save changes. */
+  cancelled?: boolean;
   success: boolean;
   message: string;
 }
@@ -2125,8 +2127,9 @@ export interface ReferralItem {
 declare global {
   interface Window {
     commitHeldSpaceDeletes?: () => Promise<void>;
-    savePendingNoteEdits?: () => Promise<void>;
-    saveLiveTranscript?: () => Promise<void>;
+    /** False when something isn't stored. */
+    savePendingNoteEdits?: () => Promise<boolean>;
+    saveLiveTranscript?: () => Promise<boolean>;
     electronAPI: {
       // Basic window operations
       setOnboardingWindowMode?: (

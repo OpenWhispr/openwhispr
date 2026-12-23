@@ -680,6 +680,12 @@ let recordingNoteDeletedByUser = false;
 // Read as the recording starts: the account a copy may be made for, and where the
 // note lives, so a Private note's copy stays in that Private.
 let recordingOwnerAccountId: string | null | undefined;
+// Final transcripts a stop couldn't save, by note, tried again at quit. `stored` is the note's
+// transcript when that failed (undefined when it couldn't be read).
+const unsavedFinalTranscripts = new Map<
+  number,
+  { transcript: string; stored: string | null | undefined }
+>();
 let recordingNoteSpaceId: number | null = null;
 // Each note a recording moved off, by the copy it went on in.
 const recordingNoteCopies = new Map<number, number>();
@@ -3385,20 +3391,26 @@ async function persistToRecordingCopy(
   transcript: string | null
 ): Promise<void> {
   const target = await startRecordingRescue(lostNoteId);
-  if (target == null) return;
+  if (target == null) {
+    if (recordingNoteDeletedByUser) return;
+    throw new Error("The recording's note is gone and no copy could be made");
+  }
   if (target === lostNoteId) {
-    if (transcript != null) await window.electronAPI?.updateNote?.(target, { transcript });
+    if (transcript != null) await writeTranscript(target, transcript);
     return;
   }
   // The copy holds this session's segments only, as the store's now do.
   const { segments } = useMeetingRecordingStore.getState();
   if (segments.length > 0) {
-    await window.electronAPI?.updateNote?.(target, {
-      transcript: serializeTranscriptSegments(segments),
-    });
+    await writeTranscript(target, serializeTranscriptSegments(segments));
   } else if (transcript === "") {
-    await window.electronAPI?.updateNote?.(target, { transcript: "" });
+    await writeTranscript(target, "");
   }
+}
+
+async function writeTranscript(noteId: number, transcript: string): Promise<void> {
+  const result = await window.electronAPI?.updateNote?.(noteId, { transcript });
+  if (result && !result.success) throw new Error(result.error || "Failed to save transcript");
 }
 
 // A stop whose note the user deleted here: the final transcript stays on the tombstone, so a
@@ -3444,16 +3456,14 @@ export function recordingNoteInFolders(
 // stop path writes them. Shared by the 30-second crash-safety save and the
 // flush before an unload. A no-op once a stop has begun: that
 // stop has already written the final transcript (or will write main's, for a
-// recording with no segments), and a second write could overwrite it.
-export async function persistLiveTranscript(): Promise<void> {
+// recording with no segments), and a second write could overwrite it. Answers false when the
+// segments aren't stored, once a vanished note's copy is made or has failed.
+export async function persistLiveTranscript(): Promise<boolean> {
   const { recordingNoteId, segments } = useMeetingRecordingStore.getState();
-  if (!isRecordingFlag || recordingNoteId == null) return;
-  if (recordingNoteDeleted) {
-    // Gone: the copy the recording goes on in takes the transcript once made.
-    if (!recordingNoteDeletedByUser) void startRecordingRescue(recordingNoteId);
-    return;
-  }
-  if (segments.length === 0) return;
+  if (!isRecordingFlag || recordingNoteId == null) return true;
+  // Gone: the copy the recording goes on in takes the transcript once made.
+  if (recordingNoteDeleted) return rescuedLiveTranscript(recordingNoteId);
+  if (segments.length === 0) return true;
   try {
     // Posted before the first await: during beforeunload nothing after it is
     // guaranteed to run.
@@ -3468,14 +3478,65 @@ export async function persistLiveTranscript(): Promise<void> {
       );
       // Refused because the note is gone (main's note_deleted, or no row at all).
       noteLeftRecording(recordingNoteId);
+      return rescuedLiveTranscript(recordingNoteId);
     }
+    return true;
   } catch (err) {
     logger.error(
       "Failed to persist live meeting transcript",
       { error: (err as Error).message, noteId: recordingNoteId },
       "meeting"
     );
+    return false;
   }
+}
+
+// A note found there after all still lacks what it just refused.
+async function rescuedLiveTranscript(noteId: number): Promise<boolean> {
+  if (recordingNoteDeletedByUser) return true;
+  const target = await startRecordingRescue(noteId);
+  return target != null && target !== noteId;
+}
+
+// A transcript rewritten since the failed save (its speakers were labelled) is newer, so stays.
+async function retryFinalTranscript(noteId: number): Promise<boolean> {
+  const unsaved = unsavedFinalTranscripts.get(noteId);
+  if (!unsaved) return true;
+  try {
+    const note = await window.electronAPI?.getNote?.(noteId);
+    if (!note || note.deleted_at) {
+      await persistToRecordingCopy(noteId, unsaved.transcript);
+    } else if (unsaved.stored === undefined || note.transcript === unsaved.stored) {
+      await writeTranscript(noteId, unsaved.transcript);
+    }
+    if (unsavedFinalTranscripts.get(noteId) === unsaved) unsavedFinalTranscripts.delete(noteId);
+    return true;
+  } catch (err) {
+    logger.error(
+      "Failed to persist final meeting transcript",
+      { error: (err as Error).message, noteId },
+      "meeting"
+    );
+    return false;
+  }
+}
+
+/** Saves every transcript this page holds, a stop under way included. False when one isn't stored. */
+export async function saveTranscriptsBeforeQuit(): Promise<boolean> {
+  await meetingRecordingStopBarrier.waitForPendingStop().catch(() => {});
+  let live = false;
+  for (let attempt = 0; attempt < 3 && !live; attempt++) {
+    const { recordingNoteId } = useMeetingRecordingStore.getState();
+    // A copy just made is saved to once more: it lacks what was said meanwhile.
+    live =
+      (await persistLiveTranscript()) &&
+      useMeetingRecordingStore.getState().recordingNoteId === recordingNoteId;
+  }
+  let final = true;
+  for (const noteId of [...unsavedFinalTranscripts.keys()]) {
+    final = ((await retryFinalTranscript(noteId)) || (await retryFinalTranscript(noteId))) && final;
+  }
+  return live && final;
 }
 
 export interface StopRecordingResult {
@@ -3693,6 +3754,7 @@ export async function stopRecording(
       ) {
         try {
           await persistToRecordingCopy(recordingNoteId, null);
+          stopWriteFailed = false;
         } catch (err) {
           stopWriteFailed = true;
           logger.error(
@@ -3700,6 +3762,22 @@ export async function stopRecording(
             { error: (err as Error).message, noteId: recordingNoteId },
             "meeting"
           );
+        }
+      }
+
+      const { recordingNoteId: savedNoteId, segments: savedSegments } =
+        useMeetingRecordingStore.getState();
+      if (savedNoteId != null) {
+        if (stopWriteFailed) {
+          unsavedFinalTranscripts.set(savedNoteId, {
+            transcript: serializeTranscriptSegments(savedSegments),
+            stored: await window.electronAPI
+              ?.getNote?.(savedNoteId)
+              .then((note) => note?.transcript ?? null)
+              .catch(() => undefined),
+          });
+        } else {
+          unsavedFinalTranscripts.delete(savedNoteId);
         }
       }
 
@@ -4155,7 +4233,7 @@ if (typeof window !== "undefined") {
     void persistLiveTranscript();
   });
   // Main calls this at quit: its before-quit ends in app.exit, which skips beforeunload.
-  window.saveLiveTranscript = persistLiveTranscript;
+  window.saveLiveTranscript = saveTranscriptsBeforeQuit;
 }
 
 // Throttled resize listener — keeps layout reflows during drag from thrashing

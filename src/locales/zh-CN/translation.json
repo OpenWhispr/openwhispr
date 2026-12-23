@@ -230,6 +230,13 @@
     "unavailable": "窗口不可用"
   },
   "dialog": {
+    "unsavedChanges": {
+      "title": "未保存的更改",
+      "message": "您最近的部分更改尚未保存",
+      "detail": "OpenWhispr 无法保存您最近的笔记编辑或会议转录。请保持应用打开，将内容复制到安全的位置；若退出，这些内容将会丢失。",
+      "stay": "保持 OpenWhispr 打开",
+      "quit": "仍要退出"
+    },
     "openLink": {
       "title": "无法打开链接",
       "message": "无法在浏览器中打开该链接：\n{{url}}\n\n错误：{{error}}"

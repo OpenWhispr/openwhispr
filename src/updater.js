@@ -6,7 +6,8 @@ const UpdateHttpExecutor = require("./helpers/updateHttpExecutor");
 const isUpdaterSupported = process.platform !== "linux" || Boolean(process.env.APPIMAGE);
 
 class UpdateManager {
-  constructor({ getPolicy = null } = {}) {
+  constructor({ getPolicy = null, saveBeforeInstall = null } = {}) {
+    this.saveBeforeInstall = saveBeforeInstall;
     this.updateAvailable = false;
     this.updateDownloaded = false;
     this.lastUpdateInfo = null;
@@ -363,6 +364,16 @@ class UpdateManager {
           success: false,
           message: "No update available to install",
         };
+      }
+
+      // Installing closes the windows without waiting for them.
+      if (this.saveBeforeInstall) {
+        if (!(await this.saveBeforeInstall())) {
+          return { success: false, cancelled: true, message: "Kept open to save changes" };
+        }
+        // The user may have taken a while to answer.
+        const refused = this._policyFailure();
+        if (refused) return refused;
       }
 
       return this._quitAndInstall();

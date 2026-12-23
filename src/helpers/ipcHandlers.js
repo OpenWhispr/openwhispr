@@ -7274,11 +7274,13 @@ class IPCHandlers {
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
     this.relaunchApp = async (expectedGeneration) => {
-      if (
+      const superseded = () =>
         expectedGeneration !== undefined &&
-        (generationChanged(expectedGeneration) || tokenStore.get())
-      )
-        return;
+        (generationChanged(expectedGeneration) || tokenStore.get());
+      if (superseded()) return;
+      // Asked before a relaunch is scheduled, which a quit called off would leave behind.
+      if (this.saveBeforeRelaunch && !(await this.saveBeforeRelaunch())) return;
+      if (superseded()) return;
       if (process.env.NODE_ENV === "development") return app.quit();
       // Once Squirrel.Mac holds a downloaded update it installs it on this quit regardless
       // of any flag, so the updater owns that restart instead of racing app.relaunch().

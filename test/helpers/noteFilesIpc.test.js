@@ -12,6 +12,12 @@ const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
 
+const {
+  createQuitSave,
+  SAVE_LIMIT_MS,
+  FINAL_SAVE_LIMIT_MS,
+} = require("../../src/helpers/quitSave");
+
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
@@ -1452,6 +1458,17 @@ function mockQuitRequire(closeMediaPlayer) {
   };
 }
 
+// main.js's own wiring, over the page a test gives its windowManager.
+function quitSaveFor(context, response) {
+  return createQuitSave({
+    getPage: () => context.windowManager?.controlPanelWindow ?? null,
+    canSave: () => true,
+    showMessageBox: async () => ({ response }),
+    t: (key) => key,
+    onStay: () => {},
+  });
+}
+
 const QUIT_HOOKS = {
   "held delete": "commitHeldSpaceDeletes",
   "unsaved note edit": "savePendingNoteEdits",
@@ -1485,6 +1502,7 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     let exited = false;
     let bodyAtExit;
     let auditCloses = 0;
+    let saved = false;
     let releaseSave;
     const saveHeld = new Promise((resolve) => {
       releaseSave = resolve;
@@ -1494,6 +1512,7 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
       require: mockQuitRequire(closeMediaPlayer),
       app: {
         on: (event, callback) => callbacks.set(event, callback),
+        quit: () => quit(),
         exit: () => {
           exited = true;
           bodyAtExit = fs.readFileSync(fileOf(103), "utf8");
@@ -1510,11 +1529,16 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
       windowManager: quitHook
         ? {
             controlPanelWindow: {
+              isVisible: () => true,
               webContents: {
-                executeJavaScript: (script) =>
+                isCrashed: () => false,
+                isLoadingMainFrame: () => false,
+                executeJavaScript: async (script) =>
                   require("node:vm").runInNewContext(script, {
                     window: {
                       [quitHook]: async () => {
+                        if (saved) return;
+                        saved = true;
                         await saveHeld;
                         target.noteFiles.writeNote({
                           ...db.getNote(103),
@@ -1538,18 +1562,29 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     };
     for (const name of QUIT_NULLS) context[name] = null;
     target._cleanupTextEditMonitor = () => {};
+    context.quitSave = quitSaveFor(context);
     require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
-    callbacks.get("before-quit")({
-      preventDefault: () => {
-        prevented = true;
-      },
-    });
+    const quit = () =>
+      callbacks.get("before-quit")({
+        preventDefault: () => {
+          prevented = true;
+        },
+      });
+    quit();
+    // An unsaved edit or transcript holds the shutdown back until it is stored.
+    const savesFirst = quitHook && mode !== "held delete";
+    if (savesFirst) {
+      await settle();
+      assert.equal(auditCloses, 0, "nothing is shut down before the save");
+      releaseSave();
+    }
+    if (quitHook) await settle();
     assert.match(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
     assert.match(fs.readFileSync(fileOf(101), "utf8"), /local body at quit$/);
     if (updating) assert.equal(auditCloses, 1);
     const recordsAtQuit = records;
     await settle();
-    if (quitHook) {
+    if (quitHook && !savesFirst) {
       assert.equal(exited, false, "the app waits for the save");
       releaseSave();
       await settle();
@@ -1558,7 +1593,7 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     assert.equal(closeMediaPlayer.mock.callCount(), 1);
     assert.equal(
       records,
-      recordsAtQuit + (quitHook ? 1 : 0),
+      recordsAtQuit + (quitHook && !savesFirst ? 1 : 0),
       "scheduled immediates do not write twice after the drain"
     );
     assert.equal(prevented, !updating);
@@ -1567,7 +1602,7 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
   });
 }
 
-test("quit gives up on a page that never answers, and a second quit meanwhile changes nothing", async (t) => {
+test("quit asks about a page that never answers, and a second quit meanwhile changes nothing", async (t) => {
   const source = readSource("main.js");
   const listener = source.slice(
     source.indexOf("  let isShuttingDown = false;"),
@@ -1580,7 +1615,11 @@ test("quit gives up on a page that never answers, and a second quit meanwhile ch
   let prevented = 0;
   const context = {
     require: mockQuitRequire(t.mock.fn()),
-    app: { on: (event, callback) => callbacks.set(event, callback), exit: () => exits++ },
+    app: {
+      on: (event, callback) => callbacks.set(event, callback),
+      quit: () => quit(),
+      exit: () => exits++,
+    },
     ipcHandlers: {
       _noteFilesSync: { flushSync: () => {} },
       _cleanupTextEditMonitor: () => {},
@@ -1589,7 +1628,14 @@ test("quit gives up on a page that never answers, and a second quit meanwhile ch
     meetingAuditLog: { closeOpenSession: async () => {} },
     updateManager: { isQuittingForUpdate: false, cleanup: () => {} },
     windowManager: {
-      controlPanelWindow: { webContents: { executeJavaScript: () => new Promise(() => {}) } },
+      controlPanelWindow: {
+        isVisible: () => true,
+        webContents: {
+          isCrashed: () => false,
+          isLoadingMainFrame: () => false,
+          executeJavaScript: () => new Promise(() => {}),
+        },
+      },
     },
     isLiveWindow: (window) => Boolean(window),
     setTimeout: (callback, ms) => timers.push({ callback, ms }),
@@ -1598,6 +1644,24 @@ test("quit gives up on a page that never answers, and a second quit meanwhile ch
     clearPendingNoteDeepLink: () => {},
   };
   for (const name of QUIT_NULLS) context[name] = null;
+  const pageLimits = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) =>
+    ms === SAVE_LIMIT_MS || ms === FINAL_SAVE_LIMIT_MS
+      ? pageLimits.push(callback)
+      : realSetTimeout(callback, ms, ...args)
+  );
+  let asked = 0;
+  context.quitSave = createQuitSave({
+    getPage: () => context.windowManager.controlPanelWindow,
+    canSave: () => true,
+    showMessageBox: async () => {
+      asked++;
+      return { response: 1 };
+    },
+    t: (key) => key,
+    onStay: () => {},
+  });
   require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
   const quit = () => callbacks.get("before-quit")({ preventDefault: () => prevented++ });
 
@@ -1607,9 +1671,17 @@ test("quit gives up on a page that never answers, and a second quit meanwhile ch
   // An unprevented quit would close the windows while the page is still saving.
   quit();
   assert.equal(prevented, 2);
+  pageLimits.shift()();
+  await settle();
+  assert.equal(asked, 1);
+  quit();
   for (const { callback, ms } of timers) if (ms <= 1500) callback();
   await settle();
+  assert.equal(exits, 0);
+  pageLimits.shift()();
+  await settle();
   assert.equal(exits, 1);
+  assert.equal(asked, 1, "the user already chose to quit");
 });
 
 test("a quit whose shutdown fails can be quit again", () => {
@@ -1624,6 +1696,7 @@ test("a quit whose shutdown fails can be quit again", () => {
     app: { on: (event, callback) => callbacks.set(event, callback) },
     managedDevicePolicy: null,
     updateManager: null,
+    quitSave: quitSaveFor({}),
     performSyncTeardown: () => {
       throw new Error("teardown failed");
     },
@@ -1674,6 +1747,7 @@ test("before-quit stops in-flight meeting starts before closing the meeting audi
     },
     updateManager: { isQuittingForUpdate: false, cleanup: () => {} },
     windowManager: null,
+    quitSave: quitSaveFor({}),
     isLiveWindow: () => false,
     setTimeout: () => 0,
     clearTimeout: () => {},

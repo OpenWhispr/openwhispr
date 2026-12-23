@@ -2,6 +2,7 @@ const { spawn } = require("child_process");
 const { app } = require("electron");
 const { resolveBundledBinary } = require("./binaryResolver");
 const debugLogger = require("./debugLogger");
+const { isSavingBeforeQuit } = require("./quitSave");
 const { isValidWindowInputRegion } = require("./windowInputRegion");
 
 const APPLY_TIMEOUT_MS = 1000;
@@ -21,7 +22,7 @@ function createLinuxWindowInputRegion(win) {
       clearTimeout(request.timer);
       request.reject(failure);
     }
-    app.removeListener("before-quit", onClose);
+    app.removeListener("before-quit", onQuit);
     win.removeListener("closed", onClose);
     finishStopping();
   };
@@ -32,6 +33,9 @@ function createLinuxWindowInputRegion(win) {
     else finish();
   };
   const onClose = () => stop();
+  const onQuit = () => {
+    if (!isSavingBeforeQuit()) stop();
+  };
   const fail = (error) => {
     if (failure) return;
     debugLogger.warn("Linux input region helper unavailable", { error: error.message });
@@ -115,7 +119,7 @@ function createLinuxWindowInputRegion(win) {
 
   const focus = () => send("focus\n");
 
-  app.once("before-quit", onClose);
+  app.on("before-quit", onQuit);
   win.once("closed", onClose);
   return { set, focus, stop };
 }
