@@ -12,6 +12,7 @@ import {
   alertCloudMeetingCapture,
   alertIfPartialCapture,
   useCapturePausedNotification,
+  useCapturePausedPermission,
 } from '@/lib/meetingCaptureAlerts';
 import { useMeetingLiveActivity } from '@/hooks/useMeetingLiveActivity';
 import { alertMeetingStartFailed } from '@/lib/alerts';
@@ -118,6 +119,7 @@ jest.mock('@/lib/meetingCaptureAlerts', () => ({
   alertCloudMeetingCapture: jest.fn(),
   alertIfPartialCapture: jest.fn(),
   useCapturePausedNotification: jest.fn(),
+  useCapturePausedPermission: jest.fn(),
 }));
 
 jest.mock('@/lib/meetingCaptureTelemetry', () => ({
@@ -903,6 +905,7 @@ describe('MeetingSessionProvider', () => {
     });
 
     it('keeps the note, waiting for its recording, when a cloud start is refused', () => {
+      mockStoredNote = { id: 11, title: 'Standup', content: '' };
       const view = renderProvider();
       act(() => {
         session.startCloud(existing);
@@ -1069,6 +1072,10 @@ describe('MeetingSessionProvider', () => {
   });
 
   describe('a cloud start that fails', () => {
+    beforeEach(() => {
+      mockStoredNote = { id: 42, title: 'Untitled meeting', content: '' };
+    });
+
     it('returns to idle, removes the empty note and says why', () => {
       let activeWhenDeleted: boolean | null = null;
       mockState.deleteNote.mockImplementation(() => {
@@ -1150,6 +1157,48 @@ describe('MeetingSessionProvider', () => {
       expect(mockDeleteAsync).toHaveBeenCalledWith('file:///docs/meeting-audio/42.wav', {
         idempotent: true,
       });
+    });
+
+    it.each(['content', 'participants', 'enhancedContent', 'conflictServerNote', 'transcript'])(
+      'keeps saved %s and discards the refused recording',
+      (field) => {
+        const view = renderProvider();
+        act(() => {
+          session.startCloud(input);
+        });
+        mockStoredNote = { ...mockStoredNote, [field]: 'Saved' };
+
+        act(() => {
+          refuseCloudStart();
+          view.rerender(providerTree());
+        });
+
+        expect(mockState.deleteNote).not.toHaveBeenCalled();
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'failed');
+        expect(mockDeleteAsync).toHaveBeenCalledTimes(1);
+        expect(session.phase).toBe('idle');
+      },
+    );
+
+    it('releases the session and discards refused audio even when saving the draft fails', () => {
+      const view = renderProvider();
+      act(() => {
+        session.startCloud(input);
+        session.setRawNotes('Agenda');
+      });
+      mockState.updateNote.mockImplementationOnce(() => {
+        throw new Error('database locked');
+      });
+      act(() => {
+        refuseCloudStart();
+        view.rerender(providerTree());
+      });
+
+      expect(session.phase).toBe('idle');
+      expect(mockState.deleteNote).not.toHaveBeenCalled();
+      expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'failed');
+      expect(mockDeleteAsync).toHaveBeenCalledTimes(1);
+      expect(alertMeetingStartFailed).toHaveBeenCalledTimes(1);
     });
 
     it('removes the note and what capture wrote when the org refused the meeting', () => {
@@ -1242,6 +1291,26 @@ describe('MeetingSessionProvider', () => {
       expect(mockCloud.stop).not.toHaveBeenCalled();
     });
 
+    it('asks for notification permission only once the meeting has captured audio', () => {
+      mockCloud.capturedSeconds = 0;
+      const view = renderProvider();
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(null);
+      act(() => {
+        session.startCloud(input);
+      });
+      // Still connecting: the microphone prompt may be up.
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(null);
+
+      act(() => {
+        mockCloud.capturedSeconds = 1;
+        view.rerender(providerTree());
+      });
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(
+        expect.any(Function),
+      );
+      mockCloud.capturedSeconds = 30;
+    });
+
     it('never announces a session that ended mid-meeting as paused', () => {
       const view = renderProvider();
       act(() => {
@@ -1253,6 +1322,7 @@ describe('MeetingSessionProvider', () => {
       });
 
       expect(session.capturing).toBe(false);
+      expect(jest.mocked(useCapturePausedPermission)).toHaveBeenLastCalledWith(null);
       expect(jest.mocked(useCapturePausedNotification)).toHaveBeenLastCalledWith(false, false);
     });
 
