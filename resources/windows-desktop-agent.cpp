@@ -1464,7 +1464,9 @@ UiaSnapshotResult collectUiaSnapshot(
             int focusPid = 0;
             focusVerified = SUCCEEDED(focusedEl->get_CachedProcessId(&focusPid)) && focusPid > 0;
             if (focusVerified && (scopedTargetPid == 0 || static_cast<DWORD>(focusPid) == scopedTargetPid)) {
-                walkCachedUiaNode(focusedEl.Get(), 0, "overlay", "", walkCtx, false);
+                // Focus is not evidence of a popup. A real popup's subtree
+                // below gets the higher overlay score and wins deduplication.
+                walkCachedUiaNode(focusedEl.Get(), 0, "window", "", walkCtx, false);
                 if (walkCtx.unboundedPasswordDetected) {
                     res.holdReason = "unbounded_password_field";
                     return res;

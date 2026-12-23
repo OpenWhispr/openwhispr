@@ -301,6 +301,23 @@ test("a dialog takes precedence over an enabled window button behind it", async 
   assert.equal(result.reply, complete);
 });
 
+test("a Windows focus probe alone is not a modal overlay", async (t) => {
+  const result = await replay(t, {
+    change(obs) {
+      obs.elements.push({
+        id: 12,
+        role: "Window",
+        name: app,
+        focused: true,
+        layer: "overlay",
+        containerName: "",
+      });
+    },
+  });
+  assert.deepEqual(result.clicks, ["Dismiss", "Mark ready"]);
+  assert.equal(result.reply, complete);
+});
+
 test("emergency stop interrupts the second click without speaking or retrying", async (t) => {
   const result = await replay(t, { voice: true, stop: true });
   assert.deepEqual(result.clicks, ["Dismiss"]);

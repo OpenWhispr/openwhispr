@@ -60,7 +60,9 @@ function isButton(el: DesktopUiElement) {
 }
 
 function isTransient(el: DesktopUiElement) {
-  return el.layer === "dialog" || el.layer === "sheet" || el.layer === "overlay";
+  // Older Windows helpers tag the focused root window as an overlay.
+  if (el.layer === "overlay") return !(el.role === "Window" && el.focused && !el.containerName);
+  return el.layer === "dialog" || el.layer === "sheet";
 }
 
 // Win32 exposes title-bar controls alongside the app's buttons. Never
