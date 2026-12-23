@@ -500,8 +500,10 @@ export default function PersonalNotesView({
   const writePendingSave = useCallback(
     (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
       const context = lostNoteContext(write.noteId);
+      const opened = openNoteRowRef.current;
       return sendNoteWrite(
         write,
+        opened?.id === write.noteId ? opened : null,
         async (current) => {
           const result = await window.electronAPI.updateNote(current.noteId, current.updates);
           const refused = result && !result.success;
