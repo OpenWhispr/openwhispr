@@ -1804,7 +1804,11 @@ class IPCHandlers {
       signal.throwIfAborted();
       const audioBuffer = fs.readFileSync(filePath);
       const result = isSherpaLocalProvider(options.provider)
-        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
+        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, {
+            includeTimings: false,
+            ...options,
+            signal,
+          })
         : await transcribeWithDictionary(
             this.whisperManager,
             audioBuffer,
@@ -6926,6 +6930,7 @@ class IPCHandlers {
 
       try {
         const result = await this.parakeetManager.transcribeLocalParakeet(audioBlob, {
+          includeTimings: false,
           ...options,
           signal: this._productRequestContext.getStore().signal,
         });

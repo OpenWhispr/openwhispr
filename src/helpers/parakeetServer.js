@@ -8,6 +8,7 @@ const {
   isWavFormat,
   parseWavFormat,
   isPcm16Mono16kWav,
+  getWavDataByteLength,
   convertBufferToWav,
   wavToFloat32Samples,
   computeFloat32RMS,
@@ -250,7 +251,16 @@ class ParakeetServerManager {
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {
     // Aborting stops scheduling further segments — the in-flight one finishes server-side.
-    const { modelName = "parakeet-tdt-0.6b-v3", language, signal, onProgress } = options;
+    const {
+      modelName = "parakeet-tdt-0.6b-v3",
+      language,
+      signal,
+      onProgress,
+      includeTimings = true,
+      session,
+      closeSession = false,
+      cacheOnly = false,
+    } = options;
     let effectiveSignal = signal;
     const throwIfAborted = () => {
       if (effectiveSignal?.aborted) throw createAbortError("Parakeet transcription cancelled");
@@ -272,6 +282,9 @@ class ParakeetServerManager {
 
     const useCohereOnnx = this.shouldUseCohereOnnx(modelName);
     const useCoreMl = !useCohereOnnx && this.shouldUseCoreMl(modelName);
+    if (cacheOnly && (!useCoreMl || this.coreMlServer.activeTranscriptions.size > 0)) {
+      return { text: "", elapsed: 0, skipped: !useCoreMl };
+    }
     const activeServer = useCohereOnnx
       ? this.cohereOnnxServer
       : useCoreMl
@@ -322,6 +335,32 @@ class ParakeetServerManager {
       }
       throwIfAborted();
 
+      const attachSentenceTimings = (decoded) => {
+        if (!decoded) return decoded;
+        const { tokenTimings, ...rest } = decoded;
+        if (!includeTimings) return rest;
+        const sentenceTimings = tokenTimings
+          ? buildSentenceTimingsFromTokens(rest.text, tokenTimings)
+          : null;
+        return sentenceTimings ? { ...rest, sentenceTimings } : rest;
+      };
+
+      if (useCoreMl && typeof this.coreMlServer.transcribeWav === "function") {
+        const wavDataBytes = getWavDataByteLength(wavBuffer);
+        const maxSinglePassWavBytes = (COREML_MAX_SEGMENT_SECONDS + 0.5) * SAMPLE_RATE * 2;
+        if (wavDataBytes !== null && wavDataBytes <= maxSinglePassWavBytes) {
+          const decoded = await this.coreMlServer.transcribeWav(wavBuffer, {
+            signal: effectiveSignal,
+            language,
+            includeTimings,
+            session,
+            closeSession,
+            cacheOnly,
+          });
+          return cacheOnly ? decoded : attachSentenceTimings(decoded);
+        }
+      }
+
       const samples = wavToFloat32Samples(wavBuffer);
       const durationSeconds = samples.length / BYTES_PER_SAMPLE / SAMPLE_RATE;
 
@@ -344,19 +383,11 @@ class ParakeetServerManager {
               ? COHERE_MAX_SEGMENT_SECONDS
               : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
-      const transcribeOpts =
-        useCoreMl || useCohereOnnx
+      const transcribeOpts = useCoreMl
+        ? { signal: effectiveSignal, language, includeTimings, session, closeSession }
+        : useCohereOnnx
           ? { signal: effectiveSignal, language }
           : { signal: effectiveSignal };
-
-      const attachSentenceTimings = (decoded) => {
-        if (!decoded) return decoded;
-        const { tokenTimings, ...rest } = decoded;
-        const sentenceTimings = tokenTimings
-          ? buildSentenceTimingsFromTokens(rest.text, tokenTimings)
-          : null;
-        return sentenceTimings ? { ...rest, sentenceTimings } : rest;
-      };
 
       if (segments.length === 1) {
         const result = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
@@ -564,6 +595,18 @@ class ParakeetServerManager {
 
   createOnlineStream(options) {
     return this.wsServer.createOnlineStream(options);
+  }
+
+  warmUp(modelName) {
+    if (
+      !modelName ||
+      !this.shouldUseCoreMl(modelName) ||
+      !this.coreMlServer.ready ||
+      this.coreMlServer.modelName !== modelName
+    ) {
+      return Promise.resolve(false);
+    }
+    return this.coreMlServer.warmUp();
   }
 }
 
