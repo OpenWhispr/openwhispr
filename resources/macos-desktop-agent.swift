@@ -169,7 +169,7 @@ struct AccessibilitySnapshotResult {
     let passwordScreenRects: [CGRect]
     let holdReason: String?
     var maskingAvailable = false
-    var windowCount = 0
+    var soleWindow: AXUIElement? = nil
 }
 
 private let INTERACTIVE_AX_ROLES: Set<String> = [
@@ -438,6 +438,24 @@ private func accessibilityWindows(_ appEl: AXUIElement) -> [AXUIElement] {
         windows.append(win)
     }
     return windows
+}
+
+// Window metadata is available without screen pixels. If visibility is
+// unknown, never allow a scoped action to fall back to positional input.
+private func hasVisibleAppWindow(_ pid: pid_t) -> Bool {
+    guard let windows = CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+    ) as? [[String: Any]] else { return false }
+    return windows.contains { isVisibleAppWindow($0, pid: pid) }
+}
+
+private func isVisibleAppWindow(_ entry: [String: Any], pid: pid_t) -> Bool {
+    guard entry[kCGWindowOwnerPID as String] as? Int32 == pid,
+          entry[kCGWindowLayer as String] as? Int == 0,
+          (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+          let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+          let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
+    return rect.width > 1 && rect.height > 1
 }
 
 func collectAccessibilitySnapshot(
@@ -759,7 +777,7 @@ func collectAccessibilitySnapshot(
         passwordScreenRects: passwordRects,
         holdReason: nil,
         maskingAvailable: maskingAvailable,
-        windowCount: rootWindows.count
+        soleWindow: offscreen && rootWindows.count == 1 ? rootWindows.first : nil
     )
 }
 
@@ -1506,7 +1524,7 @@ final class MacActionExecutor: @unchecked Sendable {
 
     func execute(
         envelope: [String: Any],
-        offscreen: Bool,
+        offscreenWindow: AXUIElement?,
         targetPid: pid_t?,
         excludedPids: Set<pid_t> = [],
         liveAxElements: [Int: AXUIElement],
@@ -1529,7 +1547,8 @@ final class MacActionExecutor: @unchecked Sendable {
         let resolvedFrom = envelope["resolvedFrom"] as? [String: Any]
         let resolvedTo = envelope["resolvedTo"] as? [String: Any]
 
-        if offscreen {
+        let offscreen = offscreenWindow != nil
+        if let window = offscreenWindow {
             var owner: pid_t = 0
             guard Self.permitsOffscreenStep(mode: mode, step: step),
                   let pid = targetPid, let id = step["elementId"] as? Int,
@@ -1540,7 +1559,8 @@ final class MacActionExecutor: @unchecked Sendable {
             guard AXUIElementGetPid(el, &owner) == .success, owner == pid else {
                 return ["ok": false, "reason": "element_identity_changed"]
             }
-            guard accessibilityWindows(AXUIElementCreateApplication(pid)).count == 1 else {
+            let windows = accessibilityWindows(AXUIElementCreateApplication(pid))
+            guard windows.count == 1, CFEqual(windows[0], window) else {
                 return ["ok": false, "reason": "scoped_app_ambiguous"]
             }
         }
@@ -2452,6 +2472,8 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
     private let stateLock = NSLock()
     private var latestAxElementsById: [Int: AXUIElement] = [:]
     private var latestOffscreenScope: String?
+    private var latestOffscreenWindow: AXUIElement?
+    private var offscreenWindowId = 0
     private var latestScreenRectsById: [Int: CGRect] = [:]
     private var latestFrontmostPid: pid_t?
     private var stream: SCStream?
@@ -2618,6 +2640,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 previousLuma = nil
                 latestAxElementsById.removeAll()
                 latestOffscreenScope = nil
+                latestOffscreenWindow = nil
                 latestScreenRectsById.removeAll()
                 latestFrontmostPid = nil
             }
@@ -2918,27 +2941,36 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
     }
 
-    func collectElementsOnly(reqId: String, offscreenScope: String? = nil) {
+    func collectElementsOnly(reqId: String, offscreenScope requested: String?, backgroundScope: String?) {
         axQueue.async { [weak self] in
             guard let self = self else { return }
             let cfg = self.snapshotConfig()
-            if let scope = offscreenScope {
-                guard cfg.scopedAppName == scope, cfg.pinnedScopedPid != nil, cfg.includeElements,
-                      AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
+            if let scope = requested {
+                guard cfg.scopedAppName == scope, cfg.pinnedScopedPid != nil else {
                     writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_no_visible_windows"])
                     return
                 }
             }
-            let targetRunningApp = cfg.scopedAppName.flatMap {
-                self.resolveScopedRunningApp($0, requireUnique: offscreenScope != nil)
-            }
-            if offscreenScope != nil && targetRunningApp == nil {
-                writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_ambiguous"])
-                return
-            }
+            let targetRunningApp = cfg.scopedAppName.flatMap { self.resolveScopedRunningApp($0) }
             if cfg.scopedAppName != nil && targetRunningApp == nil {
                 writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_app_not_running"])
                 return
+            }
+            // A denied screen capture skips buildContentFilter. Apply the same
+            // offscreen restrictions during the very first AX-only observation.
+            var offscreenScope = requested
+            if let target = targetRunningApp, let scope = cfg.scopedAppName,
+               requested != nil || !hasVisibleAppWindow(target.processIdentifier) {
+                guard (requested ?? backgroundScope) == scope, cfg.includeElements,
+                      AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
+                    writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_no_visible_windows"])
+                    return
+                }
+                guard self.resolveScopedRunningApp(scope, requireUnique: true)?.processIdentifier == target.processIdentifier else {
+                    writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_ambiguous"])
+                    return
+                }
+                offscreenScope = scope
             }
             let startKey = targetRunningApp.flatMap { processStartTimeKey(pid: $0.processIdentifier) }
             if let target = targetRunningApp,
@@ -2969,7 +3001,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 return
             }
 
-            if offscreenScope != nil && (snap.windowCount != 1 || !snap.maskingAvailable) {
+            if offscreenScope != nil && (snap.soleWindow == nil || !snap.maskingAvailable) {
                 writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_no_visible_windows"])
                 return
             }
@@ -2988,6 +3020,13 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             self.pinnedScopedStartKey = startKey
             self.latestAxElementsById = snap.liveElementsById
             self.latestOffscreenScope = offscreenScope
+            // Same title, process and numbered controls can belong to a new
+            // document. Keep an opaque window identity across AX refreshes.
+            if let window = snap.soleWindow, self.latestOffscreenWindow.map({ CFEqual($0, window) }) != true {
+                self.offscreenWindowId += 1
+            }
+            self.latestOffscreenWindow = snap.soleWindow
+            let windowId = self.offscreenWindowId
             self.latestScreenRectsById = snap.liveScreenRectsById
             self.latestFrontmostPid = snap.frontmostPid
             self.elementCounter += 1
@@ -3001,7 +3040,10 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 "axPermissionGranted": AXIsProcessTrusted(),
                 "elements": snap.elements,
             ]
-            if let scope = offscreenScope { reply["offscreenScope"] = scope }
+            if let scope = offscreenScope {
+                reply["offscreenScope"] = scope
+                reply["offscreenWindowId"] = windowId
+            }
             if let scope = cfg.scopedAppName, let target = targetRunningApp, let startKey = startKey {
                 reply["scopedApp"] = scope
                 reply["scopedPid"] = Int(target.processIdentifier)
@@ -3132,6 +3174,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
         latestAxElementsById = axSnap.liveElementsById
         latestOffscreenScope = nil
+        latestOffscreenWindow = nil
         latestScreenRectsById = axSnap.liveScreenRectsById
         latestFrontmostPid = axSnap.frontmostPid
         previousLuma = encoded.lumaSamples
@@ -3239,6 +3282,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             self.stateLock.lock()
             let axMap = self.latestAxElementsById
             let offscreenScope = self.latestOffscreenScope
+            let offscreenWindow = self.latestOffscreenWindow
             let snapshotCounter = self.elementCounter
             let rectMap = self.latestScreenRectsById
             let fallbackPid = self.latestFrontmostPid
@@ -3253,11 +3297,15 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
                 return
             }
             if let scope = offscreenScope {
-                guard scope == requestedScope, let pid = scopedTargetPid,
+                guard offscreenWindow != nil, scope == requestedScope, let pid = scopedTargetPid,
                       self.resolveScopedRunningApp(scope, requireUnique: true)?.processIdentifier == pid else {
                     writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_ambiguous"])
                     return
                 }
+            } else if let pid = scopedTargetPid, envelope["mode"] as? String == "background",
+                      !hasVisibleAppWindow(pid) {
+                writeJsonLine(["ok": false, "reqId": reqId, "reason": "scoped_app_no_visible_windows"])
+                return
             }
 
             if let mb = envelope["monitorBounds"] as? [String: Any],
@@ -3280,7 +3328,7 @@ final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @
             let targetPid = (requestedScope != nil) ? scopedTargetPid : fallbackPid
             var res = self.actionExecutor.execute(
                 envelope: envelope,
-                offscreen: offscreenScope != nil,
+                offscreenWindow: offscreenWindow,
                 targetPid: targetPid,
                 excludedPids: ownPids,
                 liveAxElements: axMap,
@@ -3332,6 +3380,21 @@ func runSelfTest() -> Never {
 
     let monitor = PassiveInputMonitor()
     let executor = MacActionExecutor(monitor: monitor)
+    let windowInfo: [String: Any] = [
+        kCGWindowOwnerPID as String: pid_t(42),
+        kCGWindowLayer as String: 0,
+        kCGWindowBounds as String: display.dictionaryRepresentation
+    ]
+    var transparent = windowInfo
+    transparent[kCGWindowAlpha as String] = 0.0
+    guard isVisibleAppWindow(windowInfo, pid: 42),
+          !isVisibleAppWindow(windowInfo, pid: 43),
+          !isVisibleAppWindow(transparent, pid: 42),
+          !isVisibleAppWindow([:], pid: 42) else {
+        writeJsonLine(["ok": false, "failedTest": "scoped_window_visibility"])
+        exit(1)
+    }
+    passed += 1
     guard MacActionExecutor.matchesOffscreenSnapshot("e4", scope: "Editor", counter: 4),
           MacActionExecutor.matchesOffscreenSnapshot(nil, scope: nil, counter: 5),
           !MacActionExecutor.matchesOffscreenSnapshot("e4", scope: nil, counter: 5),
@@ -3624,7 +3687,10 @@ if modeArg == "--daemon" {
                 }
             case "collect_elements":
                 if let reqId = reqId {
-                    daemon.collectElementsOnly(reqId: reqId, offscreenScope: json["offscreenScope"] as? String)
+                    daemon.collectElementsOnly(
+                        reqId: reqId, offscreenScope: json["offscreenScope"] as? String,
+                        backgroundScope: json["backgroundScope"] as? String
+                    )
                 }
             case "execute_step":
                 if let reqId = reqId {

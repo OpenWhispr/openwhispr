@@ -480,6 +480,7 @@ test("only an explicitly scoped background observation may recover an invisible 
     ok: true,
     snapshotId: "e1",
     offscreenScope: "Notes",
+    offscreenWindowId: 1,
     axPermissionGranted: true,
     elements: [{ id: 1, role: "AXButton", name: "New" }],
   };
@@ -523,6 +524,8 @@ test("only an explicitly scoped background observation may recover an invisible 
   assert.equal((await observer.getObservation(options)).held, false);
   for (const override of [
     { offscreenScope: undefined },
+    { offscreenWindowId: undefined },
+    { offscreenWindowId: 0 },
     { snapshotId: undefined },
     { scopedApp: "Other" },
     { axPermissionGranted: false },
@@ -546,6 +549,62 @@ test("only an explicitly scoped background observation may recover an invisible 
   assert.equal(observer.elements.latest(), null);
 });
 
+test("Mac AX-only cold starts and scope changes keep hidden windows restricted to Background", async () => {
+  const denied = { ok: false, reason: "screen_recording_permission_required" };
+  const calls = [];
+  let hidden = true;
+  const client = Object.assign(new EventEmitter(), {
+    platform: "macos",
+    isRunning: false,
+    isAvailable: () => true,
+    start: async () => {
+      client.isRunning = true;
+      return denied;
+    },
+    configure: async () => (client.isRunning ? denied : { ok: true }),
+    snapshot: async () => denied,
+    collectElements: async (options) => {
+      calls.push(options);
+      return {
+        ok: true,
+        scopedApp: "Notes",
+        scopedPid: 19,
+        scopedProcessStart: "p1",
+        frontmostPid: 19,
+        snapshotId: "e1",
+        axPermissionGranted: true,
+        ...(hidden ? { offscreenScope: "Notes", offscreenWindowId: 7 } : {}),
+        elements: [],
+      };
+    },
+  });
+  const observer = new DesktopObserver({ client });
+  const options = { scopedApp: "Notes", mode: "background" };
+  const first = await observer.getObservation(options);
+  assert.equal(first.ok, true);
+  assert.equal(first.offscreenWindowId, 7);
+  assert.equal(first.screenRecordingRequired, true);
+  assert.equal(first.frame, null);
+  assert.equal((await observer.getObservation({ ...options, mode: "control" })).ok, false);
+  assert.equal((await observer.getObservation({ ...options, scopedApp: "Mail" })).ok, false);
+  hidden = false;
+  const visible = await observer.getObservation(options);
+  assert.equal(visible.ok, true);
+  assert.equal(visible.offscreenScope, undefined);
+  assert.deepEqual(calls, [
+    { backgroundScope: "Notes" },
+    {},
+    { backgroundScope: "Mail" },
+    { backgroundScope: "Notes" },
+  ]);
+  client.configure = async () => ({ ok: false, reason: "daemon_error" });
+  assert.equal(
+    (await observer.getObservation({ ...options, scopedApp: "Mail" })).reason,
+    "daemon_error"
+  );
+  assert.equal(calls.length, 4);
+});
+
 test("a racing stream frame cannot be paired with an offscreen element map", async () => {
   const identity = {
     scopedApp: "Editor",
@@ -566,6 +625,7 @@ test("a racing stream frame cannot be paired with an offscreen element map", asy
         ...identity,
         ok: true,
         offscreenScope,
+        offscreenWindowId: 7,
         snapshotId: "e2",
         axPermissionGranted: true,
         elements: [{ id: 1, name: "Hidden" }],

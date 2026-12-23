@@ -197,6 +197,7 @@ test("background observation, action recheck and result use the same offscreen A
       snapshotId: "e" + collections,
       scopedApp: "Mail",
       offscreenScope,
+      offscreenWindowId: 1,
       scopedPid: state.frontmostPid,
       scopedProcessStart: "p1",
       axPermissionGranted: true,
@@ -253,6 +254,7 @@ test("visible and hidden controls cannot substitute for each other between obser
   client.platform = "macos";
   const originalSnapshot = client.snapshot;
   let hidden = true;
+  let windowId = 1;
   client.snapshot = async () => {
     if (hidden) return { ok: false, reason: "scoped_app_no_visible_windows" };
     const { frame } = await originalSnapshot();
@@ -263,6 +265,7 @@ test("visible and hidden controls cannot substitute for each other between obser
     ...identity,
     ok: true,
     offscreenScope,
+    offscreenWindowId: windowId,
     snapshotId: "e7",
     axPermissionGranted: true,
   });
@@ -279,6 +282,14 @@ test("visible and hidden controls cannot substitute for each other between obser
     assert.equal(changed.reason, "active_window_changed");
   }
   hidden = true;
+  const previous = await invoke("get-observation", { ...scope, forceFresh: true });
+  windowId++;
+  const replaced = await invoke("run-plan", {
+    ...scope,
+    observationId: previous.observationId,
+    steps: [click],
+  });
+  assert.equal(replaced.reason, "active_window_changed");
   const seen = await invoke("get-observation", { ...scope, forceFresh: true });
   const plan = await invoke("run-plan", {
     ...scope,
@@ -286,8 +297,19 @@ test("visible and hidden controls cannot substitute for each other between obser
     steps: [enter],
   });
   assert.equal(plan.status, "confirmation_required");
-  hidden = false;
+  windowId++;
   assert.equal((await approve(plan.pendingApproval.approvalId)).reason, "active_window_changed");
+  const next = await invoke("get-observation", { ...scope, forceFresh: true });
+  const nextPlan = await invoke("run-plan", {
+    ...scope,
+    observationId: next.observationId,
+    steps: [enter],
+  });
+  hidden = false;
+  assert.equal(
+    (await approve(nextPlan.pendingApproval.approvalId)).reason,
+    "active_window_changed"
+  );
   assert.deepEqual(actions, []);
 });
 

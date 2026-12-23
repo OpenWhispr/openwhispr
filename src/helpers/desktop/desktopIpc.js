@@ -337,6 +337,7 @@ function registerDesktopAgentIpc({
     observations.set(event.sender?.id, {
       observationId,
       offscreenScope: obs.offscreenScope,
+      offscreenWindowId: obs.offscreenWindowId,
       frontmostApp,
       frontmostPid,
       frontmostBundleId,
@@ -608,7 +609,8 @@ function registerDesktopAgentIpc({
     if (
       step.type !== "open" &&
       step.type !== "wait" &&
-      observation?.offscreenScope !== desktopObserver.elements.latest()?.offscreenScope
+      (observation?.offscreenScope !== desktopObserver.elements.latest()?.offscreenScope ||
+        observation?.offscreenWindowId !== desktopObserver.elements.latest()?.offscreenWindowId)
     ) {
       return { ok: false, reason: "active_window_changed" };
     }

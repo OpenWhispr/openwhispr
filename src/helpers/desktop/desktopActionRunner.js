@@ -445,7 +445,10 @@ function checkStepObservationStaleness(step, plannedObservation, observer) {
   }
 
   const liveElements = observer.elements?.latest?.();
-  if (plannedObservation?.offscreenScope !== liveElements?.offscreenScope) {
+  if (
+    plannedObservation?.offscreenScope !== liveElements?.offscreenScope ||
+    plannedObservation?.offscreenWindowId !== liveElements?.offscreenWindowId
+  ) {
     return { stale: true, reason: "active_window_changed" };
   }
   if (plannedObservation && liveElements) {

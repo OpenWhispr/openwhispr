@@ -371,7 +371,7 @@ class DesktopObserver extends EventEmitter {
     if (!msg || !Array.isArray(msg.elements) || (msg.scopedApp || null) !== this._config.scopedApp)
       return null;
     const stored = this.elements.push({
-      ...(offscreenScope ? { offscreenScope } : {}),
+      ...(offscreenScope ? { offscreenScope, offscreenWindowId: msg.offscreenWindowId } : {}),
       snapshotId: msg.snapshotId || `e-${this.now()}`,
       capturedAt: typeof msg.capturedAt === "number" ? msg.capturedAt : this.now(),
       frontmostPid: msg.frontmostPid || null,
@@ -526,11 +526,18 @@ class DesktopObserver extends EventEmitter {
    * otherwise requests an immediate snapshot from the native daemon.
    */
   async getObservation({ maxAgeMs = 1500, forceFresh = false, scopedApp, mode } = {}) {
+    // A running Mac helper can still collect Accessibility elements if only
+    // its continuous screen capture failed to start.
+    const canUseAccessibility = (reply) =>
+      this.client.platform === "macos" &&
+      this.client.isRunning &&
+      reply.reason === "screen_recording_permission_required" &&
+      !reply.held;
     if (scopedApp !== undefined && scopedApp !== this._config.scopedApp) {
       const configuring = this.configure({ scopedApp });
       const revision = this._scopeRevision;
       const configured = await configuring;
-      if (!configured.ok) return configured;
+      if (!configured.ok && !canUseAccessibility(configured)) return configured;
       if (revision !== this._scopeRevision) return { ok: false, reason: "scope_changed" };
     }
 
@@ -556,7 +563,7 @@ class DesktopObserver extends EventEmitter {
 
     if (!this.client.isRunning) {
       const started = await this.start(scopedApp !== undefined ? { scopedApp } : {});
-      if (!started.ok) return started;
+      if (!started.ok && !canUseAccessibility(started)) return started;
       if (stale()) return changed;
     }
 
@@ -582,14 +589,19 @@ class DesktopObserver extends EventEmitter {
         snapReply?.reason === "scoped_app_no_visible_windows" &&
         this.client.platform === "macos" &&
         scopedApp;
-      const offscreen = noVisibleWindow && mode === "background" && this._config.includeElements;
+      const backgroundScope =
+        this.client.platform === "macos" &&
+        mode === "background" &&
+        this._config.includeElements &&
+        scopedApp;
+      const recoverHidden = noVisibleWindow && backgroundScope;
       // A failed refresh must invalidate stale screenshots even when recovery is disallowed.
       if (noVisibleWindow || screenRecordingRequired) {
         this.frames.clear();
         this.elements.clear();
       }
       if (
-        (screenRecordingRequired || offscreen) &&
+        (screenRecordingRequired || recoverHidden) &&
         typeof this.client.collectElements === "function"
       ) {
         if (
@@ -603,9 +615,12 @@ class DesktopObserver extends EventEmitter {
             holdGeneration: this.holdGeneration,
           };
         }
-        const elReply = await this.client
-          .collectElements(offscreen ? { offscreenScope: scopedApp } : {})
-          .catch(() => null);
+        const options = recoverHidden
+          ? { offscreenScope: scopedApp }
+          : backgroundScope
+            ? { backgroundScope }
+            : {};
+        const elReply = await this.client.collectElements(options).catch(() => null);
         if (stale()) return changed;
         if (elReply?.held) {
           this._ingestHold({ reason: elReply.reason || "secure_input" });
@@ -616,14 +631,21 @@ class DesktopObserver extends EventEmitter {
             holdGeneration: this.holdGeneration,
           };
         }
-        if (offscreen && elReply?.reason === "scoped_app_ambiguous") {
+        if (
+          elReply?.reason === "scoped_app_ambiguous" ||
+          elReply?.reason === "scoped_app_no_visible_windows"
+        ) {
           return { ok: false, reason: elReply.reason };
         }
         if (elReply?.ok && Array.isArray(elReply.elements)) {
+          const offscreen = recoverHidden || elReply.offscreenScope != null;
           if (offscreen) {
             // Require the native helper's explicit AX-only execution guarantee.
             if (
+              !backgroundScope ||
               this.frames.latest() ||
+              !Number.isSafeInteger(elReply.offscreenWindowId) ||
+              elReply.offscreenWindowId < 1 ||
               !elReply.snapshotId ||
               elReply.offscreenScope !== scopedApp ||
               elReply.scopedApp !== scopedApp ||
@@ -674,7 +696,10 @@ class DesktopObserver extends EventEmitter {
   _formatObservationResult(frame, elementSnapshot) {
     return {
       ...(elementSnapshot?.offscreenScope
-        ? { offscreenScope: elementSnapshot.offscreenScope }
+        ? {
+            offscreenScope: elementSnapshot.offscreenScope,
+            offscreenWindowId: elementSnapshot.offscreenWindowId,
+          }
         : {}),
       ok: Boolean(frame),
       held: this.framesHeld,

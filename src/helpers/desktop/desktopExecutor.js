@@ -76,6 +76,7 @@ function approvalTarget(active) {
   return {
     frontmostApp: active.frontmostApp,
     offscreenScope: active.offscreenScope,
+    offscreenWindowId: active.offscreenWindowId,
     frontmostPid: active.frontmostPid ?? null,
     frontmostBundleId: active.frontmostBundleId ?? null,
     windowTitle: active.windowTitle,
@@ -90,6 +91,7 @@ function approvalTargetMatches(target, current, step) {
     !current ||
     target.frontmostApp !== current.frontmostApp ||
     target.offscreenScope !== current.offscreenScope ||
+    target.offscreenWindowId !== current.offscreenWindowId ||
     target.frontmostPid !== (current.frontmostPid ?? null) ||
     target.frontmostBundleId !== (current.frontmostBundleId ?? null) ||
     target.windowTitle !== current.windowTitle ||
