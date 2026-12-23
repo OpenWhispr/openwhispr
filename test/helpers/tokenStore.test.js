@@ -82,3 +82,13 @@ test("a sign-in encrypted with a key that is gone reads as signed out and is lef
   assert.equal(launch({ keychain: true }).get(), null);
   assert.deepEqual(fs.readFileSync(file), saved);
 });
+
+// Reading it as signed out would start the sign-out cleanup over a keychain that is only locked.
+test("an encrypted sign-in is neither dropped nor rewritten while the keychain is away", (t) => {
+  const { file, launch } = setup(t);
+  launch({ keychain: true }).set(TOKEN);
+  const saved = fs.readFileSync(file);
+  assert.notEqual(launch({ keychain: false }).get(), null);
+  assert.deepEqual(fs.readFileSync(file), saved);
+  assert.equal(launch({ keychain: true }).get(), TOKEN);
+});
