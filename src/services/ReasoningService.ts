@@ -160,6 +160,60 @@ export type AgentStreamChunk =
     }
   | { type: "done"; finishReason?: string };
 
+// A local turn can finish an exact request from a live tool observation.
+// Each next call depends on the previous result, just like a model step.
+export type LocalToolPlan = Generator<
+  { toolName: string; input: Record<string, unknown> },
+  string,
+  unknown
+>;
+
+function toolResultChunk(callId: string, toolName: string, output: unknown): AgentStreamChunk {
+  // Only the registry's bare error wrapper is a failure. Connectors can
+  // carry an error alongside a status that the history needs to preserve.
+  const data = output && typeof output === "object" ? output : undefined;
+  const failed = data && "error" in data && !("status" in data);
+  return {
+    type: "tool_result",
+    callId,
+    toolName,
+    displayText:
+      typeof output === "string"
+        ? output
+        : data && "error" in data && data.error
+          ? String(data.error)
+          : "Done",
+    ...(failed ? { isError: true } : data ? { metadata: data as ToolMetadata } : {}),
+  };
+}
+
+async function* runLocalToolPlan(
+  plan: LocalToolPlan,
+  tools: Record<string, import("ai").Tool> | undefined,
+  messages: import("ai").ModelMessage[],
+  signal: AbortSignal,
+  assertAllowed: () => void,
+  remaining: number
+): AsyncGenerator<AgentStreamChunk, string | undefined> {
+  let next = plan.next();
+  while (next.done === false) {
+    const { toolName, input } = next.value;
+    const execute = tools?.[toolName]?.execute;
+    if (!execute || remaining-- <= 0) throw new Error("Invalid local tool plan");
+    if (signal.aborted) return;
+    const id = crypto.randomUUID();
+    yield { type: "tool_calls", calls: [{ id, name: toolName, arguments: JSON.stringify(input) }] };
+    assertAllowed();
+    if (signal.aborted) return;
+    const output = await execute(input, { toolCallId: id, messages, abortSignal: signal });
+    assertAllowed();
+    if (signal.aborted) return;
+    yield toolResultChunk(id, toolName, output);
+    next = plan.next(output);
+  }
+  return next.value;
+}
+
 // Some providers stream a failure as a plain object ({ message, code }), not an Error.
 function streamErrorMessage(cause: unknown): string {
   const message = (cause as { message?: unknown } | null | undefined)?.message;
@@ -1194,7 +1248,7 @@ class ReasoningService extends BaseReasoningService {
       isUnbackedClaim?: (text: string) => boolean;
       localToolReceipt?: (
         steps: import("ai").StepResult<import("ai").ToolSet>[]
-      ) => string | undefined;
+      ) => string | LocalToolPlan | undefined;
     },
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
@@ -1424,7 +1478,7 @@ class ReasoningService extends BaseReasoningService {
         provider === "anthropic" ||
         (provider === "bedrock" && !NON_ANTHROPIC_BEDROCK_MODEL.test(model));
       const imagesShownAt: number[] = [];
-      let receipt: string | undefined;
+      let receipt: string | LocalToolPlan | undefined;
       const run = (prompt: import("ai").ModelMessage[], maxSteps: number, answer: boolean) =>
         streamText({
           model: aiModel,
@@ -1513,28 +1567,7 @@ class ReasoningService extends BaseReasoningService {
                 ],
               };
             } else if (chunk.type === "tool-result") {
-              const output = chunk.output;
-              const displayText =
-                typeof output === "string" ? output : output?.error ? String(output.error) : "Done";
-              // Mirror the cloud path: successful object outputs become metadata so
-              // tool-result cards (note cards) render on BYOK/local too. Only the
-              // registry's bare { error } wrapper is a failure: a connector's own
-              // "failed" result carries `error` beside its status, and the history
-              // reads that status.
-              const isToolFailure =
-                output && typeof output === "object" && "error" in output && !("status" in output);
-              const metadata =
-                output && typeof output === "object" && !isToolFailure
-                  ? (output as ToolMetadata)
-                  : undefined;
-              yield {
-                type: "tool_result",
-                callId: chunk.toolCallId,
-                toolName: chunk.toolName,
-                displayText,
-                ...(metadata ? { metadata } : {}),
-                ...(isToolFailure ? { isError: true } : {}),
-              };
+              yield toolResultChunk(chunk.toolCallId, chunk.toolName, chunk.output);
             } else if (chunk.type === "tool-error") {
               // The answer at the cap shows no call, so no result for one either.
               if (answeringAtCap) continue;
@@ -1574,8 +1607,23 @@ class ReasoningService extends BaseReasoningService {
                 receipt &&
                 (chunk.finishReason === "tool-calls" || chunk.finishReason === "stop")
               ) {
+                const text =
+                  typeof receipt === "string"
+                    ? receipt
+                    : yield* runLocalToolPlan(
+                        receipt,
+                        tools,
+                        prompt,
+                        abortController.signal,
+                        assertStreamAllowed,
+                        stepsLeft - stepsTaken
+                      );
+                if (text === undefined || abortController.signal.aborted) {
+                  yield { type: "done", finishReason: "abort" };
+                  return;
+                }
                 transportComplete = true;
-                yield { type: "content", text: receipt };
+                yield { type: "content", text };
                 yield { type: "done", finishReason: "stop" };
                 continue;
               }

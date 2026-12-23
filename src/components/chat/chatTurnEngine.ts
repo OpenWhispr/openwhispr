@@ -180,7 +180,14 @@ import {
   requestedClickSequence,
 } from "./actionClaims";
 import { readCaretResponse } from "./caretResponse";
-import { dismissalHint, scopedDesktopCommand, scopedDesktopTools } from "./localDesktopTools";
+import {
+  clickReceipt,
+  dismissalHint,
+  finishScopedCommand,
+  scopedDesktopCommand,
+  scopedDesktopTools,
+  scopedTarget,
+} from "./localDesktopTools";
 import type { ContainerScope } from "../../types/chat";
 import type { NoteAttendeesRequest } from "../../types/connectors";
 import type { ConversationClaim } from "./useChatPersistence";
@@ -1080,6 +1087,7 @@ export function createChatTurnEngine(
         !options?.attachedSkill &&
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
       const clickedButtons: { app: string; name: string }[] = [];
+      let observedTarget: ReturnType<typeof scopedTarget>;
       let verifiedField: { app: string; name: string } | undefined;
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
@@ -1244,10 +1252,15 @@ export function createChatTurnEngine(
             registry.register(
               createDesktopActionTool({
                 ...desktopOptions,
-                observationHint: (obs) =>
-                  scopedCommand && !clickedButtons.length
-                    ? dismissalHint(scopedCommand, obs)
-                    : undefined,
+                observationHint: (obs) => {
+                  if (!scopedCommand) return;
+                  observedTarget = scopedTarget(
+                    scopedCommand,
+                    obs,
+                    pendingDesktopClick(scopedCommand, clickedButtons)
+                  );
+                  if (!clickedButtons.length) return dismissalHint(scopedCommand, obs);
+                },
                 onButtonClick: localControl ? (button) => clickedButtons.push(button) : undefined,
                 onVerifiedField: localControl
                   ? (field) => {
@@ -1438,8 +1451,12 @@ export function createChatTurnEngine(
           ? localDesktopRequest(userText)
           : undefined);
       if (scopedCommand && registry) {
-        registry = scopedDesktopTools(registry, desktopMode.scopedApp, scopedCommand, () =>
-          pendingDesktopClick(desktopRequest, clickedButtons)
+        registry = scopedDesktopTools(
+          registry,
+          desktopMode.scopedApp,
+          scopedCommand,
+          () => pendingDesktopClick(desktopRequest, clickedButtons),
+          () => observedTarget
         );
       }
       const toolFreeVoice =
@@ -1597,6 +1614,7 @@ export function createChatTurnEngine(
       // jargon — same suffix the dictation prompts carry.
       let systemPrompt = appendDictionarySuffix(
         getAgentSystemPrompt(offeredTools, {
+          scopedDesktop: Boolean(scopedCommand),
           // An answer typed into another app carries no hint about what to connect.
           unavailable:
             nameUnavailableCapabilities && !options?.plainTextResponse && !scopedCommand
@@ -2220,8 +2238,26 @@ export function createChatTurnEngine(
                 (!(lookAtScreen || desktopControlActive) || canShareScreen()),
               localToolReceipt: desktopRequest
                 ? (steps) => {
+                    if (!canShareScreen()) return;
                     if (
-                      !canShareScreen() ||
+                      scopedCommand &&
+                      scopedCommand.kind !== "open" &&
+                      observedTarget !== undefined &&
+                      steps.length === 1 &&
+                      steps[0].toolCalls.length === 1 &&
+                      steps[0].toolResults.length === 1 &&
+                      typeof steps[0].toolResults[0].output === "string"
+                    ) {
+                      if (observedTarget === null) return t("agentWindow.desktopStepsUnconfirmed");
+                      return finishScopedCommand(
+                        scopedCommand,
+                        observedTarget,
+                        () => (canShareScreen() ? observedTarget : undefined),
+                        clickedButtons,
+                        () => verifiedField
+                      );
+                    }
+                    if (
                       !desktopRequestFulfilled(desktopRequest, clickedButtons, steps, verifiedField)
                     )
                       return;
@@ -2231,10 +2267,7 @@ export function createChatTurnEngine(
                         target: desktopRequest.app,
                       });
                     }
-                    const [first, second] = clickedButtons.map((button) => button.name);
-                    return second
-                      ? t("agentWindow.desktopClickedPair", { first, second })
-                      : t("agentWindow.desktopClickedButton", { first });
+                    return clickReceipt(clickedButtons);
                   }
                 : undefined,
               isUnbackedClaim: isUnbacked,

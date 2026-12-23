@@ -1265,7 +1265,19 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   const navigation = "Click the Review button in Editor, then click Publish on the next page.";
   toolCalls.push(observe, click(3), click(1));
   await send(navigation, "I clicked “Review” and then “Publish”.", 3);
-  assert.doesNotMatch(requests[0].messages[0].content, /dismissal control/);
+  const navigationPrefix = requests[0].messages[0].content;
+  const beforeRepeat = dispatches;
+  toolCalls.push(observe, click(3), click(3));
+  await send(
+    navigation,
+    "I clicked “Review”. I can’t confirm that all the steps were completed. Check the app before trying again.",
+    4
+  );
+  assert.equal(
+    dispatches,
+    beforeRepeat + 1,
+    "an unchanged ID needs fresh evidence of a different button"
+  );
   const recovery = "Click the Publish button in Editor. If a warning appears, dismiss it first.";
   const { dismissalHint, scopedDesktopCommand } = await fixture.vite.ssrLoadModule(
     "/components/chat/localDesktopTools.ts"
@@ -1284,6 +1296,7 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   first = "Dismiss";
   toolCalls.push(observe, click(3), click(1));
   await send(recovery, "I clicked “Dismiss” and then “Publish”.", 3);
+  assert.equal(requests[0].messages[0].content, navigationPrefix);
   assert.match(requests[1].messages.at(-1).content, /requested dismissal \(elementId 3\)/);
   assert.match(
     requests[0].messages[0].content,
@@ -1463,7 +1476,7 @@ test("a local background command uses only the selected app tools and keeps live
   const plans = [];
   const lookups = [];
   const launches = [];
-  let observation = { ok: true, observationId: "live", elements: [] };
+  let observation = { ok: true, frontmostApp: "Editor", observationId: "live", elements: [] };
   const fixture = await setup(t, {
     options: { inferenceScope: "dictationAgent", screenOnRequest: true, allowInteractions: true },
     electronAPI: {
@@ -1503,6 +1516,7 @@ test("a local background command uses only the selected app tools and keeps live
       const schemas = Object.values(tools).map((tool) => tool.inputSchema.jsonSchema);
       turns.push({
         names: Object.keys(tools),
+        prefix: [config.systemPrompt, schemas],
         chars: config.systemPrompt.length + JSON.stringify(schemas).length,
         receipt: Boolean(config.localToolReceipt),
       });
@@ -1561,7 +1575,13 @@ test("a local background command uses only the selected app tools and keeps live
   ]) {
     await send(text);
     assert.deepEqual(turns.at(-1).names.sort(), ["desktop_action", "open_desktop_target"]);
+    assert.deepEqual(
+      turns.at(-1).prefix,
+      turns[0].prefix,
+      "keep the local prompt cache across commands"
+    );
   }
+  assert.ok(turns[0].chars < 2000, "avoid pre-filling general writing and search instructions");
   assert.deepEqual(lookups, []);
   assert.deepEqual(
     launches,

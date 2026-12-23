@@ -308,6 +308,8 @@ export interface PromptTool {
 }
 
 export interface AgentSystemPromptOptions {
+  /** Only the selected background app's launcher and controls are available. */
+  scopedDesktop?: boolean;
   /** Capabilities that exist but aren't usable here, with what the user can do about it. */
   unavailable?: ReadonlyArray<UnavailableCapability>;
   /** How history carries earlier turns' tool use (see ToolHistory); none when absent. */
@@ -349,6 +351,9 @@ export function getAgentSystemPrompt(
   const tools = (availableTools ?? []).map((tool): PromptTool =>
     typeof tool === "string" ? { name: tool } : tool
   );
+  if (options.scopedDesktop && tools.length) {
+    return [prompt, ...tools.map((tool) => tool.promptInstruction)].join("\n");
+  }
   if (tools.length > 0) {
     prompt += "\n\nYou can use these tools:\n" + describeCapabilities(tools);
     prompt += "\n\n" + CAPABILITY_RULE + " " + GROUNDING_RULE;

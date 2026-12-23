@@ -371,6 +371,7 @@ export interface DesktopObservationRequest {
 
 export interface DesktopObservationResult {
   observationId?: string;
+  offscreenWindowId?: number;
   ok: boolean;
   reason?: string;
   held?: boolean;
