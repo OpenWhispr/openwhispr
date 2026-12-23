@@ -342,6 +342,10 @@ function describeCapabilities(tools: ReadonlyArray<PromptTool>): string {
   return [...groups].map(([group, names]) => `- ${group}: ${names.join(", ")}`).join("\n");
 }
 
+export function getScopedDesktopPrompt(tools: readonly PromptTool[], instruction = "Be concise.") {
+  return [instruction, ...tools.map((tool) => tool.promptInstruction)].join("\n");
+}
+
 export function getAgentSystemPrompt(
   availableTools?: ReadonlyArray<string | PromptTool>,
   options: AgentSystemPromptOptions = {}
@@ -352,7 +356,10 @@ export function getAgentSystemPrompt(
     typeof tool === "string" ? { name: tool } : tool
   );
   if (options.scopedDesktop && tools.length) {
-    return [prompt, ...tools.map((tool) => tool.promptInstruction)].join("\n");
+    return getScopedDesktopPrompt(
+      tools,
+      useSettingsStore.getState().customPrompts.chatAgent ? prompt : undefined
+    );
   }
   if (tools.length > 0) {
     prompt += "\n\nYou can use these tools:\n" + describeCapabilities(tools);

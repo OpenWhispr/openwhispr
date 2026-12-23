@@ -319,6 +319,7 @@ function registerDesktopAgentIpc({
   const activeGates = new Set();
   let windowActive = false;
   let execution = new AbortController();
+  let controlWarmup = null;
   const canObserve = () =>
     guideOverlay.mode !== "assist" &&
     canStreamScreen() &&
@@ -355,9 +356,13 @@ function registerDesktopAgentIpc({
     return observationId;
   };
 
-  const abortWork = (reason, { abortExecutor = true } = {}) => {
+  const abortWork = (reason, { abortExecutor = true, keepWarmup = false } = {}) => {
     execution.abort();
     execution = new AbortController();
+    if (!keepWarmup) {
+      controlWarmup?.abort();
+      controlWarmup = null;
+    }
     observations.clear();
     approvals.clearAll(reason);
     actionRunner.abortActiveBatches();
@@ -703,7 +708,9 @@ function registerDesktopAgentIpc({
     });
     if (previous.mode !== nextState.mode || previous.scopedApp !== nextState.scopedApp) {
       modeRevision++;
-      void abortWork("mode_changed");
+      // Changing just the selected app invalidates pending actions, but the
+      // static control prefix contains no app name or observation.
+      void abortWork("mode_changed", { keepWarmup: previous.mode === nextState.mode });
       forceDisconnectLiveTransport();
     }
     const updated = { ...nextState, modeRevision };
@@ -1956,6 +1963,17 @@ function registerDesktopAgentIpc({
     attachGlobeKeyManager,
     attachWindowsKeyManager,
     refreshScreenConsent,
+    controlWarmupSignal(event) {
+      if (
+        !isAllowedSender(event) ||
+        (guideOverlay.mode !== "control" && guideOverlay.mode !== "background") ||
+        killswitch.stopped ||
+        !canObserve()
+      )
+        return null;
+      controlWarmup ??= new AbortController();
+      return controlWarmup.signal;
+    },
     endLiveSessionForMeeting,
     resetSession,
     dispose,

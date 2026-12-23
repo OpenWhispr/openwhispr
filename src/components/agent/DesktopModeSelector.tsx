@@ -31,7 +31,6 @@ import type { DesktopControlMode, DesktopSavedRoutine } from "../../types/deskto
 import {
   DESKTOP_CONTROL_MODES,
   hydrateDesktopMode,
-  setDesktopControlMode,
   useDesktopModeStore,
 } from "../../stores/desktopModeStore";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
@@ -43,6 +42,7 @@ import {
 } from "../../helpers/dictationAgentInference";
 import { usePolicySnapshot } from "../../hooks/usePolicy";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
+import { useDesktopModeSelection } from "./useDesktopModeSelection";
 import { getLocalModel } from "../../models/ModelRegistry";
 import { localToolSupport } from "../../models/localToolSupport";
 import { useEnterpriseIdentityStore } from "../../stores/enterpriseIdentityStore";
@@ -86,10 +86,14 @@ interface RunningAppOption {
  * permissions in one click when needed.
  */
 export function DesktopModeSelector({
+  canPrewarm = false,
+  busy = false,
   onRoutineNotice,
   imageSupport,
   hasScreenContext = false,
 }: {
+  canPrewarm?: boolean;
+  busy?: boolean;
   imageSupport: (provider: string | undefined) => boolean;
   hasScreenContext?: boolean;
   onRoutineNotice?: (
@@ -136,6 +140,8 @@ export function DesktopModeSelector({
       return {
         tier,
         model: config.model,
+        disableThinking: config.disableThinking,
+        visionOverride: vision?.active,
         target: chat ? "agentMode" : "dictationAgent",
         screenNotice: needsVision
           ? "finishSetup.prereq.needsVisionTitle"
@@ -268,8 +274,9 @@ export function DesktopModeSelector({
   const tools = localModel?.tier === "capable" || localModel?.tier === "experimental";
   const screenNotice = tools ? localModel.screenNotice : undefined;
   const windowsLocal = tools && platform === "win32" && !screenNotice;
-  const candidate = windowsLocal && open ? getLocalModel(localModel.model) : undefined;
-  const testModel = candidate && !candidate.legacy ? candidate.id : undefined;
+  const candidate = windowsLocal ? getLocalModel(localModel.model) : undefined;
+  const eligibleModel = candidate && !candidate.legacy ? candidate.id : undefined;
+  const testModel = open ? eligibleModel : undefined;
   const [checked, setChecked] = useState<{ model: string; downloaded: boolean }>();
   useEffect(() => {
     setChecked(undefined);
@@ -286,6 +293,13 @@ export function DesktopModeSelector({
     };
   }, [testModel]);
   const downloaded = checked && checked.model === testModel ? checked.downloaded : undefined;
+  const selectMode = useDesktopModeSelection(
+    busy,
+    canPrewarm && !hasScreenContext && !localModel?.visionOverride && downloaded !== false
+      ? eligibleModel
+      : undefined,
+    localModel?.disableThinking
+  );
   const modelTier =
     downloaded === false
       ? localModel?.target === "agentMode"
@@ -456,7 +470,7 @@ export function DesktopModeSelector({
                 if (candidate === "background" && mode !== "background") {
                   event.preventDefault();
                 }
-                void setDesktopControlMode(candidate);
+                selectMode(candidate);
               }}
               className="flex items-start gap-2.5 py-1.5"
             >
@@ -487,7 +501,7 @@ export function DesktopModeSelector({
             </DropdownMenuLabel>
             <DropdownMenuItem
               data-desktop-scope-option=""
-              onSelect={() => void setDesktopControlMode(mode, null)}
+              onSelect={() => selectMode(mode, null)}
               className="flex items-center justify-between gap-2 py-1.5 text-xs"
             >
               <span className="truncate text-secondary">
@@ -504,7 +518,7 @@ export function DesktopModeSelector({
                 <DropdownMenuItem
                   key={app.bundleId || app.name}
                   data-desktop-scope-option={app.name}
-                  onSelect={() => void setDesktopControlMode(mode, app.name)}
+                  onSelect={() => selectMode(mode, app.name)}
                   className="flex items-center justify-between gap-2 py-1.5 text-xs"
                 >
                   <span dir="auto" className="truncate font-medium text-primary">

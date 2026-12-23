@@ -61,6 +61,7 @@ async function replay(
     request = prompt,
     scene = "alert",
     calls = [observe],
+    warmMode,
     change = () => {},
     voice,
     stop,
@@ -123,8 +124,8 @@ async function replay(
     policy: null,
   });
   (await vite.ssrLoadModule("/stores/desktopModeStore.ts")).useDesktopModeStore.setState({
-    mode: "background",
-    scopedApp: app,
+    mode: warmMode ?? "background",
+    scopedApp: warmMode === "control" ? null : app,
     hydrated: true,
   });
   (await vite.ssrLoadModule("/stores/settingsStore.ts")).useSettingsStore.setState({
@@ -137,8 +138,26 @@ async function replay(
     isSignedIn: false,
     useDictationAgentVisionModel: false,
   });
+  let warmup;
+  if (warmMode) {
+    electronAPI.modelCheck = async (id) => id === model;
+    electronAPI.llamaServerPrewarmControl = async (id, requestId, body) => {
+      assert.equal(id, model);
+      assert.ok(requestId);
+      warmup = body;
+      return true;
+    };
+    const { prewarmDesktopControl } = await vite.ssrLoadModule(
+      "/components/chat/prewarmDesktopControl.ts"
+    );
+    await prewarmDesktopControl(model, warmMode, new AbortController().signal, true);
+    assert.ok(warmup);
+    assert.equal(launches + clicks.length + observations.length, 0);
+  }
   let requests = 0;
-  t.mock.method(globalThis, "fetch", async (url) => {
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (warmMode) sent.push(JSON.parse(init.body));
     assert.equal(String(url), "http://127.0.0.1:8221/v1/chat/completions");
     const call = calls[requests++];
     const delta = call
@@ -195,6 +214,8 @@ async function replay(
     voice ? { voice: { replyLanguage: "en", speech } } : undefined
   );
   return {
+    warmup,
+    sent,
     launches,
     clicks,
     scene,
@@ -206,6 +227,24 @@ async function replay(
 }
 
 const complete = "I clicked “Dismiss” and then “Mark ready”.";
+
+for (const warmMode of ["control", "background"]) {
+  test(`Windows ${warmMode} warms the actual local SDK prefix without executing tools`, async (t) => {
+    const { warmup, sent } = await replay(t, { warmMode, calls: [] });
+    const live = sent[0];
+    assert.equal(live.cache_prompt, true);
+    assert.equal(live.think, warmup.think);
+    assert.deepEqual(live.chat_template_kwargs, warmup.chat_template_kwargs);
+    assert.equal(live.messages[0].content.startsWith(warmup.messages[0].content), true);
+    assert.deepEqual(live.tools.slice(0, warmup.tools.length), warmup.tools);
+    assert.equal(warmup.tools[0].function.name, "open_desktop_target");
+    assert.equal(
+      live.tools.some((tool) => tool.function.name === "search_notes"),
+      warmMode === "control"
+    );
+    assert.doesNotMatch(JSON.stringify(warmup), /OrchidLab|Mark ready/);
+  });
+}
 
 // The slow Windows navigation emitted two inspections in one model step.
 // A launch call for the already-running selected app is also an inspection.

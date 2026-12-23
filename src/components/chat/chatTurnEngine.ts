@@ -2234,12 +2234,21 @@ export function createChatTurnEngine(
             )
               cancel({ explicit: true });
           });
+          const cacheDesktopPrompt = localControl && getCachedPlatform() === "win32";
+          // Tool-first chat templates can reuse the launcher's prefix even
+          // when the rest of the foreground tool list changes between turns.
+          const launcher = aiTools?.[OPEN_DESKTOP_TARGET_TOOL];
+          const orderedTools =
+            cacheDesktopPrompt && desktopMode.mode === "control" && launcher
+              ? { [OPEN_DESKTOP_TARGET_TOOL]: launcher, ...aiTools }
+              : aiTools;
           stream = ReasoningService.processTextStreamingAI(
             llmMessages,
             llmConfig.model,
             llmConfig.provider,
             {
               systemPrompt,
+              cacheDesktopPrompt,
               // Policy and managed enforcement judge the scope that actually
               // answers: the agent window's Chat fallback as Chat, and the vision
               // override as the agent scope whose image lane it is.
@@ -2293,7 +2302,7 @@ export function createChatTurnEngine(
                 : undefined,
               isUnbackedClaim: isUnbacked,
             },
-            aiTools,
+            orderedTools,
             control.controller.signal
           );
         }

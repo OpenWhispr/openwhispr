@@ -1072,6 +1072,8 @@ const fullElectronApi = {
   // llama-server
   llamaServerStart: (modelId, requestId) =>
     ipcRenderer.invoke("llama-server-start", modelId, requestId),
+  llamaServerPrewarmControl: (modelId, requestId, prompt) =>
+    ipcRenderer.invoke("llama-server-prewarm-control", modelId, requestId, prompt),
   llamaServerCancelStart: (requestId) => ipcRenderer.invoke("llama-server-cancel-start", requestId),
   llamaServerStatus: () => ipcRenderer.invoke("llama-server-status"),
   llamaGpuReset: () => ipcRenderer.invoke("llama-gpu-reset"),

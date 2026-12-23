@@ -9593,6 +9593,28 @@ class IPCHandlers {
       }
     });
 
+    ipcMain.handle("llama-server-prewarm-control", async (event, modelId, requestId, prompt) => {
+      if (process.platform !== "win32" || !requestId || this.llamaServerStartAborts.has(requestId))
+        return false;
+      const session = this.desktopAgent.controlWarmupSignal(event);
+      if (!session) return false;
+      const controller = new AbortController();
+      this.llamaServerStartAborts.set(requestId, controller);
+      try {
+        const modelManager = require("./modelManagerBridge").default;
+        return await modelManager.prewarmControl(
+          modelId,
+          prompt,
+          AbortSignal.any([session, controller.signal])
+        );
+      } catch {
+        // An idle slot and an allowed local model are both optional for warmup.
+        return false;
+      } finally {
+        this.llamaServerStartAborts.delete(requestId);
+      }
+    });
+
     ipcMain.handle("llama-server-cancel-start", (event, requestId) => {
       this.llamaServerStartAborts.get(requestId)?.abort();
     });

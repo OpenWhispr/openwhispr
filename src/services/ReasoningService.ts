@@ -1240,6 +1240,7 @@ class ReasoningService extends BaseReasoningService {
     provider: string,
     config: ReasoningConfig & {
       systemPrompt: string;
+      cacheDesktopPrompt?: boolean;
       /** Images tools attach mid-turn; read before every step. */
       stepImages?: readonly ChatImageAttachment[];
       /** Rechecked before each step so mid-turn opt-out or policy revocation stops resending images. */
@@ -1383,7 +1384,13 @@ class ReasoningService extends BaseReasoningService {
                 disableThinking: openrouterDisableThinking,
                 reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
                 ...(isLocalProvider
-                  ? { fetch: localServerFetch(model, config.disableThinking) }
+                  ? {
+                      fetch: localServerFetch(
+                        model,
+                        config.disableThinking,
+                        config.cacheDesktopPrompt
+                      ),
+                    }
                   : {}),
               }),
               assertStreamAllowed

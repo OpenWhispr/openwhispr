@@ -1507,6 +1507,10 @@ test("a local background command uses only the selected app tools and keeps live
   });
   const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
   useDesktopModeStore.setState({ mode: "background", scopedApp: "Editor", hydrated: true });
+  const { SCOPED_DESKTOP_DEFINITIONS } = await fixture.vite.ssrLoadModule(
+    "/components/chat/localDesktopTools.ts"
+  );
+  const { getAgentSystemPrompt } = await fixture.vite.ssrLoadModule("/config/prompts.ts");
   const turns = [];
   const results = [];
   t.mock.method(
@@ -1516,16 +1520,25 @@ test("a local background command uses only the selected app tools and keeps live
       const schemas = Object.values(tools).map((tool) => tool.inputSchema.jsonSchema);
       turns.push({
         names: Object.keys(tools),
-        prefix: [config.systemPrompt, schemas],
+        prefix: [
+          config.systemPrompt,
+          Object.values(tools).map((tool) => tool.description),
+          schemas,
+        ],
         chars: config.systemPrompt.length + JSON.stringify(schemas).length,
         receipt: Boolean(config.localToolReceipt),
       });
       if (turns.length === 2) {
-        for (const target of ["https://example.org", "other", "editor"]) {
-          await tools.open_desktop_target.execute(
-            { target },
-            { toolCallId: crypto.randomUUID(), messages: [] }
-          );
+        for (const args of [
+          { target: "https://example.org" },
+          { target: "other" },
+          { target: "Editor", background: false },
+          { target: "editor" },
+        ]) {
+          await tools.open_desktop_target.execute(args, {
+            toolCallId: crypto.randomUUID(),
+            messages: [],
+          });
         }
       }
       if (turns.length === 3) {
@@ -1590,7 +1603,26 @@ test("a local background command uses only the selected app tools and keeps live
       "keep the local prompt cache across commands"
     );
   }
-  assert.ok(turns[0].chars < 1800, "keep the scoped prompt and tool schemas compact");
+  assert.ok(turns[0].chars < 1100, "keep the scoped prompt and tool schemas compact");
+  const prefix = [
+    getAgentSystemPrompt(SCOPED_DESKTOP_DEFINITIONS, { scopedDesktop: true }),
+    SCOPED_DESKTOP_DEFINITIONS.map((tool) => tool.description),
+    SCOPED_DESKTOP_DEFINITIONS.map((tool) => tool.parameters),
+  ];
+  assert.deepEqual(turns[0].prefix, prefix);
+  assert.doesNotMatch(JSON.stringify(prefix), /Editor|Blue|"submit"|"forceFresh"/);
+  assert.ok(SCOPED_DESKTOP_DEFINITIONS.every((tool) => !("execute" in tool)));
+  useDesktopModeStore.setState({ scopedApp: "Calendar" });
+  await send("Open Calendar.");
+  assert.deepEqual(turns.at(-1).prefix, prefix, "changing app does not invalidate the prefix");
+  const { customPrompts } = useSettingsStore.getState();
+  useSettingsStore.setState({
+    customPrompts: { ...customPrompts, chatAgent: "Reply as {{agentName}}." },
+  });
+  await send("Open Calendar.");
+  assert.match(turns.at(-1).prefix[0], /^Reply as Assistant\.\n/);
+  useSettingsStore.setState({ customPrompts });
+  useDesktopModeStore.setState({ scopedApp: "Editor" });
   assert.deepEqual(lookups, []);
   assert.deepEqual(
     launches,

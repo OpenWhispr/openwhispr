@@ -1735,6 +1735,16 @@ export interface PasteToolsResult {
 
 export type GpuBackend = "vulkan" | "cpu" | "metal" | null;
 
+export interface ControlWarmupPrompt {
+  messages: { role: "system" | "user"; content: string }[];
+  tools: {
+    type: "function";
+    function: { name: string; description?: string; parameters: unknown };
+  }[];
+  chat_template_kwargs?: { enable_thinking: false } | { reasoning_effort: string };
+  think?: false;
+}
+
 export interface LlamaServerStatus {
   available: boolean;
   running: boolean;
@@ -3460,7 +3470,12 @@ declare global {
         modelId: string,
         requestId?: string
       ) => Promise<{ success: boolean; port?: number; error?: string; code?: string }>;
-      /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
+      llamaServerPrewarmControl: (
+        modelId: string,
+        requestId: string,
+        prompt?: ControlWarmupPrompt
+      ) => Promise<boolean>;
+      /** Cancel a pending server start or control warmup. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
       llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;

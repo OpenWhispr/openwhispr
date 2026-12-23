@@ -2953,6 +2953,8 @@ export default function AgentWindow() {
               desktopControlAllowed ? (
                 <>
                   <DesktopModeSelector
+                    canPrewarm={state.visible && !refusal}
+                    busy={busy || callActive || listening || transcribing}
                     imageSupport={providerSupportsImages}
                     hasScreenContext={!!currentAgentAttachment(state.attachment)}
                     onRoutineNotice={(notice) => dispatch({ type: "notice", notice })}

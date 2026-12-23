@@ -414,6 +414,142 @@ test("Windows menu requires a downloaded model and cancels its opt-in sample on 
   assert.deepEqual(starts, [model]);
 });
 
+test("Windows prepares only confirmed local control gestures and drops stale work", async (t) => {
+  const { act, root, host, happyWindow, vite, modeStoreMod, selectorMod } =
+    await setupSelectorWindow(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { observeAuthTokenStateEvent } = await vite.ssrLoadModule("/lib/authRequestContext.ts");
+  const model = "qwen3.5-4b-q4_k_m";
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: model,
+    dictationAgentDisableThinking: true,
+    useDictationAgentVisionModel: false,
+    voiceAgentScreenContext: true,
+  });
+  const starts = [];
+  const cancelled = [];
+  let installed = true;
+  let stop;
+  const desktop = {
+    getMode: async () => ({ mode: "control" }),
+    setMode: async () => ({ ok: false }),
+    listRunningApps: async () => ({ apps: [{ name: "Editor" }] }),
+    openTarget: assert.fail,
+    runPlan: assert.fail,
+    onEmergencyStop: (callback) => {
+      stop = callback;
+      return () => {
+        stop = undefined;
+      };
+    },
+  };
+  happyWindow.electronAPI = {
+    getPlatform: () => "win32",
+    modelCheck: async () => installed,
+    desktopAgent: desktop,
+    llamaServerPrewarmControl: (model, id, prompt) => {
+      const pending = Promise.withResolvers();
+      starts.push({ model, id, prompt, resolve: pending.resolve });
+      return pending.promise;
+    },
+    llamaServerCancelStart: async (id) => {
+      cancelled.push(id);
+      starts.find((s) => s.id === id).resolve();
+    },
+  };
+  const render = (canPrewarm, busy = false) =>
+    act(async () =>
+      root.render(
+        React.createElement(selectorMod.DesktopModeSelector, {
+          imageSupport: () => false,
+          canPrewarm,
+          busy,
+        })
+      )
+    );
+  await render(true);
+  const trigger = host.querySelector("[data-desktop-mode-trigger]");
+  const select = async (mode) => {
+    if (trigger.getAttribute("aria-expanded") !== "true") {
+      await act(async () =>
+        trigger.dispatchEvent(
+          new happyWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        )
+      );
+    }
+    await act(async () =>
+      happyWindow.document.querySelector(`[data-desktop-mode-option="${mode}"]`).click()
+    );
+  };
+  assert.equal(starts.length, 0, "restoring Control must not launch a model");
+  await select("control");
+  assert.equal(starts.length, 0, "rejected selection");
+  const confirmation = Promise.withResolvers();
+  desktop.setMode = () => confirmation.promise;
+  await select("background");
+  assert.equal(starts.length, 0, "optimistic mode is not confirmed");
+  await act(async () => confirmation.resolve({ ok: true }));
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].model, model);
+  assert.equal(starts[0].prompt.tools.length, 2);
+  assert.equal(starts[0].prompt.messages[1].content, ".");
+  await act(async () =>
+    happyWindow.document.querySelector('[data-desktop-scope-option="Editor"]').click()
+  );
+  assert.equal(starts.length, 1, "app changes reuse the shared prompt");
+  await act(async () => starts[0].resolve(false));
+  await select("background");
+  assert.equal(starts.length, 2, "a busy server can be retried by explicit selection");
+  starts.shift();
+  await render(true, true);
+  assert.deepEqual(cancelled, []);
+  await render(true);
+  await select("control");
+  assert.deepEqual(cancelled, [starts[0].id]);
+  assert.equal(starts[1].prompt.tools.length, 1);
+  stop();
+  assert.equal(cancelled.at(-1), starts[1].id);
+  await select("control");
+  await render(false);
+  assert.equal(cancelled.at(-1), starts[2].id);
+  await render(true, true);
+  await select("control");
+  await render(true);
+  assert.equal(starts.length, 3, "becoming idle is not a new gesture");
+  await select("control");
+  await act(async () => observeAuthTokenStateEvent({ generation: 88, hasToken: false }));
+  assert.equal(cancelled.at(-1), starts[3].id);
+  await select("control");
+  await act(async () => usePolicyStore.setState({ status: "loading" }));
+  assert.equal(cancelled.at(-1), starts[4].id);
+  await select("control");
+  await act(async () => usePolicyStore.setState({ status: "unmanaged" }));
+  installed = false;
+  await select("control");
+  assert.equal(starts.length, 5);
+  installed = true;
+  await select("control");
+  assert.equal(starts.length, 6);
+  await act(async () => useSettingsStore.setState({ dictationAgentModel: "qwen3.5-0.8b-q4_k_m" }));
+  assert.equal(cancelled.at(-1), starts[5].id);
+  await select("control");
+  await act(async () => useSettingsStore.setState({ dictationAgentModel: model }));
+  await select("guide");
+  await select("preview");
+  await select("assist");
+  await act(async () =>
+    useSettingsStore.setState({ dictationAgentMode: "openwhispr", isSignedIn: true })
+  );
+  await select("control");
+  assert.equal(starts.length, 6);
+  assert.equal(modeStoreMod.useDesktopModeStore.getState().mode, "control");
+});
+
 test("DesktopModeSelector switches modes, shows macOS permission buttons, locks Background scopedApp, and reports Assist modeOff capability", async (t) => {
   const { act, root, host, happyWindow, vite, modeStoreMod, selectorMod } =
     await setupSelectorWindow(t);

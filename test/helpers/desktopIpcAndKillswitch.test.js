@@ -80,6 +80,9 @@ test("registerDesktopAgentIpc evaluates instant commands into JSON steps, enforc
   const evaluate = handlers.get("desktop-agent:evaluate-instant");
   const reset = handlers.get("desktop-agent:reset-killswitch");
   const trustedEvent = { trusted: true };
+  assert.equal(controller.controlWarmupSignal({}), null);
+  const warmup = controller.controlWarmupSignal(trustedEvent);
+  assert.equal(warmup.aborted, false);
 
   // 1. Live instant scroll executes structured JSON step and seeds 15-second repeat state
   const res1 = await evaluate(trustedEvent, {
@@ -147,6 +150,8 @@ test("registerDesktopAgentIpc evaluates instant commands into JSON steps, enforc
   assert.equal(blockedByOrg.matched, true);
   assert.equal(blockedByOrg.executed, false);
   assert.equal(blockedByOrg.blockedReason, "policy_blocked");
+  assert.equal(controller.controlWarmupSignal(trustedEvent), null);
+  assert.equal(warmup.aborted, true);
   assert.ok(
     broadcasts.some(
       ([channel, payload]) => channel === "desktop-agent:mode-changed" && payload?.mode === "assist"
@@ -158,10 +163,20 @@ test("registerDesktopAgentIpc evaluates instant commands into JSON steps, enforc
     broadcasts.filter(([channel]) => channel === "desktop-agent:emergency-stop");
 
   // 5. macOS native double-Escape via globeKeyManager broadcasts emergency stop & blocks until reset
+  await handlers.get("desktop-agent:set-mode")(trustedEvent, { mode: "background" });
+  const background = controller.controlWarmupSignal(trustedEvent);
+  await handlers.get("desktop-agent:set-mode")(trustedEvent, {
+    mode: "background",
+    scopedApp: "Editor",
+  });
+  assert.equal(background.aborted, false);
+  assert.equal(controller.controlWarmupSignal(trustedEvent), background);
   globeStub.emit("escape-down");
   clock += 250;
   globeStub.emit("escape-down");
   assert.equal(stopBroadcasts().length, 1);
+  assert.equal(background.aborted, true);
+  assert.equal(controller.controlWarmupSignal(trustedEvent), null);
 
   const whileStopped = await evaluate(trustedEvent, { text: "zoom in", mode: "background" });
   assert.equal(whileStopped.blockedReason, "killswitch_active");
