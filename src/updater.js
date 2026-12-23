@@ -5,6 +5,9 @@ const UpdateHttpExecutor = require("./helpers/updateHttpExecutor");
 // installs are updated by the package manager instead.
 const isUpdaterSupported = process.platform !== "linux" || Boolean(process.env.APPIMAGE);
 
+// For Squirrel.Mac to unpack a downloaded update and check its signature.
+const STAGING_LIMIT_MS = 60 * 1000;
+
 class UpdateManager {
   constructor({ getPolicy = null, saveBeforeInstall = null } = {}) {
     this.saveBeforeInstall = saveBeforeInstall;
@@ -366,6 +369,7 @@ class UpdateManager {
         };
       }
 
+      await this._waitUntilStaged();
       // Installing closes the windows without waiting for them, so their work is saved first.
       // The policy is read again: the user may have taken a while to answer.
       const install = () => this._policyFailure() ?? this._quitAndInstall();
@@ -381,6 +385,30 @@ class UpdateManager {
       console.error("❌ Update installation error:", error);
       throw error;
     }
+  }
+
+  // MacUpdater reports a download before Squirrel.Mac has staged it. Asked to install before then,
+  // it quits whenever Squirrel is done, long after the save, so the save waits for that too.
+  // Only MacUpdater has this flag.
+  _waitUntilStaged() {
+    if (autoUpdater.squirrelDownloadedUpdate !== false) return undefined;
+    const nativeUpdater = require("electron").autoUpdater;
+    return new Promise((resolve, reject) => {
+      const done = (settle) => (value) => {
+        clearTimeout(timer);
+        nativeUpdater.removeListener("update-downloaded", onStaged);
+        nativeUpdater.removeListener("error", onError);
+        settle(value);
+      };
+      const onStaged = done(() => resolve());
+      const onError = done(reject);
+      const timer = setTimeout(
+        () => onError(new Error("macOS has not finished preparing the update")),
+        STAGING_LIMIT_MS
+      );
+      nativeUpdater.on("update-downloaded", onStaged);
+      nativeUpdater.on("error", onError);
+    });
   }
 
   // Squirrel.Mac installs a staged update on any quit whatever the policy, so a
