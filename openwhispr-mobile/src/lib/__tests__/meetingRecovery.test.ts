@@ -19,6 +19,7 @@ import type { AppStateStatus } from 'react-native';
 import type { Note } from '@/data';
 import {
   MEETING_RESUME_MARKER_PREFIX,
+  MEETING_SUMMARY_RESUME_MARKER_PREFIX,
   STALE_RECORDING_MS,
   createForegroundBackfillResumer,
   createdBeforeRuntime,
@@ -76,8 +77,12 @@ function makeDeps(notes: Note[], initialStorage: Record<string, string> = {}): H
     keepTranscript: jest.fn((id: number) => {
       calls.push(`keep:${id}`);
     }),
-    finishNotes: jest.fn(async (id: number) => {
+    finishNotes: jest.fn(async (id: number, options?: { onStart?: () => void }) => {
+      options?.onStart?.();
       calls.push(`finish:${id}`);
+    }),
+    markSummaryFailed: jest.fn((id: number) => {
+      calls.push(`summaryFailed:${id}`);
     }),
     repairRecording: jest.fn(async () => false),
     recordingUri: (id: number) => `file:///docs/meeting-${id}.wav`,
@@ -1438,5 +1443,132 @@ describe('launch recovery and the foreground resume', () => {
     expect(harness.deps.reportError).toHaveBeenCalledWith(failure, 82);
     expect(harness.deps.labelSpeakers).not.toHaveBeenCalled();
     expect(isFinishingLaunchRecovery(82)).toBe(false);
+  });
+});
+
+describe('recoverOrphanedMeetings with a summary the last process never finished', () => {
+  const doneNote = (id: number, summaryStatus: string | null): Note =>
+    note({ id, transcriptionStatus: 'done', sourceFile: null, summaryStatus });
+
+  it.each(['pending', 'running'])(
+    'runs the summary of a done meeting left %s again, once the app is active',
+    async (summaryStatus) => {
+      const { deps, calls } = makeDeps([doneNote(31, summaryStatus)]);
+      (deps.waitUntilActive as jest.Mock).mockImplementation(async () => {
+        calls.push('active');
+      });
+
+      await recoverOrphanedMeetings(deps);
+
+      expect(calls).toEqual([
+        'active',
+        `set:${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`,
+        'finish:31',
+        `remove:${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`,
+      ]);
+      expect(deps.markFailed).not.toHaveBeenCalled();
+      expect(deps.resume).not.toHaveBeenCalled();
+    },
+  );
+
+  it('marks a summary failed instead of crash-looping when a prior recovery marker survived', async () => {
+    const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`;
+    const { deps, store, calls } = makeDeps([doneNote(31, 'running')], { [markerKey]: '1' });
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).not.toHaveBeenCalled();
+    expect(deps.markSummaryFailed).toHaveBeenCalledWith(31);
+    expect(store.has(markerKey)).toBe(false);
+    expect(calls).toContain('summaryFailed:31');
+  });
+
+  it('skips an unfinished summary that was already settled or deleted while waiting to run', async () => {
+    const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`;
+    const settled = doneNote(31, 'running');
+    const { deps, store } = makeDeps([settled], { [markerKey]: '1' });
+    (deps.waitUntilActive as jest.Mock).mockImplementation(async () => {
+      settled.summaryStatus = null;
+    });
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).not.toHaveBeenCalled();
+    expect(deps.markSummaryFailed).not.toHaveBeenCalled();
+    expect(store.has(markerKey)).toBe(false);
+  });
+
+  it('does not write the crash marker before the summary actually starts running', async () => {
+    const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`;
+    const { deps, store } = makeDeps([doneNote(31, 'pending')]);
+    let markerDuringQueue: string | null = 'unset';
+    (deps.finishNotes as jest.Mock).mockImplementationOnce(
+      async (_id: number, options?: { onStart?: () => void }) => {
+        markerDuringQueue = store.get(markerKey) ?? null;
+        options?.onStart?.();
+        expect(store.get(markerKey)).toBe('1');
+      },
+    );
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(markerDuringQueue).toBeNull();
+    expect(store.has(markerKey)).toBe(false);
+  });
+
+  it.each([null, 'failed', 'unknown'])(
+    'leaves a done meeting whose summary status is %s alone',
+    async (summaryStatus) => {
+      const { deps } = makeDeps([doneNote(32, summaryStatus)]);
+
+      await recoverOrphanedMeetings(deps);
+
+      expect(deps.finishNotes).not.toHaveBeenCalled();
+      expect(deps.waitUntilActive).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves a note that is not a done meeting alone, whatever its mark', async () => {
+    const { deps } = makeDeps([
+      note({ id: 33, noteType: 'personal', transcriptionStatus: 'done', summaryStatus: 'running' }),
+      note({ id: 34, transcriptionStatus: 'failed', sourceFile: null, summaryStatus: 'running' }),
+    ]);
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).not.toHaveBeenCalled();
+  });
+
+  it('finishes an orphan with a kept transcript once, not again for its mark', async () => {
+    const { deps } = makeDeps([
+      note({
+        id: 35,
+        transcriptionStatus: 'recording',
+        sourceFile: null,
+        summaryStatus: 'running',
+      }),
+    ]);
+    (deps.hasTranscript as jest.Mock).mockReturnValue(true);
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a summary that throws and goes on to the next note and the owed audio', async () => {
+    const { deps, calls } = makeDeps([
+      doneNote(36, 'running'),
+      doneNote(37, 'pending'),
+      note({ id: 38, transcriptionStatus: 'done' }),
+    ]);
+    const failure = new Error('summary failed');
+    (deps.finishNotes as jest.Mock).mockRejectedValueOnce(failure);
+    (deps.listPendingBackfills as jest.Mock).mockResolvedValue([38]);
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.reportError).toHaveBeenCalledWith(failure, 36);
+    expect(calls).toEqual(expect.arrayContaining(['finish:37', 'backfill:38']));
+    expect(calls.indexOf('finish:37')).toBeLessThan(calls.indexOf('backfill:38'));
   });
 });

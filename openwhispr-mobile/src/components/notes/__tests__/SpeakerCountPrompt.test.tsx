@@ -12,46 +12,50 @@ jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('@/components/ui/GradientGlassSurface', () => ({ GradientGlassSurface: () => null }));
 
 describe('SpeakerCountPrompt', () => {
-  it('no event: steps the count and submits it', () => {
+  it('no event: auto-detects by default and submits undefined', () => {
     const onSubmit = jest.fn();
-    const { getByText, getByTestId } = render(<SpeakerCountPrompt onSubmit={onSubmit} />);
+    const { getByTestId, queryByTestId } = render(<SpeakerCountPrompt onSubmit={onSubmit} />);
 
+    expect(queryByTestId('speaker-count-increment')).toBeNull();
+
+    fireEvent.press(getByTestId('speaker-count-confirm'));
+    expect(onSubmit).toHaveBeenCalledWith(undefined);
+  });
+
+  it('no event: a set number steps from 2 and is submitted, then auto-detect comes back', () => {
+    const onSubmit = jest.fn();
+    const { getByText, getByTestId, queryByTestId } = render(
+      <SpeakerCountPrompt onSubmit={onSubmit} />,
+    );
+
+    fireEvent.press(getByTestId('speaker-count-setcount'));
     expect(getByText('2')).toBeTruthy();
     fireEvent.press(getByTestId('speaker-count-increment'));
     expect(getByText('3')).toBeTruthy();
 
     fireEvent.press(getByTestId('speaker-count-confirm'));
     expect(onSubmit).toHaveBeenCalledWith(3);
-  });
-
-  it('no event: auto-detect toggle hides the stepper and submits undefined, then reverts', () => {
-    const onSubmit = jest.fn();
-    const { getByTestId, queryByTestId } = render(<SpeakerCountPrompt onSubmit={onSubmit} />);
 
     fireEvent.press(getByTestId('speaker-count-autodetect'));
     expect(queryByTestId('speaker-count-increment')).toBeNull();
-
     fireEvent.press(getByTestId('speaker-count-confirm'));
-    expect(onSubmit).toHaveBeenCalledWith(undefined);
-
-    fireEvent.press(getByTestId('speaker-count-setcount'));
-    expect(getByTestId('speaker-count-increment')).toBeTruthy();
+    expect(onSubmit).toHaveBeenLastCalledWith(undefined);
   });
 
-  it('meeting selected without a derivable count: still offers manual count and auto-detect', () => {
+  it('meeting selected without a derivable count: auto-detects, and still offers a manual count', () => {
     const onSubmit = jest.fn();
     const props = { onSubmit, eventSlot: <></>, selectedEventTitle: 'Test meeting' };
     const { getByText, getByTestId, queryByText } = render(
       <SpeakerCountPrompt {...props} countHintKey="event-1" />,
     );
 
-    // No suggestedSpeakerCount → no read-only summary; we ask directly.
+    // No suggestedSpeakerCount → no read-only summary.
     expect(queryByText('From Test meeting')).toBeNull();
-    expect(getByText('2')).toBeTruthy();
-
-    fireEvent.press(getByTestId('speaker-count-autodetect'));
     fireEvent.press(getByTestId('speaker-count-confirm'));
     expect(onSubmit).toHaveBeenCalledWith(undefined);
+
+    fireEvent.press(getByTestId('speaker-count-setcount'));
+    expect(getByText('2')).toBeTruthy();
   });
 
   it('meeting selected: derives the count, adjusts it, then resets to the derived value', async () => {

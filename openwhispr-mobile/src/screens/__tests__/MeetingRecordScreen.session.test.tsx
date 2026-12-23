@@ -114,7 +114,10 @@ jest.mock('@/lib/transcriptAudio', () => ({
 jest.mock('@/lib/sentry', () => ({
   Sentry: { captureException: jest.fn(), captureMessage: jest.fn() },
 }));
-jest.mock('@/lib/transcriptionLanguage', () => ({ getPreferredTranscriptionLanguage: () => 'en' }));
+jest.mock('@/lib/transcriptionLanguage', () => ({
+  getPreferredTranscriptionLanguage: () => 'en',
+  getPreferredTranscriptionLanguages: () => ['en'],
+}));
 // The permission alert's modal pulls in the icon set, which this suite does not render.
 jest.mock('@/lib/permissions', () => ({ showMicPermissionAlert: jest.fn() }));
 
@@ -220,6 +223,13 @@ afterEach(() => jest.restoreAllMocks());
 const continueButton = () =>
   screen.getByRole('button', { name: 'Continue to notification permissions' });
 
+const confirmEndMeetingAlert = (): void => {
+  const calls = (Alert.alert as jest.Mock).mock.calls;
+  const last = calls[calls.length - 1];
+  const buttons = last?.[2] as Array<{ text?: string; onPress?: () => void }> | undefined;
+  buttons?.find((b) => b.text === 'End meeting')?.onPress?.();
+};
+
 describe('MeetingRecordScreen with the real session', () => {
   it('leaving the screen keeps the cloud meeting running, and coming back shows it', async () => {
     render(<App />);
@@ -281,6 +291,7 @@ describe('MeetingRecordScreen with the real session', () => {
 
     await act(async () => {
       fireEvent.press(screen.getByText('Stop'));
+      confirmEndMeetingAlert();
       onContinue?.();
     });
 
@@ -317,6 +328,7 @@ describe('MeetingRecordScreen with the real session', () => {
     expect(mockGetNotificationStatus).toHaveBeenCalledTimes(1);
     await act(async () => {
       fireEvent.press(screen.getByText('Stop'));
+      confirmEndMeetingAlert();
     });
     expect(mockNotesState.updateNote).toHaveBeenCalledWith(42, { content: 'Decisions' });
   });

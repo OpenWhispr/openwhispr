@@ -62,17 +62,67 @@ describe('meetingHallucinationFilter (mobile)', () => {
     expect(guard.evaluateFinal('Yes.').action).toBe('keep');
   });
 
-  it('trims leading repetition loops when substantial non-loop speech follows and drops >=60% loops', () => {
+  it('trims a leading phrase loop when substantial non-loop speech follows', () => {
     expect(
-      inspectRepetitionLoop('um um um um um we should review the quarterly roadmap today'),
+      inspectRepetitionLoop(
+        'thank you thank you thank you thank you we should review the quarterly roadmap today okay',
+      ),
     ).toEqual({
       action: 'trim',
-      text: 'we should review the quarterly roadmap today',
+      text: 'we should review the quarterly roadmap today okay',
     });
+  });
+
+  it('keeps a short repeated word inside a longer utterance', () => {
+    for (const text of [
+      'and then I told him no no no no no',
+      'no no no no no that is not what we agreed on',
+      'I looked at it and no no no no no no no no it was wrong',
+      'um um um um um we should review the quarterly roadmap today',
+    ]) {
+      expect(inspectRepetitionLoop(text)).toEqual({ action: 'keep', text });
+      expect(evaluateMeetingTranscript(text)).toEqual({ action: 'keep', text, reason: null });
+    }
+  });
+
+  it('never drops the words around a repeat that takes most of a segment', () => {
     expect(inspectRepetitionLoop('the the the the the hello')).toEqual({
+      action: 'trim',
+      text: 'the hello',
+    });
+    expect(inspectRepetitionLoop('I said no no no no no')).toEqual({
+      action: 'trim',
+      text: 'I said no',
+    });
+    expect(
+      inspectRepetitionLoop(
+        'Okay thank you so much thank you so much thank you so much thank you so much',
+      ),
+    ).toEqual({ action: 'trim', text: 'Okay thank you so much' });
+  });
+
+  it('drops a segment that is nothing but a repeat, unless audio at speaking level backs it', () => {
+    const loud = { observedMs: 2500, activeMs: 1500, maxRms: 0.05 };
+    const faint = { observedMs: 2500, activeMs: 300, maxRms: 0.004 };
+
+    expect(evaluateMeetingTranscript('no no no no no')).toEqual({
       action: 'drop',
       text: '',
+      reason: 'repetition_loop',
     });
+    expect(evaluateMeetingTranscript('No, no, no, no, no.', { audioTelemetry: faint }).action).toBe(
+      'drop',
+    );
+    expect(evaluateMeetingTranscript('No, no, no, no, no.', { audioTelemetry: loud })).toEqual({
+      action: 'keep',
+      text: 'No, no, no, no, no.',
+      reason: null,
+    });
+    expect(
+      evaluateMeetingTranscript('thank you thank you thank you thank you', {
+        audioTelemetry: faint,
+      }).action,
+    ).toBe('drop');
   });
 
   it('matches normalized Russian boilerplate despite NFKD stripping U+0306 from й', () => {

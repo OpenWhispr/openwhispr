@@ -21,6 +21,7 @@ import * as Network from 'expo-network';
 import { api } from '@/lib/apiClient';
 import { acquireCaptureLease, releaseCaptureLease } from '@/lib/captureLease';
 import { withRetry, createApiRetryStrategy } from '@/lib/retry';
+import { isMeetingLimitError } from '@/lib/notes/meetingLimit';
 import { randomUUID } from '@/lib/uuid';
 import {
   LivePCMStreaming,
@@ -419,6 +420,9 @@ export async function startRealtimeMeetingWs(
   const shouldPropagateGeminiTokenError = (error: unknown): boolean => {
     if (opts.provider === 'gemini') return true;
     if (transcriptionPolicyErrorFromApiError(error)) return true;
+    // The plan's hours are spent whichever provider is asked, and a second token request would
+    // answer with another provider's wording.
+    if (isMeetingLimitError(error)) return true;
     const status = (error as { status?: unknown } | null)?.status;
     return status === 401 || status === 429;
   };
@@ -520,13 +524,18 @@ export async function startRealtimeMeetingWs(
   let eventLeg: WebSocketLike | null = null;
   // Our commits' turns as the meeting gets them, timed; the reducer keeps them untimed.
   const commitTurnTimings = new Map<string, RealtimeUtterance>();
+  // Gemini turns the provider sent no speech offsets for, timed from the bytes sent instead.
+  const estimatedTimingItemIds = new Set<string>();
   // One reducer per session — this is why utterances survive every leg swap.
   const reducer = createRealtimeEventReducer({
     ...callbacks,
     onUtterance: (utterance) => {
       const meta = eventLeg ? legMeta.get(eventLeg) : undefined;
       // Read before the accounting below moves the leg's transcribed mark past this turn.
-      const delivered = meta ? withCommitTurnTiming(utterance, meta) : utterance;
+      const timed = meta ? withCommitTurnTiming(utterance, meta) : utterance;
+      const delivered = estimatedTimingItemIds.has(utterance.itemId)
+        ? { ...timed, timingEstimated: true }
+        : timed;
       if (meta) {
         // endMs is already on the capture clock: the leg offset was applied before the reducer.
         if (utterance.endMs !== null) {
@@ -587,7 +596,12 @@ export async function startRealtimeMeetingWs(
         if (item.endMs !== null) startMs = Math.max(startMs, item.endMs);
       }
     }
-    const timed = { ...utterance, startMs: Math.min(startMs, endMs), endMs };
+    const timed = {
+      ...utterance,
+      startMs: Math.min(startMs, endMs),
+      endMs,
+      timingEstimated: true,
+    };
     commitTurnTimings.set(utterance.itemId, timed);
     return timed;
   };
@@ -1129,13 +1143,14 @@ export async function startRealtimeMeetingWs(
       meta.geminiCompletedSegments.shift();
     }
     const itemId = namespaceItemId(meta.legIndex, `g${meta.geminiTurnSeq}`);
-    const fallbackEndOffset = pcmBytesToMs(meta.sentBytes, sampleRate);
-    const resolvedEndOffset =
-      typeof endOffset === 'number' && Number.isFinite(endOffset) ? endOffset : fallbackEndOffset;
-    const captureStartMs =
-      startOffset === null
-        ? inferTurnStartMs(meta, resolvedEndOffset)
-        : Math.round(meta.timeline.toCaptureMs(Math.min(startOffset, resolvedEndOffset)));
+    const hasEndOffset = typeof endOffset === 'number' && Number.isFinite(endOffset);
+    const hasStartOffset = typeof startOffset === 'number' && Number.isFinite(startOffset);
+    const resolvedEndOffset = hasEndOffset ? endOffset : pcmBytesToMs(meta.sentBytes, sampleRate);
+    if (!hasStartOffset || !hasEndOffset) estimatedTimingItemIds.add(itemId);
+
+    const captureStartMs = hasStartOffset
+      ? Math.round(meta.timeline.toCaptureMs(Math.min(startOffset, resolvedEndOffset)))
+      : inferTurnStartMs(meta, resolvedEndOffset);
     const captureEndMs = Math.max(
       captureStartMs,
       Math.round(meta.timeline.toCaptureMs(resolvedEndOffset, 'end')),
@@ -1811,7 +1826,9 @@ export async function startRealtimeMeetingWs(
     } catch (error) {
       rotating = false;
       if (terminated) return;
-      if (transcriptionPolicyErrorFromApiError(error)) return goTerminal(error);
+      if (transcriptionPolicyErrorFromApiError(error) || isMeetingLimitError(error)) {
+        return goTerminal(error);
+      }
       // Keep using the old leg, if still live, while a reconnect tries again.
       return runReconnect();
     }
@@ -1930,7 +1947,11 @@ export async function startRealtimeMeetingWs(
 
   return {
     stop,
-    utterances: () => reducer.utterances().map((u) => commitTurnTimings.get(u.itemId) ?? u),
+    utterances: () =>
+      reducer.utterances().map((u) => {
+        const timed = commitTurnTimings.get(u.itemId) ?? u;
+        return estimatedTimingItemIds.has(u.itemId) ? { ...timed, timingEstimated: true } : timed;
+      }),
     capturedMs: () => bytesToMs(capturedBytes),
     droppedMs: () => bytesToMs(pcmRing.droppedBytes + sendDroppedBytes),
     droppedWindows: () => mergeAudioWindows([...pcmRing.droppedWindows, ...lostWindows]),

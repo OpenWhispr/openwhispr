@@ -16,6 +16,8 @@ interface PromptLocalReasoningFallbackOptions {
   onUseCloudOnce?: FallbackCallback;
   // The user's own provider, when that is where this request would go instead of Cloud.
   destinationName?: string;
+  /** On-Device mode keeps notes on the phone: never offer Cloud or Account sign-in. */
+  localOnly?: boolean;
 }
 
 function run(callback: FallbackCallback | undefined): void {
@@ -29,11 +31,12 @@ export function promptLocalReasoningFallback({
   onEnableLocal,
   onUseCloudOnce,
   destinationName,
+  localOnly = false,
 }: PromptLocalReasoningFallbackOptions): void {
   const message = getLocalReasoningUnavailableMessage(readiness);
   const canEnableLocal = readiness.status === 'disabled' && onEnableLocal;
   // A provider takes the user's own key, so it needs no OpenWhispr account.
-  const canUseCloud = (signedIn || !!destinationName) && onUseCloudOnce;
+  const canUseCloud = !localOnly && (signedIn || !!destinationName) && onUseCloudOnce;
   const buttons = [
     { text: 'Cancel', style: 'cancel' as const },
     ...(canEnableLocal
@@ -58,26 +61,30 @@ export function promptLocalReasoningFallback({
           },
         ]
       : []),
-    ...(canUseCloud
-      ? [
-          {
-            text: `Use ${destinationName ?? 'Cloud'} Once`,
-            onPress: () => run(onUseCloudOnce),
-          },
-        ]
-      : [
-          {
-            text: 'Account',
-            onPress: () => router.push('/(account)'),
-          },
-        ]),
+    ...(localOnly
+      ? []
+      : canUseCloud
+        ? [
+            {
+              text: `Use ${destinationName ?? 'Cloud'} Once`,
+              onPress: () => run(onUseCloudOnce),
+            },
+          ]
+        : [
+            {
+              text: 'Account',
+              onPress: () => router.push('/(account)'),
+            },
+          ]),
   ];
 
   Alert.alert(
     'Local AI unavailable',
-    canUseCloud
-      ? `${message} Send this note to ${destinationName ?? 'cloud AI'} for this request instead?`
-      : `${message} Sign in to use cloud AI, or try again later.`,
+    localOnly
+      ? `${message} Note Formatting is set to On-Device, so this note stays on your iPhone.`
+      : canUseCloud
+        ? `${message} Send this note to ${destinationName ?? 'cloud AI'} for this request instead?`
+        : `${message} Sign in to use cloud AI, or try again later.`,
     buttons,
   );
 }

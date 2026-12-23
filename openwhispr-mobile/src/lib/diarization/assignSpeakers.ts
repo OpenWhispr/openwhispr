@@ -1,5 +1,6 @@
 import { UNKNOWN_SPEAKER_LABEL } from './diarizationBridge';
 import type { SpeakerTurn } from './mergeSegments';
+import { splitMultiSpeakerTurn } from './turnSplit';
 
 /** Longer rows are backfilled stretches, which can hold several speakers. */
 const UTTERANCE_MAX_MS = 15_000;
@@ -42,16 +43,36 @@ const labelFor = (startMs: number, endMs: number, turns: SpeakerTurn[]): string 
   return holdsUtterance ? best : null;
 };
 
+export interface AssignSpeakersOptions<T> {
+  /**
+   * Whether a segment's times are its own measured speech (a provider's speech start and end for
+   * exactly this text). Only such a row may be split between speakers: a row timed as a window
+   * or an estimate (a backfilled piece, a chunk, a commit's turn) says nothing about where in
+   * the audio each sentence was spoken. Desktop's `hasOwnRange` is the same condition.
+   */
+  hasMeasuredSpeech?: (segment: T) => boolean;
+}
+
 /**
  * Each segment takes the label of the speaker whose turns overlap it most, when that speaker
  * covers more than half of it or, in an utterance of at most 15 s, most of its voiced time and
- * a quarter of the utterance; otherwise it is unlabelled. Text and timing are untouched.
+ * a quarter of the utterance; otherwise it is unlabelled. Text and timing are untouched, except
+ * for a row with measured speech that two speakers share, which comes back as one row per
+ * speaker turn (`splitMultiSpeakerTurn`): only then can the result hold more rows than went in.
  */
 export function assignSpeakersToSegments<
-  T extends { startMs: number; endMs: number; speakerLabel?: string | null },
->(segments: T[], turns: SpeakerTurn[]): (T & { speakerLabel: string | null })[] {
-  return segments.map((segment) => ({
-    ...segment,
-    speakerLabel: labelFor(segment.startMs, segment.endMs, turns),
-  }));
+  T extends { startMs: number; endMs: number; speakerLabel?: string | null; text?: string | null },
+>(
+  segments: T[],
+  turns: SpeakerTurn[],
+  { hasMeasuredSpeech }: AssignSpeakersOptions<T> = {},
+): (T & { speakerLabel: string | null })[] {
+  return segments.flatMap((segment): (T & { speakerLabel: string | null })[] => {
+    const { text } = segment;
+    const parts =
+      typeof text === 'string' && hasMeasuredSpeech?.(segment)
+        ? splitMultiSpeakerTurn({ ...segment, text }, turns)
+        : null;
+    return parts ?? [{ ...segment, speakerLabel: labelFor(segment.startMs, segment.endMs, turns) }];
+  });
 }

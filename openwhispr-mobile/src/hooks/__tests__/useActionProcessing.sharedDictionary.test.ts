@@ -65,7 +65,11 @@ function dictionaryIn(instructions: string): string[] {
 
 async function runOnPrivateNote(tiers: string[][]): Promise<void> {
   const { result } = renderHook(() =>
-    useActionProcessing({ onSuccess: jest.fn(), onError: jest.fn() }),
+    useActionProcessing({
+      onSuccess: jest.fn(),
+      onNothingToSummarize: jest.fn(),
+      onError: jest.fn(),
+    }),
   );
   await act(async () => {
     await result.current.runAction(ACTION, 'Notes from today.', {
@@ -112,7 +116,11 @@ it('drops the shared words when even the capped list would not fit', async () =>
 it('keeps the usual 200 shared words off device', async () => {
   mockApiPost.mockResolvedValue({ text: 'Summary.', model: 'cloud' });
   const { result } = renderHook(() =>
-    useActionProcessing({ onSuccess: jest.fn(), onError: jest.fn() }),
+    useActionProcessing({
+      onSuccess: jest.fn(),
+      onNothingToSummarize: jest.fn(),
+      onError: jest.fn(),
+    }),
   );
   await act(async () => {
     await result.current.runAction(ACTION, 'Notes from today.', {

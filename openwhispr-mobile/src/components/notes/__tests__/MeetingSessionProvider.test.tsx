@@ -98,9 +98,15 @@ const mockCloud = {
 };
 let mockCloudEnabled = false;
 let mockCloudRetained: boolean | undefined;
+let mockOnPlanLimitReached: (() => void) | undefined;
 
 jest.mock('@/hooks/useCloudMeeting', () => ({
-  useCloudMeeting: (options: { enabled: boolean; retained?: boolean }) => {
+  useCloudMeeting: (options: {
+    enabled: boolean;
+    retained?: boolean;
+    onPlanLimitReached?: () => void;
+  }) => {
+    mockOnPlanLimitReached = options.onPlanLimitReached;
     mockCloudEnabled = options.enabled;
     mockCloudRetained = options.retained;
     return mockCloud;
@@ -133,6 +139,11 @@ jest.mock('@/lib/alerts', () => ({
 }));
 
 jest.mock('@/lib/permissions', () => ({ showMicPermissionAlert: jest.fn() }));
+
+const mockAlertMeetingLimitReached = jest.fn();
+jest.mock('@/lib/notes/meetingLimit', () => ({
+  alertMeetingLimitReached: () => mockAlertMeetingLimitReached(),
+}));
 
 const mockUpdateNoteMeta = jest.fn();
 // The start also writes the note's recording time; only the write that links the audio fails.
@@ -171,6 +182,7 @@ jest.mock('@/lib/sentry', () => ({
 
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguage: () => 'en',
+  getPreferredTranscriptionLanguages: () => ['en'],
 }));
 
 const mockAccountLinks = new Set<string>();
@@ -299,6 +311,33 @@ describe('MeetingSessionProvider', () => {
     expect(mockCloudEnabled).toBe(false);
     expect(mockState.createMeetingNote).not.toHaveBeenCalled();
     expect(mockRecording.startRecording).not.toHaveBeenCalled();
+  });
+
+  it('offers the upgrade when the plan limit ends a cloud meeting, and keeps the meeting', () => {
+    renderProvider();
+    act(() => {
+      session.startCloud(input);
+    });
+
+    act(() => mockOnPlanLimitReached?.());
+
+    expect(mockAlertMeetingLimitReached).toHaveBeenCalledTimes(1);
+    expect(session.phase).toBe('cloud-recording');
+    expect(mockCloud.stop).not.toHaveBeenCalled();
+  });
+
+  it('says nothing about the plan to another account', async () => {
+    renderProvider();
+    act(() => {
+      session.startCloud(input);
+    });
+    await act(async () => {
+      setMockUser('someone-else');
+    });
+
+    act(() => mockOnPlanLimitReached?.());
+
+    expect(mockAlertMeetingLimitReached).not.toHaveBeenCalled();
   });
 
   it('startCloud creates the note and enters cloud-recording', () => {

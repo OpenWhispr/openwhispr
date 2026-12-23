@@ -6,9 +6,16 @@ export interface TranscodeResult {
   durationMs: number;
 }
 
+export interface ChunkBounds {
+  startMs: number;
+  durationMs: number;
+}
+
 export interface ChunkResult {
   chunks: string[];
   durationMs: number;
+  /** Where each chunk sits on the source's clock. Only splitToChunks reports it. */
+  bounds?: ChunkBounds[];
 }
 
 interface NativeAudioTools {
@@ -39,9 +46,11 @@ export const AudioTools = {
   },
 
   /**
-   * Decodes an audio file into 16kHz mono WAV segments of segmentSeconds each,
-   * small enough to upload individually. WAV (not a compressed format) is used
-   * so the cloud's magic-byte format detection reliably recognizes each chunk.
+   * Decodes an audio file into 16kHz mono WAV segments of at most segmentSeconds
+   * each, small enough to upload individually. A segment ends in a pause where
+   * one is near its limit, so `bounds` says where each one starts. WAV (not a
+   * compressed format) is used so the cloud's magic-byte format detection
+   * reliably recognizes each chunk.
    * Caller owns the returned files and must pass them to cleanup() once done.
    */
   async splitToChunks(inputUri: string, segmentSeconds: number): Promise<ChunkResult> {

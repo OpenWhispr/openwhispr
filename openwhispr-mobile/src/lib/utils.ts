@@ -1,6 +1,7 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import * as Haptics from 'expo-haptics';
+import { tryParseNoteTimestamp } from './parseNoteTimestamp';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -14,11 +15,8 @@ export function formatRelativeTime(
   timestamp: number | string,
   mode: 'short' | 'long' = 'long',
 ): string {
-  const date =
-    typeof timestamp === 'string'
-      ? new Date(timestamp.endsWith('Z') ? timestamp : timestamp + 'Z')
-      : new Date(timestamp);
-  if (isNaN(date.getTime())) return '';
+  const date = tryParseNoteTimestamp(timestamp);
+  if (!date || isNaN(date.getTime())) return '';
 
   if (mode === 'short') {
     const days = Math.floor((Date.now() - date.getTime()) / 86_400_000);
