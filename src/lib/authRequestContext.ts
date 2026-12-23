@@ -168,10 +168,39 @@ export function subscribeAuthBoundary(onChange: () => void): () => void {
 }
 
 /**
- * Ends work only on sign-out or an actual account change — never on a routine
- * same-account bearer token rotation. `leftAccount` is false when a guest signs in.
+ * Ends an account's own work once it has left: its token is gone, or main's database has moved
+ * off it. A server answer with no session is neither yet, and a guest signing in leaves nobody.
  */
-export function subscribeAccountBoundary(onChange: (leftAccount: boolean) => void): () => void {
+export function subscribeAccountLeft(onLeft: () => void): () => void {
+  let hadToken = snapshot.hasToken;
+  let accountId: string | null | undefined;
+  const unsubscribeAuth = subscribeAuthRequestContext(() => {
+    const signedOut = hadToken && !snapshot.hasToken;
+    hadToken = snapshot.hasToken;
+    if (signedOut) onLeft();
+  });
+  const unsubscribeScope = window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    const left = accountId != null && accountId !== scope.accountId;
+    accountId = scope.accountId;
+    if (left) onLeft();
+  });
+  void window.electronAPI
+    ?.getDatabaseAccountScope?.()
+    .then((scope) => {
+      if (accountId === undefined) accountId = scope.accountId;
+    })
+    .catch(() => {});
+  return () => {
+    unsubscribeAuth();
+    unsubscribeScope?.();
+  };
+}
+
+/**
+ * Ends work only on sign-out or an actual account change — never on a routine
+ * same-account bearer token rotation.
+ */
+export function subscribeAccountBoundary(onChange: () => void): () => void {
   let hadToken = snapshot.hasToken;
   let accountId: string | null | undefined = snapshot.sessionResolved
     ? snapshot.sessionUserId
@@ -180,9 +209,8 @@ export function subscribeAccountBoundary(onChange: (leftAccount: boolean) => voi
   let broadcastReceived = false;
   const updateAccount = (nextAccountId: string | null) => {
     if (accountId !== undefined && accountId !== nextAccountId) {
-      const leftAccount = accountId !== null;
       accountId = nextAccountId;
-      onChange(leftAccount);
+      onChange();
       return;
     }
     accountId = nextAccountId;
@@ -192,7 +220,7 @@ export function subscribeAccountBoundary(onChange: (leftAccount: boolean) => voi
     hadToken = snapshot.hasToken;
     if (signedOut) {
       accountId = null;
-      onChange(true);
+      onChange();
       return;
     }
     if (snapshot.sessionResolved) updateAccount(snapshot.sessionUserId);

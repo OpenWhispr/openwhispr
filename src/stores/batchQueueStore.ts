@@ -8,7 +8,7 @@ import {
   transcriptionErrorKey,
   uploadRestrictionKey,
 } from "../components/notes/shared";
-import { subscribeAccountBoundary } from "../lib/authRequestContext";
+import { subscribeAccountLeft } from "../lib/authRequestContext";
 import type { NoteWriteGuard } from "../types/electron";
 import { saveUploadNote, uploadTitleFallback } from "../services/uploadNotes";
 import { getSettings } from "./settingsStore";
@@ -405,8 +405,8 @@ usePolicyStore.subscribe((policy) => {
 });
 
 // The next account must not see these files, nor send the rest as its own.
-subscribeAccountBoundary((leftAccount) => {
-  if (!leftAccount || useBatchQueueStore.getState().queue.length === 0) return;
+subscribeAccountLeft(() => {
+  if (useBatchQueueStore.getState().queue.length === 0) return;
   abortRun();
   clearBatchQueue();
 });

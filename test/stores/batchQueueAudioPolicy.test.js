@@ -10,11 +10,11 @@ const flush = async () => {
 };
 
 async function setup(t, accountId = "account-a") {
-  const scope = { accountId, authGeneration: 1 };
+  const scope = { accountId, visibleAccountId: accountId };
   const scopeListeners = [];
   const switchAccount = (next) => {
     scope.accountId = next;
-    for (const callback of scopeListeners) callback({ accountId: next, authGeneration: 2 });
+    for (const callback of scopeListeners) callback({ accountId: next, visibleAccountId: next });
   };
   const cancelled = [];
   const calls = [];
@@ -26,8 +26,8 @@ async function setup(t, accountId = "account-a") {
         cancelUrlDownload() {},
         deleteTempFile() {},
         getNoteWriteGuard: async () => ({ accountId: scope.accountId, authGeneration: 1 }),
-        getActiveAccountScope: async () => ({ ...scope }),
-        onActiveAccountScopeChanged: (callback) => {
+        getDatabaseAccountScope: async () => ({ ...scope }),
+        onDatabaseAccountScopeChanged: (callback) => {
           scopeListeners.push(callback);
           return () => {};
         },
@@ -489,4 +489,49 @@ test("a batch saves its notes for the account that started it", async (t) => {
   results[0]({ success: true, text: "First" });
   await flush();
   assert.deepEqual(saved[0][0].writeGuard, { accountId: "account-a", authGeneration: 1 });
+});
+
+async function signIn(vite) {
+  const token = { token: "token-a", generation: 1 };
+  globalThis.window.location = { origin: "https://desktop.openwhispr.test" };
+  globalThis.window.electronAPI.authGetTokenState = async () => ({ ...token });
+  const auth = await vite.ssrLoadModule("/lib/authRequestContext.ts");
+  const answer = (user) =>
+    auth.handleAuthRequestSuccess({
+      data: user ? { user: { id: user }, session: { id: "session" } } : null,
+      response: new Response("{}"),
+      request: {
+        url: "https://auth.openwhispr.test/api/auth/get-session",
+        headers: new Headers({ Authorization: `Bearer ${token.token}` }),
+        openWhisprAuthGeneration: token.generation,
+      },
+    });
+  await answer("account-a");
+  assert.equal(auth.getAuthRequestContextSnapshot().sessionUserId, "account-a");
+  return { auth, answer };
+}
+
+// The server can answer with no session just after a sign-in; the account hasn't left for that.
+test("a no-session answer keeps the account's batch", async (t) => {
+  const { vite, calls, saved, results, run } = await setup(t);
+  const { auth, answer } = await signIn(vite);
+  await run();
+  await answer(null);
+  assert.equal(auth.getAuthRequestContextSnapshot().sessionUserId, null);
+  results[0]({ success: true, text: "First" });
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(saved.length, 1);
+});
+
+test("losing the account's token ends its batch", async (t) => {
+  const { vite, calls, saved, results, run, items } = await setup(t);
+  const { auth } = await signIn(vite);
+  await run();
+  auth.observeAuthTokenState({ token: null, generation: 2 });
+  results[0]({ success: true, text: "First" });
+  await flush();
+  assert.equal(calls.length, 1);
+  assert.equal(saved.length, 0);
+  assert.deepEqual(items(), []);
 });

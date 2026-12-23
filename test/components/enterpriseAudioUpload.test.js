@@ -42,8 +42,11 @@ async function setup(t) {
         },
         cancelUploadTranscription() {},
         getNoteWriteGuard: async () => ({ accountId: "account-a", authGeneration: 1 }),
-        getActiveAccountScope: async () => ({ accountId: "account-a", authGeneration: 1 }),
-        onActiveAccountScopeChanged: (callback) => {
+        getDatabaseAccountScope: async () => ({
+          accountId: "account-a",
+          visibleAccountId: "account-a",
+        }),
+        onDatabaseAccountScopeChanged: (callback) => {
           scopeListeners.add(callback);
           return () => scopeListeners.delete(callback);
         },
@@ -154,7 +157,7 @@ async function setup(t) {
     });
   const switchAccount = (accountId) =>
     React.act(async () => {
-      for (const callback of scopeListeners) callback({ accountId, authGeneration: 2 });
+      for (const callback of scopeListeners) callback({ accountId, visibleAccountId: accountId });
     });
   return {
     fixture,

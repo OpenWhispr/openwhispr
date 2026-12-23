@@ -102,7 +102,7 @@ import {
   resolveTranscriptionRoute,
   uploadsInChunks,
 } from "../../helpers/transcriptionRoute";
-import { subscribeAccountBoundary } from "../../lib/authRequestContext";
+import { subscribeAccountLeft } from "../../lib/authRequestContext";
 import { saveUploadNote, uploadTitleFallback } from "../../services/uploadNotes";
 import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { isManagedTranscriptionActive } from "../../services/managedTranscription";
@@ -904,8 +904,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     }
 
     // Its text and file name are the account's that started it, wherever this page is by then.
-    const stopWatchingAccount = subscribeAccountBoundary((leftAccount) => {
-      if (leftAccount && runId === runIdRef.current) cancelTranscription();
+    const stopWatchingAccount = subscribeAccountLeft(() => {
+      if (runId === runIdRef.current) cancelTranscription();
     });
 
     try {
@@ -991,13 +991,15 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       progressCleanupRef.current = null;
       setProgress(0);
       const errorKey = transcriptionErrorKey(err);
+      const { code } = (err ?? {}) as { code?: string };
       if (errorKey) {
-        fail(t(`notes.upload.${errorKey}`));
+        fail(t(`notes.upload.${errorKey}`), code);
       } else {
         fail(
           err instanceof Error
             ? describeProviderError(err, t).description
-            : t("notes.upload.errorOccurred")
+            : t("notes.upload.errorOccurred"),
+          code
         );
       }
     } finally {
