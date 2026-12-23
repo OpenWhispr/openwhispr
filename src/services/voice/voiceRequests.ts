@@ -244,14 +244,16 @@ export function isVoiceNoteQuestion(text: string): boolean {
 // Offline full-text search requires every term. Keep response instructions out
 // of the search, but keep qualifiers such as "my July notes" in the query.
 export function localNoteQuestion(text: string) {
-  const question = text
-    .trim()
-    .replace(/[?!.]\s+(?:answer|reply) (?:with|in) (?:the |a )?\w+ only[.!]?$/i, "");
+  const request = text.trim();
+  const question = request.replace(
+    /[?!.]\s+(?:answer|reply) (?:with|in) (?:the |a )?\w+ only[.!]?$/i,
+    ""
+  );
   if (!isVoiceNoteQuestion(question)) return;
   const subject = voiceNoteSubject(question);
   const unqualified = /\b(?:according to|in|from) (?:my|our|the) notes?\b/i.test(question);
   const query = unqualified && subject ? subject.replace(/['’]s\b/gi, "") : question;
-  return { subject, query };
+  return { subject, query, valueOnly: question !== request };
 }
 
 // Small local models can claim a successful action or invent fresh information

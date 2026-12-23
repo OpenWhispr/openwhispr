@@ -1586,7 +1586,11 @@ export function createChatTurnEngine(
                 ...message,
                 content:
                   focusedNoteQuestion && libraryContext
-                    ? buildSpokenNoteQuestion(message.content, libraryContext)
+                    ? buildSpokenNoteQuestion(
+                        message.content,
+                        libraryContext,
+                        noteQuestion.valueOnly
+                      )
                     : `${message.content}\n\n${buildMessageContext(libraryContext || undefined)}${noteReference}`,
               }
             : message

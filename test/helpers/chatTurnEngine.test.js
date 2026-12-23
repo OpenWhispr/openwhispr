@@ -889,6 +889,7 @@ test("offline assistant searches the note subject and preserves the user's respo
     assert.deepEqual(searches.at(-1), ["orchard delivery", [1]]);
     assert.ok(prompts.at(-1).includes(note.content));
     assert.ok(prompts.at(-1).includes(content));
+    assert.match(prompts.at(-1), /Give only the requested value/);
   }
 });
 
@@ -972,6 +973,7 @@ test("offline questions use matching snippets without sending the clock as evide
   assert.equal(prompts.length, 2);
   await send("In my notes, what color is the lighthouse door?");
   assert.match(prompts.at(-1), /door is blue/);
+  assert.doesNotMatch(prompts.at(-1), /Give only the requested value/);
   assert.doesNotMatch(prompts.at(-1), /roof|apples|purple/);
   await send("In my notes, who is the opening speaker at the Spring Forum?");
   assert.match(prompts.at(-1), /speaker is Sam/);
