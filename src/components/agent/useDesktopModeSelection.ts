@@ -57,17 +57,16 @@ export function useDesktopModeSelection(busy: boolean, model?: string, disableTh
     const controller = new AbortController();
     session.current = { mode, controller };
     void confirmed
-      .then(async (accepted) => {
-        if (controller.signal.aborted) return;
-        if (!accepted || useDesktopModeStore.getState().mode !== mode) {
-          session.current = null;
-          return;
-        }
-        const warmed = await prewarmDesktopControl(model, mode, controller.signal, disableThinking);
-        if (!warmed && session.current?.controller === controller) session.current = null;
+      .then((accepted) => {
+        if (accepted && !controller.signal.aborted && useDesktopModeStore.getState().mode === mode)
+          return prewarmDesktopControl(model, mode, controller.signal, disableThinking);
       })
       .catch(() => {
-        // An unavailable model must never interfere with mode selection.
+        // Preparation is optional and never changes the selected mode.
+      })
+      .finally(() => {
+        // Only coalesce in-flight work. Main knows if the model is still
+        // loaded and whether this prefix survived an idle unload.
         if (session.current?.controller === controller) session.current = null;
       });
   };
