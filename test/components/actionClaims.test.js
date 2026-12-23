@@ -25,6 +25,42 @@ const call = (name, extra = {}) => ({
 const sent = (name = "email_draft", extra = {}) =>
   call(name, { metadata: { status: "sent", ...extra } });
 
+test("only direct click sequences and affirmative completion reports need click receipts", async () => {
+  const { requestedClickSequence, claimsClickSequence, confirmedClicks } = await load();
+  assert.equal(requestedClickSequence("Please click A, then click B, then click C."), 3);
+  for (const text of [
+    "Click A",
+    'Click "Save then click Next"',
+    "How do I click A, then click B?",
+    "Click A, then click B if it appears.",
+  ])
+    assert.equal(requestedClickSequence(text), 0, text);
+  for (const reply of ["Done!", "I’ve clicked both buttons.", "Clicked A, then clicked B."]) {
+    assert.equal(claimsClickSequence(reply), true, reply);
+  }
+  for (const reply of [
+    "I clicked A.",
+    "I clicked A, then couldn't find B.",
+    "I clicked A, then stopped.",
+    "Click A and then click B.",
+    "I can’t confirm that both were clicked.",
+  ])
+    assert.equal(claimsClickSequence(reply), false, reply);
+  const clicks = call("desktop_action", {
+    arguments: JSON.stringify({ action: "act", steps: [{ type: "click" }, { type: "click" }] }),
+    metadata: { completedSteps: 1 },
+  });
+  assert.equal(confirmedClicks(clicks), 1);
+  for (const patch of [
+    { failed: true },
+    { arguments: "invalid" },
+    { name: "open_desktop_target" },
+    { metadata: { completedSteps: 1, preview: true } },
+    { metadata: { completedSteps: 1, pendingConfirmation: true } },
+  ])
+    assert.equal(confirmedClicks({ ...clicks, ...patch }), 0);
+});
+
 test("a send cannot back a claim that a note was created, this turn or earlier", async () => {
   for (const calls of ["turnCalls", "earlierCalls"]) {
     assert.equal(

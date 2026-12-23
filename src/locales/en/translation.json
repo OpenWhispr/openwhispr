@@ -6632,6 +6632,7 @@
     "openedTarget": "Opened {{target}}.",
     "previewInstantAction": "Preview only. Nothing changed.",
     "desktopRoutineIncomplete": "Routine stopped before all steps finished.",
+    "desktopStepsUnconfirmed": "I can’t confirm that all the steps were completed. Check the app before trying again.",
     "desktopRoutineSharingDisabled": "Turn on Screen Context in Voice Assistant settings to run this routine.",
     "desktopRoutineModeChanged": "The mode changed. Check the mode and try again.",
     "desktopTextInserted": "Text was inserted. Check the field before trying again.",

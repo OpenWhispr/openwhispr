@@ -3506,6 +3506,7 @@
     "openedTarget": "تم فتح {{target}}.",
     "previewInstantAction": "معاينة فقط. لم يتغير شيء.",
     "desktopRoutineIncomplete": "توقف الروتين قبل إتمام كل الخطوات.",
+    "desktopStepsUnconfirmed": "لا يمكنني تأكيد اكتمال جميع الخطوات. تحقّق من التطبيق قبل المحاولة مرة أخرى.",
     "desktopRoutineSharingDisabled": "فعّل سياق الشاشة في إعدادات المساعد الصوتي لتشغيل هذا الروتين.",
     "desktopRoutineModeChanged": "تغيّر الوضع. تحقّق من الوضع وحاول مجددًا.",
     "desktopTextInserted": "تم إدراج نص. تحقّق من الحقل قبل إعادة المحاولة.",

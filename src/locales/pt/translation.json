@@ -6292,6 +6292,7 @@
     "openedTarget": "{{target}} aberto.",
     "previewInstantAction": "Apenas prévia. Nenhuma alteração foi feita.",
     "desktopRoutineIncomplete": "A rotina parou antes de concluir todas as etapas.",
+    "desktopStepsUnconfirmed": "Não consigo confirmar se todas as etapas foram concluídas. Verifique o aplicativo antes de tentar novamente.",
     "desktopRoutineSharingDisabled": "Ative o contexto da tela nas configurações do assistente de voz para executar esta rotina.",
     "desktopRoutineModeChanged": "O modo mudou. Verifique o modo e tente novamente.",
     "desktopTextInserted": "O texto foi inserido. Confira o campo antes de tentar novamente.",

@@ -6632,6 +6632,7 @@
     "openedTarget": "{{target}} geöffnet.",
     "previewInstantAction": "Nur Vorschau. Es wurde nichts geändert.",
     "desktopRoutineIncomplete": "Die Routine wurde angehalten, bevor alle Schritte abgeschlossen waren.",
+    "desktopStepsUnconfirmed": "Ich kann nicht bestätigen, dass alle Schritte abgeschlossen wurden. Prüfe die App, bevor du es erneut versuchst.",
     "desktopRoutineSharingDisabled": "Aktiviere den Bildschirmkontext in den Einstellungen des Sprachassistenten, um diese Routine auszuführen.",
     "desktopRoutineModeChanged": "Der Modus wurde geändert. Prüfe den Modus und versuche es erneut.",
     "desktopTextInserted": "Text wurde eingefügt. Prüfe das Feld, bevor du es erneut versuchst.",

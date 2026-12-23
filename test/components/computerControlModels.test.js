@@ -27,6 +27,24 @@ test("control memory suggestions account for the installed sizes of catalog mode
   }
 });
 
+test("control trials inform the order only among eligible models that fit", async () => {
+  const { computerControlModels } = await import("../../src/models/computerControlModels.ts");
+  const catalog = require("../../src/models/modelRegistryData.json").localProviders.flatMap(
+    (p) => p.models
+  );
+  const qwen = "qwen3.5-9b-q4_k_m";
+  const gpt = "gpt-oss-20b-mxfp4";
+  const choices = (memoryGb, models = catalog) =>
+    computerControlModels(models, { platform: "win32", memoryGb }).map(({ model }) => model.id);
+  assert.deepEqual(choices(16), [small.id]);
+  assert.equal(choices(24)[0], qwen);
+  assert.ok(!choices(32).includes(gpt));
+  assert.deepEqual(choices(48), [qwen, gpt]);
+  const restricted = catalog.map((m) => (m.id === qwen ? { ...m, supportsTools: false } : m));
+  assert.equal(choices(48, restricted)[0], gpt);
+  assert.ok(!choices(48, restricted).includes(qwen));
+});
+
 test("local desktop suggestions respect memory, drafts and explicit model capabilities", async () => {
   const { computerControlModels } = await import("../../src/models/computerControlModels.ts");
   const models = [

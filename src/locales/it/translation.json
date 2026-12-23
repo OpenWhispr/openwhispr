@@ -6286,6 +6286,7 @@
     "openedTarget": "Aperto {{target}}.",
     "previewInstantAction": "Solo anteprima. Nessuna modifica effettuata.",
     "desktopRoutineIncomplete": "La routine si è interrotta prima del completamento di tutti i passaggi.",
+    "desktopStepsUnconfirmed": "Non posso confermare che tutti i passaggi siano stati completati. Controlla l’app prima di riprovare.",
     "desktopRoutineSharingDisabled": "Attiva il contesto dello schermo nelle impostazioni dell’assistente vocale per eseguire la routine.",
     "desktopRoutineModeChanged": "La modalità è cambiata. Controllala e riprova.",
     "desktopTextInserted": "Testo inserito. Controlla il campo prima di riprovare.",

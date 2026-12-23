@@ -1167,6 +1167,73 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
 });
 
+test("sequential click replies require receipts before display, persistence or speech, without retrying", async (t) => {
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+    electronAPI: { desktopAgent: { openTarget() {}, runPlan() {} } },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-4b-q4_k_m",
+    voiceAgentScreenContext: true,
+  });
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const claim = "✅ I clicked “Continue” and then “Confirm”.";
+  const partial = "I clicked Continue, but I couldn't find Confirm.";
+  const warning =
+    "I can’t confirm that all the steps were completed. Check the app before trying again.";
+  let streams = 0;
+  let batches, answer;
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (_m, _n, _p, config) {
+    streams++;
+    let id = 0;
+    for (const batch of [[], ...batches]) {
+      const steps = batch.map((type) => ({ type, elementId: 1 }));
+      const args = steps.length ? { action: "act", steps } : { action: "observe" };
+      const call = { id: String(++id), name: "desktop_action", arguments: JSON.stringify(args) };
+      yield { type: "tool_calls", calls: [call] };
+      yield {
+        type: "tool_result",
+        callId: call.id,
+        toolName: call.name,
+        metadata: steps.length ? { completedSteps: steps.length } : { elementCount: 2 },
+      };
+    }
+    assert.equal(config.isUnbackedClaim(answer), false, "no retry with executable tools");
+    yield { type: "content", text: answer.slice(0, 20) };
+    yield { type: "content", text: answer.slice(20) };
+    yield { type: "done", finishReason: "stop" };
+  });
+  const request = "Click Continue, then click Confirm.";
+  const cases = [
+    ["background", [["click"]], claim, warning],
+    ["control", [["click", "wait"]], claim, warning],
+    ["control", [["click"]], partial, partial],
+    ["control", [["click"], ["click"]], claim, claim],
+    ["control", [["click", "click"]], claim, claim],
+    ["preview", [], "Preview complete.", "Preview complete."],
+  ];
+  for (const [mode, calls, text, expected] of cases) {
+    useDesktopModeStore.setState({ mode });
+    batches = calls;
+    answer = text;
+    const spoken = [];
+    await fixture.engine.send(request, [{ id: "u", role: "user", content: request }], {
+      voice: {
+        replyLanguage: "en",
+        speech: { onText: (part) => spoken.push(part), onToolCalls() {}, onEnd() {} },
+      },
+    });
+    assert.equal(fixture.messages().at(-1).content, expected);
+    assert.equal(fixture.writes.at(-1), expected);
+    assert.equal(spoken.join(""), expected);
+  }
+  assert.equal(streams, cases.length);
+});
+
 test("local desktop requests use the selected model's tools without disrupting ordinary questions", async (t) => {
   const fixture = await setup(t, {
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },

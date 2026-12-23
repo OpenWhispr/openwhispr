@@ -318,6 +318,49 @@ function wentTo(call: ToolCallInfo, destination: string | null): boolean {
   return sent.includes(named) || named.includes(sent);
 }
 
+// A completed batch proves only its own steps. Keep this separate from the
+// retryable claim check: repeating even one successful click can be destructive.
+export function requestedClickSequence(text: string): number {
+  if (text.length > MAX_CHECKED_CHARS) return 0;
+  const request = text.replace(QUOTED, '""').trim();
+  if (!/^(?:(?:can|would|could) you )?(?:please,? )?click\s/i.test(request)) return 0;
+  if (/\b(?:if|unless|instead|or)\b/i.test(request)) return 0;
+  const next = request.match(/\bthen\s+click\s/gi);
+  return next ? next.length + 1 : 0;
+}
+
+export function confirmedClicks(call: ToolCallInfo): number {
+  if (call.name !== "desktop_action" || call.status !== "completed" || call.failed) return 0;
+  const data = call.metadata;
+  if (!data || Array.isArray(data) || data.preview || data.pendingConfirmation) return 0;
+  const count = data.completedSteps;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1) return 0;
+  try {
+    const { action, steps } = JSON.parse(call.arguments);
+    if (action === "act" && Array.isArray(steps)) {
+      return steps.slice(0, count).filter((step) => step?.type === "click").length;
+    }
+  } catch {
+    // Missing or malformed arguments cannot establish what was clicked.
+  }
+  return 0;
+}
+
+export function claimsClickSequence(text: string): boolean {
+  if (text.length > MAX_CHECKED_CHARS) return false;
+  const reply = ownWords(text, false).trim();
+  if (/\b(?:but|however|couldn['’]t|can['’]t|cannot|not|failed|unable|stopped|only)\b/i.test(reply))
+    return false;
+  return (
+    /^\W*(?:all done|done|completed|both (?:steps|buttons) (?:completed|clicked))\W*$/i.test(
+      reply
+    ) ||
+    /^\W*(?:i(?:['’]ve| have)?\s+)?(?:successfully\s+)?clicked\s+(?:both\b|[^.!?\n]*?\bthen\b)/i.test(
+      reply
+    )
+  );
+}
+
 export interface ClaimContext {
   /** Calls of this turn, not ones a regenerate carried over. */
   turnCalls: ReadonlyArray<ToolCallInfo>;

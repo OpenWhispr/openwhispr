@@ -169,7 +169,12 @@ import {
   type HistoryMessage,
   type ToolHistory,
 } from "./historyMessages";
-import { isUnbackedClaim } from "./actionClaims";
+import {
+  claimsClickSequence,
+  confirmedClicks,
+  isUnbackedClaim,
+  requestedClickSequence,
+} from "./actionClaims";
 import { readCaretResponse } from "./caretResponse";
 import type { ContainerScope } from "../../types/chat";
 import type { NoteAttendeesRequest } from "../../types/connectors";
@@ -2159,6 +2164,30 @@ export function createChatTurnEngine(
           );
         }
 
+        const requestedClicks =
+          desktopControlActive &&
+          (desktopMode.mode === "control" || desktopMode.mode === "background")
+            ? requestedClickSequence(userText)
+            : 0;
+        let holdReply = requestedClicks > 0;
+        let heldReply = "";
+        const appendReply = (text: string) => {
+          replaceAskedReply();
+          if (afterToolCall && rawContent && !/\s$/.test(rawContent)) rawContent += "\n\n";
+          afterToolCall = false;
+          rawContent += text;
+          fullContent = responseContent();
+          tellSpeech();
+          scheduleContentFlush();
+        };
+        // Keep an unverified completion out of speech, the UI and checkpoints.
+        // A later batch may still finish the request without a model retry.
+        const releaseReply = (final: boolean) => {
+          if (!heldReply) return;
+          if (!claimsClickSequence(heldReply)) appendReply(heldReply);
+          else if (final) appendReply(t("agentWindow.desktopStepsUnconfirmed"));
+          heldReply = "";
+        };
         for await (const chunk of stream) {
           // Nothing a cancelled turn streams afterwards is shown or kept.
           if (cancelled()) {
@@ -2166,19 +2195,15 @@ export function createChatTurnEngine(
             break;
           }
           if (chunk.type === "content") {
-            replaceAskedReply();
-            if (afterToolCall && rawContent && !/\s$/.test(rawContent)) rawContent += "\n\n";
-            afterToolCall = false;
-            rawContent += chunk.text;
-            fullContent = responseContent();
-            tellSpeech();
-            scheduleContentFlush();
+            if (holdReply) heldReply += chunk.text;
+            else appendReply(chunk.text);
           } else if (chunk.type === "reasoning") {
             if (reasoningAfterToolCall && reasoning && !/\s$/.test(reasoning)) reasoning += "\n\n";
             reasoningAfterToolCall = false;
             reasoning += chunk.text;
             scheduleContentFlush();
           } else if (chunk.type === "unbacked_claim") {
+            releaseReply(false);
             if (chunk.retry) {
               askedAgainFrom = stepTextStart;
               flushContentNow();
@@ -2186,6 +2211,7 @@ export function createChatTurnEngine(
               unbackedClaim = true;
             }
           } else if (chunk.type === "tool_calls") {
+            releaseReply(false);
             replaceAskedReply();
             afterToolCall = true;
             reasoningAfterToolCall = true;
@@ -2240,6 +2266,12 @@ export function createChatTurnEngine(
                   }
                 : tc
             );
+            if (holdReply) {
+              const count = toolCalls
+                .slice(carriedCallCount)
+                .reduce((n, call) => n + confirmedClicks(call), 0);
+              holdReply = count < requestedClicks;
+            }
             flushContentNow();
             setAgentState("streaming");
             completeToolActivity();
@@ -2261,6 +2293,7 @@ export function createChatTurnEngine(
           return;
         }
 
+        releaseReply(true);
         // Asked again and nothing came back: the first answer stands, noted.
         keepAskedReply();
 
