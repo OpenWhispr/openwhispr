@@ -857,6 +857,19 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     setChunkProgress(null);
     setDiarizationWarning(false);
 
+    const fail = (message: string) => {
+      setError(message);
+      setState("error");
+      // The page may have been left meanwhile, and its error went with it.
+      if (!mountedRef.current) {
+        toast({
+          title: t("notes.upload.transcriptionFailed"),
+          description: `${currentFile.name}: ${message}`,
+          variant: "destructive",
+        });
+      }
+    };
+
     // Managed, local, OpenRouter and Sarvam uploads go out in pieces, and a single piece
     // reports nothing until it is done, so the simulated bar covers it.
     const uploadsPieces = managedActive || uploadInPieces;
@@ -946,14 +959,13 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       } else {
         setProgress(0);
         const errorKey = transcriptionErrorKey(res);
-        setError(
+        fail(
           errorKey
             ? t(`notes.upload.${errorKey}`)
             : res.messageKey
               ? describeProviderError({ ...res, message: res.error }, t).description
               : res.error || t("notes.upload.transcriptionFailed")
         );
-        setState("error");
       }
     } catch (err) {
       if (runId !== runIdRef.current) return;
@@ -963,15 +975,14 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       setProgress(0);
       const errorKey = transcriptionErrorKey(err);
       if (errorKey) {
-        setError(t(`notes.upload.${errorKey}`));
+        fail(t(`notes.upload.${errorKey}`));
       } else {
-        setError(
+        fail(
           err instanceof Error
             ? describeProviderError(err, t).description
             : t("notes.upload.errorOccurred")
         );
       }
-      setState("error");
     } finally {
       if (activeRequestIdRef.current === requestId) activeRequestIdRef.current = null;
     }

@@ -19,6 +19,7 @@ async function setup(t) {
     buttons: [],
     calls: [],
     pending: [],
+    toasts: [],
     selection: ["/tmp/hour.wav"],
     size: 115 * 1024 * 1024,
     usage: { hasPaidAccessOptimistic: false },
@@ -47,7 +48,8 @@ async function setup(t) {
     cachePrefix: "openwhispr-enterprise-upload-ui-",
     noExternal: ["react-i18next"],
     mockModules: {
-      "/ui/useToast": "export const useToast = () => ({ toast: () => {} });",
+      "/ui/useToast":
+        "export const useToast = () => ({ toast: (props) => globalThis.__enterpriseUpload.toasts.push(props) });",
       "react-i18next": `const t=(key, options)=>key+(options ? JSON.stringify(options) : ""); export const useTranslation=()=>({t}); export const initReactI18next={type:"3rdParty",init(){}};`,
       "/hooks/useAuth": "export const useAuth=()=>({isSignedIn:true});",
       "/hooks/useUsage": "export const useUsage=()=>globalThis.__enterpriseUpload.usage;",
@@ -136,9 +138,9 @@ async function setup(t) {
       for (const callback of listeners)
         callback({ stage: "transcribing", chunksCompleted, chunksTotal });
     });
-  const finish = async (pending) =>
+  const finish = async (pending, result = { success: true, text: "Enterprise transcript" }) =>
     React.act(async () => {
-      fixture.pending.shift()({ success: true, text: "Enterprise transcript" });
+      fixture.pending.shift()(result);
       await pending;
       await new Promise(setImmediate);
     });
@@ -273,4 +275,33 @@ test("managed uploads under the endpoint cap keep the progress bar moving until 
   await React.act(() => new Promise((resolve) => setTimeout(resolve, 600)));
   assert.equal(width(), 67.5);
   await f.finish(pending);
+});
+
+test("an upload that fails after its page is left says so in a toast", async (t) => {
+  const f = await setup(t);
+  let pending;
+  const start = async () => {
+    await React.act(async () => f.click("notes.upload.browseFiles"));
+    await React.act(async () => {
+      pending = f.click("notes.upload.transcribe");
+    });
+  };
+
+  await f.render("enterprise");
+  await start();
+  await f.finish(pending, { success: false, error: "Damaged audio" });
+  assert.match(f.container.textContent, /Damaged audio/);
+  assert.deepEqual(f.fixture.toasts, []);
+
+  await f.render("openwhispr");
+  await start();
+  await f.render("local");
+  await f.finish(pending, { success: false, error: "Damaged audio" });
+  assert.deepEqual(f.fixture.toasts, [
+    {
+      title: "notes.upload.transcriptionFailed",
+      description: "hour.wav: Damaged audio",
+      variant: "destructive",
+    },
+  ]);
 });

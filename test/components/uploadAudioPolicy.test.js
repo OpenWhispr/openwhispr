@@ -225,6 +225,7 @@ test("main policy refusals appear in Spanish upload errors", async (t) => {
       getSettings: () => ({}),
       downloadedTempPath: null,
       runIdRef: { current: 0 },
+      mountedRef: { current: true },
       captureInferenceOwner: () => () => true,
       activeRequestIdRef: { current: null },
       crypto: { randomUUID: () => "upload-request" },
