@@ -4028,7 +4028,17 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Tester la vitesse en local",
+      "hint": "Charge le modèle sélectionné et chronomètre un court test, sans accéder à l’écran ni effectuer d’actions.",
+      "result": "Test terminé en {{seconds}} s, démarrage du modèle compris. Une tâche complète peut prendre plus de temps.",
+      "timeout": "Aucun résultat après 30 secondes. Le contrôle de cet ordinateur peut être lent.",
+      "failed": "Impossible de tester le modèle sélectionné. Vérifiez les paramètres du modèle local.",
+      "busy": "Un autre modèle est chargé. Réessayez une fois qu’il aura été déchargé."
+    },
     "computerControl": {
+      "windowsWarning": "Le contrôle local de l’ordinateur sous Windows est expérimental. Sur le processeur, même une action simple peut prendre plus d’une minute, y compris en cas d’échec de l’accélération GPU.",
+      "tryGpu": "Essayez l’accélération GPU si votre PC la prend en charge.",
       "title": "Contrôle de l’ordinateur",
       "hint": "L’assistant utilise les données d’accessibilité pour actionner les commandes. Un modèle de vision est nécessaire pour lire les captures d’écran.",
       "unsupported": "Pas de contrôle de l’ordinateur",

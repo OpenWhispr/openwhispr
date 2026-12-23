@@ -1606,14 +1606,16 @@ class LlamaServerManager {
   }
 
   getStatus() {
+    const running = this.ready && isLiveChild(this.process);
+    const backend = running ? this.activeBackend : null;
     return {
       available: this.isAvailable(),
-      running: this.ready && this.process !== null,
+      running,
       port: this.port,
       modelPath: this.modelPath,
       modelName: this.modelPath ? path.basename(this.modelPath, ".gguf") : null,
-      backend: this.activeBackend,
-      gpuAccelerated: this.activeBackend === "vulkan" || this.activeBackend === "metal",
+      backend,
+      gpuAccelerated: backend === "vulkan" || backend === "metal",
       gpuFailed: this.gpuFallbackFailed,
       gpuFailReason: this.gpuFallbackReason,
     };

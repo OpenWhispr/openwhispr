@@ -1180,6 +1180,38 @@ function makeLadder(shouldFail, { contextSize = 32768 } = {}) {
 
 const BINARIES = { vulkan: "/bin/vulkan", cpu: "/bin/cpu" };
 
+test("llama status only reports an active backend for a live, ready server", () => {
+  const manager = new LlamaServerManager();
+  manager.isAvailable = () => true;
+  manager.modelPath = "/models/main.gguf";
+  manager.activeBackend = "vulkan";
+  manager.process = {};
+  const status = () => {
+    const { running, backend, gpuAccelerated } = manager.getStatus();
+    return { running, backend, gpuAccelerated };
+  };
+  const inactive = { running: false, backend: null, gpuAccelerated: false };
+  assert.deepEqual(status(), inactive);
+  manager.ready = true;
+  assert.equal(manager.getStatus().modelName, "main");
+  assert.deepEqual(status(), { running: true, backend: "vulkan", gpuAccelerated: true });
+
+  // A crash marks the process exited before close drains stdio and clears the handle.
+  manager.process.exitCode = 1;
+  assert.deepEqual(status(), inactive);
+  manager.process = null;
+  manager.ready = false;
+  assert.deepEqual(status(), inactive);
+
+  manager.process = {};
+  manager.ready = true;
+  manager.activeBackend = "cpu";
+  manager._recordGpuFallback("driver unavailable");
+  assert.deepEqual(status(), { running: true, backend: "cpu", gpuAccelerated: false });
+  assert.equal(manager.getStatus().gpuFailed, true);
+  assert.equal(manager.getStatus().gpuFailReason, "driver unavailable");
+});
+
 test("stop during a retry port scan prevents another backend launch", async () => {
   const { manager, attempts, baseArgs, options } = makeLadder(() => true);
   manager.findAvailablePort = async () => {

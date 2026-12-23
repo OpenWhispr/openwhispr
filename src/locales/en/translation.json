@@ -4020,7 +4020,17 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Test local speed",
+      "hint": "Loads the selected model and times a short sample. No screen access or actions.",
+      "result": "Sample completed in {{seconds}} s, including model startup. Full tasks may take longer.",
+      "timeout": "No result in 30 seconds. Computer control may be slow on this PC.",
+      "failed": "Couldn’t test the selected model. Check the local model settings.",
+      "busy": "Another model is loaded. Try again when it unloads."
+    },
     "computerControl": {
+      "windowsWarning": "Local computer control on Windows is experimental. Even simple actions can take over a minute on the CPU, including when GPU acceleration fails.",
+      "tryGpu": "Try GPU acceleration if your PC supports it.",
       "title": "Computer control",
       "hint": "The assistant uses accessibility data to operate controls. Reading screenshots requires a vision model.",
       "unsupported": "No computer control",

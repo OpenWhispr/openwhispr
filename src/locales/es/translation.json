@@ -3980,7 +3980,17 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Probar la velocidad local",
+      "hint": "Carga el modelo seleccionado y mide la duración de una prueba breve. No accede a la pantalla ni realiza acciones.",
+      "result": "La prueba tardó {{seconds}} s, incluido el inicio del modelo. Las tareas completas pueden tardar más.",
+      "timeout": "No hubo respuesta en 30 segundos. El control del equipo puede ser lento en este PC.",
+      "failed": "No se pudo probar el modelo seleccionado. Revisa la configuración del modelo local.",
+      "busy": "Hay otro modelo cargado. Vuelve a intentarlo cuando se libere de la memoria."
+    },
     "computerControl": {
+      "windowsWarning": "El control local del equipo en Windows es experimental. Con la CPU, hasta las acciones sencillas pueden tardar más de un minuto, incluso si falla la aceleración por GPU.",
+      "tryGpu": "Prueba la aceleración por GPU si tu equipo la admite.",
       "title": "Control del equipo",
       "hint": "El asistente usa datos de accesibilidad para manejar los controles. Para leer capturas de pantalla se necesita un modelo de visión.",
       "unsupported": "Sin control del equipo",

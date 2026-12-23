@@ -4020,7 +4020,17 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Lokale Geschwindigkeit testen",
+      "hint": "Lädt das ausgewählte Modell und misst die Dauer eines kurzen Tests. Kein Bildschirmzugriff und keine Aktionen.",
+      "result": "Der Test dauerte inklusive Modellstart {{seconds}} s. Vollständige Aufgaben können länger dauern.",
+      "timeout": "Nach 30 Sekunden lag kein Ergebnis vor. Die Computersteuerung kann auf diesem PC langsam sein.",
+      "failed": "Das ausgewählte Modell konnte nicht getestet werden. Prüfe die lokalen Modelleinstellungen.",
+      "busy": "Ein anderes Modell ist geladen. Versuche es erneut, sobald es entladen ist."
+    },
     "computerControl": {
+      "windowsWarning": "Die lokale Computersteuerung unter Windows ist experimentell. Auf der CPU können selbst einfache Aktionen über eine Minute dauern, auch wenn die GPU-Beschleunigung ausfällt.",
+      "tryGpu": "Probiere die GPU-Beschleunigung aus, wenn dein PC sie unterstützt.",
       "title": "Computersteuerung",
       "hint": "Der Assistent nutzt Daten der Bedienungshilfen, um Steuerelemente zu bedienen. Zum Lesen von Screenshots ist ein Vision-Modell erforderlich.",
       "unsupported": "Keine Computersteuerung",

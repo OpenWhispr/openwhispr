@@ -75,8 +75,10 @@ test("browsing a computer control choice opens its provider without changing the
   const { dom, container, render } = await mountAuditDom(t);
   const selections = [];
   dom.electronAPI = {
+    getPlatform: () => "win32",
     getComputerProfile: async () => ({ platform: "win32", arch: "x64", memoryGb: 24 }),
-    modelGetAll: async () => [{ id: small.id, isDownloaded: true }],
+    modelGetAll: async () =>
+      [small.id, "qwen3.5-2b-q4_k_m"].map((id) => ({ id, isDownloaded: true })),
     modelGetActiveDownloads: async () => [],
     onModelDownloadProgress: () => () => {},
   };
@@ -85,6 +87,8 @@ test("browsing a computer control choice opens its provider without changing the
     mockModules: {
       "react-i18next": "export const useTranslation = () => ({t: key => key});",
       "/ui/dialog": "export const ConfirmDialog = () => null;",
+      "/ControlCalibration":
+        "export const ControlCalibration = ({ scope, model }) => 'calibrate ' + scope + ' ' + model;",
       "/ui/useToast": "export const useToast = () => ({toast(){}});",
       "/i18n": 'export const normalizeUiLanguage = v => v || "en"; export default {language:"en"};',
     },
@@ -100,14 +104,14 @@ test("browsing a computer control choice opens its provider without changing the
     },
     { id: "mistral", name: "Mistral", models: [large] },
   ];
-  function Settings({ scope }) {
+  function Settings({ scope, model = small.id }) {
     const [selectedProvider, onProviderSelect] = React.useState("qwen");
     return React.createElement(Picker, {
       modelType: "llm",
       providers,
       selectedProvider,
       onProviderSelect,
-      selectedModel: small.id,
+      selectedModel: model,
       selectionScope: scope,
       onModelSelect: (id) => selections.push(id),
     });
@@ -115,7 +119,9 @@ test("browsing a computer control choice opens its provider without changing the
   await render(React.createElement(Settings, { scope: "dictationAgent" }));
   const choice = (name) =>
     [...container.querySelectorAll("button")].find((b) => b.textContent.startsWith(name));
-  assert.match(container.textContent, /computerControl.slow/);
+  assert.match(container.textContent, /computerControl.windowsWarning/);
+  assert.doesNotMatch(container.textContent, /computerControl.slow/);
+  assert.ok(container.textContent.includes("calibrate dictationAgent " + small.id));
   assert.match(container.textContent, /computerControl.unsupported/);
   assert.doesNotMatch(container.textContent, /common.recommended/);
   assert.equal(choice("Tiny"), undefined);
@@ -140,11 +146,57 @@ test("browsing a computer control choice opens its provider without changing the
   assert.equal(choice("Large"), undefined);
   assert.ok(choice("Small"));
   await React.act(async () => managed(false));
-  assert.doesNotMatch(container.textContent, /computerControl/);
+  assert.doesNotMatch(container.textContent, /computerControl|calibrate/);
   await React.act(async () => policy.setState({ status: "unmanaged", policy: null }));
   await render(React.createElement(Settings, { scope: "chatIntelligence" }));
   assert.ok(choice("Large"));
+  assert.ok(container.textContent.includes("calibrate chatIntelligence " + small.id));
+  await render(
+    React.createElement(Settings, { scope: "chatIntelligence", model: "qwen3.5-2b-q4_k_m" })
+  );
+  assert.doesNotMatch(container.textContent, /calibrate/);
   await render(React.createElement(Settings, { scope: "dictationCleanup" }));
-  assert.doesNotMatch(container.textContent, /computerControl/);
+  assert.doesNotMatch(container.textContent, /computerControl|calibrate/);
   assert.deepEqual(selections, []);
 });
+
+for (const platform of ["win32", "linux", "darwin"]) {
+  test(`screen permission warns only for local Windows control before opt-in on ${platform}`, async (t) => {
+    const { dom, container, render } = await mountAuditDom(t);
+    dom.electronAPI.getPlatform = () => platform;
+    const vite = await createRendererServer(t, {
+      mockModules: {
+        "/hooks/useScreenRecordingPermission":
+          "export const useScreenRecordingPermission = () => ({ supported: true });",
+        "./InferenceConfigEditor": "export default () => null;",
+        "../ui/PromptStudio": "export default () => null;",
+      },
+    });
+    const { default: AgentSettings } = await vite.ssrLoadModule(
+      "/components/settings/DictationAgentSettings.tsx"
+    );
+    const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+    const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
+    useSettingsStore.setState({
+      useDictationAgent: true,
+      voiceAgentScreenContext: false,
+      dictationAgentMode: "local",
+      dictationAgentProvider: "qwen",
+      dictationAgentModel: small.id,
+    });
+    await render(React.createElement(AgentSettings));
+    const warning = () => container.querySelector("[data-windows-control-warning]");
+    assert.equal(!!warning(), platform === "win32");
+    assert.equal(useSettingsStore.getState().voiceAgentScreenContext, false);
+    await React.act(async () => useSettingsStore.setState({ voiceAgentScreenContext: true }));
+    assert.equal(warning(), null);
+    await React.act(async () =>
+      useSettingsStore.setState({
+        voiceAgentScreenContext: false,
+        dictationAgentMode: "openwhispr",
+      })
+    );
+    assert.equal(warning(), null);
+  });
+}

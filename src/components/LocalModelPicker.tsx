@@ -8,6 +8,9 @@ import ModelCardList, { type ModelCardOption } from "./ui/ModelCardList";
 import { usePanelVisible } from "./ui/usePanelVisible";
 import { useDialogs } from "../hooks/useDialogs";
 import { useComputerProfile } from "../hooks/useComputerProfile";
+import { getCachedPlatform } from "../utils/platform";
+import { WindowsControlWarning } from "./WindowsControlWarning";
+import { ControlCalibration } from "./ControlCalibration";
 import { classifyMachine } from "../config/localSetup";
 import localSetup from "../models/localSetupTable.json" with { type: "json" };
 import { localToolSupport } from "../models/localToolSupport";
@@ -117,18 +120,20 @@ function ComputerControlChoices({
   const profile = useComputerProfile();
   const choices = computerControlModels(models, profile);
   if (!choices) return null;
+  const windows = getCachedPlatform() === "win32";
   const machine = profile && localSetup.machines[classifyMachine(profile)];
   const slow = machine && "reason" in machine.assistant && machine.assistant.reason === "tooSlow";
 
   return (
     <div className="mb-3 space-y-1.5 rounded-lg border border-default p-3 text-xs text-secondary">
       <h5 className="font-medium text-primary">{t("models.computerControl.title")}</h5>
+      {windows && <WindowsControlWarning suggestGpu />}
       <p>{t("models.computerControl.hint")}</p>
       {!profile?.memoryGb ? (
         <p>{t("models.computerControl.unknown")}</p>
       ) : !choices.length ? (
         <p>{t("models.computerControl.memory")}</p>
-      ) : slow ? (
+      ) : slow && !windows ? (
         <p>{t("models.computerControl.slow")}</p>
       ) : null}
       <div className="flex flex-wrap gap-2">
@@ -438,6 +443,14 @@ export default function LocalModelPicker({
     isDesktopControlAllowed(policy);
   const candidates =
     showControl && visible ? allModels.filter((model) => modelAllowed(model.id)) : [];
+  const canCalibrate =
+    downloadedModels?.has(selectedModel) &&
+    candidates.some(
+      (model) =>
+        model.id === selectedModel &&
+        !model.legacy &&
+        localToolSupport(model.id, model.supportsTools).supportsTools
+    );
   const modelList = useRef<HTMLDivElement>(null);
   const browseModel = (id: string) => {
     const provider = listedProviders.find((p) => p.models.some((m) => m.id === id));
@@ -457,6 +470,13 @@ export default function LocalModelPicker({
     <div className={className}>
       {candidates.length > 0 && (
         <ComputerControlChoices models={candidates} onBrowse={browseModel} />
+      )}
+      {showControl && canCalibrate && getCachedPlatform() === "win32" && (
+        <ControlCalibration
+          key={`${selectionScope}:${selectedModel}`}
+          scope={selectionScope}
+          model={selectedModel}
+        />
       )}
       <ProviderTabs
         providers={listedProviders}

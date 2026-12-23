@@ -17,6 +17,7 @@ import {
   Zap,
 } from "../icons";
 import { cn } from "../lib/utils";
+import { WindowsControlWarning } from "../WindowsControlWarning";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -153,7 +154,8 @@ export function DesktopModeSelector({
   const [missingAccessibility, setMissingAccessibility] = useState(false);
   const [missingScreenRecording, setMissingScreenRecording] = useState(false);
   const reqRef = useRef(0);
-  const isMac = getCachedPlatform() === "darwin";
+  const platform = getCachedPlatform();
+  const isMac = platform === "darwin";
 
   const replayRoutine = async (id: string) => {
     const desktop = window.electronAPI?.desktopAgent;
@@ -263,6 +265,11 @@ export function DesktopModeSelector({
   const tools = localModel?.tier === "capable" || localModel?.tier === "experimental";
   const screenNotice = tools ? localModel.screenNotice : undefined;
   const unavailable = mode !== "assist" && localModel && (!tools || !!screenNotice);
+  const windowsLocal = tools && platform === "win32";
+  const performanceNotice =
+    windowsLocal && mode !== "assist" && !unavailable
+      ? t("models.computerControl.windowsWarning")
+      : undefined;
   const chipLabel = unavailable
     ? t("agentWindow.desktopModes.modelUnavailable")
     : scopedApp
@@ -295,7 +302,8 @@ export function DesktopModeSelector({
       <DropdownMenuTrigger
         data-desktop-mode-trigger={mode}
         aria-label={t("agentWindow.desktopModes.ariaLabel", { mode: chipLabel })}
-        title={chipTitle}
+        aria-description={performanceNotice}
+        title={performanceNotice ? `${chipTitle}\n${performanceNotice}` : chipTitle}
         className={cn(
           "flex h-7 min-w-0 shrink items-center gap-1 overflow-hidden rounded-full border border-default bg-surface-secondary px-2 text-xs text-secondary transition-colors hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40",
           mode === "control" &&
@@ -312,7 +320,7 @@ export function DesktopModeSelector({
           ) : (
             <ModeIcon mode={mode} size={12} />
           ))}
-        {(needsPermission || unavailable) && (
+        {(needsPermission || unavailable || performanceNotice) && (
           <AlertTriangle
             size={11}
             data-desktop-mode-permission-indicator={needsPermission || undefined}
@@ -330,8 +338,9 @@ export function DesktopModeSelector({
         {localModel && (
           <div
             data-desktop-model={localModel.tier}
-            className="mx-1.5 mb-1.5 rounded-lg border border-default bg-surface-secondary p-2 text-xs"
+            className="mx-1.5 mb-1.5 space-y-1.5 rounded-lg border border-default bg-surface-secondary p-2 text-xs"
           >
+            {windowsLocal && <WindowsControlWarning />}
             {screenNotice && (
               <>
                 <p className="leading-snug text-primary">{t(screenNotice)}</p>

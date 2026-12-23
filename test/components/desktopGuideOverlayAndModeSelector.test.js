@@ -231,11 +231,13 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
       )
     );
   const banner = () => happyWindow.document.body.querySelector("[data-desktop-model]");
+  const warning = () => happyWindow.document.body.querySelector("[data-windows-control-warning]");
   const view = () => act(async () => banner().querySelector('[role="menuitem"]').click());
   assert.match(trigger.textContent, /unavailable/i);
   assert.doesNotMatch(trigger.title, /Drive cursor/);
   await open();
   assert.equal(banner().dataset.desktopModel, "unsupported");
+  assert.equal(warning(), null);
   assert.match(banner().textContent, /View recommended models/);
   await view();
   assert.deepEqual(opened, ["dictationAgent"]);
@@ -244,6 +246,9 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   assert.equal(trigger.textContent, "Control");
   await open();
   assert.equal(banner().dataset.desktopModel, "experimental");
+  assert.match(warning().textContent, /over a minute/);
+  assert.match(trigger.title, /over a minute/);
+  assert.match(trigger.getAttribute("aria-description"), /over a minute/);
   await view();
   assert.deepEqual(opened, ["dictationAgent", "agentMode"]);
   await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: false }));
@@ -271,6 +276,7 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   await open();
   assert.equal(banner().dataset.desktopModel, "capable");
   assert.match(banner().textContent, /screenshots/);
+  assert.match(warning().textContent, /CPU.*GPU/);
   await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: false }));
   assert.match(trigger.title, /screen context/);
   assert.match(trigger.textContent, /unavailable/i);
@@ -281,6 +287,8 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   await open();
   await render({ imageSupport, hasScreenContext: true });
   assert.equal(banner(), null);
+  assert.equal(warning(), null);
+  assert.doesNotMatch(trigger.title, /over a minute/);
   await render({ imageSupport, hasScreenContext: false });
   assert.equal(banner().dataset.desktopModel, "capable");
   assert.equal(trigger.textContent, "Control");
@@ -306,6 +314,7 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   assert.match(trigger.title, /isn't downloaded/);
   await act(async () => usePolicyStore.setState({ status: "loading" }));
   assert.equal(banner().dataset.desktopModel, "blocked");
+  assert.equal(warning(), null);
   assert.equal(banner().querySelector('[role="menuitem"]'), null);
   await act(async () => usePolicyStore.setState({ status: "unmanaged" }));
   assert.equal(banner().dataset.desktopModel, "missing");

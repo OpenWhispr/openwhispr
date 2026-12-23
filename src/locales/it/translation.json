@@ -3928,7 +3928,17 @@
     }
   },
   "models": {
+    "controlCalibration": {
+      "start": "Verifica velocità locale",
+      "hint": "Carica il modello selezionato e misura la durata di un breve test. Non accede allo schermo né esegue azioni.",
+      "result": "Test completato in {{seconds}} s, incluso l’avvio del modello. Le attività complete possono richiedere più tempo.",
+      "timeout": "Nessun risultato dopo 30 secondi. Il controllo del computer potrebbe essere lento su questo PC.",
+      "failed": "Impossibile verificare il modello selezionato. Controlla le impostazioni del modello locale.",
+      "busy": "È già caricato un altro modello. Riprova quando sarà stato rimosso dalla memoria."
+    },
     "computerControl": {
+      "windowsWarning": "Il controllo locale del computer su Windows è sperimentale. Con la CPU, anche le azioni semplici possono richiedere più di un minuto, anche se l’accelerazione GPU non funziona.",
+      "tryGpu": "Prova l’accelerazione GPU se il tuo PC la supporta.",
       "title": "Controllo del computer",
       "hint": "L’assistente usa i dati di accessibilità per azionare i controlli. Per leggere gli screenshot serve un modello di visione.",
       "unsupported": "Nessun controllo del computer",
