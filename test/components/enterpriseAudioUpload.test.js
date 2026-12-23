@@ -15,11 +15,13 @@ async function setup(t) {
     delete globalThis.__enterpriseUpload;
   });
   const listeners = new Set();
+  const scopeListeners = new Set();
   const fixture = {
     buttons: [],
     calls: [],
     pending: [],
     toasts: [],
+    saves: [],
     selection: ["/tmp/hour.wav"],
     size: 115 * 1024 * 1024,
     usage: { hasPaidAccessOptimistic: false },
@@ -39,6 +41,12 @@ async function setup(t) {
           return () => listeners.delete(callback);
         },
         cancelUploadTranscription() {},
+        getNoteWriteGuard: async () => ({ accountId: "account-a", authGeneration: 1 }),
+        getActiveAccountScope: async () => ({ accountId: "account-a", authGeneration: 1 }),
+        onActiveAccountScopeChanged: (callback) => {
+          scopeListeners.add(callback);
+          return () => scopeListeners.delete(callback);
+        },
         cancelUrlDownload() {},
       },
     },
@@ -63,7 +71,7 @@ async function setup(t) {
         export function transcribeFileWithSpeakers(...args){ const f=globalThis.__enterpriseUpload; f.calls.push(args); return new Promise(resolve=>f.pending.push(resolve)); }
       `,
       "/services/uploadNotes":
-        "export const saveUploadNote=async()=>({success:true,note:{id:42}}); export const uploadTitleFallback=()=> 'Uploaded note';",
+        "export const saveUploadNote=async(params)=>{ const f=globalThis.__enterpriseUpload; f.saves.push(params); return f.saveResult ?? {success:true,note:{id:42}}; }; export const uploadTitleFallback=()=> 'Uploaded note';",
       "/utils/generateTitle": "export const generateNoteTitle=async()=>'';",
       "/utils/logger": "export default {warn(){},error(){},info(){},debug(){}};",
     },
@@ -144,9 +152,14 @@ async function setup(t) {
       await pending;
       await new Promise(setImmediate);
     });
+  const switchAccount = (accountId) =>
+    React.act(async () => {
+      for (const callback of scopeListeners) callback({ accountId, authGeneration: 2 });
+    });
   return {
     fixture,
     listeners,
+    switchAccount,
     container,
     render,
     click,
@@ -304,4 +317,55 @@ test("an upload that fails after its page is left says so in a toast", async (t)
       variant: "destructive",
     },
   ]);
+});
+
+// Sign-out and account switches cancel the upload in main, and a toast would show the file's
+// name to whoever signs in next.
+for (const code of ["AUDIO_OPERATION_CANCELLED", "UPLOAD_CANCELLED"]) {
+  test(`an upload cancelled after its page is left (${code}) shows no toast`, async (t) => {
+    const f = await setup(t);
+    await f.render("openwhispr");
+    await React.act(async () => f.click("notes.upload.browseFiles"));
+    let pending;
+    await React.act(async () => {
+      pending = f.click("notes.upload.transcribe");
+    });
+    await f.render("local");
+    await f.finish(pending, { success: false, error: "Cancelled", code });
+    assert.deepEqual(f.fixture.toasts, []);
+  });
+}
+
+for (const result of [
+  { success: true, text: "Account A's words" },
+  { success: false, error: "Damaged audio" },
+]) {
+  test(`an account change drops the upload it left running (success: ${result.success})`, async (t) => {
+    const f = await setup(t);
+    await f.render("openwhispr");
+    await React.act(async () => f.click("notes.upload.browseFiles"));
+    let pending;
+    await React.act(async () => {
+      pending = f.click("notes.upload.transcribe");
+    });
+    await f.render("local");
+    await f.switchAccount("account-b");
+    await f.finish(pending, result);
+    assert.deepEqual(f.fixture.saves, []);
+    assert.deepEqual(f.fixture.toasts, []);
+  });
+}
+
+test("an upload's note is saved for the account that started it", async (t) => {
+  const f = await setup(t);
+  f.fixture.saveResult = { success: false, error: "Account changed" };
+  await f.render("openwhispr");
+  await React.act(async () => f.click("notes.upload.browseFiles"));
+  let pending;
+  await React.act(async () => {
+    pending = f.click("notes.upload.transcribe");
+  });
+  await f.finish(pending);
+  assert.deepEqual(f.fixture.saves[0].writeGuard, { accountId: "account-a", authGeneration: 1 });
+  assert.doesNotMatch(f.container.textContent, /hour\.wav|notes\.upload\.openNote/);
 });

@@ -169,9 +169,9 @@ export function subscribeAuthBoundary(onChange: () => void): () => void {
 
 /**
  * Ends work only on sign-out or an actual account change — never on a routine
- * same-account bearer token rotation.
+ * same-account bearer token rotation. `leftAccount` is false when a guest signs in.
  */
-export function subscribeAccountBoundary(onChange: () => void): () => void {
+export function subscribeAccountBoundary(onChange: (leftAccount: boolean) => void): () => void {
   let hadToken = snapshot.hasToken;
   let accountId: string | null | undefined = snapshot.sessionResolved
     ? snapshot.sessionUserId
@@ -180,8 +180,9 @@ export function subscribeAccountBoundary(onChange: () => void): () => void {
   let broadcastReceived = false;
   const updateAccount = (nextAccountId: string | null) => {
     if (accountId !== undefined && accountId !== nextAccountId) {
+      const leftAccount = accountId !== null;
       accountId = nextAccountId;
-      onChange();
+      onChange(leftAccount);
       return;
     }
     accountId = nextAccountId;
@@ -191,7 +192,7 @@ export function subscribeAccountBoundary(onChange: () => void): () => void {
     hadToken = snapshot.hasToken;
     if (signedOut) {
       accountId = null;
-      onChange();
+      onChange(true);
       return;
     }
     if (snapshot.sessionResolved) updateAccount(snapshot.sessionUserId);

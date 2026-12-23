@@ -8,6 +8,8 @@ import {
   transcriptionErrorKey,
   uploadRestrictionKey,
 } from "../components/notes/shared";
+import { subscribeAccountBoundary } from "../lib/authRequestContext";
+import type { NoteWriteGuard } from "../types/electron";
 import { saveUploadNote, uploadTitleFallback } from "../services/uploadNotes";
 import { getSettings } from "./settingsStore";
 import {
@@ -196,7 +198,7 @@ export function processBatchQueue(
     updateItem(id, { status: "error", error, ...(retryOnNextRun ? { retryOnNextRun } : {}) });
   };
 
-  const processItem = async (item: QueueItem) => {
+  const processItem = async (item: QueueItem, writeGuard?: NoteWriteGuard) => {
     let filePath = item.path;
     let tempPath: string | undefined;
     let noteName = item.name;
@@ -316,6 +318,7 @@ export function processBatchQueue(
         diarization,
         durationSeconds: transcriptionResult.durationSeconds,
         segments: transcriptionResult.segments,
+        writeGuard,
       });
 
       if (noteRes.success && noteRes.note) {
@@ -357,6 +360,7 @@ export function processBatchQueue(
           failItem(first.id, describeProviderError(error, i18n.t).description, error, true);
       }
     }
+    const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
     const processed = new Set<string>();
     let next: QueueItem | undefined;
     while (
@@ -367,7 +371,7 @@ export function processBatchQueue(
         .queue.find((i) => i.status === "queued" && !processed.has(i.id)))
     ) {
       processed.add(next.id);
-      await processItem(next);
+      await processItem(next, writeGuard);
     }
     if (run === runId) {
       useBatchQueueStore.setState({ isProcessing: false });
@@ -398,6 +402,13 @@ usePolicyStore.subscribe((policy) => {
         : item
     ),
   }));
+});
+
+// The next account must not see these files, nor send the rest as its own.
+subscribeAccountBoundary((leftAccount) => {
+  if (!leftAccount || useBatchQueueStore.getState().queue.length === 0) return;
+  abortRun();
+  clearBatchQueue();
 });
 
 // Same composed shape the queue UI consumed when this lived in a hook.

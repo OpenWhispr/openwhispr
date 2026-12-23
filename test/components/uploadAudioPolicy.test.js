@@ -72,6 +72,7 @@ for (const phase of ["title", "save"]) {
       runIdRef: { current: 0 },
       captureInferenceOwner: () => () => true,
       activeRequestIdRef,
+      subscribeAccountBoundary: () => () => {},
       singleDownloadIdRef: { current: null },
       crypto: { randomUUID: () => "upload-request" },
       setState: (state) => states.push(state),
@@ -153,6 +154,7 @@ test("switching workspaces mid-upload skips AI title generation and uses fallbac
       return () => ownerCurrent;
     },
     activeRequestIdRef: { current: null },
+    subscribeAccountBoundary: () => () => {},
     noteSpaceIdRef: { current: null },
     singleDownloadIdRef: { current: null },
     crypto: { randomUUID: () => "upload-request" },
@@ -228,6 +230,7 @@ test("main policy refusals appear in Spanish upload errors", async (t) => {
       mountedRef: { current: true },
       captureInferenceOwner: () => () => true,
       activeRequestIdRef: { current: null },
+      subscribeAccountBoundary: () => () => {},
       crypto: { randomUUID: () => "upload-request" },
       setState: (state) => states.push(state),
       setError: (error) => errors.push(error),
@@ -244,6 +247,7 @@ test("main policy refusals appear in Spanish upload errors", async (t) => {
       buildDiarizationSettings: async () => ({ enabled: false }),
       buildTranscriptionConfig: () => ({}),
       transcribeFileWithSpeakers: async () => audioFeatureFailure(snapshot, "upload"),
+      window: { electronAPI: {} },
       transcriptionErrorKey: () => undefined,
       t: (key) => key,
     };

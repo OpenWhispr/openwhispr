@@ -9,7 +9,13 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
 };
 
-async function setup(t) {
+async function setup(t, accountId = "account-a") {
+  const scope = { accountId, authGeneration: 1 };
+  const scopeListeners = [];
+  const switchAccount = (next) => {
+    scope.accountId = next;
+    for (const callback of scopeListeners) callback({ accountId: next, authGeneration: 2 });
+  };
   const cancelled = [];
   const calls = [];
   const saved = [];
@@ -19,6 +25,12 @@ async function setup(t) {
         cancelUploadTranscription: (id) => cancelled.push(id),
         cancelUrlDownload() {},
         deleteTempFile() {},
+        getNoteWriteGuard: async () => ({ accountId: scope.accountId, authGeneration: 1 }),
+        getActiveAccountScope: async () => ({ ...scope }),
+        onActiveAccountScopeChanged: (callback) => {
+          scopeListeners.push(callback);
+          return () => {};
+        },
       },
     },
   });
@@ -65,7 +77,19 @@ async function setup(t) {
     store.useBatchQueueStore
       .getState()
       .queue.map(({ status, error, retryOnNextRun }) => ({ status, error, retryOnNextRun }));
-  return { store, vite, calls, saved, cancelled, results, setPolicy, usePolicyStore, run, items };
+  return {
+    store,
+    vite,
+    calls,
+    saved,
+    cancelled,
+    results,
+    setPolicy,
+    usePolicyStore,
+    run,
+    items,
+    switchAccount,
+  };
 }
 
 async function setupShared(t) {
@@ -431,4 +455,38 @@ test("waiting files in a batch skip AI titles after a workspace switch during an
     saved.map(([note]) => note.title),
     ["Audio", "Audio"]
   );
+});
+
+for (const next of [null, "account-b"]) {
+  test(`leaving the account for ${next ?? "a guest"} ends its batch and empties the queue`, async (t) => {
+    const { store, calls, saved, cancelled, results, run, items, switchAccount } = await setup(t);
+    await run();
+    switchAccount(next);
+    // Main cancels the file it was on and answers after the change.
+    results[0]({ success: true, text: "Account A's words" });
+    await flush();
+    assert.equal(calls.length, 1, "the next file is never sent as the next account");
+    assert.equal(cancelled.length, 1);
+    assert.deepEqual(saved, []);
+    assert.deepEqual(items(), []);
+    assert.equal(store.useBatchQueueStore.getState().isProcessing, false);
+  });
+}
+
+test("a guest who signs in keeps the batch they started", async (t) => {
+  const { calls, saved, results, run, switchAccount } = await setup(t, null);
+  await run();
+  switchAccount("account-a");
+  results[0]({ success: true, text: "First" });
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(saved.length, 1);
+});
+
+test("a batch saves its notes for the account that started it", async (t) => {
+  const { saved, results, run } = await setup(t);
+  await run();
+  results[0]({ success: true, text: "First" });
+  await flush();
+  assert.deepEqual(saved[0][0].writeGuard, { accountId: "account-a", authGeneration: 1 });
 });
