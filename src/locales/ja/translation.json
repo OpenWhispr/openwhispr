@@ -1781,6 +1781,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "PrintScreen キーを押すと、スクリーンショットも撮影される場合があります。防ぐには、デスクトップの設定でスクリーンショットのショートカットを無効にしてください。",
     "ariaLabel": "キーの組み合わせを押してショートカットを設定",
     "clickToChange": "クリックして変更",
     "clickToChangeLower": "クリックして変更",

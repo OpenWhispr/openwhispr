@@ -1781,6 +1781,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "按下 PrintScreen 鍵也可能會擷取螢幕畫面。若要避免這種情況，請在桌面設定中停用螢幕擷取快速鍵。",
     "ariaLabel": "按下按鍵組合以設定快捷鍵",
     "clickToChange": "點擊以變更",
     "clickToChangeLower": "點擊以變更",

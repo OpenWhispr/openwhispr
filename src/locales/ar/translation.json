@@ -7805,6 +7805,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "قد يؤدي الضغط على PrintScreen أيضًا إلى التقاط لقطة شاشة. لمنع ذلك، عطّل اختصار لقطة الشاشة في إعدادات سطح المكتب.",
     "ariaLabel": "اضغط على مجموعة مفاتيح لتعيين اختصار",
     "clickToChange": "انقر للتغيير",
     "clickToChangeLower": "انقر للتغيير",

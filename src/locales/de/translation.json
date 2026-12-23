@@ -1875,6 +1875,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "PrintScreen kann zusätzlich einen Screenshot aufnehmen. Deaktiviere in den Desktop-Einstellungen das Tastenkürzel für Bildschirmfotos, um das zu verhindern.",
     "ariaLabel": "Drücken Sie eine Tastenkombination, um das Tastenkürzel festzulegen",
     "clickToChange": "Klicken zum Ändern",
     "clickToChangeLower": "klicken zum Ändern",

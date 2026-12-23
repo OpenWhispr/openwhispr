@@ -1833,6 +1833,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "PrintScreen también puede hacer una captura de pantalla. Para evitarlo, desactiva el atajo de captura de pantalla en la configuración del escritorio.",
     "ariaLabel": "Pulsa una combinación de teclas para configurar el atajo",
     "clickToChange": "Clic para cambiar",
     "clickToChangeLower": "clic para cambiar",

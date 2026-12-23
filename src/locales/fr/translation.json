@@ -1875,6 +1875,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "La touche PrintScreen peut aussi prendre une capture d’écran. Pour l’éviter, désactivez le raccourci de capture d’écran dans les paramètres du bureau.",
     "ariaLabel": "Appuyez sur une combinaison de touches pour définir le raccourci",
     "clickToChange": "Cliquez pour modifier",
     "clickToChangeLower": "cliquez pour modifier",

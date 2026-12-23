@@ -1745,6 +1745,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "A tecla PrintScreen também pode fazer uma captura de tela. Para evitar isso, desative o atalho de captura de tela nas configurações da área de trabalho.",
     "ariaLabel": "Pressione uma combinação de teclas para definir o atalho",
     "clickToChange": "Clique para alterar",
     "clickToChangeLower": "clique para alterar",

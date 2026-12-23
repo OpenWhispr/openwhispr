@@ -1781,6 +1781,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "PrintScreen può anche acquisire uno screenshot. Per evitarlo, disattiva la scorciatoia per gli screenshot nelle impostazioni del desktop.",
     "ariaLabel": "Premi una combinazione di tasti per impostare la scorciatoia",
     "clickToChange": "Fai clic per cambiare",
     "clickToChangeLower": "fai clic per cambiare",

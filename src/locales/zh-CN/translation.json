@@ -1781,6 +1781,7 @@
     }
   },
   "hotkeyInput": {
+    "linuxPrintScreenWarning": "按 PrintScreen 键也可能会截屏。要避免这种情况，请在桌面设置中禁用截屏快捷键。",
     "ariaLabel": "按下组合键以设置快捷键",
     "clickToChange": "点击更改",
     "clickToChangeLower": "点击更改",
