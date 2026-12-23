@@ -1906,6 +1906,16 @@ private func checkOptionsButton(_ checks: inout TouchChecks) {
       && typingSubmenus.map(\.title) == ["Language", "Keyboard Layout"]
       && (elements[3] as? UIAction)?.title == "Keyboard Settings…"
   )
+  let visibleRows = elements.flatMap { element -> [UIMenuElement] in
+    if let menu = element as? UIMenu, menu.options.contains(.displayInline) {
+      return menu.children
+    }
+    return [element]
+  }
+  checks.check(
+    "options menu: rows have no leading icons",
+    visibleRows.allSatisfy { $0.image == nil }
+  )
   func translateRows() -> [UIMenuElement] {
     let opened = keyboard.touchTestOptionsMenuElements()
     return opened.count > 1 ? (opened[1] as? UIMenu)?.children ?? [] : []
