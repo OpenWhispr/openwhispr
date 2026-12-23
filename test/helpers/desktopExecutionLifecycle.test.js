@@ -143,6 +143,26 @@ const click = { type: "click", elementId: 1 };
 const tab = { type: "key", key: "Tab" };
 const drag = { type: "drag", from: { elementId: 1 }, to: { elementId: 2 } };
 
+test("repeated invisible app observations ask for recovery without acting on stale controls", async (t) => {
+  const { api, tool, actions } = setup(t);
+  const observe = () => tool.execute({ action: "observe", forceFresh: true });
+  const getObservation = api.getObservation;
+  assert.equal((await observe()).success, true);
+  const missing = { ok: false, reason: "scoped_app_no_visible_windows" };
+  api.getObservation = async () => missing;
+  assert.doesNotMatch((await observe()).displayText, /Stop retrying/);
+  const retry = await observe();
+  assert.equal(retry.data.reason, missing.reason);
+  assert.match(retry.displayText, /Stop retrying.*bring its window on screen/);
+  const result = await tool.execute({ action: "act", steps: [click] });
+  assert.equal(result.data.reason, "observation_required");
+  assert.deepEqual(actions, []);
+  api.getObservation = getObservation;
+  assert.equal((await observe()).success, true);
+  api.getObservation = async () => missing;
+  assert.doesNotMatch((await observe()).displayText, /Stop retrying/);
+});
+
 test("observe -> act rejects reassigned IDs, either end of a drag and changed app/window identities", async (t) => {
   const { tool, actions, state } = setup(t);
   for (const [step, change] of [

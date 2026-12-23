@@ -1325,7 +1325,9 @@ class ReasoningService extends BaseReasoningService {
                 requiresAgent: true,
                 disableThinking: openrouterDisableThinking,
                 reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
-                ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
+                ...(isLocalProvider
+                  ? { fetch: localServerFetch(model, config.disableThinking) }
+                  : {}),
               }),
               assertStreamAllowed
             );

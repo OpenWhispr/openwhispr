@@ -199,6 +199,9 @@ async function setupSelectorWindow(t) {
 
 test("desktop model guidance follows the active assistant, Chat fallback and image override", async (t) => {
   const { act, root, host, happyWindow, vite, selectorMod } = await setupSelectorWindow(t);
+  const { providerSupportsImages: imageSupport } = await vite.ssrLoadModule(
+    "/services/ai/inferenceProviders/index.ts"
+  );
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   usePolicyStore.setState({ status: "unmanaged", policy: null });
@@ -219,7 +222,7 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   });
   const render = (props) =>
     act(async () => root.render(React.createElement(selectorMod.DesktopModeSelector, props)));
-  await render();
+  await render({ imageSupport });
   const trigger = host.querySelector("[data-desktop-mode-trigger]");
   const open = () =>
     act(async () =>
@@ -276,10 +279,27 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   assert.equal(useSettingsStore.getState().voiceAgentScreenContext, false);
   await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: true }));
   await open();
-  await render({ imageSupport: (provider) => provider === "gemini" });
+  await render({ imageSupport, hasScreenContext: true });
   assert.equal(banner(), null);
-  await render();
+  await render({ imageSupport, hasScreenContext: false });
   assert.equal(banner().dataset.desktopModel, "capable");
+  assert.equal(trigger.textContent, "Control");
+  // The action tool checks the configured image route even without a screenshot.
+  await act(async () =>
+    useSettingsStore.setState({
+      dictationAgentVisionProvider: "groq",
+      dictationAgentVisionModel: "openai/gpt-oss-120b",
+    })
+  );
+  assert.match(trigger.textContent, /unavailable/i);
+  assert.match(trigger.title, /vision-capable model/i);
+  assert.match(banner().textContent, /vision-capable model/i);
+  await view();
+  assert.equal(opened.at(-1), "dictationAgent");
+  assert.equal(useSettingsStore.getState().useDictationAgentVisionModel, true);
+  await open();
+  await act(async () => useSettingsStore.setState({ useDictationAgentVisionModel: false }));
+  assert.equal(trigger.textContent, "Control");
   await act(async () => useSettingsStore.setState({ dictationAgentModel: "" }));
   assert.equal(banner().dataset.desktopModel, "missing");
   assert.match(trigger.textContent, /unavailable/i);

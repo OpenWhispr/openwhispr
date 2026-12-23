@@ -1,4 +1,5 @@
 import { buildLocalInferenceError } from "../../utils/localInferenceError";
+import { applyThinkingSuppression } from "./thinkingSuppression";
 
 /**
  * Asks main for the port serving `model`. Main can wait up to a minute for
@@ -41,11 +42,18 @@ export async function startLocalServer(
  * model can be swapped out while a tool runs, and the next server usually reuses
  * the port, so the next step would otherwise be answered by the wrong model.
  */
-export function localServerFetch(model: string): typeof fetch {
+export function localServerFetch(model: string, disableThinking?: boolean): typeof fetch {
+  // The OpenAI SDK doesn't expose llama.cpp's template settings. Send the same
+  // fields as a text-only turn on every step, including after a tool result.
+  const params: Record<string, unknown> = {};
+  const suppressed = applyThinkingSuppression(params, model, "local", { disableThinking });
   return async (input, init) => {
     const port = await startLocalServer(model, init?.signal);
     const url = new URL(input instanceof Request ? input.url : String(input));
     url.port = String(port);
+    if (suppressed && typeof init?.body === "string") {
+      init = { ...init, body: JSON.stringify({ ...JSON.parse(init.body), ...params }) };
+    }
     return fetch(url, init);
   };
 }

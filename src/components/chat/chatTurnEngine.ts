@@ -76,6 +76,7 @@ import {
   getSpokenReplyRule,
 } from "../../config/prompts";
 import { formatActiveWindowSuffix } from "../../utils/activeWindowContext";
+import languageRegistry from "../../config/languageRegistry.json" with { type: "json" };
 import {
   CONNECTOR_NAMES,
   calendarProviders,
@@ -220,15 +221,28 @@ const NOTE_OR_MEETING_VOICE_RE =
 
 // Single-step spoken shortcuts run before the model. Only refuse direct UI
 // commands here, not questions about apps or requests to draft text.
-function requestsDesktopAction(text: string): boolean {
+function requestsDesktopAction(text: string, atCaret: boolean): boolean {
   const request = text
     .trim()
     .replace(/\s+/g, " ")
     .replace(/^(?:(?:can|could|would) you )?(?:please,? )?/i, "");
   if (NOTE_OR_MEETING_VOICE_RE.test(request)) return false;
+  if (/^open /i.test(request)) return !/^open (?:source|ended|questions?)\b/i.test(request);
+  if (/^launch /i.test(request)) return !/^launch (?:dates?|times?)\b/i.test(request);
+  // A captured caret can receive a draft without desktop tools. A named
+  // destination ("in TextEdit") still requires them.
+  if (atCaret) {
+    const draft = request.match(/^type (?:"[^"]+"|'[^']+'|“[^”]+”)(?: in (.+?))?[.!?]?$/i);
+    if (draft) {
+      const language = draft[1]?.toLowerCase();
+      return (
+        !!language &&
+        !languageRegistry.languages.some(({ label }) => label.toLowerCase() === language)
+      );
+    }
+  }
   return (
-    /^(?:open|launch) (?!source\b|ended\b)/i.test(request) ||
-    /^(?:(?:double|right|left)[- ]click|click (?:on |the |here\b)|tap (?:on |the ))/i.test(
+    /^(?:(?:double|right|left)[- ]click\b|click (?:on |the |["'“]|(?:here|save|ok|cancel|next|submit)\b)|tap (?:on |the ))/i.test(
       request
     ) ||
     /^(?:scroll (?:up|down|left|right|to)|press (?:enter|return|esc(?:ape)?|tab|ctrl|cmd|alt|shift|control|command))\b/i.test(
@@ -1032,7 +1046,7 @@ export function createChatTurnEngine(
         !options?.selectedContext &&
         !options?.attachedSkill &&
         !groundingNote &&
-        requestsDesktopAction(userText)
+        requestsDesktopAction(userText, !!options?.plainTextResponse)
       ) {
         answerWithLine(t("agentWindow.desktopModes.modelUnsupported"), {
           settingsTarget: llmConfig.scope === "chatIntelligence" ? "agentMode" : "dictationAgent",

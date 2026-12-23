@@ -260,6 +260,7 @@ export function createDesktopActionTool({
   describeCrop?: (question: string, jpegBase64: string, signal?: AbortSignal) => Promise<string>;
 } = {}): ToolDefinition {
   const { mode, scopedApp, modeRevision } = desktopMode;
+  let windowMissing = false;
 
   return {
     name: DESKTOP_ACTION_TOOL,
@@ -463,8 +464,18 @@ export function createDesktopActionTool({
         });
         if (context?.signal?.aborted) return cancelled();
         if (!canSendScreenImage()) return screenDisabled();
+        const wasMissing = windowMissing;
+        windowMissing = !obs?.ok && !obs?.held && obs?.reason === "scoped_app_no_visible_windows";
         if (!obs?.ok) {
           const reason = obs?.holdReason || obs?.reason || "observation_unavailable";
+          if (windowMissing && wasMissing) {
+            return {
+              success: false,
+              data: { reason, held: false },
+              displayText:
+                "The selected app still has no visible window. Stop retrying and ask the user to bring its window on screen before continuing.",
+            };
+          }
           return {
             success: false,
             data: { reason, held: Boolean(obs?.held) },

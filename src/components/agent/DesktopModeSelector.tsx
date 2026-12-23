@@ -35,7 +35,10 @@ import {
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { getCachedPlatform } from "../../utils/platform";
 import { openProviderSettings } from "../../utils/describeProviderError";
-import { resolveChatStreamingInference } from "../../helpers/dictationAgentInference";
+import {
+  resolveChatStreamingInference,
+  resolveDictationAgentVisionInference,
+} from "../../helpers/dictationAgentInference";
 import { usePolicySnapshot } from "../../hooks/usePolicy";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import { getLocalModel } from "../../models/ModelRegistry";
@@ -83,8 +86,10 @@ interface RunningAppOption {
 export function DesktopModeSelector({
   onRoutineNotice,
   imageSupport,
+  hasScreenContext = false,
 }: {
-  imageSupport?: (provider: string | undefined) => boolean;
+  imageSupport: (provider: string | undefined) => boolean;
+  hasScreenContext?: boolean;
   onRoutineNotice?: (
     notice:
       | "agentWindow.desktopRoutineIncomplete"
@@ -106,12 +111,20 @@ export function DesktopModeSelector({
       const settings = selectPolicyEffectiveSettings(state, policy);
       const { config } = resolveChatStreamingInference(settings, {
         inferenceScope: "dictationAgent",
-        hasScreenContext: !!imageSupport,
+        hasScreenContext,
         isProviderImageWired: imageSupport,
       });
       if (config.mode !== "local") return null;
       if (!isLlmSelectionAllowed(policy, config)) return { tier: "blocked" } as const;
       const chat = config.scope === "chatIntelligence";
+      // Desktop actions can request a crop later. The engine checks the
+      // selected vision provider even on a turn with no attachment.
+      const vision =
+        chat || !settings.voiceAgentScreenContext
+          ? null
+          : resolveDictationAgentVisionInference(settings, { isSignedIn: !!settings.isSignedIn });
+      const needsVision =
+        vision?.active && vision.mode !== "openwhispr" && !imageSupport(vision.config.provider);
       const tier = config.model
         ? localToolSupport(config.model, getLocalModel(config.model)?.supportsTools).tier
         : chat
@@ -120,11 +133,13 @@ export function DesktopModeSelector({
       return {
         tier,
         target: chat ? "agentMode" : "dictationAgent",
-        screenNotice: settings.voiceAgentScreenContext
-          ? undefined
-          : settings.useDictationAgent
-            ? "agentWindow.desktopModes.screenOff"
-            : "agentWindow.desktopModes.enableAssistantScreen",
+        screenNotice: needsVision
+          ? "finishSetup.prereq.needsVisionTitle"
+          : settings.voiceAgentScreenContext
+            ? undefined
+            : settings.useDictationAgent
+              ? "agentWindow.desktopModes.screenOff"
+              : "agentWindow.desktopModes.enableAssistantScreen",
       } as const;
     })
   );

@@ -2953,9 +2953,8 @@ export default function AgentWindow() {
               desktopControlAllowed ? (
                 <>
                   <DesktopModeSelector
-                    imageSupport={
-                      currentAgentAttachment(state.attachment) ? providerSupportsImages : undefined
-                    }
+                    imageSupport={providerSupportsImages}
+                    hasScreenContext={!!currentAgentAttachment(state.attachment)}
                     onRoutineNotice={(notice) => dispatch({ type: "notice", notice })}
                   />
                   {offerLive && (

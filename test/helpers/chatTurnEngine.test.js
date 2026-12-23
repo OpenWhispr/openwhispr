@@ -1184,9 +1184,13 @@ test("local desktop requests use the selected model's tools without disrupting o
   t.mock.method(
     fixture.service,
     "processTextStreamingAI",
-    async function* (_messages, _model, provider, _config, tools) {
+    async function* (_messages, _model, provider, config, tools) {
       requests.push({ provider, tools: Object.keys(tools ?? {}) });
-      yield { type: "content", text: "Model answer" };
+      const text = config.systemPrompt.includes("__OPENWHISPR_CARET_ANSWER__")
+        ? "__OPENWHISPR_CARET_ANSWER__\nHola"
+        : "Model answer";
+      yield { type: "content", text };
+      yield { type: "done", finishReason: "stop" };
     }
   );
   const send = async (content, options) => {
@@ -1207,17 +1211,42 @@ test("local desktop requests use the selected model's tools without disrupting o
   assert.deepEqual(spoken, [refusal.content]);
   for (const command of [
     "Click the Save button",
+    "Click Save",
+    'Open "Calculator"',
     "Type hello into the search box",
+    'Type "hello"',
     "Press Ctrl+S",
   ]) {
     assert.equal((await send(command)).error?.settingsTarget, "dictationAgent");
   }
+  const delivered = [];
+  const caret = {
+    plainTextResponse: true,
+    onComplete: ({ content, onlyRead }) => delivered.push({ content, onlyRead }),
+  };
+  for (const command of [
+    'Type "hello" in TextEdit',
+    'Type "hello" into the search box',
+    "Click Save",
+  ]) {
+    assert.equal((await send(command, caret)).error?.settingsTarget, "dictationAgent");
+  }
   assert.equal(requests.length, 0);
+  assert.deepEqual(delivered, []);
+  await send('Type "hello" in Spanish.', caret);
+  await send("Type “Hola”", caret);
+  assert.deepEqual(delivered, [
+    { content: "Hola", onlyRead: true },
+    { content: "Hola", onlyRead: true },
+  ]);
 
   for (const text of [
     "How do I open Calculator?",
     "What type of app is Calculator?",
     "Open source software is what?",
+    "Open questions for my interview?",
+    "Launch date for the original iPhone?",
+    "Open my notes about the interview",
     "Tap water or bottled water?",
     "Select all prime numbers between 1 and 10.",
     "Type a short paragraph about the history of windows.",
