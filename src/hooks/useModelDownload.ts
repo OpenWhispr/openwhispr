@@ -148,9 +148,10 @@ export function modelDownloadTransition(
 }
 
 export function formatETA(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${Math.round(seconds % 60)}s`;
+  // Round once, then split, so 119.6s is "2m 0s" and not "1m 60s".
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
 }
 
 // Retrying can't change these answers; POLICY_UNRESOLVABLE can clear by itself, so
