@@ -242,6 +242,15 @@
   }
 }
 
+@keyframes wrapped-sheen-once {
+  from {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  to {
+    transform: translateX(270%) skewX(-22deg);
+  }
+}
+
 /* Radial confetti sparks on reveal */
 @keyframes wrapped-spark {
   0% {
@@ -500,12 +509,16 @@
 }
 
 /* Utility classes */
+.wrapped-banner {
+  contain: layout paint;
+}
+
 .wrapped-stage-bg {
-  transform: translate3d(var(--wrapped-px, 0px), var(--wrapped-py, 0px), 0);
+  transform: translate3d(0px, 0px, 0);
 }
 
 .wrapped-card-tilt {
-  transform: perspective(850px) rotateX(var(--wrapped-rx, 0deg)) rotateY(var(--wrapped-ry, 0deg));
+  transform: perspective(850px) rotateX(0deg) rotateY(0deg);
 }
 
 .wrapped-card-glare {
@@ -517,7 +530,11 @@
 }
 
 .wrapped-paused,
-.wrapped-paused * {
+.wrapped-paused::before,
+.wrapped-paused::after,
+.wrapped-paused *,
+.wrapped-paused *::before,
+.wrapped-paused *::after {
   animation-play-state: paused !important;
 }
 
@@ -649,12 +666,14 @@
   animation: wrapped-wiggle 2s ease-in-out infinite;
 }
 
-.wrapped-btn-sheen {
+.wrapped-btn-sheen,
+.wrapped-btn-sheen-hover {
   position: relative;
   overflow: hidden;
 }
 
-.wrapped-btn-sheen::after {
+.wrapped-btn-sheen::after,
+.wrapped-btn-sheen-hover::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -666,8 +685,16 @@
     transparent 100%
   );
   transform: translateX(-140%) skewX(-22deg);
-  animation: wrapped-sheen 2.6s ease-in-out infinite;
   pointer-events: none;
+}
+
+.wrapped-btn-sheen::after {
+  animation: wrapped-sheen 2.6s ease-in-out infinite;
+}
+
+.wrapped-btn-sheen-hover:hover::after,
+.wrapped-btn-sheen-hover:focus-visible::after {
+  animation: wrapped-sheen-once 0.75s ease-in-out 1;
 }
 
 .wrapped-spark {
@@ -793,6 +820,7 @@
   .wrapped-spark,
   .wrapped-scanline,
   .wrapped-btn-sheen::after,
+  .wrapped-btn-sheen-hover::after,
   .wrapped-orbit-dot,
   .wrapped-orbit-dot-slow,
   .wrapped-ripple,

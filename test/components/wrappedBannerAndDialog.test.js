@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
@@ -40,7 +42,10 @@ const dispatchWindowKey = (key, overrides = {}) =>
     globalThis.window.dispatchEvent(event);
   });
 
-async function mountWrappedTest(t, { confettiResetSpy } = {}) {
+async function mountWrappedTest(
+  t,
+  { confettiResetSpy, initialHasFocus = true, initialHidden = false } = {}
+) {
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -61,8 +66,8 @@ async function mountWrappedTest(t, { confettiResetSpy } = {}) {
   };
   globalThis.window.matchMedia = () => ({ matches: true });
   const container = installInteractiveDom(t);
-  globalThis.document.hidden = false;
-  globalThis.document.hasFocus = () => true;
+  globalThis.document.hidden = initialHidden;
+  globalThis.document.hasFocus = () => initialHasFocus;
   globalThis.document.querySelector = () => null;
   globalThis.document.querySelectorAll = () => [];
 
@@ -434,4 +439,183 @@ test("WrappedDialog mirrors arrow key navigation in RTL mode and ignores editabl
     findElement(container, (el) => el.textContent.includes("wrapped.slides.cover.question")),
     "ArrowRight goes back in RTL"
   );
+});
+
+test("WrappedBanner starts paused when mounted unfocused, pauses on modal/off-screen, and avoids idle animations or CSS blur filters", async (t) => {
+  const observerCallbacks = new Set();
+  const prevIntersectionObserver = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class FakeIntersectionObserver {
+    constructor(cb) {
+      this.cb = cb;
+      observerCallbacks.add(cb);
+    }
+    observe() {}
+    disconnect() {
+      observerCallbacks.delete(this.cb);
+    }
+  };
+  t.after(() => {
+    globalThis.IntersectionObserver = prevIntersectionObserver;
+  });
+
+  const { container, root, WrappedBanner } = await mountWrappedTest(t, {
+    initialHasFocus: false,
+    initialHidden: false,
+  });
+
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedBanner, {
+        onOpen: () => {},
+        onDismiss: () => {},
+      })
+    );
+  });
+
+  const bannerRoot = container.firstElementChild;
+  assert.match(
+    bannerRoot.getAttribute("class") || "",
+    /wrapped-paused/,
+    "must start paused when mounted unfocused even if document.hidden is false"
+  );
+
+  // Focusing the window activates the banner
+  await React.act(async () => {
+    globalThis.document.hasFocus = () => true;
+    globalThis.window.dispatchEvent({ type: "focus" });
+  });
+  assert.doesNotMatch(bannerRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // Explicit paused prop (e.g. while WrappedDialog is open above it) pauses the banner
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedBanner, {
+        onOpen: () => {},
+        onDismiss: () => {},
+        paused: true,
+      })
+    );
+  });
+  assert.match(bannerRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedBanner, {
+        onOpen: () => {},
+        onDismiss: () => {},
+        paused: false,
+      })
+    );
+  });
+  assert.doesNotMatch(bannerRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // Scrolling out of viewport pauses the banner
+  await React.act(async () => {
+    for (const cb of observerCallbacks) {
+      cb([{ isIntersecting: false }]);
+    }
+  });
+  assert.match(bannerRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  await React.act(async () => {
+    for (const cb of observerCallbacks) {
+      cb([{ isIntersecting: true }]);
+    }
+  });
+  assert.doesNotMatch(bannerRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // Banner must not run perpetual idle animations or CSS blur filters on Home
+  const allClasses = [];
+  const collectClasses = (node) => {
+    if (!node) return;
+    if (typeof node.getAttribute === "function") {
+      const cls = node.getAttribute("class");
+      if (cls) allClasses.push(cls);
+    }
+    for (const child of node.childNodes ?? []) {
+      collectClasses(child);
+    }
+  };
+  collectClasses(bannerRoot);
+  const joined = allClasses.join(" ");
+  const classTokens = new Set(joined.split(/\s+/));
+  assert.doesNotMatch(joined, /\bblur-(?:sm|md|lg|xl|2xl|3xl)\b/);
+  assert.doesNotMatch(joined, /\bwrapped-orb-[ab]\b/);
+  assert.doesNotMatch(joined, /\bwrapped-anim-(?:spin|float)\b/);
+  assert.equal(classTokens.has("animate-pulse"), false);
+  assert.equal(classTokens.has("wrapped-btn-sheen"), false);
+  assert.equal(classTokens.has("wrapped-btn-sheen-hover"), true);
+});
+
+test("WrappedDialog pauses animations on window blur and avoids CSS blur filters on animated orbs", async (t) => {
+  const { container, root, WrappedDialog } = await mountWrappedTest(t, {
+    initialHasFocus: true,
+  });
+
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedDialog, {
+        open: true,
+        onOpenChange: () => {},
+      })
+    );
+  });
+
+  const stageRoot = findElement(container, (el) =>
+    (el.getAttribute("class") || "").includes("select-none")
+  );
+  assert.ok(stageRoot, "WrappedDialog stage renders");
+  assert.doesNotMatch(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  await React.act(async () => {
+    globalThis.window.dispatchEvent({ type: "blur" });
+  });
+  assert.match(
+    stageRoot.getAttribute("class") || "",
+    /wrapped-paused/,
+    "WrappedDialog pauses animations on window blur"
+  );
+
+  await React.act(async () => {
+    globalThis.window.dispatchEvent({ type: "focus" });
+  });
+  assert.doesNotMatch(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // Animated orbs stay kinetic during the Wrapped story, without CSS blur filters
+  const orbEl = findElement(container, (el) =>
+    (el.getAttribute("class") || "").includes("wrapped-orb-a")
+  );
+  assert.ok(orbEl, "WrappedDialog retains animated orbs during the story");
+
+  const assertNoBlurFiltersOnOrbs = () => {
+    const blurredOrb = findElement(container, (el) => {
+      const cls = el.getAttribute("class") || "";
+      return cls.includes("wrapped-orb-") && /\bblur-(?:sm|md|lg|xl|2xl|3xl)\b/.test(cls);
+    });
+    assert.equal(blurredOrb, null, "animated orbs must use radial gradients instead of CSS blur");
+  };
+
+  // Cover slide (slide 1)
+  assertNoBlurFiltersOnOrbs();
+
+  // Aura slide (slide 4)
+  const slide4Btn = findElement(
+    container,
+    (el) =>
+      el.tagName === "BUTTON" &&
+      el.getAttribute("aria-label") === 'wrapped.actions.goToSlide:{"number":4}'
+  );
+  await click(slide4Btn);
+  const reveal4 = findElement(
+    container,
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("wrapped.actions.revealAnswer")
+  );
+  await click(reveal4);
+  assertNoBlurFiltersOnOrbs();
+
+  // CSS .wrapped-paused must also pause ::before and ::after pseudo-elements
+  const cssPath = path.resolve(__dirname, "../../src/styles/wrapped.css");
+  const css = fs.readFileSync(cssPath, "utf8");
+  assert.match(css, /\.wrapped-paused\s+\*::before/);
+  assert.match(css, /\.wrapped-paused\s+\*::after/);
 });

@@ -1,4 +1,11 @@
-import { type CSSProperties, type MouseEvent, useCallback, useMemo, useRef } from "react";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import logo from "../../assets/logo.svg";
 import { Check, Copy, Download, Loader2, Lock } from "../icons";
@@ -87,31 +94,65 @@ export default function WrappedSlideHero({
 }: WrappedSlideHeroProps) {
   const { t } = useTranslation();
   const shareCardRef = useRef<HTMLDivElement | null>(null);
+  const shareCardGlareRef = useRef<HTMLDivElement | null>(null);
+  const tiltFrameRef = useRef<number | null>(null);
   const palette = slide.palette;
   const cardSurfaceStyle = getCardSurfaceStyle(palette);
   const peakTicks = useMemo(() => formatPeakHourTicks(locale), [locale]);
 
-  const handleShareCardTilt = useCallback((event: MouseEvent<HTMLDivElement>) => {
-    const el = shareCardRef.current;
-    if (!el || prefersReducedMotion()) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    const px = (event.clientX - rect.left) / rect.width;
-    const py = (event.clientY - rect.top) / rect.height;
-    el.style.setProperty("--wrapped-rx", `${(0.5 - py) * 14}deg`);
-    el.style.setProperty("--wrapped-ry", `${(px - 0.5) * 16}deg`);
-    el.style.setProperty("--wrapped-gx", `${px * 100}%`);
-    el.style.setProperty("--wrapped-gy", `${py * 100}%`);
+  const cancelTiltFrame = useCallback(() => {
+    if (tiltFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(tiltFrameRef.current);
+      tiltFrameRef.current = null;
+    }
   }, []);
 
+  useEffect(() => cancelTiltFrame, [cancelTiltFrame]);
+
+  const handleShareCardTilt = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const el = shareCardRef.current;
+      if (!el || prefersReducedMotion()) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const px = (event.clientX - rect.left) / rect.width;
+      const py = (event.clientY - rect.top) / rect.height;
+      const rx = (0.5 - py) * 14;
+      const ry = (px - 0.5) * 16;
+      const gx = `${px * 100}%`;
+      const gy = `${py * 100}%`;
+      const apply = () => {
+        if (shareCardRef.current) {
+          shareCardRef.current.style.transform = `perspective(850px) rotateX(${rx}deg) rotateY(${ry}deg)`;
+        }
+        if (shareCardGlareRef.current) {
+          shareCardGlareRef.current.style.setProperty("--wrapped-gx", gx);
+          shareCardGlareRef.current.style.setProperty("--wrapped-gy", gy);
+        }
+      };
+      if (typeof requestAnimationFrame !== "function") {
+        apply();
+        return;
+      }
+      cancelTiltFrame();
+      tiltFrameRef.current = requestAnimationFrame(() => {
+        tiltFrameRef.current = null;
+        apply();
+      });
+    },
+    [cancelTiltFrame]
+  );
+
   const resetShareCardTilt = useCallback(() => {
-    const el = shareCardRef.current;
-    if (!el) return;
-    el.style.setProperty("--wrapped-rx", "0deg");
-    el.style.setProperty("--wrapped-ry", "0deg");
-    el.style.setProperty("--wrapped-gx", "50%");
-    el.style.setProperty("--wrapped-gy", "50%");
-  }, []);
+    cancelTiltFrame();
+    if (shareCardRef.current) {
+      shareCardRef.current.style.transform = "perspective(850px) rotateX(0deg) rotateY(0deg)";
+    }
+    if (shareCardGlareRef.current) {
+      shareCardGlareRef.current.style.setProperty("--wrapped-gx", "50%");
+      shareCardGlareRef.current.style.setProperty("--wrapped-gy", "50%");
+    }
+  }, [cancelTiltFrame]);
 
   const renderAnswerBlock = (centered = false) => (
     <div className={cn("relative space-y-2", centered && "text-center")}>
@@ -151,8 +192,10 @@ export default function WrappedSlideHero({
               style={{ borderColor: "#58A7FE" }}
             />
             <div
-              className="wrapped-orb-a absolute inset-4 opacity-35 blur-md"
-              style={{ background: palette.accent }}
+              className="wrapped-orb-a absolute inset-1 opacity-40"
+              style={{
+                background: `radial-gradient(circle, ${palette.accent} 0%, transparent 68%)`,
+              }}
             />
             <div className="wrapped-anim-float relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-[20px] shadow-xl ring-1 ring-white/25">
               <img src={logo} alt="" className="h-20 w-20" draggable={false} />
@@ -271,15 +314,15 @@ export default function WrappedSlideHero({
         <div className="flex flex-col items-center gap-5 text-center">
           <div className="relative flex h-36 w-36 items-center justify-center">
             <div
-              className="wrapped-orb-a absolute -inset-4 opacity-60 blur-xl"
+              className="wrapped-orb-a absolute -inset-10 opacity-60"
               style={{
-                background: `radial-gradient(circle at 30% 30%, ${palette.accent}, #6C50E9 58%, transparent 78%)`,
+                background: `radial-gradient(circle at 35% 35%, ${palette.accent} 0%, #6C50E9 42%, transparent 70%)`,
               }}
             />
             <div
-              className="wrapped-orb-b absolute -inset-2 opacity-45 blur-lg"
+              className="wrapped-orb-b absolute -inset-8 opacity-45"
               style={{
-                background: "radial-gradient(circle at 75% 70%, #58A7FE, transparent 68%)",
+                background: "radial-gradient(circle at 70% 65%, #58A7FE 0%, transparent 68%)",
               }}
             />
             <div className="pointer-events-none absolute inset-1 rounded-full border border-white/15" />
@@ -500,6 +543,7 @@ export default function WrappedSlideHero({
             style={cardSurfaceStyle}
           >
             <div
+              ref={shareCardGlareRef}
               aria-hidden="true"
               className="wrapped-card-glare pointer-events-none absolute inset-0 opacity-25 transition-opacity"
             />

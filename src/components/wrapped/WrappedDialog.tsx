@@ -17,6 +17,7 @@ import { cn } from "../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
 import { blurBehindOverlays } from "../ui/overlayBlur";
 import { hasLayerAbove } from "../ui/useDismissGuard";
+import { useWindowActive } from "./useWindowActive";
 import WrappedSlideHero from "./WrappedSlideHero";
 import {
   createWrappedShareCardPng,
@@ -78,10 +79,12 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
   const [shareStatus, setShareStatus] = useState<"copied" | "saved" | "failed" | null>(null);
 
   const decryptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const parallaxFrameRef = useRef<number | null>(null);
   const celebratedRef = useRef(false);
   const stageBgRef = useRef<HTMLDivElement | null>(null);
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
+  const isWindowActive = useWindowActive(open);
 
   const slide: WrappedSlideConfig = WRAPPED_SLIDES[slideIndex];
   const palette = slide.palette;
@@ -153,9 +156,17 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
     goToSlide(0, true);
   }, [goToSlide]);
 
+  const cancelParallaxFrame = useCallback(() => {
+    if (parallaxFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(parallaxFrameRef.current);
+      parallaxFrameRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) {
       clearDecryptTimer();
+      cancelParallaxFrame();
       confetti.reset?.();
       return;
     }
@@ -165,18 +176,18 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
     setRevealed(true);
     setRevealBurstKey(0);
     if (stageBgRef.current) {
-      stageBgRef.current.style.setProperty("--wrapped-px", "0px");
-      stageBgRef.current.style.setProperty("--wrapped-py", "0px");
+      stageBgRef.current.style.transform = "translate3d(0px, 0px, 0)";
     }
     resetInteractionState();
-  }, [clearDecryptTimer, open, resetInteractionState]);
+  }, [cancelParallaxFrame, clearDecryptTimer, open, resetInteractionState]);
 
   useEffect(() => {
     return () => {
       clearDecryptTimer();
+      cancelParallaxFrame();
       confetti.reset?.();
     };
-  }, [clearDecryptTimer]);
+  }, [cancelParallaxFrame, clearDecryptTimer]);
 
   // Slide 2 (Top Word): Rapid slot-machine roulette on reveal before landing on "?????"
   useEffect(() => {
@@ -276,23 +287,35 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [advance, goBack, isWaitingReveal, open, revealNow]);
 
-  const handleStageMouseMove = useCallback((event: MouseEvent<HTMLDivElement>) => {
-    const el = stageBgRef.current;
-    if (!el || prefersReducedMotion()) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    const nx = (event.clientX - rect.left) / rect.width - 0.5;
-    const ny = (event.clientY - rect.top) / rect.height - 0.5;
-    el.style.setProperty("--wrapped-px", `${nx * 14}px`);
-    el.style.setProperty("--wrapped-py", `${ny * 14}px`);
-  }, []);
+  const handleStageMouseMove = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const el = stageBgRef.current;
+      if (!el || prefersReducedMotion()) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const px = ((event.clientX - rect.left) / rect.width - 0.5) * 14;
+      const py = ((event.clientY - rect.top) / rect.height - 0.5) * 14;
+      if (typeof requestAnimationFrame !== "function") {
+        el.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+        return;
+      }
+      cancelParallaxFrame();
+      parallaxFrameRef.current = requestAnimationFrame(() => {
+        parallaxFrameRef.current = null;
+        if (stageBgRef.current) {
+          stageBgRef.current.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+        }
+      });
+    },
+    [cancelParallaxFrame]
+  );
 
   const handleStageMouseLeave = useCallback(() => {
+    cancelParallaxFrame();
     const el = stageBgRef.current;
     if (!el) return;
-    el.style.setProperty("--wrapped-px", "0px");
-    el.style.setProperty("--wrapped-py", "0px");
-  }, []);
+    el.style.transform = "translate3d(0px, 0px, 0)";
+  }, [cancelParallaxFrame]);
 
   const shareCardCopy = useMemo<WrappedShareCardCopy>(
     () => ({
@@ -428,7 +451,10 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
         <div
           onMouseMove={handleStageMouseMove}
           onMouseLeave={handleStageMouseLeave}
-          className="relative flex h-[min(86vh,640px)] max-h-[calc(100vh-2rem)] w-full select-none flex-col justify-between overflow-hidden px-6 pt-16 pb-5 transition-colors duration-500"
+          className={cn(
+            "relative flex h-[min(86vh,640px)] max-h-[calc(100vh-2rem)] w-full select-none flex-col justify-between overflow-hidden px-6 pt-16 pb-5 transition-colors duration-500",
+            !isWindowActive && "wrapped-paused"
+          )}
           style={{ background: palette.bg, color: palette.text }}
         >
           {/* Beat-drop flash on reveal */}
@@ -517,12 +543,16 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
               )}
             />
             <div
-              className="wrapped-orb-a absolute -top-16 -end-16 h-60 w-60 opacity-40 blur-2xl"
-              style={{ background: palette.secondary }}
+              className="wrapped-orb-a absolute -top-28 -end-28 h-88 w-88 opacity-40"
+              style={{
+                background: `radial-gradient(circle, ${palette.secondary} 0%, transparent 68%)`,
+              }}
             />
             <div
-              className="wrapped-orb-b absolute -bottom-20 -start-14 h-64 w-64 opacity-30 blur-2xl"
-              style={{ background: palette.accent }}
+              className="wrapped-orb-b absolute -bottom-32 -start-26 h-92 w-92 opacity-30"
+              style={{
+                background: `radial-gradient(circle, ${palette.accent} 0%, transparent 68%)`,
+              }}
             />
             <div
               className={cn(
