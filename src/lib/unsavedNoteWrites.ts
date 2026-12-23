@@ -6,7 +6,8 @@ import {
 } from "./noteEditorPendingSave";
 
 // Note saves sent but not known to be stored. One that fails is kept here, past the editor that
-// made it, and tried again at quit; a newer save of the same fields replaces it.
+// made it, shown again when its note is, and tried again at quit; a newer save of the same fields
+// replaces it.
 
 const TEXT_FIELDS = ["title", "content", "enhanced_content"] as const;
 type StoredText = Pick<NoteItem, (typeof TEXT_FIELDS)[number]>;
@@ -19,6 +20,8 @@ interface UnsavedWrite {
   failed: boolean;
   /** The note as stored when the save first failed; undefined when it couldn't be read. */
   stored?: StoredText;
+  /** The note changed elsewhere since, so its editor doesn't show these edits: they get a copy. */
+  apart?: boolean;
 }
 
 /** `kept`: the text is stored, in the note or a copy of it, or the user deleted the note. */
@@ -37,12 +40,11 @@ const readStored = async (noteId: number): Promise<NoteItem | null | undefined> 
 };
 
 /** A newer save, or a discard of the note's edits (no fields named), takes these over. */
-export function dropUnsavedNoteWrites(
-  noteId: number,
-  fields: readonly string[] = TEXT_FIELDS
-): void {
+export function dropUnsavedNoteWrites(noteId: number, savedFields?: readonly string[]): void {
+  const fields: readonly string[] = savedFields ?? TEXT_FIELDS;
   for (const entry of unsaved) {
-    if (entry.noteId !== noteId) continue;
+    // A newer save holds only what its editor showed.
+    if (entry.noteId !== noteId || (savedFields && entry.apart)) continue;
     const { clear_fields: clears, ...updates } = entry.updates;
     const left = Object.entries(updates).filter(([field]) => !fields.includes(field));
     if (left.length === 0) {
@@ -90,6 +92,9 @@ export function sendNoteWrite<T>(
   return run(entry, send);
 }
 
+const changedSince = (stored: StoredText, updates: PendingNoteUpdates, note: StoredText): boolean =>
+  TEXT_FIELDS.some((field) => field in updates && (note[field] ?? "") !== (stored[field] ?? ""));
+
 // A note changed since (another device's edit), or that may have been, keeps its text; these edits
 // go to a copy. A rename or a clear has no text for a copy, so not knowing doesn't stop it.
 function retry(entry: UnsavedWrite): void {
@@ -103,15 +108,30 @@ function retry(entry: UnsavedWrite): void {
     const changed =
       note &&
       !note.deleted_at &&
-      (stored
-        ? TEXT_FIELDS.some(
-            (field) => field in write.updates && (note[field] ?? "") !== (stored[field] ?? "")
-          )
-        : carriesTypedText(write.updates));
+      (stored ? changedSince(stored, write.updates, note) : carriesTypedText(write.updates));
     return changed ? { result: null, kept: await entry.copy(write) } : entry.send(write);
   };
   // A failure is kept again, and saveNoteEdits reports it.
   void run(entry, send, true).catch(() => {});
+}
+
+/**
+ * The note as its editor shows it: with the edits not stored yet, so that typing goes on from them
+ * rather than replacing them. Edits to a note changed elsewhere since go to a copy now.
+ */
+export function withUnsavedEdits(note: NoteItem): NoteItem {
+  let shown = note;
+  for (const entry of unsaved) {
+    if (entry.noteId !== note.id || entry.apart) continue;
+    if (entry.stored && changedSince(entry.stored, entry.updates, note)) {
+      entry.apart = true;
+      if (entry.failed) retry(entry);
+      continue;
+    }
+    const { clear_fields: _clears, ...edits } = entry.updates;
+    shown = { ...shown, ...edits };
+  }
+  return shown;
 }
 
 /** The open editor's own pending edits; null when no editor is open. */

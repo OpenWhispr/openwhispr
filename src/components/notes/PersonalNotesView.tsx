@@ -128,6 +128,7 @@ import {
   dropUnsavedNoteWrites,
   sendNoteWrite,
   setNoteEditorFlush,
+  withUnsavedEdits,
 } from "../../lib/unsavedNoteWrites";
 
 function makeContentHash(content: string): string {
@@ -144,7 +145,8 @@ function parseNoteParticipants(raw: string | null | undefined): CalendarAttendee
   }
 }
 
-function draftFromNote(note: NoteItem): NoteEditorDraft {
+function draftFromNote(stored: NoteItem): NoteEditorDraft {
+  const note = withUnsavedEdits(stored);
   return {
     noteId: note.id,
     title: note.title,
@@ -508,11 +510,22 @@ export default function PersonalNotesView({
             kept: !refused || (await rescueLostNoteWrite(current, context, result.error)),
           };
         },
-        async (current) =>
-          !carriesTypedText(current.updates) || (await copyLostNote(current, context)) !== null
+        async (current) => {
+          if (!carriesTypedText(current.updates)) return true;
+          const copy = await copyLostNote(current, context);
+          if (!copy) return false;
+          toast({
+            title: t("notes.editor.lostNoteCopy.title"),
+            duration: 10000,
+            actions: [
+              { label: t("notes.editor.lostNoteCopy.open"), onClick: () => openNote(copy) },
+            ],
+          });
+          return true;
+        }
       );
     },
-    [copyLostNote, lostNoteContext, rescueLostNoteWrite]
+    [copyLostNote, lostNoteContext, rescueLostNoteWrite, t, toast]
   );
 
   // Conflict-banner Refresh applies an external cloud copy: a queued
@@ -601,7 +614,11 @@ export default function PersonalNotesView({
   const transitionToNote = useCallback(
     (nextNote: NoteItem | null, reason: Extract<PendingSaveReason, "switch" | "overview">) => {
       const pending = takePendingSnapshots();
-      const transition = planNoteTransition(nextNote, pending.document, pending.enhanced);
+      const transition = planNoteTransition(
+        nextNote && withUnsavedEdits(nextNote),
+        pending.document,
+        pending.enhanced
+      );
       void persistPendingWrites(transition.writes, reason);
       commitDraft(transition.nextDraft);
     },
