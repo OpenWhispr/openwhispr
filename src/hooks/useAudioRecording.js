@@ -3,6 +3,7 @@ import {
   DICTATION_INFERENCE_SCOPES,
   getManagedScopeResolution,
   inferenceRoutingKey,
+  isEnterpriseIdentityInitialCheckPending,
   refreshEnterpriseIdentityForUse,
   subscribeInferenceRouteChange,
   useEnterpriseIdentityStore,
@@ -38,8 +39,10 @@ import { FOURIER_PREFERENCE_PREFIX } from "../helpers/fourierPilotSelection";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
 import {
   effectiveLocalHistoryEnabled,
+  getTranscriptionSelection,
   isAgentAllowed,
   isLocalChoiceRefusal,
+  isPolicySettled,
   isScreenContextAllowed,
   isTranscriptionContextAllowed,
   transcriptionChoiceRefusal,
@@ -420,27 +423,49 @@ export const useAudioRecording = (toast, options = {}) => {
           preparationGeneration === preparationGenerationRef.current &&
           attempt.sameOwner() &&
           !attempt.abandoned;
+        const canContinueBeforeStart = () => current() && !stopRequestedDuringStartRef.current;
         setIsStopping(false);
         setIsPreparing(true);
         // Preserve the requested identity while Windows is still opening the
         // microphone; AudioManager confirms the same value once recording.
         setIsAssistantVoice(voiceAgentRequested);
-        if (!(await attempt.admission) || !current()) return false;
+        if (!(await attempt.admission) || !canContinueBeforeStart()) return false;
+        const startSettings = getSettings();
+        const localDictationAuthorized =
+          !voiceAgentRequested &&
+          !translationRequested &&
+          !isManagedTranscriptionActive() &&
+          getTranscriptionSelection(startSettings, "dictation").mode === "local" &&
+          (!startSettings.isSignedIn || isPolicySettled(policyState)) &&
+          getManagedScopeResolution("transcription", startSettings.enterpriseSetupMode).kind ===
+            "manual";
+        const needsBlockingEnterpriseCheck =
+          !localDictationAuthorized || isEnterpriseIdentityInitialCheckPending();
         const refresh = refreshEnterpriseIdentityForUse();
         if (refresh) {
-          try {
-            await refresh;
-          } catch (error) {
-            if (error?.name === "AbortError") return false;
-            throw error;
+          if (needsBlockingEnterpriseCheck) {
+            try {
+              await refresh;
+            } catch (error) {
+              if (error?.name === "AbortError") return false;
+              throw error;
+            }
+            policyState = usePolicyStore.getState();
+            if (
+              !canContinueBeforeStart() ||
+              !isDictationRecordingAllowed(policyState) ||
+              (voiceAgentRequested && !isAgentAllowed(policyState))
+            )
+              return false;
+          } else {
+            // Local dictation is already authorized; refresh in the background so
+            // post-capture processing sees any update without delaying capture.
+            void refresh.catch((error) => {
+              if (error?.name !== "AbortError") {
+                logger.warn("Background enterprise refresh failed", { error: error?.message });
+              }
+            });
           }
-          policyState = usePolicyStore.getState();
-          if (
-            !current() ||
-            !isDictationRecordingAllowed(policyState) ||
-            (voiceAgentRequested && !isAgentAllowed(policyState))
-          )
-            return false;
         }
 
         // Both routes reuse the prepared mic. Batch dictation buffers pre-roll
@@ -459,7 +484,7 @@ export const useAudioRecording = (toast, options = {}) => {
         } catch (error) {
           logger.warn("Failed to refresh dictation target", { error: error?.message });
         }
-        if (!current()) return false;
+        if (!canContinueBeforeStart()) return false;
 
         demoKindRef.current = getOnboardingDemoKind(voiceAgentRequested);
         audioManagerRef.current.setVoiceAgentRequested(voiceAgentRequested);
@@ -511,12 +536,12 @@ export const useAudioRecording = (toast, options = {}) => {
             await configFetch;
           }
         }
-        if (!current()) return false;
+        if (!canContinueBeforeStart()) return false;
 
         if (hasRules && manager.appRuleMayChangeStart()) {
           const remainingMs = Math.max(0, manager.toneStyleStartDeadline - performance.now());
           await manager.resolveActiveDictationTarget(remainingMs);
-          if (!current()) return false;
+          if (!canContinueBeforeStart()) return false;
         }
 
         const usesStreaming = manager.shouldUseStreaming();
@@ -524,7 +549,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // a batch upload only after the whole dictation, so batch asks first.
         if (cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription()) {
           const limit = await readCloudLimit();
-          if (!current()) return false;
+          if (!canContinueBeforeStart()) return false;
           if (limit === "reached") {
             showCloudLimitPill(t("controlPanel.limit.weeklyDescription"));
             return false;
@@ -532,10 +557,7 @@ export const useAudioRecording = (toast, options = {}) => {
           if (limit === "clear") cloudLimitSeenRef.current = false;
         }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
-        if (
-          (providerName === "sarvam" || providerName === "gemini") &&
-          stopRequestedDuringStartRef.current
-        ) {
+        if (stopRequestedDuringStartRef.current) {
           return false;
         }
         const settings = getSettings();

@@ -398,6 +398,19 @@ export function refreshEnterpriseIdentityForUse(): Promise<void> | undefined {
   })();
 }
 
+/**
+ * Whether the current workspace is still awaiting its very first enterprise
+ * identity response (as opposed to a routine background recheck of a known
+ * non-Enterprise or already-answered workspace).
+ */
+export function isEnterpriseIdentityInitialCheckPending(): boolean {
+  const state = useEnterpriseIdentityStore.getState();
+  if (!state.accountId || !state.workspaceId) return false;
+  if (state.config || state.status === "ready" || state.status === "error") return false;
+  if (nonEnterpriseAge() !== undefined) return false;
+  return Boolean(inFlightPromise);
+}
+
 /** Waits for any in-flight enterprise configuration fetch to settle without throwing. */
 export async function waitForPendingEnterpriseIdentity(): Promise<void> {
   while (inFlightPromise) {
