@@ -3899,12 +3899,22 @@
   },
   "models": {
     "controlCalibration": {
-      "start": "Testar velocidade local",
+      "start": "Testar desempenho",
       "hint": "Carrega o modelo selecionado e mede a duração de um breve teste. Não acessa a tela nem executa ações.",
-      "result": "Teste concluído em {{seconds}} s, incluindo a inicialização do modelo. Tarefas completas podem demorar mais.",
+      "result": "O teste rápido levou {{seconds}} s, incluindo a inicialização do modelo, se necessária. Tarefas reais podem demorar mais.",
       "timeout": "Nenhum resultado em 30 segundos. O controle do computador pode ser lento neste PC.",
       "failed": "Não foi possível testar o modelo selecionado. Verifique as configurações do modelo local.",
-      "busy": "Outro modelo está carregado. Tente novamente quando ele sair da memória."
+      "busy": "Outro modelo está carregado. Tente novamente quando ele sair da memória.",
+      "rating": {
+        "fast": "Rápida",
+        "moderate": "Moderada",
+        "slow": "Lenta"
+      },
+      "advice": {
+        "fast": "Primeiro, tente uma ação simples.",
+        "moderate": "Aguarde cada etapa ou tente um modelo menor.",
+        "slow": "Tente um modelo menor ou a aceleração por GPU, se disponível."
+      }
     },
     "computerControl": {
       "windowsWarning": "O controle local do computador no Windows é experimental. Na CPU, até ações simples podem levar mais de um minuto, inclusive quando a aceleração por GPU falha.",
@@ -3917,7 +3927,12 @@
       "memory": "A memória disponível estimada neste computador é insuficiente para os modelos sugeridos.",
       "unknown": "Não foi possível determinar a quantidade de memória. Confira a RAM sugerida antes de baixar o modelo.",
       "slow": "Neste computador, o controle com modelos locais pode demorar a responder.",
-      "budget": "Recomendamos cerca de {{gb}} GB de RAM ou mais"
+      "budget": "Recomendamos cerca de {{gb}} GB de RAM ou mais",
+      "windowsTitle": "O controle local do computador pode ser lento",
+      "windowsHint": "O desempenho depende do hardware. Recomendamos a aceleração por GPU no Windows.",
+      "speedUnknown": "Velocidade desconhecida neste PC.",
+      "speedMeasured": "Velocidade do teste · {{rating}}",
+      "speedHint": "Baixe e selecione um modelo e escolha “Testar desempenho” para medir a velocidade neste PC."
     },
     "learnMore": "Saiba mais",
     "noneAvailable": "Nenhum modelo disponível",

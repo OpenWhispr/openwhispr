@@ -12,7 +12,13 @@ import {
 } from "../stores/settingsStore";
 import { getCachedPlatform } from "../utils/platform";
 
-export function WindowsControlWarning({ suggestGpu = false }: { suggestGpu?: boolean }) {
+export function WindowsControlWarning({
+  suggestGpu = false,
+  compact = false,
+}: {
+  suggestGpu?: boolean;
+  compact?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <div
@@ -21,10 +27,17 @@ export function WindowsControlWarning({ suggestGpu = false }: { suggestGpu?: boo
       className="flex items-start gap-1.5 rounded-lg border border-amber bg-amber-surface p-2 text-xs leading-snug text-primary"
     >
       <AlertTriangle size={13} aria-hidden className="mt-0.5 shrink-0 text-amber" />
-      <p>
-        {t("models.computerControl.windowsWarning")}
-        {suggestGpu && ` ${t("models.computerControl.tryGpu")}`}
-      </p>
+      {compact ? (
+        <p>
+          <strong className="block font-medium">{t("models.computerControl.windowsTitle")}</strong>
+          {t("models.computerControl.windowsHint")}
+        </p>
+      ) : (
+        <p>
+          {t("models.computerControl.windowsWarning")}
+          {suggestGpu && ` ${t("models.computerControl.tryGpu")}`}
+        </p>
+      )}
     </div>
   );
 }

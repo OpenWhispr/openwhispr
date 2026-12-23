@@ -206,9 +206,14 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   usePolicyStore.setState({ status: "unmanaged", policy: null });
   const opened = [];
+  const checks = [];
   happyWindow.electronAPI = {
     getPlatform: () => "win32",
     openSettingsSection: async (target) => opened.push(target),
+    modelCheck: async (id) => {
+      checks.push(id);
+      return true;
+    },
   };
   useSettingsStore.setState({
     useDictationAgent: true,
@@ -232,12 +237,15 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
     );
   const banner = () => happyWindow.document.body.querySelector("[data-desktop-model]");
   const warning = () => happyWindow.document.body.querySelector("[data-windows-control-warning]");
+  const calibration = () => banner()?.querySelector("[data-control-calibration]");
   const view = () => act(async () => banner().querySelector('[role="menuitem"]').click());
   assert.match(trigger.textContent, /unavailable/i);
   assert.doesNotMatch(trigger.title, /Drive cursor/);
   await open();
   assert.equal(banner().dataset.desktopModel, "unsupported");
   assert.equal(warning(), null);
+  assert.equal(calibration(), null);
+  assert.deepEqual(checks, []);
   assert.match(banner().textContent, /View recommended models/);
   await view();
   assert.deepEqual(opened, ["dictationAgent"]);
@@ -246,15 +254,23 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   assert.equal(trigger.textContent, "Control");
   await open();
   assert.equal(banner().dataset.desktopModel, "experimental");
-  assert.match(warning().textContent, /over a minute/);
-  assert.match(trigger.title, /over a minute/);
-  assert.match(trigger.getAttribute("aria-description"), /over a minute/);
-  await view();
+  assert.deepEqual(checks, ["qwen3.5-4b-q4_k_m"]);
+  assert.match(warning().textContent, /Local computer control may be slow/);
+  assert.match(warning().textContent, /Performance depends on your hardware/);
+  assert.doesNotMatch(warning().textContent, /over a minute/);
+  assert.match(trigger.title, /control may be slow/);
+  assert.match(trigger.getAttribute("aria-description"), /GPU acceleration is recommended/);
+  assert.equal(calibration().getAttribute("role"), "menuitem");
+  assert.equal(calibration().textContent, "Test performance");
+  assert.equal(calibration().dataset.controlCalibration, "idle");
+  await act(async () => banner().querySelector("[data-desktop-model-settings]").click());
   assert.deepEqual(opened, ["dictationAgent", "agentMode"]);
   await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: false }));
   await open();
   assert.match(trigger.title, /turn on Voice Assistant/);
   assert.match(banner().textContent, /switches from the Chat model/);
+  assert.equal(calibration(), null);
+  assert.equal(warning(), null);
   await view();
   assert.equal(opened.at(-1), "dictationAgent");
   assert.equal(useSettingsStore.getState().useDictationAgent, false);
@@ -276,7 +292,9 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   await open();
   assert.equal(banner().dataset.desktopModel, "capable");
   assert.match(banner().textContent, /screenshots/);
-  assert.match(warning().textContent, /CPU.*GPU/);
+  assert.match(warning().textContent, /GPU acceleration/);
+  assert.equal(checks.at(-1), "qwen3.5-9b-q4_k_m");
+  assert.ok(calibration());
   await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: false }));
   assert.match(trigger.title, /screen context/);
   assert.match(trigger.textContent, /unavailable/i);
@@ -288,7 +306,7 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   await render({ imageSupport, hasScreenContext: true });
   assert.equal(banner(), null);
   assert.equal(warning(), null);
-  assert.doesNotMatch(trigger.title, /over a minute/);
+  assert.equal(trigger.getAttribute("aria-description"), null);
   await render({ imageSupport, hasScreenContext: false });
   assert.equal(banner().dataset.desktopModel, "capable");
   assert.equal(trigger.textContent, "Control");
@@ -302,6 +320,7 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
   assert.match(trigger.textContent, /unavailable/i);
   assert.match(trigger.title, /vision-capable model/i);
   assert.match(banner().textContent, /vision-capable model/i);
+  assert.equal(calibration(), null);
   await view();
   assert.equal(opened.at(-1), "dictationAgent");
   assert.equal(useSettingsStore.getState().useDictationAgentVisionModel, true);
@@ -326,6 +345,73 @@ test("desktop model guidance follows the active assistant, Chat fallback and ima
     })
   );
   assert.equal(banner(), null);
+});
+
+test("Windows menu requires a downloaded model and cancels its opt-in sample on Escape", async (t) => {
+  const { act, root, host, happyWindow, vite, selectorMod } = await setupSelectorWindow(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  const model = "qwen3.5-4b-q4_k_m";
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: model,
+    voiceAgentScreenContext: true,
+  });
+  const starts = [];
+  const settings = [];
+  let downloaded = false;
+  let request;
+  happyWindow.electronAPI = {
+    getPlatform: () => "win32",
+    modelCheck: async () => downloaded,
+    openSettingsSection: async (target) => settings.push(target),
+    llamaServerStatus: async () => ({ running: false }),
+    llamaServerStart: async (id) => {
+      starts.push(id);
+      return { success: true, port: 8221 };
+    },
+  };
+  t.mock.method(globalThis, "fetch", (_url, init) => {
+    request = init;
+    return new Promise(() => {});
+  });
+  await act(async () =>
+    root.render(
+      React.createElement(selectorMod.DesktopModeSelector, {
+        imageSupport: () => false,
+      })
+    )
+  );
+  const key = (element, value) =>
+    act(async () => {
+      element.dispatchEvent(
+        new happyWindow.KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true })
+      );
+    });
+  const trigger = host.querySelector("[data-desktop-mode-trigger]");
+  const banner = () => happyWindow.document.body.querySelector("[data-desktop-model]");
+  const sample = () => banner()?.querySelector("[data-control-calibration]");
+  await key(trigger, "Enter");
+  assert.equal(sample(), null);
+  assert.equal(banner().dataset.desktopModel, "missing");
+  await act(async () => banner().querySelector("[data-desktop-model-settings]").click());
+  assert.deepEqual(settings, ["dictationAgent"]);
+  downloaded = true;
+  await key(trigger, "Enter");
+  assert.deepEqual(starts, []);
+  await key(sample(), "Enter");
+  assert.deepEqual(starts, [model]);
+  assert.equal(sample().dataset.controlCalibration, "running");
+  assert.equal(request.signal.aborted, false);
+  await key(sample(), "Escape");
+  assert.equal(request.signal.aborted, true);
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  await key(trigger, "Enter");
+  assert.equal(sample().dataset.controlCalibration, "idle");
+  assert.deepEqual(starts, [model]);
 });
 
 test("DesktopModeSelector switches modes, shows macOS permission buttons, locks Background scopedApp, and reports Assist modeOff capability", async (t) => {

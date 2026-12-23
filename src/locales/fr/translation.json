@@ -4029,12 +4029,22 @@
   },
   "models": {
     "controlCalibration": {
-      "start": "Tester la vitesse en local",
+      "start": "Tester les performances",
       "hint": "Charge le modèle sélectionné et chronomètre un court test, sans accéder à l’écran ni effectuer d’actions.",
-      "result": "Test terminé en {{seconds}} s, démarrage du modèle compris. Une tâche complète peut prendre plus de temps.",
+      "result": "Ce test rapide a pris {{seconds}} s, y compris le démarrage éventuel du modèle. Les tâches réelles peuvent prendre plus de temps.",
       "timeout": "Aucun résultat après 30 secondes. Le contrôle de cet ordinateur peut être lent.",
       "failed": "Impossible de tester le modèle sélectionné. Vérifiez les paramètres du modèle local.",
-      "busy": "Un autre modèle est chargé. Réessayez une fois qu’il aura été déchargé."
+      "busy": "Un autre modèle est chargé. Réessayez une fois qu’il aura été déchargé.",
+      "rating": {
+        "fast": "Rapide",
+        "moderate": "Moyenne",
+        "slow": "Lente"
+      },
+      "advice": {
+        "fast": "Essayez d’abord une action simple.",
+        "moderate": "Prévoyez du temps pour chaque étape ou essayez un modèle plus petit.",
+        "slow": "Essayez un modèle plus petit ou l’accélération GPU si elle est disponible."
+      }
     },
     "computerControl": {
       "windowsWarning": "Le contrôle local de l’ordinateur sous Windows est expérimental. Sur le processeur, même une action simple peut prendre plus d’une minute, y compris en cas d’échec de l’accélération GPU.",
@@ -4047,7 +4057,12 @@
       "memory": "La mémoire disponible estimée sur cet ordinateur est insuffisante pour les modèles suggérés.",
       "unknown": "Impossible de déterminer la quantité de mémoire. Vérifiez la mémoire vive recommandée avant le téléchargement.",
       "slow": "Le contrôle local peut être lent sur cet ordinateur.",
-      "budget": "Environ {{gb}} Go de mémoire vive ou plus recommandés"
+      "budget": "Environ {{gb}} Go de mémoire vive ou plus recommandés",
+      "windowsTitle": "Le contrôle local de l’ordinateur peut être lent",
+      "windowsHint": "Les performances dépendent de votre matériel. L’accélération GPU est recommandée sous Windows.",
+      "speedUnknown": "Vitesse inconnue sur ce PC.",
+      "speedMeasured": "Vitesse du test · {{rating}}",
+      "speedHint": "Téléchargez et sélectionnez un modèle, puis choisissez « Tester les performances » pour mesurer sa vitesse sur ce PC."
     },
     "learnMore": "En savoir plus",
     "noneAvailable": "Aucun modèle disponible",

@@ -17,6 +17,7 @@ import {
   Zap,
 } from "../icons";
 import { cn } from "../lib/utils";
+import { ControlCalibration } from "../ControlCalibration";
 import { WindowsControlWarning } from "../WindowsControlWarning";
 import {
   DropdownMenu,
@@ -45,7 +46,7 @@ import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import { getLocalModel } from "../../models/ModelRegistry";
 import { localToolSupport } from "../../models/localToolSupport";
 import { useEnterpriseIdentityStore } from "../../stores/enterpriseIdentityStore";
-import { isLlmSelectionAllowed } from "../../stores/policyRules";
+import { isDesktopControlAllowed, isLlmSelectionAllowed } from "../../stores/policyRules";
 import { selectPolicyEffectiveSettings, useSettingsStore } from "../../stores/settingsStore";
 
 const MODEL_GUIDANCE = {
@@ -116,7 +117,8 @@ export function DesktopModeSelector({
         isProviderImageWired: imageSupport,
       });
       if (config.mode !== "local") return null;
-      if (!isLlmSelectionAllowed(policy, config)) return { tier: "blocked" } as const;
+      if (!isDesktopControlAllowed(policy) || !isLlmSelectionAllowed(policy, config))
+        return { tier: "blocked" } as const;
       const chat = config.scope === "chatIntelligence";
       // Desktop actions can request a crop later. The engine checks the
       // selected vision provider even on a turn with no attachment.
@@ -133,6 +135,7 @@ export function DesktopModeSelector({
           : "missing";
       return {
         tier,
+        model: config.model,
         target: chat ? "agentMode" : "dictationAgent",
         screenNotice: needsVision
           ? "finishSetup.prereq.needsVisionTitle"
@@ -264,11 +267,36 @@ export function DesktopModeSelector({
   const activeLabel = t(`agentWindow.desktopModes.${mode}.label`);
   const tools = localModel?.tier === "capable" || localModel?.tier === "experimental";
   const screenNotice = tools ? localModel.screenNotice : undefined;
-  const unavailable = mode !== "assist" && localModel && (!tools || !!screenNotice);
-  const windowsLocal = tools && platform === "win32";
+  const windowsLocal = tools && platform === "win32" && !screenNotice;
+  const candidate = windowsLocal && open ? getLocalModel(localModel.model) : undefined;
+  const testModel = candidate && !candidate.legacy ? candidate.id : undefined;
+  const [checked, setChecked] = useState<{ model: string; downloaded: boolean }>();
+  useEffect(() => {
+    setChecked(undefined);
+    if (!testModel) return;
+    let active = true;
+    void window.electronAPI
+      ?.modelCheck?.(testModel)
+      .then((downloaded) => {
+        if (active) setChecked({ model: testModel, downloaded });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [testModel]);
+  const downloaded = checked && checked.model === testModel ? checked.downloaded : undefined;
+  const modelTier =
+    downloaded === false
+      ? localModel?.target === "agentMode"
+        ? "missingChat"
+        : "missing"
+      : localModel?.tier;
+  const unavailable =
+    mode !== "assist" && modelTier && (!tools || !!screenNotice || downloaded === false);
   const performanceNotice =
     windowsLocal && mode !== "assist" && !unavailable
-      ? t("models.computerControl.windowsWarning")
+      ? `${t("models.computerControl.windowsTitle")}. ${t("models.computerControl.windowsHint")}`
       : undefined;
   const chipLabel = unavailable
     ? t("agentWindow.desktopModes.modelUnavailable")
@@ -276,7 +304,7 @@ export function DesktopModeSelector({
       ? `${activeLabel} · ${scopedApp}`
       : activeLabel;
   const description = unavailable
-    ? t(screenNotice ?? MODEL_GUIDANCE[localModel.tier])
+    ? t(screenNotice ?? MODEL_GUIDANCE[modelTier])
     : t(`agentWindow.desktopModes.${mode}.description`);
   const chipTitle = scopedApp
     ? `${description} (${t("agentWindow.desktopModes.scopedTo", { app: scopedApp })})`
@@ -335,16 +363,17 @@ export function DesktopModeSelector({
           {t("agentWindow.desktopModes.menuTitle")}
         </DropdownMenuLabel>
 
-        {localModel && (
+        {localModel && modelTier && (
           <div
-            data-desktop-model={localModel.tier}
+            data-desktop-model={modelTier}
             className="mx-1.5 mb-1.5 space-y-1.5 rounded-lg border border-default bg-surface-secondary p-2 text-xs"
           >
-            {windowsLocal && <WindowsControlWarning />}
+            {windowsLocal && downloaded !== false && <WindowsControlWarning compact />}
             {screenNotice && (
               <>
                 <p className="leading-snug text-primary">{t(screenNotice)}</p>
                 <DropdownMenuItem
+                  data-desktop-screen-settings
                   onSelect={() => openProviderSettings("dictationAgent")}
                   className="mb-1 justify-between px-1 py-1 text-xs font-medium text-brand-solid"
                 >
@@ -353,9 +382,18 @@ export function DesktopModeSelector({
                 </DropdownMenuItem>
               </>
             )}
-            <p className="leading-snug text-primary">{t(MODEL_GUIDANCE[localModel.tier])}</p>
+            <p className="leading-snug text-primary">{t(MODEL_GUIDANCE[modelTier])}</p>
+            {downloaded && windowsLocal && (
+              <ControlCalibration
+                key={`${localModel.target}:${localModel.model}`}
+                model={localModel.model}
+                scope={localModel.target === "agentMode" ? "chatIntelligence" : "dictationAgent"}
+                menu
+              />
+            )}
             {localModel.tier !== "blocked" && (
               <DropdownMenuItem
+                data-desktop-model-settings
                 onSelect={() => openProviderSettings(localModel.target)}
                 className="mt-1 justify-between px-1 py-1 text-xs font-medium text-brand-solid"
               >

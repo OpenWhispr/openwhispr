@@ -4021,12 +4021,22 @@
   },
   "models": {
     "controlCalibration": {
-      "start": "Test local speed",
+      "start": "Test performance",
       "hint": "Loads the selected model and times a short sample. No screen access or actions.",
-      "result": "Sample completed in {{seconds}} s, including model startup. Full tasks may take longer.",
+      "result": "The short sample took {{seconds}} s, including any model startup. Real tasks may take longer.",
       "timeout": "No result in 30 seconds. Computer control may be slow on this PC.",
       "failed": "Couldn’t test the selected model. Check the local model settings.",
-      "busy": "Another model is loaded. Try again when it unloads."
+      "busy": "Another model is loaded. Try again when it unloads.",
+      "rating": {
+        "fast": "Fast",
+        "moderate": "Moderate",
+        "slow": "Slow"
+      },
+      "advice": {
+        "fast": "Try a simple action first.",
+        "moderate": "Allow time for each step or try a smaller model.",
+        "slow": "Try a smaller model or GPU acceleration if available."
+      }
     },
     "computerControl": {
       "windowsWarning": "Local computer control on Windows is experimental. Even simple actions can take over a minute on the CPU, including when GPU acceleration fails.",
@@ -4039,7 +4049,12 @@
       "memory": "No suggested model fits the estimated memory budget on this computer.",
       "unknown": "Memory could not be read. Check the suggested RAM before downloading.",
       "slow": "Local control may respond slowly on this computer.",
-      "budget": "Suggested RAM of about {{gb}} GB or more"
+      "budget": "Suggested RAM of about {{gb}} GB or more",
+      "windowsTitle": "Local computer control may be slow",
+      "windowsHint": "Performance depends on your hardware. GPU acceleration is recommended on Windows.",
+      "speedUnknown": "Speed on this PC is unknown.",
+      "speedMeasured": "Sample speed · {{rating}}",
+      "speedHint": "Download and select a model, then choose “Test performance” to check its speed on this PC."
     },
     "learnMore": "Learn more",
     "noneAvailable": "No models available",

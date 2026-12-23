@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const React = require("react");
 const { createRendererServer } = require("../lib/rendererTestHarness");
 const { mountAuditDom, deferred } = require("../lib/settingsAuditHarness");
+const copy = require("../../src/locales/en/translation.json").models.controlCalibration;
 
 const model = "qwen3.5-4b-q4_k_m";
 const server = {
@@ -12,7 +13,7 @@ const server = {
   gpuFailed: true,
 };
 
-async function setup(t) {
+async function setup(t, { menu = false } = {}) {
   const { dom, container, render } = await mountAuditDom(t);
   const starts = [];
   dom.electronAPI = {
@@ -22,9 +23,7 @@ async function setup(t) {
       return { success: true, port: 8221 };
     },
   };
-  const vite = await createRendererServer(t, {
-    mockModules: { "react-i18next": "export const useTranslation = () => ({t: key => key});" },
-  });
+  const vite = await createRendererServer(t);
   const { ControlCalibration } = await vite.ssrLoadModule("/components/ControlCalibration.tsx");
   const { useSettingsStore: settings } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { usePolicyStore: policy } = await vite.ssrLoadModule("/stores/policyStore.ts");
@@ -35,12 +34,135 @@ async function setup(t) {
     dictationAgentModel: model,
     customPrompts: { chatAgent: "personal prompt" },
   });
-  await render(React.createElement(ControlCalibration, { scope: "dictationAgent", model }));
-  const button = container.querySelector("button");
+  const ratings = [];
+  const calibration = React.createElement(ControlCalibration, {
+    scope: "dictationAgent",
+    model,
+    menu,
+    onRatingChange: (sample) => ratings.push(sample),
+  });
+  if (menu) {
+    const { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } = await vite.ssrLoadModule(
+      "/components/ui/dropdown-menu.tsx"
+    );
+    await render(
+      React.createElement(
+        DropdownMenu,
+        { defaultOpen: true },
+        React.createElement(DropdownMenuTrigger, null, "Open"),
+        React.createElement(DropdownMenuContent, { container }, calibration)
+      )
+    );
+  } else await render(calibration);
+  const button = container.querySelector("[data-control-calibration]");
   const click = () => React.act(async () => button.click());
   const state = () => button.dataset.controlCalibration;
-  return { api: dom.electronAPI, starts, settings, policy, click, state, container, render };
+  return {
+    api: dom.electronAPI,
+    starts,
+    settings,
+    policy,
+    click,
+    state,
+    container,
+    render,
+    ratings,
+    button,
+  };
 }
+
+test("rounded sample time drives both the rating and actionable next steps", async (t) => {
+  const { state, click, container, ratings, render } = await setup(t);
+  let now = 0;
+  let duration;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => {
+    now += duration;
+    return Response.json({ choices: [{ message: { content: "2" } }] });
+  });
+  for (const [ms, seconds, rating] of [
+    [2949, "2.9", "fast"],
+    [2950, "3.0", "moderate"],
+    [9949, "9.9", "moderate"],
+    [9950, "10.0", "slow"],
+  ]) {
+    duration = ms;
+    await click();
+    assert.equal(state(), "done");
+    const status = container.querySelector('[role="status"]').textContent;
+    assert.ok(status.includes(copy.rating[rating]), status);
+    assert.ok(status.includes(copy.result.replace("{{seconds}}", seconds)), status);
+    assert.ok(status.includes(copy.advice[rating]));
+    assert.deepEqual(ratings.at(-1), { model, rating });
+  }
+  await render(null);
+  assert.equal(ratings.at(-1), null);
+});
+
+test("backend fallback, policy revocation and a new model invalidate displayed ratings", async (t) => {
+  const { api, settings, state, click, container, ratings, policy } = await setup(t);
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ choices: [{ message: { content: "2" } }] })
+  );
+  api.llamaServerStatus = async () => ({
+    ...server,
+    backend: "vulkan",
+    gpuAccelerated: true,
+    gpuFailed: false,
+  });
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    await click();
+    assert.match(container.textContent, /GPU \(Vulkan\)/);
+    api.llamaServerStatus = async () => server;
+    await React.act(async () => t.mock.timers.tick(5000));
+    assert.equal(state(), "idle");
+    assert.equal(container.textContent.includes(copy.rating.fast), false);
+    assert.doesNotMatch(container.textContent, /Vulkan/);
+    assert.equal(ratings.at(-1), null);
+    await click();
+    assert.match(container.textContent, /CPU/);
+    await React.act(async () => policy.setState({ status: "loading" }));
+    assert.equal(state(), "idle");
+    assert.equal(ratings.at(-1), null);
+    policy.setState({ status: "unmanaged" });
+    await click();
+    assert.equal(state(), "done");
+    await React.act(async () => settings.setState({ dictationAgentModel: "other" }));
+    assert.equal(state(), "idle");
+    assert.equal(ratings.at(-1), null);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test("compact menu stays open for test and cancel, unavailable server does not start", async (t) => {
+  const { api, button, starts, container, click, state } = await setup(t, { menu: true });
+  assert.equal(button.getAttribute("role"), "menuitem");
+  assert.equal(container.textContent.includes(copy.hint), false);
+  assert.equal(button.textContent, copy.start);
+  api.llamaServerStatus = async () => ({ available: false, running: false });
+  await click();
+  assert.equal(state(), "failed");
+  assert.equal(starts.length, 0);
+  api.llamaServerStatus = async () => server;
+  let signal;
+  t.mock.method(globalThis, "fetch", (_url, init) => {
+    signal = init.signal;
+    return deferred().promise;
+  });
+  await click();
+  assert.equal(state(), "running");
+  assert.ok(button.isConnected);
+  assert.equal(
+    container.querySelector('[role="status"]').id,
+    button.getAttribute("aria-describedby")
+  );
+  await click();
+  assert.ok(signal.aborted);
+  assert.equal(state(), "idle");
+  assert.ok(button.isConnected);
+});
 
 test("speed test runs a synthetic request on demand, respects CPU fallback and rejects wrong models", async (t) => {
   const { api, starts, click, state, container } = await setup(t);
@@ -65,10 +187,23 @@ test("speed test runs a synthetic request on demand, respects CPU fallback and r
   await click();
   assert.equal(state(), "busy");
   assert.equal(starts.length, 1);
-  api.llamaServerStatus = async () => ({ ...server, backend: "vulkan", gpuFailed: false });
+  api.llamaServerStatus = async () => ({
+    ...server,
+    backend: "vulkan",
+    gpuAccelerated: true,
+    gpuFailed: false,
+  });
   await click();
   assert.equal(state(), "done");
   assert.match(container.textContent, /Vulkan/);
+  let reads = 0;
+  api.llamaServerStatus = async () =>
+    ++reads === 1
+      ? server
+      : { ...server, backend: "vulkan", gpuAccelerated: true, gpuFailed: false };
+  await click();
+  assert.equal(state(), "failed");
+  assert.doesNotMatch(container.textContent, /CPU|Vulkan/);
   api.llamaServerStatus = async () => ({ running: false });
   await click();
   assert.equal(state(), "failed");

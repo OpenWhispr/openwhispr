@@ -4021,12 +4021,22 @@
   },
   "models": {
     "controlCalibration": {
-      "start": "Lokale Geschwindigkeit testen",
+      "start": "Leistung testen",
       "hint": "Lädt das ausgewählte Modell und misst die Dauer eines kurzen Tests. Kein Bildschirmzugriff und keine Aktionen.",
-      "result": "Der Test dauerte inklusive Modellstart {{seconds}} s. Vollständige Aufgaben können länger dauern.",
+      "result": "Der kurze Test dauerte {{seconds}} s, ggf. inklusive Modellstart. Echte Aufgaben können länger dauern.",
       "timeout": "Nach 30 Sekunden lag kein Ergebnis vor. Die Computersteuerung kann auf diesem PC langsam sein.",
       "failed": "Das ausgewählte Modell konnte nicht getestet werden. Prüfe die lokalen Modelleinstellungen.",
-      "busy": "Ein anderes Modell ist geladen. Versuche es erneut, sobald es entladen ist."
+      "busy": "Ein anderes Modell ist geladen. Versuche es erneut, sobald es entladen ist.",
+      "rating": {
+        "fast": "Schnell",
+        "moderate": "Mittel",
+        "slow": "Langsam"
+      },
+      "advice": {
+        "fast": "Probiere zuerst eine einfache Aktion aus.",
+        "moderate": "Plane Zeit für jeden Schritt ein oder probiere ein kleineres Modell aus.",
+        "slow": "Teste ein kleineres Modell oder die GPU-Beschleunigung, falls verfügbar."
+      }
     },
     "computerControl": {
       "windowsWarning": "Die lokale Computersteuerung unter Windows ist experimentell. Auf der CPU können selbst einfache Aktionen über eine Minute dauern, auch wenn die GPU-Beschleunigung ausfällt.",
@@ -4039,7 +4049,12 @@
       "memory": "Der geschätzte verfügbare Arbeitsspeicher reicht für keines der vorgeschlagenen Modelle aus.",
       "unknown": "Der Arbeitsspeicher konnte nicht ermittelt werden. Prüfe vor dem Herunterladen die Speicherempfehlung.",
       "slow": "Die lokale Steuerung kann auf diesem Computer langsam reagieren.",
-      "budget": "Etwa {{gb}} GB Arbeitsspeicher oder mehr empfohlen"
+      "budget": "Etwa {{gb}} GB Arbeitsspeicher oder mehr empfohlen",
+      "windowsTitle": "Die lokale Computersteuerung kann langsam sein",
+      "windowsHint": "Die Leistung hängt von deiner Hardware ab. Unter Windows wird GPU-Beschleunigung empfohlen.",
+      "speedUnknown": "Geschwindigkeit auf diesem PC unbekannt.",
+      "speedMeasured": "Testergebnis · {{rating}}",
+      "speedHint": "Lade ein Modell herunter, wähle es aus und klicke auf „Leistung testen“, um die Geschwindigkeit auf diesem PC zu prüfen."
     },
     "learnMore": "Mehr erfahren",
     "noneAvailable": "Keine Modelle verfügbar",

@@ -74,6 +74,10 @@ test("local desktop suggestions respect memory, drafts and explicit model capabi
 test("browsing a computer control choice opens its provider without changing the active model", async (t) => {
   const { dom, container, render } = await mountAuditDom(t);
   const selections = [];
+  const starts = [];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ choices: [{ message: { content: "2" } }] })
+  );
   dom.electronAPI = {
     getPlatform: () => "win32",
     getComputerProfile: async () => ({ platform: "win32", arch: "x64", memoryGb: 24 }),
@@ -81,14 +85,22 @@ test("browsing a computer control choice opens its provider without changing the
       [small.id, "qwen3.5-2b-q4_k_m"].map((id) => ({ id, isDownloaded: true })),
     modelGetActiveDownloads: async () => [],
     onModelDownloadProgress: () => () => {},
+    llamaServerStatus: async () => ({
+      running: true,
+      modelName: "Qwen_Qwen3.5-4B-Q4_K_M",
+      backend: "cpu",
+    }),
+    llamaServerStart: async (model) => {
+      starts.push(model);
+      return { success: true, port: 8221 };
+    },
   };
   const vite = await createRendererServer(t, {
     noExternal: ["react-i18next"],
     mockModules: {
-      "react-i18next": "export const useTranslation = () => ({t: key => key});",
+      "react-i18next":
+        'export const useTranslation = () => ({t: (key, values) => key + (values?.rating || "")});',
       "/ui/dialog": "export const ConfirmDialog = () => null;",
-      "/ControlCalibration":
-        "export const ControlCalibration = ({ scope, model }) => 'calibrate ' + scope + ' ' + model;",
       "/ui/useToast": "export const useToast = () => ({toast(){}});",
       "/i18n": 'export const normalizeUiLanguage = v => v || "en"; export default {language:"en"};',
     },
@@ -96,6 +108,13 @@ test("browsing a computer control choice opens its provider without changing the
   const { default: Picker } = await vite.ssrLoadModule("/components/LocalModelPicker.tsx");
   const { usePolicyStore: policy } = await vite.ssrLoadModule("/stores/policyStore.ts");
   policy.setState({ status: "unmanaged", policy: null });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: small.id,
+  });
   const providers = [
     {
       id: "qwen",
@@ -121,15 +140,31 @@ test("browsing a computer control choice opens its provider without changing the
     [...container.querySelectorAll("button")].find((b) => b.textContent.startsWith(name));
   assert.match(container.textContent, /computerControl.windowsWarning/);
   assert.doesNotMatch(container.textContent, /computerControl.slow/);
-  assert.ok(container.textContent.includes("calibrate dictationAgent " + small.id));
+  const calibrate = () => container.querySelector("[data-control-calibration]");
+  assert.equal(calibrate().dataset.controlCalibration, "idle");
   assert.match(container.textContent, /computerControl.unsupported/);
   assert.doesNotMatch(container.textContent, /common.recommended/);
   assert.equal(choice("Tiny"), undefined);
+  assert.equal(choice("Small").dataset.controlSuggestion, small.id);
+  for (const name of ["Large", "Small"]) {
+    const card = choice(name);
+    assert.match(card.textContent, /computerControl.budget.*computerControl.speedUnknown/);
+    const hint = dom.document.getElementById(card.getAttribute("aria-describedby"));
+    assert.match(hint.textContent, /computerControl.speedHint/);
+  }
+  assert.deepEqual(starts, []);
+  await React.act(async () => calibrate().click());
+  const measured = choice("Small").textContent;
+  assert.match(measured, /computerControl.speedMeasured.*rating\.(fast|moderate|slow)/);
+  assert.equal(choice("Small").hasAttribute("aria-describedby"), false);
+  assert.match(choice("Large").textContent, /computerControl.speedUnknown/);
   await React.act(async () => choice("Large").click());
   await new Promise((resolve) => dom.requestAnimationFrame(resolve));
   const row = container.querySelector(`[data-model-id="${large.id}"]`);
   assert.match(row.textContent, /computerControl.capable/);
   assert.equal(row.contains(dom.document.activeElement), true);
+  assert.equal(choice("Small").textContent, measured);
+  assert.match(choice("Large").textContent, /computerControl.speedUnknown/);
   assert.deepEqual(selections, []);
 
   const managed = (enabled) =>
@@ -145,19 +180,24 @@ test("browsing a computer control choice opens its provider without changing the
   await React.act(async () => managed(true));
   assert.equal(choice("Large"), undefined);
   assert.ok(choice("Small"));
+  assert.doesNotMatch(container.textContent, /computerControl.speedHint/);
   await React.act(async () => managed(false));
-  assert.doesNotMatch(container.textContent, /computerControl|calibrate/);
+  assert.doesNotMatch(container.textContent, /computerControl|controlCalibration/);
   await React.act(async () => policy.setState({ status: "unmanaged", policy: null }));
   await render(React.createElement(Settings, { scope: "chatIntelligence" }));
   assert.ok(choice("Large"));
-  assert.ok(container.textContent.includes("calibrate chatIntelligence " + small.id));
+  assert.match(choice("Small").textContent, /computerControl.speedUnknown/);
+  assert.doesNotMatch(container.textContent, /computerControl.speedMeasured/);
+  assert.equal(calibrate().dataset.controlCalibration, "idle");
   await render(
     React.createElement(Settings, { scope: "chatIntelligence", model: "qwen3.5-2b-q4_k_m" })
   );
-  assert.doesNotMatch(container.textContent, /calibrate/);
+  assert.equal(calibrate(), null);
+  assert.match(container.textContent, /computerControl.speedHint/);
   await render(React.createElement(Settings, { scope: "dictationCleanup" }));
-  assert.doesNotMatch(container.textContent, /computerControl|calibrate/);
+  assert.doesNotMatch(container.textContent, /computerControl|controlCalibration/);
   assert.deepEqual(selections, []);
+  assert.deepEqual(starts, [small.id]);
 });
 
 for (const platform of ["win32", "linux", "darwin"]) {

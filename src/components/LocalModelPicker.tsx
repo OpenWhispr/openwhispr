@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
@@ -10,7 +10,7 @@ import { useDialogs } from "../hooks/useDialogs";
 import { useComputerProfile } from "../hooks/useComputerProfile";
 import { getCachedPlatform } from "../utils/platform";
 import { WindowsControlWarning } from "./WindowsControlWarning";
-import { ControlCalibration } from "./ControlCalibration";
+import { ControlCalibration, type ControlSample } from "./ControlCalibration";
 import { classifyMachine } from "../config/localSetup";
 import localSetup from "../models/localSetupTable.json" with { type: "json" };
 import { localToolSupport } from "../models/localToolSupport";
@@ -111,16 +111,20 @@ export interface LocalProvider {
 
 function ComputerControlChoices({
   models,
+  sample,
   onBrowse,
 }: {
   models: LocalModel[];
+  sample: ControlSample | null;
   onBrowse: (modelId: string) => void;
 }) {
   const { t } = useTranslation();
+  const hintId = useId();
   const profile = useComputerProfile();
   const choices = computerControlModels(models, profile);
   if (!choices) return null;
   const windows = getCachedPlatform() === "win32";
+  const showHint = windows && choices.some(({ model }) => model.id !== sample?.model);
   const machine = profile && localSetup.machines[classifyMachine(profile)];
   const slow = machine && "reason" in machine.assistant && machine.assistant.reason === "tooSlow";
 
@@ -141,19 +145,31 @@ function ComputerControlChoices({
           <button
             type="button"
             key={model.id}
+            data-control-suggestion={model.id}
+            aria-describedby={showHint && model.id !== sample?.model ? hintId : undefined}
             onClick={() => onBrowse(model.id)}
-            className="rounded-md border border-default px-2 py-1 text-start hover:bg-surface-tertiary focus-visible:ring-2 focus-visible:ring-focus"
+            className="min-w-0 flex-1 basis-48 rounded-md border border-default px-2 py-1 text-start break-words hover:bg-surface-tertiary focus-visible:ring-2 focus-visible:ring-focus"
           >
             <span className="block font-medium text-brand" dir="ltr">
               {model.name}
             </span>
             {t("models.computerControl.budget", { gb })}
+            {windows && (
+              <span className="block">
+                {sample?.model === model.id
+                  ? t("models.computerControl.speedMeasured", {
+                      rating: t(`models.controlCalibration.rating.${sample.rating}`),
+                    })
+                  : t("models.computerControl.speedUnknown")}
+              </span>
+            )}
             {tier === "experimental" && (
               <span className="block">{t("models.computerControl.experimental")}</span>
             )}
           </button>
         ))}
       </div>
+      {showHint && <p id={hintId}>{t("models.computerControl.speedHint")}</p>}
     </div>
   );
 }
@@ -443,6 +459,7 @@ export default function LocalModelPicker({
     isDesktopControlAllowed(policy);
   const candidates =
     showControl && visible ? allModels.filter((model) => modelAllowed(model.id)) : [];
+  const [sample, setSample] = useState<ControlSample | null>(null);
   const canCalibrate =
     downloadedModels?.has(selectedModel) &&
     candidates.some(
@@ -469,13 +486,18 @@ export default function LocalModelPicker({
   return (
     <div className={className}>
       {candidates.length > 0 && (
-        <ComputerControlChoices models={candidates} onBrowse={browseModel} />
+        <ComputerControlChoices
+          models={candidates}
+          sample={canCalibrate && sample?.model === selectedModel ? sample : null}
+          onBrowse={browseModel}
+        />
       )}
       {showControl && canCalibrate && getCachedPlatform() === "win32" && (
         <ControlCalibration
           key={`${selectionScope}:${selectedModel}`}
           scope={selectionScope}
           model={selectedModel}
+          onRatingChange={setSample}
         />
       )}
       <ProviderTabs
