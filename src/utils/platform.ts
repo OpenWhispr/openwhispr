@@ -14,7 +14,7 @@ export function getPlatform(): Platform {
   }
 
   // Fallback to user agent detection
-  if (typeof navigator !== "undefined") {
+  if (typeof navigator !== "undefined" && typeof navigator.userAgent === "string") {
     const ua = navigator.userAgent.toLowerCase();
     if (ua.includes("mac")) return "darwin";
     if (ua.includes("win")) return "win32";
