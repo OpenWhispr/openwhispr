@@ -250,6 +250,13 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     "  updateManager = new UpdateManager({",
     "  windowsKeyManager = new WindowsKeyManager()"
   );
+  const relaunchWiring = between(
+    source.slice(source.indexOf("  ipcHandlers = new IPCHandlers({")),
+    "\n  });\n",
+    "\n}\n"
+  ).replace("\n  });\n", "");
+  // Set above the handlers' creation, it would stop the app from starting.
+  assert.match(relaunchWiring, /ipcHandlers\.saveBeforeRelaunch = /);
   const windowListener = between(
     readSource("src/helpers/windowManager.js"),
     '    app.on("before-quit", () => {',
@@ -357,6 +364,7 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     ${source.slice(source.indexOf("function performSyncTeardown()"))}
     ${updaterWiring}
     ipcHandlers.updateManager = updateManager;
+    ${relaunchWiring}
     (function () {${relaunchCode}}).call(ipcHandlers);
     (function () {${windowListener}\n});}).call(windows);
     ipcHandlers._wipeForWorkspaceRemoval = ({${wipeMethod}})._wipeForWorkspaceRemoval;

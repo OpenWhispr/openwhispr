@@ -690,6 +690,9 @@ interface UnsavedFinalTranscript {
   stored: string | null | undefined;
   ownerAccountId: string | null | undefined;
   spaceId: number | null;
+  diarizationSessionId: string | null;
+  /** The attempt under way, which a second quit joins rather than making a second copy. */
+  retrying?: Promise<boolean>;
 }
 // Final transcripts a stop couldn't save, tried again at quit. A note recorded again can have two.
 const unsavedFinalTranscripts = new Set<UnsavedFinalTranscript>();
@@ -3549,9 +3552,34 @@ function dropFinalTranscriptsHeldBy(noteId: number, transcript: string): void {
   }
 }
 
+// Speaker labelling saved the recording whole, with its own times and without the echoes it
+// removed. An entry it doesn't hold all the same is left for the quit.
+function dropFinalTranscriptLabelled(
+  sessionId: string | undefined,
+  saved: readonly { text: string }[]
+): void {
+  const text = withoutSpaces(saved.map((row) => row.text).join(""));
+  for (const entry of unsavedFinalTranscripts) {
+    if (
+      sessionId &&
+      entry.diarizationSessionId === sessionId &&
+      rowsOf(entry.recorded).every((line) => text.includes(withoutSpaces(line.text)))
+    ) {
+      unsavedFinalTranscripts.delete(entry);
+    }
+  }
+}
+
+function retryFinalTranscript(entry: UnsavedFinalTranscript): Promise<boolean> {
+  entry.retrying ??= sendFinalTranscript(entry).finally(() => {
+    entry.retrying = undefined;
+  });
+  return entry.retrying;
+}
+
 // Goes to its note only while that still has what it had when the save failed and isn't being
 // recorded again. A note that is gone or has changed since keeps its own, and this goes to a copy.
-async function retryFinalTranscript(entry: UnsavedFinalTranscript): Promise<boolean> {
+async function sendFinalTranscript(entry: UnsavedFinalTranscript): Promise<boolean> {
   const { noteId } = entry;
   try {
     const note = await window.electronAPI?.getNote?.(noteId);
@@ -3842,6 +3870,7 @@ export async function stopRecording(
             stored: undefined,
             ownerAccountId: recordingOwnerAccountId,
             spaceId: recordingNoteSpaceId,
+            diarizationSessionId,
           };
           unsavedFinalTranscripts.add(entry);
           entry.stored = await window.electronAPI
@@ -4231,6 +4260,10 @@ if (typeof window !== "undefined") {
             throw new Error(result.error || "Failed to save transcript");
           }
           saved = true;
+          dropFinalTranscriptLabelled(data.sessionId, [
+            ...enriched,
+            ...(data.removedSegments ?? []),
+          ]);
         } catch (error) {
           publish([]);
           throw error;
@@ -4278,16 +4311,21 @@ if (typeof window !== "undefined") {
 // A pull never clears deleted_at, so one racing a real delete re-syncs the
 // tombstone and the guard holds.
 if (typeof window !== "undefined") {
-  window.electronAPI?.onNoteDeleted?.(({ id, deletedHere }) => {
-    if (deletedHere) {
-      for (const entry of unsavedFinalTranscripts) {
-        if (entry.noteId === id) unsavedFinalTranscripts.delete(entry);
-      }
+  // A note the user deleted takes the recording that couldn't be saved to it.
+  const forgetFinalTranscripts = (noteId: number) => {
+    for (const entry of unsavedFinalTranscripts) {
+      if (entry.noteId === noteId) unsavedFinalTranscripts.delete(entry);
     }
+  };
+  window.electronAPI?.onNoteDeleted?.(({ id, deletedHere }) => {
+    if (deletedHere) forgetFinalTranscripts(id);
     noteLeftRecording(id);
   });
-  window.electronAPI?.onFolderDeleted?.(({ noteIds }) => {
-    for (const id of noteIds ?? []) noteLeftRecording(id);
+  window.electronAPI?.onFolderDeleted?.(({ noteIds, deletedHere }) => {
+    for (const id of noteIds ?? []) {
+      if (deletedHere) forgetFinalTranscripts(id);
+      noteLeftRecording(id);
+    }
   });
   window.electronAPI?.onNoteUpdated?.((note) => rememberRecordingNoteSpace(note));
   window.electronAPI?.onNoteSynced?.((note) => {

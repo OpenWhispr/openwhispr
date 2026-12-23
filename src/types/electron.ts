@@ -3068,7 +3068,7 @@ declare global {
       onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (
-        callback: (payload: { id: number; noteIds?: number[] }) => void
+        callback: (payload: { id: number; noteIds?: number[]; deletedHere?: boolean }) => void
       ) => () => void;
 
       // Cross-window sync events

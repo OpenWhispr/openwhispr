@@ -1,5 +1,9 @@
 import type { NoteItem } from "../types/electron";
-import type { PendingNoteUpdates, PendingNoteWrite } from "./noteEditorPendingSave";
+import {
+  carriesTypedText,
+  type PendingNoteUpdates,
+  type PendingNoteWrite,
+} from "./noteEditorPendingSave";
 
 // Note saves sent but not known to be stored. One that fails is kept here, past the editor that
 // made it, and tried again at quit; a newer save of the same fields replaces it.
@@ -87,7 +91,7 @@ export function sendNoteWrite<T>(
 }
 
 // A note changed since (another device's edit), or that may have been, keeps its text; these edits
-// go to a copy.
+// go to a copy. A rename or a clear has no text for a copy, so not knowing doesn't stop it.
 function retry(entry: UnsavedWrite): void {
   const { stored } = entry;
   const send: SendNoteWrite<unknown> = async ({ noteId }) => {
@@ -99,10 +103,11 @@ function retry(entry: UnsavedWrite): void {
     const changed =
       note &&
       !note.deleted_at &&
-      TEXT_FIELDS.some(
-        (field) =>
-          field in write.updates && (!stored || (note[field] ?? "") !== (stored[field] ?? ""))
-      );
+      (stored
+        ? TEXT_FIELDS.some(
+            (field) => field in write.updates && (note[field] ?? "") !== (stored[field] ?? "")
+          )
+        : carriesTypedText(write.updates));
     return changed ? { result: null, kept: await entry.copy(write) } : entry.send(write);
   };
   // A failure is kept again, and saveNoteEdits reports it.
@@ -134,6 +139,9 @@ export async function saveNoteEdits(): Promise<boolean> {
 if (typeof window !== "undefined") {
   window.electronAPI?.onNoteDeleted?.(({ id, deletedHere }) => {
     if (deletedHere) dropUnsavedNoteWrites(id);
+  });
+  window.electronAPI?.onFolderDeleted?.(({ noteIds, deletedHere }) => {
+    if (deletedHere) noteIds?.forEach((id) => dropUnsavedNoteWrites(id));
   });
   // Never return a value from this listener: Electron treats one as refusing the unload.
   window.addEventListener("beforeunload", () => {

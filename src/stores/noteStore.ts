@@ -543,7 +543,8 @@ function ensureIpcListeners() {
   // UI-originated deleteFolder already cleaned up by the time the echo
   // arrives, so every step here is idempotent.
   if (window.electronAPI.onFolderDeleted) {
-    const dispose = window.electronAPI.onFolderDeleted(({ id }) => {
+    const dispose = window.electronAPI.onFolderDeleted(({ id, noteIds, deletedHere }) => {
+      if (deletedHere) rememberNotesDeletedHere(noteIds ?? []);
       if (id == null) return;
       const state = useNoteStore.getState();
       // Main sends one event per folder it deletes; a parent's subfolders

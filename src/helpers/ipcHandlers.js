@@ -4590,7 +4590,7 @@ class IPCHandlers {
         const noteIds = result.noteIds ?? [];
         setImmediate(() => {
           for (const folderId of result.folderIds ?? [id]) {
-            broadcastToWindows("folder-deleted", { id: folderId, noteIds });
+            broadcastToWindows("folder-deleted", { id: folderId, noteIds, deletedHere: true });
           }
         });
       }
