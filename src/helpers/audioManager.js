@@ -59,6 +59,7 @@ import {
 } from "./preparedMicCapture";
 import { MicStreamHold } from "./micStreamHold";
 import { PcmTap } from "./pcmTap";
+import { getPlatform } from "../utils/platform";
 import {
   STREAMING_PCM_FRAME_SAMPLES,
   getPcmStreamingWorkletUrl,
@@ -1953,8 +1954,8 @@ class AudioManager {
     const enableMacWindowCache =
       localTranscriptionProvider === "nvidia" &&
       Boolean(parakeetModel) &&
+      getPlatform() === "darwin" &&
       typeof window !== "undefined" &&
-      window.electronAPI?.getPlatform?.() === "darwin" &&
       typeof window.electronAPI?.transcribeLocalParakeet === "function";
     try {
       return new PcmTap(

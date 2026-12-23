@@ -15,6 +15,16 @@ const CHECKPOINT_STEP_SAMPLES = 14 * SAMPLE_RATE;
 
 let checkpointSessionSeq = 0;
 
+function concatInt16Chunks(chunks, total) {
+  const samples = new Int16Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    samples.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return samples;
+}
+
 // A 16 kHz mono PCM16 shadow of the batch MediaRecorder, so an offline local
 // engine decodes it as-is instead of waiting for FFmpeg to unpack WebM/Opus
 // after stop. Reuses the preview worklet processor. Build it before the mic
@@ -90,12 +100,7 @@ export class PcmTap {
   }
 
   _sendCheckpoint() {
-    const snapshot = new Int16Array(this._samples);
-    let offset = 0;
-    for (const chunk of this._chunks) {
-      snapshot.set(chunk, offset);
-      offset += chunk.length;
-    }
+    const snapshot = concatInt16Chunks(this._chunks, this._samples);
     this._checkpointInFlight = true;
     Promise.resolve()
       .then(() => buildWav(snapshot, SAMPLE_RATE).arrayBuffer())
@@ -150,13 +155,7 @@ export class PcmTap {
     const sessionId = this._hasSession ? this._sessionId : null;
     this.close();
     if (!flushed || dropped || !covered || total === 0) return null;
-    const samples = new Int16Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      samples.set(chunk, offset);
-      offset += chunk.length;
-    }
-    const wav = buildWav(samples, SAMPLE_RATE);
+    const wav = buildWav(concatInt16Chunks(chunks, total), SAMPLE_RATE);
     if (sessionId) wav.sessionId = sessionId;
     return wav;
   }

@@ -158,10 +158,11 @@ private func extractSamplesFromWav(_ data: Data) throws -> [Float] {
                     throw AudioInputError.unsupportedWavFormat
                 }
                 foundFmt = true
+                if dataOffset >= 0 { break }
             } else if chunkId == 0x61746164 {
                 dataOffset = payloadOffset
                 dataSize = max(0, min(chunkSize, data.count - payloadOffset))
-                break
+                if foundFmt { break }
             }
             guard chunkSize >= 0 else { throw AudioInputError.invalidWavHeader }
             let padded = chunkSize + (chunkSize & 1)

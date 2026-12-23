@@ -345,6 +345,7 @@ class ParakeetCoreMlServer {
         this.process = null;
         this.ready = false;
         this.port = null;
+        this._destroyHttpAgent();
         await this._killProcess(child);
       } else if (exitCode === null && !stopSignal.aborted) {
         await this._killProcess(child);
@@ -516,20 +517,21 @@ class ParakeetCoreMlServer {
     });
   }
 
-  async transcribe(float32Samples, _sampleRate = 16000, options = {}) {
+  _preparePayload(input, signal) {
     if (!this.ready || !this.port) {
       throw new Error("parakeet CoreML server is not ready");
     }
-    if (options.signal?.aborted) {
+    if (signal?.aborted) {
       throw createAbortError("Parakeet CoreML transcription cancelled");
     }
+    return Buffer.isBuffer(input)
+      ? input
+      : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+  }
 
-    const pcmBuffer = Buffer.isBuffer(float32Samples)
-      ? float32Samples
-      : Buffer.from(float32Samples.buffer, float32Samples.byteOffset, float32Samples.byteLength);
-
-    const audioSeconds = pcmBuffer.length / FLOAT32_BYTES_PER_SECOND;
-    const timeoutMs = computeTranscriptionTimeoutMs(audioSeconds);
+  async transcribe(float32Samples, _sampleRate = 16000, options = {}) {
+    const pcmBuffer = this._preparePayload(float32Samples, options.signal);
+    const timeoutMs = computeTranscriptionTimeoutMs(pcmBuffer.length / FLOAT32_BYTES_PER_SECOND);
     return this._postTranscribe(
       this._buildTranscribePath(options),
       pcmBuffer,
@@ -540,19 +542,10 @@ class ParakeetCoreMlServer {
   }
 
   async transcribeWav(wavBuffer, options = {}) {
-    if (!this.ready || !this.port) {
-      throw new Error("parakeet CoreML server is not ready");
-    }
-    if (options.signal?.aborted) {
-      throw createAbortError("Parakeet CoreML transcription cancelled");
-    }
-
-    const body = Buffer.isBuffer(wavBuffer)
-      ? wavBuffer
-      : Buffer.from(wavBuffer.buffer, wavBuffer.byteOffset, wavBuffer.byteLength);
-
-    const audioSeconds = Math.max(0, body.length - 44) / PCM16_BYTES_PER_SECOND;
-    const timeoutMs = computeTranscriptionTimeoutMs(audioSeconds);
+    const body = this._preparePayload(wavBuffer, options.signal);
+    const timeoutMs = computeTranscriptionTimeoutMs(
+      Math.max(0, body.length - 44) / PCM16_BYTES_PER_SECOND
+    );
     return this._postTranscribe(
       this._buildTranscribePath(options),
       body,

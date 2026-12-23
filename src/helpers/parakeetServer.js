@@ -8,6 +8,7 @@ const {
   isWavFormat,
   parseWavFormat,
   isPcm16Mono16kWav,
+  getWavDataByteLength,
   convertBufferToWav,
   wavToFloat32Samples,
   computeFloat32RMS,
@@ -52,21 +53,6 @@ const EMPTY_DECODE_RETRY_RMS_THRESHOLD = 0.001;
 // Dictionary edits arrive in bursts (imports, auto-learn), and each reload
 // costs a model load, so a running server waits for them to settle.
 const HOTWORDS_REFRESH_DELAY_MS = 2000;
-
-function getWavDataByteLength(wavBuffer) {
-  if (!isWavFormat(wavBuffer)) return null;
-  let offset = 12;
-  while (offset <= wavBuffer.length - 8) {
-    const chunkId = wavBuffer.toString("ascii", offset, offset + 4);
-    const chunkSize = wavBuffer.readUInt32LE(offset + 4);
-    const payloadOffset = offset + 8;
-    if (chunkId === "data") {
-      return Math.max(0, Math.min(chunkSize, wavBuffer.length - payloadOffset));
-    }
-    offset = payloadOffset + chunkSize + (chunkSize % 2);
-  }
-  return null;
-}
 
 // Runs fn over items with at most `limit` in flight; results keep item order.
 // Once one item rejects, no further items are started.
@@ -296,10 +282,8 @@ class ParakeetServerManager {
 
     const useCohereOnnx = this.shouldUseCohereOnnx(modelName);
     const useCoreMl = !useCohereOnnx && this.shouldUseCoreMl(modelName);
-    if (cacheOnly) {
-      if (!useCoreMl || this.coreMlServer.activeTranscriptions.size > 0) {
-        return { text: "", elapsed: 0, skipped: !useCoreMl };
-      }
+    if (cacheOnly && (!useCoreMl || this.coreMlServer.activeTranscriptions.size > 0)) {
+      return { text: "", elapsed: 0, skipped: !useCoreMl };
     }
     const activeServer = useCohereOnnx
       ? this.cohereOnnxServer
