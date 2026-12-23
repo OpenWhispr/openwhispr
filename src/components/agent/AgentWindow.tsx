@@ -50,6 +50,7 @@ import {
 import { approvalCardFields } from "../../utils/approvalCardFields";
 import { ambiguousOverlappingAnswer, spokenCardReply } from "../../utils/spokenCardReply";
 import { editSelectedText } from "../../services/editSelectedText";
+import { providerSupportsImages } from "../../services/ai/inferenceProviders";
 import { getSelectionCaptureDisposition } from "../../helpers/selectionEditing";
 import { markdownToPlainText } from "../../helpers/markdownToPlainText";
 import {
@@ -2952,6 +2953,9 @@ export default function AgentWindow() {
               desktopControlAllowed ? (
                 <>
                   <DesktopModeSelector
+                    imageSupport={
+                      currentAgentAttachment(state.attachment) ? providerSupportsImages : undefined
+                    }
                     onRoutineNotice={(notice) => dispatch({ type: "notice", notice })}
                   />
                   {offerLive && (

@@ -117,6 +117,7 @@ export function resolveUnavailableCapabilities(
   if (!input.supportsTools) {
     const tools = ["web search", "calendar", "searching or changing notes"];
     if (input.connectors) tools.push("integrations");
+    if (input.desktopControl?.allowed) tools.push("computer control");
     return [
       { name: `Tools (${tools.join(", ")})`, reason: "modelTooSmall", where: locations.models },
     ];

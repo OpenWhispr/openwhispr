@@ -1167,6 +1167,86 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
 });
 
+test("local desktop requests use the selected model's tools without disrupting ordinary questions", async (t) => {
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+    electronAPI: { desktopAgent: { openTarget() {}, runPlan() {} } },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+    voiceAgentScreenContext: true,
+  });
+  const requests = [];
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_messages, _model, provider, _config, tools) {
+      requests.push({ provider, tools: Object.keys(tools ?? {}) });
+      yield { type: "content", text: "Model answer" };
+    }
+  );
+  const send = async (content, options) => {
+    await fixture.engine.send(
+      content,
+      [{ id: crypto.randomUUID(), role: "user", content }],
+      options
+    );
+    return fixture.messages().at(-1);
+  };
+  const spoken = [];
+  const voice = {
+    replyLanguage: "en",
+    speech: { onText: (text) => spoken.push(text), onEnd() {} },
+  };
+  const refusal = await send("Please open Calculator and click the number seven", { voice });
+  assert.equal(refusal.error?.settingsTarget, "dictationAgent");
+  assert.deepEqual(spoken, [refusal.content]);
+  for (const command of [
+    "Click the Save button",
+    "Type hello into the search box",
+    "Press Ctrl+S",
+  ]) {
+    assert.equal((await send(command)).error?.settingsTarget, "dictationAgent");
+  }
+  assert.equal(requests.length, 0);
+
+  for (const text of [
+    "How do I open Calculator?",
+    "What type of app is Calculator?",
+    "Open source software is what?",
+    "Tap water or bottled water?",
+    "Select all prime numbers between 1 and 10.",
+    "Type a short paragraph about the history of windows.",
+  ]) {
+    assert.equal((await send(text)).content, "Model answer");
+    assert.deepEqual(requests.at(-1).tools, []);
+  }
+  useSettingsStore.setState({ dictationAgentModel: "qwen3.5-4b-q4_k_m" });
+  await send("Click the Save button");
+  assert.ok(requests.at(-1).tools.includes("desktop_action"));
+  assert.ok(requests.at(-1).tools.includes("open_desktop_target"));
+  useSettingsStore.setState({ voiceAgentScreenContext: false });
+  await send("Open Calculator");
+  assert.ok(requests.at(-1).tools.includes("open_desktop_target"));
+  assert.ok(!requests.at(-1).tools.includes("desktop_action"));
+
+  // A stale provider left by a mode change must not change a local request's transport.
+  useSettingsStore.setState({
+    useDictationAgent: false,
+    chatAgentMode: "local",
+    chatAgentProvider: "groq",
+    chatAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  assert.equal((await send("Open Calculator")).error?.settingsTarget, "agentMode");
+  await send("What is a calculator?");
+  assert.equal(requests.at(-1).provider, "local");
+  assert.deepEqual(requests.at(-1).tools, []);
+});
+
 for (const sharing of ["off", "cloud", "override", "revoked"]) {
   test(`desktop screen context follows consent and stays out of saved metadata (${sharing})`, async (t) => {
     const uploads = [];
@@ -1679,7 +1759,7 @@ test("a missing local assistant model points to settings before a signed-in Chat
   const content = "Summarize this private selection";
   await fixture.engine.send(content, [{ id: "u", role: "user", content }]);
   assert.equal(cloud.mock.callCount(), 0);
-  assert.equal(fixture.messages().at(-1).error?.settingsTarget, "llms");
+  assert.equal(fixture.messages().at(-1).error?.settingsTarget, "dictationAgent");
 });
 
 test("an opted-out automatic image, controls and title never reach a model, but a manual region does", async (t) => {

@@ -4020,6 +4020,17 @@
     }
   },
   "models": {
+    "computerControl": {
+      "title": "Computer control",
+      "hint": "The assistant uses accessibility data to operate controls. Reading screenshots requires a vision model.",
+      "unsupported": "No computer control",
+      "experimental": "Experimental computer control",
+      "capable": "Desktop tools available",
+      "memory": "No suggested model fits the estimated memory budget on this computer.",
+      "unknown": "Memory could not be read. Check the suggested RAM before downloading.",
+      "slow": "Local control may respond slowly on this computer.",
+      "budget": "Suggested RAM of about {{gb}} GB or more"
+    },
     "learnMore": "Learn more",
     "noneAvailable": "No models available",
     "legacy": "Legacy",
@@ -6651,6 +6662,13 @@
       }
     },
     "desktopModes": {
+      "modelUnsupported": "This local model can answer questions, but it can’t use computer controls.",
+      "modelExperimental": "Computer control is experimental with this local model. Check each action.",
+      "modelTools": "This model can use accessibility tools. Reading screenshots requires a vision model.",
+      "viewRecommendedModels": "View recommended models",
+      "modelUnavailable": "Unavailable",
+      "screenOff": "Computer control needs screen context. Review this permission in Voice Assistant settings.",
+      "enableAssistantScreen": "To use computer control, turn on Voice Assistant, then review screen context. This switches from the Chat model to the Voice Assistant model.",
       "menuTitle": "Desktop control mode",
       "ariaLabel": "Desktop mode: {{mode}}",
       "assist": {

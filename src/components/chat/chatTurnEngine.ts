@@ -12,7 +12,9 @@ import {
   getLocalModel,
   getProviderDisplayName,
   isEnterpriseProvider,
+  isProviderValidForMode,
 } from "../../models/ModelRegistry";
+import { localToolSupport } from "../../models/localToolSupport";
 import { providerSupportsImages } from "../../services/ai/inferenceProviders";
 import { getSettings, selectCalendarConnected, useSettingsStore } from "../../stores/settingsStore";
 import {
@@ -183,8 +185,6 @@ const RAG_NOTE_SNIPPET_LENGTH = 500;
 const STREAM_FLUSH_INTERVAL_MS = 32;
 const MAX_SAVED_REASONING_CHARS = 20_000;
 
-const LOCAL_TOOL_MIN_PARAMS_B = 4;
-
 // The tool reads the DB mirror over IPC (not the control panel's store), so it
 // also works from the dictation window, for the workspace every window uses now.
 async function readAppliedSharedWords(): Promise<SharedDictionaryWord[]> {
@@ -211,17 +211,34 @@ async function hideAppliedSharedWords(ids: string[]): Promise<void> {
   await setSharedWordsHidden(workspaceId, ids, true);
 }
 
-function estimateModelSizeB(modelId: string): number {
-  const match = modelId.match(/-([\d.]+)[bB]/);
-  return match ? parseFloat(match[1]) : 0;
-}
-
 const CONNECTOR_CONNECTION_TARGETS = ["gmail", "slack", "linear", "github", "salesforce"] as const;
 const CONNECT_INTENT_RE = /(?:connect|reconnect|integrat|oauth|conect|connexion|verbind|कनेक्ट)/iu;
 const DESKTOP_VOICE_ACTION_RE =
   /\b(?:open|launch|start|switch|focus|click|tap|press|type|scroll|drag|select|search|find|close|minimize|maximize|window|tab|button|menu|field|screen|app|calculator|textedit|settings|finder|explorer|browser|chrome|safari)\b/iu;
 const NOTE_OR_MEETING_VOICE_RE =
   /(?:\b(?:notes?|meetings?|transcripts?|standups?|discussed|decided|action items?|summary|summarize)\b|नोट|मीटिंग|notas?|reuni[oó]n|réunion|notizen|besprechung)/iu;
+
+// Single-step spoken shortcuts run before the model. Only refuse direct UI
+// commands here, not questions about apps or requests to draft text.
+function requestsDesktopAction(text: string): boolean {
+  const request = text
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/^(?:(?:can|could|would) you )?(?:please,? )?/i, "");
+  if (NOTE_OR_MEETING_VOICE_RE.test(request)) return false;
+  return (
+    /^(?:open|launch) (?!source\b|ended\b)/i.test(request) ||
+    /^(?:(?:double|right|left)[- ]click|click (?:on |the |here\b)|tap (?:on |the ))/i.test(
+      request
+    ) ||
+    /^(?:scroll (?:up|down|left|right|to)|press (?:enter|return|esc(?:ape)?|tab|ctrl|cmd|alt|shift|control|command))\b/i.test(
+      request
+    ) ||
+    /^(?:type|paste) (?:["'“]|.+ (?:in|into|on) (?:\w+ ){0,4}(?:field|window|box|bar|app|editor)\b)/i.test(
+      request
+    )
+  );
+}
 
 // What the user can connect from the chat: connectors this build can connect
 // that aren't ready, and a calendar while none is connected.
@@ -816,11 +833,17 @@ export function createChatTurnEngine(
       const eligibleAttachment = screenRoute
         ? currentAgentAttachment(options?.attachment, screenRoute)
         : options?.attachment;
-      const { config: llmConfig, attachScreenContext } = resolveChatStreamingInference(settings, {
+      const { config, attachScreenContext } = resolveChatStreamingInference(settings, {
         inferenceScope,
         hasScreenContext: !!eligibleAttachment,
         isProviderImageWired: providerSupportsImages,
       });
+      // The transport routes by provider. A previous remote selection cannot
+      // grant a local model tools or send its request off this device.
+      const llmConfig =
+        config.mode === "local" && !isProviderValidForMode(config.provider, "local")
+          ? { ...config, provider: "local" }
+          : config;
       const requestedAttachment =
         attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
           ? (eligibleAttachment ?? null)
@@ -866,7 +889,7 @@ export function createChatTurnEngine(
         if (downloading) answerWithLine(t("chat.localModelDownloading"));
         else if (llmConfig.scope === "dictationAgent") {
           answerWithLine(t("agentWindow.call.setup.reasons.brain-not-downloaded"), {
-            settingsTarget: "llms",
+            settingsTarget: "dictationAgent",
           });
         } else answerWithLine(t("chat.localModelMissing"));
         return;
@@ -888,12 +911,11 @@ export function createChatTurnEngine(
           "openrouter",
           "corti",
         ].includes(llmConfig.provider);
-      // The catalog's supportsTools decides; the size guess covers models without it.
-      const localModelCanUseTool =
-        isLocalProvider &&
-        (getLocalModel(llmConfig.model)?.supportsTools ??
-          estimateModelSizeB(llmConfig.model) >= LOCAL_TOOL_MIN_PARAMS_B);
-      const supportsTools = isCloudAgent || !isLocalProvider || localModelCanUseTool;
+      const supportsTools =
+        isCloudAgent ||
+        !isLocalProvider ||
+        localToolSupport(llmConfig.model, getLocalModel(llmConfig.model)?.supportsTools)
+          .supportsTools;
       // A local or LAN model may have a 16k context; hosted models have room to spare.
       const contextTier =
         !isCloudAgent && (isLocalProvider || isLanAgent) ? "selfHosted" : "hosted";
@@ -999,9 +1021,27 @@ export function createChatTurnEngine(
       const hasDesktopActionBridge = Boolean(
         window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
       );
-      const desktopControlActive =
+      const desktopAvailable =
         inferenceScope === "dictationAgent" &&
         isDesktopControlAllowed(policy) &&
+        Boolean(window.electronAPI?.desktopAgent?.openTarget);
+      if (
+        desktopAvailable &&
+        llmMode === "local" &&
+        !supportsTools &&
+        !options?.selectedContext &&
+        !options?.attachedSkill &&
+        !groundingNote &&
+        requestsDesktopAction(userText)
+      ) {
+        answerWithLine(t("agentWindow.desktopModes.modelUnsupported"), {
+          settingsTarget: llmConfig.scope === "chatIntelligence" ? "agentMode" : "dictationAgent",
+        });
+        return;
+      }
+      const desktopControlActive =
+        desktopAvailable &&
+        supportsTools &&
         canShareScreen() &&
         desktopMode.mode !== "assist" &&
         hasDesktopActionBridge;
@@ -1155,12 +1195,7 @@ export function createChatTurnEngine(
             })
           );
         }
-        if (
-          inferenceScope === "dictationAgent" &&
-          supportsTools &&
-          isDesktopControlAllowed(policy) &&
-          window.electronAPI?.desktopAgent?.openTarget
-        ) {
+        if (desktopAvailable) {
           const desktopSession: { observationId?: string } = {};
           const desktopOptions = {
             desktopMode,

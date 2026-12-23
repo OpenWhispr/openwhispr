@@ -1,0 +1,112 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const React = require("react");
+const { createRendererServer } = require("../lib/rendererTestHarness");
+const { mountAuditDom } = require("../lib/settingsAuditHarness");
+
+const small = { id: "qwen3.5-4b-q4_k_m", name: "Small", sizeBytes: 2871743520 };
+const large = { id: "ministral-3-8b-instruct-2512-q4_k_m", name: "Large", sizeBytes: 5550000000 };
+
+test("local desktop suggestions respect memory, drafts and explicit model capabilities", async () => {
+  const { computerControlModels } = await import("../../src/models/computerControlModels.ts");
+  const models = [
+    small,
+    large,
+    { ...large, id: "denied-30b", supportsTools: false },
+    { ...large, id: "legacy-10b", legacy: true },
+    { ...small, id: "tiny-2b" },
+  ];
+  for (const platform of ["darwin", "linux", "win32"]) {
+    const choices = (memoryGb) =>
+      computerControlModels(models, { memoryGb, platform }).map(({ model }) => model.id);
+    assert.deepEqual(choices(8), []);
+    assert.deepEqual(choices(16), [small.id]);
+    assert.deepEqual(choices(24), [large.id, small.id]);
+    assert.deepEqual(choices(0), [large.id, small.id]);
+  }
+  const profile = { platform: "darwin", memoryGb: 16 };
+  assert.deepEqual(computerControlModels([{ ...small, draftSizeBytes: 1024 ** 3 }], profile), []);
+  assert.equal(computerControlModels([{ ...small, supportsTools: false }], profile), null);
+  assert.equal(
+    computerControlModels([{ ...small, id: "explicit-2b", supportsTools: true }], profile)[0].tier,
+    "experimental"
+  );
+});
+
+test("browsing a computer control choice opens its provider without changing the active model", async (t) => {
+  const { dom, container, render } = await mountAuditDom(t);
+  const selections = [];
+  dom.electronAPI = {
+    getComputerProfile: async () => ({ platform: "win32", arch: "x64", memoryGb: 24 }),
+    modelGetAll: async () => [{ id: small.id, isDownloaded: true }],
+    modelGetActiveDownloads: async () => [],
+    onModelDownloadProgress: () => () => {},
+  };
+  const vite = await createRendererServer(t, {
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": "export const useTranslation = () => ({t: key => key});",
+      "/ui/dialog": "export const ConfirmDialog = () => null;",
+      "/ui/useToast": "export const useToast = () => ({toast(){}});",
+      "/i18n": 'export const normalizeUiLanguage = v => v || "en"; export default {language:"en"};',
+    },
+  });
+  const { default: Picker } = await vite.ssrLoadModule("/components/LocalModelPicker.tsx");
+  const { usePolicyStore: policy } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  policy.setState({ status: "unmanaged", policy: null });
+  const providers = [
+    {
+      id: "qwen",
+      name: "Qwen",
+      models: [small, { ...small, id: "qwen3.5-2b-q4_k_m", name: "Tiny", recommended: true }],
+    },
+    { id: "mistral", name: "Mistral", models: [large] },
+  ];
+  function Settings({ scope }) {
+    const [selectedProvider, onProviderSelect] = React.useState("qwen");
+    return React.createElement(Picker, {
+      modelType: "llm",
+      providers,
+      selectedProvider,
+      onProviderSelect,
+      selectedModel: small.id,
+      selectionScope: scope,
+      onModelSelect: (id) => selections.push(id),
+    });
+  }
+  await render(React.createElement(Settings, { scope: "dictationAgent" }));
+  const choice = (name) =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent.startsWith(name));
+  assert.match(container.textContent, /computerControl.slow/);
+  assert.match(container.textContent, /computerControl.unsupported/);
+  assert.doesNotMatch(container.textContent, /common.recommended/);
+  assert.equal(choice("Tiny"), undefined);
+  await React.act(async () => choice("Large").click());
+  await new Promise((resolve) => dom.requestAnimationFrame(resolve));
+  const row = container.querySelector(`[data-model-id="${large.id}"]`);
+  assert.match(row.textContent, /computerControl.capable/);
+  assert.equal(row.contains(dom.document.activeElement), true);
+  assert.deepEqual(selections, []);
+
+  const managed = (enabled) =>
+    policy.setState({
+      status: "managed",
+      appVersion: "1.12.7",
+      policy: {
+        features: { agentEnabled: true, desktopControlEnabled: enabled },
+        llm: { allowedModes: ["local"], allowedLocalModels: [small.id] },
+        minAppVersion: null,
+      },
+    });
+  await React.act(async () => managed(true));
+  assert.equal(choice("Large"), undefined);
+  assert.ok(choice("Small"));
+  await React.act(async () => managed(false));
+  assert.doesNotMatch(container.textContent, /computerControl/);
+  await React.act(async () => policy.setState({ status: "unmanaged", policy: null }));
+  await render(React.createElement(Settings, { scope: "chatIntelligence" }));
+  assert.ok(choice("Large"));
+  await render(React.createElement(Settings, { scope: "dictationCleanup" }));
+  assert.doesNotMatch(container.textContent, /computerControl/);
+  assert.deepEqual(selections, []);
+});

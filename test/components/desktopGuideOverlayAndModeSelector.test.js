@@ -158,7 +158,7 @@ test("DesktopGuideOverlay renders rings/boxes/arrows/callouts, syncs dark theme,
   assert.equal(clearCalls, 1);
 });
 
-test("DesktopModeSelector switches modes, shows macOS permission buttons, locks Background scopedApp, and reports Assist modeOff capability", async (t) => {
+async function setupSelectorWindow(t) {
   let root = null;
   let modeStoreMod = null;
   const origCustomEvent = globalThis.CustomEvent;
@@ -185,6 +185,123 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
   const { act } = React;
   const { createRoot } = require("react-dom/client");
 
+  const host = happyWindow.document.createElement("div");
+  happyWindow.document.body.appendChild(host);
+  root = createRoot(host);
+  const vite = await createRendererServer(t);
+  await vite.ssrLoadModule("/i18n.ts");
+  const platformMod = await vite.ssrLoadModule("/utils/platform.ts");
+  platformMod.resetPlatformCache?.();
+  modeStoreMod = await vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const selectorMod = await vite.ssrLoadModule("/components/agent/DesktopModeSelector.tsx");
+  return { act, root, host, happyWindow, vite, modeStoreMod, selectorMod };
+}
+
+test("desktop model guidance follows the active assistant, Chat fallback and image override", async (t) => {
+  const { act, root, host, happyWindow, vite, selectorMod } = await setupSelectorWindow(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  const opened = [];
+  happyWindow.electronAPI = {
+    getPlatform: () => "win32",
+    openSettingsSection: async (target) => opened.push(target),
+  };
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+    voiceAgentScreenContext: true,
+    chatAgentMode: "local",
+    chatAgentProvider: "qwen",
+    chatAgentModel: "qwen3.5-4b-q4_k_m",
+  });
+  const render = (props) =>
+    act(async () => root.render(React.createElement(selectorMod.DesktopModeSelector, props)));
+  await render();
+  const trigger = host.querySelector("[data-desktop-mode-trigger]");
+  const open = () =>
+    act(async () =>
+      trigger.dispatchEvent(
+        new happyWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      )
+    );
+  const banner = () => happyWindow.document.body.querySelector("[data-desktop-model]");
+  const view = () => act(async () => banner().querySelector('[role="menuitem"]').click());
+  assert.match(trigger.textContent, /unavailable/i);
+  assert.doesNotMatch(trigger.title, /Drive cursor/);
+  await open();
+  assert.equal(banner().dataset.desktopModel, "unsupported");
+  assert.match(banner().textContent, /View recommended models/);
+  await view();
+  assert.deepEqual(opened, ["dictationAgent"]);
+
+  await act(async () => useSettingsStore.setState({ useDictationAgent: false }));
+  assert.equal(trigger.textContent, "Control");
+  await open();
+  assert.equal(banner().dataset.desktopModel, "experimental");
+  await view();
+  assert.deepEqual(opened, ["dictationAgent", "agentMode"]);
+  await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: false }));
+  await open();
+  assert.match(trigger.title, /turn on Voice Assistant/);
+  assert.match(banner().textContent, /switches from the Chat model/);
+  await view();
+  assert.equal(opened.at(-1), "dictationAgent");
+  assert.equal(useSettingsStore.getState().useDictationAgent, false);
+  await open();
+  await act(async () => banner().querySelectorAll('[role="menuitem"]')[1].click());
+  assert.equal(opened.at(-1), "agentMode");
+
+  await act(async () =>
+    useSettingsStore.setState({
+      useDictationAgent: true,
+      voiceAgentScreenContext: true,
+      dictationAgentModel: "qwen3.5-9b-q4_k_m",
+      useDictationAgentVisionModel: true,
+      dictationAgentVisionMode: "providers",
+      dictationAgentVisionProvider: "gemini",
+      dictationAgentVisionModel: "gemini-2.5-flash",
+    })
+  );
+  await open();
+  assert.equal(banner().dataset.desktopModel, "capable");
+  assert.match(banner().textContent, /screenshots/);
+  await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: false }));
+  assert.match(trigger.title, /screen context/);
+  assert.match(trigger.textContent, /unavailable/i);
+  await view();
+  assert.equal(opened.at(-1), "dictationAgent");
+  assert.equal(useSettingsStore.getState().voiceAgentScreenContext, false);
+  await act(async () => useSettingsStore.setState({ voiceAgentScreenContext: true }));
+  await open();
+  await render({ imageSupport: (provider) => provider === "gemini" });
+  assert.equal(banner(), null);
+  await render();
+  assert.equal(banner().dataset.desktopModel, "capable");
+  await act(async () => useSettingsStore.setState({ dictationAgentModel: "" }));
+  assert.equal(banner().dataset.desktopModel, "missing");
+  assert.match(trigger.textContent, /unavailable/i);
+  assert.match(trigger.title, /isn't downloaded/);
+  await act(async () => usePolicyStore.setState({ status: "loading" }));
+  assert.equal(banner().dataset.desktopModel, "blocked");
+  assert.equal(banner().querySelector('[role="menuitem"]'), null);
+  await act(async () => usePolicyStore.setState({ status: "unmanaged" }));
+  assert.equal(banner().dataset.desktopModel, "missing");
+  await act(async () =>
+    useSettingsStore.setState({
+      dictationAgentMode: "openwhispr",
+      dictationAgentCloudMode: "openwhispr",
+      isSignedIn: true,
+    })
+  );
+  assert.equal(banner(), null);
+});
+
+test("DesktopModeSelector switches modes, shows macOS permission buttons, locks Background scopedApp, and reports Assist modeOff capability", async (t) => {
+  const { act, root, host, happyWindow, vite, modeStoreMod, selectorMod } =
+    await setupSelectorWindow(t);
   let setModeCalls = [];
   const notices = [];
   let openAxCalls = 0;
@@ -232,12 +349,6 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
     },
   };
 
-  const vite = await createRendererServer(t);
-  await vite.ssrLoadModule("/i18n.ts");
-  const platformMod = await vite.ssrLoadModule("/utils/platform.ts");
-  platformMod.resetPlatformCache?.();
-  modeStoreMod = await vite.ssrLoadModule("/stores/desktopModeStore.ts");
-  const selectorMod = await vite.ssrLoadModule("/components/agent/DesktopModeSelector.tsx");
   const capMod = await vite.ssrLoadModule("/config/agentCapabilities.ts");
 
   const unavailable = capMod.resolveUnavailableCapabilities({
@@ -262,10 +373,6 @@ test("DesktopModeSelector switches modes, shows macOS permission buttons, locks 
   const described = capMod.describeUnavailable(unavailable);
   assert.match(described, /off while in Assist mode/);
   assert.match(described, /Guide/);
-
-  const host = happyWindow.document.createElement("div");
-  happyWindow.document.body.appendChild(host);
-  root = createRoot(host);
 
   await act(async () => {
     root.render(

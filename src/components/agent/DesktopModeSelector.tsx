@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
   Check,
@@ -33,6 +34,24 @@ import {
 } from "../../stores/desktopModeStore";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { getCachedPlatform } from "../../utils/platform";
+import { openProviderSettings } from "../../utils/describeProviderError";
+import { resolveChatStreamingInference } from "../../helpers/dictationAgentInference";
+import { usePolicySnapshot } from "../../hooks/usePolicy";
+import { useRegistryVersion } from "../../hooks/useRegistryVersion";
+import { getLocalModel } from "../../models/ModelRegistry";
+import { localToolSupport } from "../../models/localToolSupport";
+import { useEnterpriseIdentityStore } from "../../stores/enterpriseIdentityStore";
+import { isLlmSelectionAllowed } from "../../stores/policyRules";
+import { selectPolicyEffectiveSettings, useSettingsStore } from "../../stores/settingsStore";
+
+const MODEL_GUIDANCE = {
+  unsupported: "agentWindow.desktopModes.modelUnsupported",
+  experimental: "agentWindow.desktopModes.modelExperimental",
+  capable: "agentWindow.desktopModes.modelTools",
+  blocked: "common.policyAiProcessingRestricted",
+  missing: "agentWindow.call.setup.reasons.brain-not-downloaded",
+  missingChat: "chat.localModelMissing",
+} as const;
 
 function ModeIcon({ mode, size = 13 }: { mode: DesktopControlMode; size?: number }): ReactElement {
   switch (mode) {
@@ -63,7 +82,9 @@ interface RunningAppOption {
  */
 export function DesktopModeSelector({
   onRoutineNotice,
+  imageSupport,
 }: {
+  imageSupport?: (provider: string | undefined) => boolean;
   onRoutineNotice?: (
     notice:
       | "agentWindow.desktopRoutineIncomplete"
@@ -74,6 +95,39 @@ export function DesktopModeSelector({
   ) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const policy = usePolicySnapshot();
+  useRegistryVersion();
+  // Managed routes can change independently of personal settings.
+  useEnterpriseIdentityStore(
+    useShallow((s) => [s.config, s.status, s.managedScopes, s.enforcedScopes])
+  );
+  const localModel = useSettingsStore(
+    useShallow((state) => {
+      const settings = selectPolicyEffectiveSettings(state, policy);
+      const { config } = resolveChatStreamingInference(settings, {
+        inferenceScope: "dictationAgent",
+        hasScreenContext: !!imageSupport,
+        isProviderImageWired: imageSupport,
+      });
+      if (config.mode !== "local") return null;
+      if (!isLlmSelectionAllowed(policy, config)) return { tier: "blocked" } as const;
+      const chat = config.scope === "chatIntelligence";
+      const tier = config.model
+        ? localToolSupport(config.model, getLocalModel(config.model)?.supportsTools).tier
+        : chat
+          ? "missingChat"
+          : "missing";
+      return {
+        tier,
+        target: chat ? "agentMode" : "dictationAgent",
+        screenNotice: settings.voiceAgentScreenContext
+          ? undefined
+          : settings.useDictationAgent
+            ? "agentWindow.desktopModes.screenOff"
+            : "agentWindow.desktopModes.enableAssistantScreen",
+      } as const;
+    })
+  );
   const mode = useDesktopModeStore((s) => s.mode);
   const scopedApp = useDesktopModeStore((s) => s.scopedApp);
   const hydrated = useDesktopModeStore((s) => s.hydrated);
@@ -191,10 +245,20 @@ export function DesktopModeSelector({
   }, [mode, refreshMenuContext]);
 
   const activeLabel = t(`agentWindow.desktopModes.${mode}.label`);
-  const chipLabel = scopedApp ? `${activeLabel} · ${scopedApp}` : activeLabel;
-  const chipTitle = scopedApp
-    ? `${t(`agentWindow.desktopModes.${mode}.description`)} (${t("agentWindow.desktopModes.scopedTo", { app: scopedApp })})`
+  const tools = localModel?.tier === "capable" || localModel?.tier === "experimental";
+  const screenNotice = tools ? localModel.screenNotice : undefined;
+  const unavailable = mode !== "assist" && localModel && (!tools || !!screenNotice);
+  const chipLabel = unavailable
+    ? t("agentWindow.desktopModes.modelUnavailable")
+    : scopedApp
+      ? `${activeLabel} · ${scopedApp}`
+      : activeLabel;
+  const description = unavailable
+    ? t(screenNotice ?? MODEL_GUIDANCE[localModel.tier])
     : t(`agentWindow.desktopModes.${mode}.description`);
+  const chipTitle = scopedApp
+    ? `${description} (${t("agentWindow.desktopModes.scopedTo", { app: scopedApp })})`
+    : description;
   const needsPermission =
     isMac && mode !== "assist" && (missingAccessibility || missingScreenRecording);
   const showTargetApps = mode === "background" || Boolean(scopedApp);
@@ -219,27 +283,64 @@ export function DesktopModeSelector({
         title={chipTitle}
         className={cn(
           "flex h-7 min-w-0 shrink items-center gap-1 overflow-hidden rounded-full border border-default bg-surface-secondary px-2 text-xs text-secondary transition-colors hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40",
-          mode === "control" && "border-brand-solid/45 bg-brand-solid/10 text-primary",
+          mode === "control" &&
+            !unavailable &&
+            "border-brand-solid/45 bg-brand-solid/10 text-primary",
           mode === "background" && "border-brand-solid/35 text-primary",
           mode === "guide" && "border-brand-solid/30 text-primary",
           mode === "preview" && "border-default text-primary"
         )}
       >
-        {scopedApp ? <Lock size={12} className="shrink-0" /> : <ModeIcon mode={mode} size={12} />}
-        <span className="min-w-0 max-w-28 truncate font-medium">{chipLabel}</span>
-        {needsPermission && (
+        {!unavailable &&
+          (scopedApp ? (
+            <Lock size={12} className="shrink-0" />
+          ) : (
+            <ModeIcon mode={mode} size={12} />
+          ))}
+        {(needsPermission || unavailable) && (
           <AlertTriangle
             size={11}
-            data-desktop-mode-permission-indicator="true"
+            data-desktop-mode-permission-indicator={needsPermission || undefined}
             className="shrink-0 text-amber"
           />
         )}
+        <span className="min-w-0 max-w-28 truncate font-medium">{chipLabel}</span>
         <ChevronDown size={11} className="shrink-0 opacity-70" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="agent-chat-scroll max-h-88 w-72 overflow-y-auto">
         <DropdownMenuLabel className="text-xs text-secondary">
           {t("agentWindow.desktopModes.menuTitle")}
         </DropdownMenuLabel>
+
+        {localModel && (
+          <div
+            data-desktop-model={localModel.tier}
+            className="mx-1.5 mb-1.5 rounded-lg border border-default bg-surface-secondary p-2 text-xs"
+          >
+            {screenNotice && (
+              <>
+                <p className="leading-snug text-primary">{t(screenNotice)}</p>
+                <DropdownMenuItem
+                  onSelect={() => openProviderSettings("dictationAgent")}
+                  className="mb-1 justify-between px-1 py-1 text-xs font-medium text-brand-solid"
+                >
+                  {t("providerErrors.openSettings")}
+                  <ExternalLink size={11} />
+                </DropdownMenuItem>
+              </>
+            )}
+            <p className="leading-snug text-primary">{t(MODEL_GUIDANCE[localModel.tier])}</p>
+            {localModel.tier !== "blocked" && (
+              <DropdownMenuItem
+                onSelect={() => openProviderSettings(localModel.target)}
+                className="mt-1 justify-between px-1 py-1 text-xs font-medium text-brand-solid"
+              >
+                {t("agentWindow.desktopModes.viewRecommendedModels")}
+                <ExternalLink size={11} />
+              </DropdownMenuItem>
+            )}
+          </div>
+        )}
 
         {needsPermission && (
           <div
