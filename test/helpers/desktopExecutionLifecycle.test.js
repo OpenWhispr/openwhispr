@@ -143,6 +143,25 @@ const click = { type: "click", elementId: 1 };
 const tab = { type: "key", key: "Tab" };
 const drag = { type: "drag", from: { elementId: 1 }, to: { elementId: 2 } };
 
+test("a scoped task prefers observation and asks for help when several processes match", async (t) => {
+  const { api, actions, opened } = setup(t);
+  useDesktopModeStore.setState({ mode: "background", scopedApp: "Editor" });
+  const open = createOpenDesktopTargetTool();
+  assert.match(open.description, /action='observe' first/);
+  api.getObservation = async () => ({ ok: false, reason: "scoped_app_ambiguous" });
+  const result = await createDesktopActionTool().execute({ action: "observe" });
+  assert.equal(result.success, false);
+  assert.equal(result.data.reason, "scoped_app_ambiguous");
+  assert.match(result.displayText, /Do not launch another copy/);
+  assert.deepEqual(opened, []);
+  assert.deepEqual(actions, []);
+  api.openTarget = async () => ({ ok: false, reason: "launch_failed" });
+  const failed = await open.execute({ target: "Editor" });
+  assert.match(failed.displayText, /found "Editor" but failed to open/);
+  useDesktopModeStore.setState({ scopedApp: null });
+  assert.doesNotMatch(createOpenDesktopTargetTool().description, /action='observe' first/);
+});
+
 test("repeated invisible app observations ask for recovery without acting on stale controls", async (t) => {
   const { api, tool, actions } = setup(t);
   const observe = () => tool.execute({ action: "observe", forceFresh: true });

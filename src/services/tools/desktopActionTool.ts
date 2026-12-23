@@ -468,12 +468,14 @@ export function createDesktopActionTool({
         windowMissing = !obs?.ok && !obs?.held && obs?.reason === "scoped_app_no_visible_windows";
         if (!obs?.ok) {
           const reason = obs?.holdReason || obs?.reason || "observation_unavailable";
-          if (windowMissing && wasMissing) {
+          const ambiguous = !obs?.held && reason === "scoped_app_ambiguous";
+          if (ambiguous || (windowMissing && wasMissing)) {
             return {
               success: false,
               data: { reason, held: false },
-              displayText:
-                "The selected app still has no visible window. Stop retrying and ask the user to bring its window on screen before continuing.",
+              displayText: ambiguous
+                ? "Multiple running apps match the selected app. Stop and ask the user to leave only the intended instance open. Do not launch another copy."
+                : "The selected app still has no visible window. Stop retrying and ask the user to bring its window on screen before continuing.",
             };
           }
           return {

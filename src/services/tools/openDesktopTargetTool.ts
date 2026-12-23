@@ -18,7 +18,9 @@ export function createOpenDesktopTargetTool({
   return {
     name: OPEN_DESKTOP_TARGET_TOOL,
     description:
-      "Open an installed desktop application, a user folder (such as Downloads, Documents, Desktop, Pictures, or Home), or an http/https/mailto link on the user's computer.",
+      desktopMode.mode === "background" && desktopMode.scopedApp
+        ? "Launch the selected app when explicitly asked to open it or when it is not running. For actions inside it, use desktop_action with action='observe' first. Reopening it can create a second window."
+        : "Open an installed desktop application, a user folder (such as Downloads, Documents, Desktop, Pictures, or Home), or an http/https/mailto link on the user's computer.",
     parameters: {
       type: "object",
       properties: {
@@ -166,7 +168,7 @@ export function createOpenDesktopTargetTool({
               : reason === "ambiguous_target" && response?.candidates?.length
                 ? `Multiple applications matched "${rawTarget}": ${response.candidates.join(", ")}.`
                 : reason === "launch_failed"
-                  ? `The OS failed to launch "${rawTarget}" (launch_failed). Do not retry opening it in a loop or call ask_user to retry—tell the user briefly.`
+                  ? `The OS found "${rawTarget}" but failed to open it (launch_failed). Report the launch failure briefly. Do not assume the app is missing or retry in a loop.`
                   : `Could not open "${rawTarget}" (${reason}).`;
           return {
             success: false,
