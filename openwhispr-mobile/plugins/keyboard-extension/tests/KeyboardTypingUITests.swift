@@ -824,10 +824,10 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
 
         sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
         keyboard.touchTestRefreshAgentButton()
-        keyboard.touchTestApplyPillTitle("Tap to speak · Formal Business Writing Rule")
+        keyboard.touchTestApplyPillTitle("Unavailable while a meeting is recording")
         let cappedWithAgent = keyboard.uiTestPillFrame
         checks.check(
-          "375pt long rule title: clears options+agent and keeps trailing edge (pill=\(cappedWithAgent), agent=\(agent), rest=\(restPill))",
+          "375pt long pill title: clears options+agent and keeps trailing edge (pill=\(cappedWithAgent), agent=\(agent), rest=\(restPill))",
           cappedWithAgent.minX >= agent.maxX + 8 - eps
             && abs(cappedWithAgent.maxX - restPill.maxX) <= eps
             && keyboard.touchTestPillTitleLineBreakMode == .byTruncatingTail
@@ -836,7 +836,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
         keyboard.touchTestRefreshAgentButton()
         let cappedWithoutAgent = keyboard.uiTestPillFrame
         checks.check(
-          "375pt long rule title without agent: reclaims room while clearing options (with=\(cappedWithAgent), without=\(cappedWithoutAgent), options=\(options))",
+          "375pt long pill title without agent: reclaims room while clearing options (with=\(cappedWithAgent), without=\(cappedWithoutAgent), options=\(options))",
           cappedWithoutAgent.minX >= options.maxX + 8 - eps
             && cappedWithoutAgent.minX < cappedWithAgent.minX - 30
             && abs(cappedWithoutAgent.maxX - restPill.maxX) <= eps
