@@ -796,6 +796,7 @@ function registerDesktopAgentIpc({
     if (!canObserve()) return { ok: false, reason: "screen_sharing_disabled" };
     const { signal } = execution;
     const obs = await desktopObserver.getObservation({
+      mode: guideOverlay.mode,
       maxAgeMs: typeof options?.maxAgeMs === "number" ? options.maxAgeMs : 1500,
       forceFresh: Boolean(options?.forceFresh),
       scopedApp: guideOverlay.scopedApp || options?.scopedApp,
@@ -1097,7 +1098,7 @@ function registerDesktopAgentIpc({
       };
     }
 
-    return actionRunner.runTask({
+    const result = await actionRunner.runTask({
       signal: execution.signal,
       plannedObservation,
       canExecute: canObserve,
@@ -1112,6 +1113,29 @@ function registerDesktopAgentIpc({
       truncated: Boolean(request?.truncated),
       maxSteps: typeof request?.maxSteps === "number" ? request.maxSteps : undefined,
     });
+    // IDs can be reused after a click. Use the pinned identity checked at dispatch,
+    // never the element with that number on the resulting page.
+    const step = result.executedSteps?.[0];
+    const target = plannedObservation?.elementsById.get(step?.elementId);
+    if (
+      result.ok &&
+      result.status === "completed_batch" &&
+      (mode === "background" || mode === "control") &&
+      result.executedSteps.length === 1 &&
+      step.type === "click" &&
+      (!step.button || step.button === "left") &&
+      !step.modifiers?.length &&
+      (target?.role === "Button" || target?.role === "AXButton") &&
+      target.name &&
+      plannedObservation.frontmostApp &&
+      canObserve()
+    ) {
+      return {
+        ...result,
+        clickedButton: { app: plannedObservation.frontmostApp, name: target.name },
+      };
+    }
+    return result;
   });
 
   registerChannel("desktop-agent:list-routines", async (event, request = {}) => {

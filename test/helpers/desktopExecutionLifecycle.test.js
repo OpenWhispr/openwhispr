@@ -182,6 +182,41 @@ test("repeated invisible app observations ask for recovery without acting on sta
   assert.doesNotMatch((await observe()).displayText, /Stop retrying/);
 });
 
+test("background observation, action recheck and result use the same offscreen AX scope", async (t) => {
+  const { invoke, client, actions, state, agent } = setup(t);
+  applyRemoteDesktopModeChange(await invoke("set-mode", { mode: "background", scopedApp: "Mail" }));
+  const tool = createDesktopActionTool();
+  client.platform = "macos";
+  client.snapshot = async () => ({ ok: false, reason: "scoped_app_no_visible_windows" });
+  let collections = 0;
+  client.collectElements = async ({ offscreenScope }) => {
+    collections++;
+    return {
+      ...structuredClone(state),
+      ok: true,
+      scopedApp: "Mail",
+      offscreenScope,
+      scopedPid: state.frontmostPid,
+      scopedProcessStart: "p1",
+      axPermissionGranted: true,
+    };
+  };
+  const seen = await tool.execute({ action: "observe" });
+  assert.equal(seen.success, true);
+  assert.match(seen.data, /Compose/);
+  const clicked = await tool.execute({ action: "act", steps: [click] });
+  assert.equal(clicked.success, true);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].mode, "background");
+  assert.equal(actions[0].resolvedElement.name, "Compose");
+  assert.ok(collections >= 3);
+  assert.equal(agent.observer.frames.latest(), null);
+  state.frontmostPid++;
+  const switched = await tool.execute({ action: "act", steps: [click] });
+  assert.equal(switched.success, false);
+  assert.equal(actions.length, 1);
+});
+
 test("observe -> act rejects reassigned IDs, either end of a drag and changed app/window identities", async (t) => {
   const { tool, actions, state } = setup(t);
   for (const [step, change] of [
@@ -719,6 +754,32 @@ for (const [host, platform] of [
     assert.equal(actions.length, 1);
   });
 }
+
+test("a button receipt uses the pinned label, never the next page's reused ID or a stalled click", async (t) => {
+  const { state, client } = setup(t);
+  state.lumaGrid = { cols: 16, rows: 10, samples: Array(160).fill(80) };
+  const buttons = [];
+  const tool = createDesktopActionTool({ onButtonClick: (button) => buttons.push(button) });
+  const act = () => tool.execute({ action: "act", steps: [click] });
+  await tool.execute({ action: "observe" });
+  assert.equal((await act()).data.verification.status, "stalled");
+  assert.deepEqual(buttons, []);
+  client.executeStep = async () => {
+    state.elements =
+      state.elements[0].name === "Compose"
+        ? [{ id: 1, role: "Button", name: "Continue", enabled: true }]
+        : [];
+    return { ok: true };
+  };
+  const done = await act();
+  assert.equal(done.success, true, JSON.stringify(done));
+  assert.deepEqual(buttons, [{ app: "Mail", name: "Compose" }]);
+  assert.equal(done.data.clickedButton, undefined);
+  assert.doesNotMatch(JSON.stringify(done.data), /Compose/);
+  const final = await act();
+  assert.equal(final.data.afterAction.elementCount, 0);
+  assert.deepEqual(buttons[1], { app: "Mail", name: "Continue" });
+});
 
 test("implicit keystrokes and typing cannot move to a different field after observation", async (t) => {
   const { state, tool, actions } = setup(t);

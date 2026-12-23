@@ -25,6 +25,54 @@ const call = (name, extra = {}) => ({
 const sent = (name = "email_draft", extra = {}) =>
   call(name, { metadata: { status: "sent", ...extra } });
 
+test("desktop receipts require literal names, ordered clicks, matching apps and no extra actions", async () => {
+  const { localDesktopRequest, desktopRequestFulfilled } = await load();
+  for (const text of [
+    "Click A, then click B if it appears.",
+    "Click A then click B and verify the result",
+    "Click A then click B then click C",
+    "Click A instead of B",
+    "Open https://example.org",
+    "Open Mail and check the inbox",
+    "How do I click Save?",
+  ])
+    assert.equal(localDesktopRequest(text), undefined, text);
+  const step = (toolName, input, output) => ({
+    toolCalls: [{}],
+    toolResults: [{ toolName, input, output }],
+  });
+  const open = step("open_desktop_target", {}, { opened: "Calendar", kind: "app" });
+  const launch = localDesktopRequest("Open Calendar.");
+  assert.ok(desktopRequestFulfilled(launch, [], [open]));
+  for (const output of [
+    { preview: true },
+    { opened: "Mail", kind: "app" },
+    { opened: "Calendar", kind: "folder" },
+  ])
+    assert.equal(
+      desktopRequestFulfilled(launch, [], [step("open_desktop_target", {}, output)]),
+      false
+    );
+  const request = localDesktopRequest(
+    "Click the Add button in Calendar, then click Save on the next page."
+  );
+  const add = { name: "Add", app: "Calendar" };
+  const save = { name: "Save", app: "Calendar" };
+  const click = step("desktop_action", { action: "act" }, { completedSteps: 1 });
+  const observe = step("desktop_action", { action: "observe" }, "screen");
+  assert.ok(desktopRequestFulfilled(localDesktopRequest("Click Add"), [add], [observe, click]));
+  assert.ok(desktopRequestFulfilled(request, [add, save], [open, click, observe, click]));
+  for (const buttons of [[add], [save, add], [add, { ...save, app: "Mail" }], [add, add]])
+    assert.equal(desktopRequestFulfilled(request, buttons, [click, click]), false);
+  for (const other of [
+    { toolCalls: [{}], toolResults: [] },
+    { ...click, toolCalls: [{}, {}] },
+    step("desktop_action", { action: "observe" }, { error: "stopped" }),
+    step("create_note", {}, {}),
+  ])
+    assert.equal(desktopRequestFulfilled(request, [add, save], [other, click, click]), false);
+});
+
 test("only direct click sequences and affirmative completion reports need click receipts", async () => {
   const { requestedClickSequence, claimsClickSequence, confirmedClicks } = await load();
   assert.equal(requestedClickSequence("Please click A, then click B, then click C."), 3);

@@ -1192,6 +1192,9 @@ class ReasoningService extends BaseReasoningService {
       allowStepImages?: () => boolean;
       /** Whether a final answer claims an action no tool call in its turn did. */
       isUnbackedClaim?: (text: string) => boolean;
+      localToolReceipt?: (
+        steps: import("ai").StepResult<import("ai").ToolSet>[]
+      ) => string | undefined;
     },
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
@@ -1421,13 +1424,21 @@ class ReasoningService extends BaseReasoningService {
         provider === "anthropic" ||
         (provider === "bedrock" && !NON_ANTHROPIC_BEDROCK_MODEL.test(model));
       const imagesShownAt: number[] = [];
+      let receipt: string | undefined;
       const run = (prompt: import("ai").ModelMessage[], maxSteps: number, answer: boolean) =>
         streamText({
           model: aiModel,
           messages: prompt,
           tools: (answer ? definitionsOnly : tools) || undefined,
           ...(answer && tools ? { toolChoice: "none" as const } : {}),
-          stopWhen: stepCountIs(maxSteps),
+          stopWhen: [
+            stepCountIs(maxSteps),
+            ({ steps }) => {
+              if (!isLocalProvider || answer || claimRetried) return false;
+              receipt = config.localToolReceipt?.(steps);
+              return Boolean(receipt);
+            },
+          ],
           prepareStep: ({ messages }) => ({
             messages: withStepImages(
               keepTranscriptHistory ? messages : compactTranscriptHistory(messages),
@@ -1557,6 +1568,14 @@ class ReasoningService extends BaseReasoningService {
                 yield { type: "content", text: trailing };
               }
               assertStreamAllowed();
+              // The SDK reports a stop condition as tool-calls. A proved
+              // receipt ends this turn without a follow-up inference or retry.
+              if (receipt && chunk.finishReason === "tool-calls") {
+                transportComplete = true;
+                yield { type: "content", text: receipt };
+                yield { type: "done", finishReason: "stop" };
+                continue;
+              }
               if (chunk.finishReason === "stop" && config.isUnbackedClaim?.(stepText)) {
                 retry = !claimRetried && stepsTaken < stepsLeft;
                 yield { type: "unbacked_claim", retry };

@@ -668,7 +668,7 @@ class DesktopActionRunner {
     });
   }
 
-  async _captureObservation({ scopedApp = null, forceFresh = false } = {}) {
+  async _captureObservation({ scopedApp = null, forceFresh = false, mode } = {}) {
     if (!this.observer) {
       return {
         observation: {
@@ -692,6 +692,7 @@ class DesktopActionRunner {
     const obs = await this.observer.getObservation({
       forceFresh,
       scopedApp,
+      mode,
     });
     const captureMs = Math.max(0, Math.round(this.now() - t0));
     // The observer returns the elements paired with this frame. The latest
@@ -857,6 +858,7 @@ class DesktopActionRunner {
       if (!activeObs) {
         const captured = await this._captureObservation({
           scopedApp,
+          mode,
           forceFresh: Boolean(plannedObservation),
         });
         activeObs = captured.observation;
@@ -1265,6 +1267,7 @@ class DesktopActionRunner {
         if (isStopped()) return { ok: false, status: "stopped", reason: "aborted", executedSteps };
         const { observation: postObs } = await this._captureObservation({
           scopedApp,
+          mode,
           forceFresh: liveDaemonRunning,
         }).catch(() => ({ observation: null }));
         afterObservation = postObs ?? { ok: false, reason: "observation_unavailable" };
@@ -1460,6 +1463,7 @@ class DesktopActionRunner {
       roundsRun += 1;
       const { observation: beforeObs, captureMs } = await this._captureObservation({
         scopedApp,
+        mode,
         forceFresh: round > 0,
       });
       totalCaptureMs += captureMs;

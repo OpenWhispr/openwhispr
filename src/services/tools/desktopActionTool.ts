@@ -237,6 +237,7 @@ function modeInstruction(
 }
 
 export function createDesktopActionTool({
+  onButtonClick,
   isAllowed = () => true,
   desktopSession = {},
   desktopMode = useDesktopModeStore.getState(),
@@ -248,6 +249,7 @@ export function createDesktopActionTool({
   isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || ""),
   describeCrop,
 }: {
+  onButtonClick?: (button: NonNullable<DesktopRunPlanResult["clickedButton"]>) => void;
   isAllowed?: () => boolean;
   desktopSession?: { observationId?: string };
   desktopMode?: ReturnType<typeof useDesktopModeStore.getState>;
@@ -899,6 +901,17 @@ export function createDesktopActionTool({
         }
 
         const count = planRes.executedSteps?.length ?? 0;
+        if (
+          planRes.clickedButton &&
+          fullSteps.length === 1 &&
+          planRes.afterAction?.activeApp === planRes.clickedButton.app &&
+          (planRes.verification?.status === "continue" ||
+            planRes.verification?.status === "completed") &&
+          canSendScreenImage()
+        ) {
+          // Keep the transient button identity out of model input and saved tool metadata.
+          onButtonClick?.(planRes.clickedButton);
+        }
         const truncNote =
           truncatedSteps > 0
             ? ` (${truncatedSteps} trailing step${truncatedSteps === 1 ? "" : "s"} omitted; observe before continuing)`

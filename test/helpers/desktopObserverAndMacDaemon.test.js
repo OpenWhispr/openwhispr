@@ -466,6 +466,83 @@ test("Background rejects late frames and AX snapshots from a different app", asy
   assert.equal(observer.elements.latest(), null);
 });
 
+test("only an explicitly scoped background observation may recover an invisible Mac window", async () => {
+  const missing = { ok: false, reason: "scoped_app_no_visible_windows" };
+  const options = { mode: "background", forceFresh: true, scopedApp: "Notes" };
+  const identity = {
+    scopedApp: "Notes",
+    scopedPid: 19,
+    scopedProcessStart: "p1",
+    frontmostPid: 19,
+  };
+  const safe = {
+    ...identity,
+    ok: true,
+    offscreenScope: "Notes",
+    axPermissionGranted: true,
+    elements: [{ id: 1, role: "AXButton", name: "New" }],
+  };
+  const calls = [];
+  const client = Object.assign(new EventEmitter(), {
+    platform: "macos",
+    isRunning: true,
+    isAvailable: () => true,
+    configure: async () => ({ ok: true }),
+    snapshot: async () => missing,
+    collectElements: async (request) => {
+      calls.push(request);
+      return safe;
+    },
+  });
+  const observer = new DesktopObserver({ client });
+  for (const override of [{ scopedApp: null }, { mode: "control" }, { mode: "preview" }]) {
+    assert.equal((await observer.getObservation({ ...options, ...override })).ok, false);
+  }
+  client.platform = "windows";
+  assert.equal((await observer.getObservation(options)).ok, false);
+  client.platform = "macos";
+  await observer.configure({ includeElements: false });
+  assert.equal((await observer.getObservation(options)).ok, false);
+  await observer.configure({ includeElements: true });
+  assert.deepEqual(calls, []);
+
+  client.emit("frame", { ...identity, jpegBase64: "old", elements: [] });
+  const obs = await observer.getObservation(options);
+  assert.deepEqual(calls, [{ offscreenScope: "Notes" }]);
+  assert.equal(obs.ok, true);
+  assert.equal(obs.screenRecordingRequired, false);
+  assert.equal(obs.frame, null);
+  assert.equal(observer.frames.latest(), null);
+  assert.match(obs.elementSummary, /New/);
+  observer.once("elements", () => client.emit("frames_held", { reason: "secure_input" }));
+  assert.equal((await observer.getObservation(options)).ok, false);
+  assert.equal(observer.framesHeld, true);
+  assert.equal(observer.elements.latest(), null);
+  assert.equal((await observer.getObservation(options)).held, false);
+  for (const override of [
+    { offscreenScope: undefined },
+    { scopedApp: "Other" },
+    { axPermissionGranted: false },
+    { frontmostPid: 20 },
+    { scopedProcessStart: null },
+    { ok: false, reason: "scoped_app_ambiguous" },
+  ]) {
+    client.collectElements = async () => ({ ...safe, ...override });
+    const invalid = await observer.getObservation(options);
+    assert.equal(invalid.ok, false);
+    if (override.reason) assert.equal(invalid.reason, override.reason);
+    assert.equal(observer.elements.latest(), null);
+  }
+  client.collectElements = async () => ({ ...safe, scopedProcessStart: "p2" });
+  const reused = await observer.getObservation(options);
+  assert.equal(reused.reason, "scoped_pid_reused");
+  assert.equal(reused.held, true);
+  assert.equal(observer.elements.latest(), null);
+  client.collectElements = async () => safe;
+  assert.equal((await observer.getObservation(options)).held, true);
+  assert.equal(observer.elements.latest(), null);
+});
+
 test("fresh safe accessibility-only results release secure input without reviving old approvals", async () => {
   const client = Object.assign(new EventEmitter(), {
     isRunning: true,

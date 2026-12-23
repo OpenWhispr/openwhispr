@@ -524,7 +524,7 @@ class DesktopObserver extends EventEmitter {
    * Returns the latest password-masked frame + UI element snapshot if fresh within `maxAgeMs`,
    * otherwise requests an immediate snapshot from the native daemon.
    */
-  async getObservation({ maxAgeMs = 1500, forceFresh = false, scopedApp = undefined } = {}) {
+  async getObservation({ maxAgeMs = 1500, forceFresh = false, scopedApp, mode } = {}) {
     if (scopedApp !== undefined && scopedApp !== this._config.scopedApp) {
       const configuring = this.configure({ scopedApp });
       const revision = this._scopeRevision;
@@ -576,11 +576,34 @@ class DesktopObserver extends EventEmitter {
           holdGeneration: this.holdGeneration,
         };
       }
+      const screenRecordingRequired = snapReply?.reason === "screen_recording_permission_required";
+      const offscreen =
+        snapReply?.reason === "scoped_app_no_visible_windows" &&
+        this.client.platform === "macos" &&
+        mode === "background" &&
+        scopedApp &&
+        this._config.includeElements;
       if (
-        snapReply?.reason === "screen_recording_permission_required" &&
+        (screenRecordingRequired || offscreen) &&
         typeof this.client.collectElements === "function"
       ) {
-        const elReply = await this.client.collectElements().catch(() => null);
+        if (
+          this.framesHeld &&
+          !["secure_input", "scoped_app_not_running"].includes(this.holdReason)
+        ) {
+          return {
+            ok: false,
+            held: true,
+            reason: this.holdReason,
+            holdGeneration: this.holdGeneration,
+          };
+        }
+        // A previous frame is not a valid target for a scope that now has no visible window.
+        this.frames.clear();
+        this.elements.clear();
+        const elReply = await this.client
+          .collectElements(offscreen ? { offscreenScope: scopedApp } : {})
+          .catch(() => null);
         if (stale()) return changed;
         if (elReply?.held) {
           this._ingestHold({ reason: elReply.reason || "secure_input" });
@@ -591,19 +614,37 @@ class DesktopObserver extends EventEmitter {
             holdGeneration: this.holdGeneration,
           };
         }
+        if (offscreen && elReply?.reason === "scoped_app_ambiguous") {
+          return { ok: false, reason: elReply.reason };
+        }
         if (elReply?.ok && Array.isArray(elReply.elements)) {
-          if (!this._ingestElements(elReply)) return changed;
-          if (
-            this.framesHeld &&
-            ["secure_input", "scoped_app_not_running"].includes(this.holdReason)
-          ) {
-            this.framesHeld = false;
-            this.holdReason = null;
+          if (offscreen) {
+            // Require the native helper's explicit AX-only execution guarantee.
+            if (
+              elReply.offscreenScope !== scopedApp ||
+              elReply.scopedApp !== scopedApp ||
+              elReply.axPermissionGranted !== true ||
+              !Number.isInteger(elReply.scopedPid) ||
+              elReply.scopedPid <= 0 ||
+              elReply.scopedPid !== elReply.frontmostPid ||
+              !elReply.scopedProcessStart
+            ) {
+              return changed;
+            }
+            const check = this.leakGuard.verifyFrame(elReply);
+            if (!check.ok) {
+              this._ingestHold(check);
+              return { ok: false, held: true, reason: check.reason };
+            }
           }
+          const elements = this._ingestElements(elReply);
+          if (!elements || stale()) return changed;
+          this.framesHeld = false;
+          this.holdReason = null;
           return {
-            ...this._formatObservationResult(null, this.elements.latest()),
+            ...this._formatObservationResult(null, elements),
             ok: true,
-            screenRecordingRequired: true,
+            screenRecordingRequired,
           };
         }
       }

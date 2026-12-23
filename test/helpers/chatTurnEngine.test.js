@@ -1167,6 +1167,108 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
 });
 
+test("local SDK ends at verified button clicks without a misleading follow-up reply", async (t) => {
+  let second = "Publish";
+  const desktopAgent = {
+    openTarget: async () => ({ ok: true, target: { displayName: "Editor", kind: "app" } }),
+    getObservation: async () => ({ ok: true, frontmostApp: "Editor", observationId: "first" }),
+    runPlan: async ({ steps, observationId }) => ({
+      ok: true,
+      status: "completed_batch",
+      executedSteps: steps,
+      observationId: "next",
+      clickedButton: { app: "Editor", name: observationId === "first" ? "Review" : second },
+      afterAction: { activeApp: "Editor", elementCount: observationId === "first" ? 1 : 0 },
+      verification: { status: "continue" },
+    }),
+  };
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+    electronAPI: {
+      desktopAgent,
+      llamaServerStart: async () => ({ success: true, port: 8221 }),
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-4b-q4_k_m",
+    voiceAgentScreenContext: true,
+  });
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  useDesktopModeStore.setState({ mode: "background", scopedApp: "Editor", hydrated: true });
+  let failure = "I couldn't complete the task.";
+  const toolCalls = [];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(String(url), "http://127.0.0.1:8221/v1/chat/completions");
+    requests.push(JSON.parse(init.body));
+    const call = toolCalls.shift();
+    const delta = call
+      ? {
+          tool_calls: [
+            {
+              index: 0,
+              id: "tool" + requests.length,
+              type: "function",
+              function: {
+                name: call.target ? "open_desktop_target" : "desktop_action",
+                arguments: JSON.stringify(call),
+              },
+            },
+          ],
+        }
+      : { content: failure };
+    const chunk = { choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }] };
+    const narration = {
+      choices: [{ index: 0, delta: { content: "I can't find any buttons." }, finish_reason: null }],
+    };
+    const events = call ? [narration, chunk] : [chunk];
+    return new Response(
+      events.map((e) => "data: " + JSON.stringify(e) + "\n\n").join("") + "data: [DONE]\n\n",
+      {
+        headers: { "content-type": "text/event-stream" },
+      }
+    );
+  });
+  const send = async (content, expected, count) => {
+    const spoken = [];
+    requests.length = 0;
+    await fixture.engine.send(content, [{ role: "user", id: "u", content }], {
+      voice: {
+        replyLanguage: "en",
+        speech: { onText: (part) => spoken.push(part), onToolCalls() {}, onEnd() {} },
+      },
+    });
+    assert.equal(fixture.messages().at(-1).content, expected);
+    assert.equal(fixture.writes.at(-1), expected);
+    assert.equal(spoken.join(""), expected);
+    assert.equal(requests.length, count);
+    assert.doesNotMatch(JSON.stringify(requests), /clickedButton/);
+  };
+  const observe = { action: "observe" };
+  const click = (elementId) => ({ action: "act", steps: [{ type: "click", elementId }] });
+  const navigation = "Click the Review button in Editor, then click Publish on the next page.";
+  toolCalls.push(observe, click(3), click(1));
+  await send(navigation, "I clicked “Review” and then “Publish”.", 3);
+  second = "Close";
+  toolCalls.push(observe, click(3), click(1));
+  await send(navigation, failure, 4);
+  failure = "I clicked Review and then Publish.";
+  toolCalls.push(observe, click(3), click(1));
+  await send(
+    navigation,
+    "I can’t confirm that all the steps were completed. Check the app before trying again.",
+    4
+  );
+  toolCalls.push(observe, click(3));
+  await send("Click Review in Editor.", "I clicked “Review”.", 2);
+  toolCalls.push({ target: "Editor" });
+  await send("Open Editor.", "I asked the system to open Editor.", 1);
+});
+
 test("sequential click replies require receipts before display, persistence or speech, without retrying", async (t) => {
   const fixture = await setup(t, {
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
@@ -1232,6 +1334,100 @@ test("sequential click replies require receipts before display, persistence or s
     assert.equal(spoken.join(""), expected);
   }
   assert.equal(streams, cases.length);
+});
+
+test("a local background command uses only the selected app tools and keeps live input checks", async (t) => {
+  const plans = [];
+  const lookups = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true, allowInteractions: true },
+    electronAPI: {
+      semanticSearchNotes: async (query) => {
+        lookups.push(query);
+        return [];
+      },
+      desktopAgent: {
+        openTarget() {},
+        getObservation: async () => ({ ok: true, observationId: "live", elements: [] }),
+        runPlan: async (plan) => {
+          plans.push(plan);
+          return { ok: false, status: "stopped", reason: "killswitch_active" };
+        },
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-4b-q4_k_m",
+    voiceAgentScreenContext: true,
+  });
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  useDesktopModeStore.setState({ mode: "background", scopedApp: "Editor", hydrated: true });
+  const turns = [];
+  const results = [];
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_messages, _model, _provider, config, tools) {
+      const schemas = Object.values(tools).map((tool) => tool.inputSchema.jsonSchema);
+      turns.push({
+        names: Object.keys(tools),
+        chars: config.systemPrompt.length + JSON.stringify(schemas).length,
+      });
+      if (turns.length === 1) {
+        const run = (args) =>
+          tools.desktop_action.execute(args, { toolCallId: crypto.randomUUID(), messages: [] });
+        const type = { type: "type", elementId: 1, text: "Blue" };
+        results.push(await run({ action: "act", steps: [type] }));
+        await run({ action: "observe" });
+        for (const step of [
+          { ...type, submit: true },
+          { type: "click", x: 1, y: 1 },
+          { type: "key", key: "enter" },
+          type,
+        ]) {
+          results.push(await run({ action: "act", steps: [step] }));
+        }
+      }
+      yield { type: "content", text: "Stopped." };
+      yield { type: "done", finishReason: "stop" };
+    }
+  );
+  const send = (content, options) =>
+    fixture.engine.send(content, [{ id: crypto.randomUUID(), role: "user", content }], options);
+  for (const text of [
+    'Type "Blue" into the Subject field in Editor. Do not submit. Check the text.',
+    "Open Editor.",
+    "Click the Review button in Editor, then click Accept.",
+    "Click the Review button in Editor. If a dialog appears, close it first.",
+  ]) {
+    await send(text);
+    assert.deepEqual(turns.at(-1).names.sort(), ["desktop_action", "open_desktop_target"]);
+  }
+  assert.deepEqual(lookups, []);
+  assert.match(results[0].error, /Observe/);
+  assert.equal(results.length, 5);
+  assert.match(results.at(-1).error, /killswitch_active/);
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].observationId, "live");
+  assert.equal(plans[0].scopedApp, "Editor");
+  for (const text of [
+    "Open my notes on Editor.",
+    "Open Editor and search my snippets.",
+    "Click Review in Editor and draft an email.",
+    'Type "Blue" into the Subject field in Editor. Send it.',
+    "Open Another App.",
+  ]) {
+    await send(text);
+    assert.ok(turns.at(-1).names.includes("search_notes"), text);
+  }
+  assert.ok(turns[0].chars < turns.at(-1).chars / 3);
+  useDesktopModeStore.setState({ mode: "preview" });
+  await send("Open Editor.");
+  assert.ok(turns.at(-1).names.includes("search_notes"));
 });
 
 test("local desktop requests use the selected model's tools without disrupting ordinary questions", async (t) => {

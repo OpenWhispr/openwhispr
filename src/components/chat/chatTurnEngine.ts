@@ -171,11 +171,15 @@ import {
 } from "./historyMessages";
 import {
   claimsClickSequence,
+  clickedRequestedButtons,
   confirmedClicks,
+  desktopRequestFulfilled,
   isUnbackedClaim,
+  localDesktopRequest,
   requestedClickSequence,
 } from "./actionClaims";
 import { readCaretResponse } from "./caretResponse";
+import { isScopedDesktopCommand, scopedDesktopTools } from "./localDesktopTools";
 import type { ContainerScope } from "../../types/chat";
 import type { NoteAttendeesRequest } from "../../types/connectors";
 import type { ConversationClaim } from "./useChatPersistence";
@@ -1064,6 +1068,17 @@ export function createChatTurnEngine(
         canShareScreen() &&
         desktopMode.mode !== "assist" &&
         hasDesktopActionBridge;
+      const desktopRequest =
+        desktopControlActive &&
+        llmMode === "local" &&
+        (desktopMode.mode === "control" || desktopMode.mode === "background") &&
+        !requestedAttachment &&
+        !groundingNote &&
+        !options?.selectedContext &&
+        !options?.attachedSkill
+          ? localDesktopRequest(userText)
+          : undefined;
+      const clickedButtons: { app: string; name: string }[] = [];
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
       // Policy rules already gate hosted web search (including Anthropic-only
@@ -1227,6 +1242,7 @@ export function createChatTurnEngine(
             registry.register(
               createDesktopActionTool({
                 ...desktopOptions,
+                onButtonClick: desktopRequest ? (button) => clickedButtons.push(button) : undefined,
                 canAttachVisionImage: canAttachVision,
                 userPrompt: userText,
                 connectedIds: connectors?.readyConnectorIds ?? [],
@@ -1396,6 +1412,21 @@ export function createChatTurnEngine(
         !turnOptions.noteContext &&
         !skillBlocks.length;
       const standaloneVoice = options?.voice && standaloneInput;
+      const scopedCommand =
+        desktopControlActive &&
+        llmMode === "local" &&
+        desktopMode.mode === "background" &&
+        desktopMode.scopedApp &&
+        standaloneInput &&
+        !scope &&
+        !options?.requestText &&
+        !options?.plainTextResponse &&
+        !options?.voice?.interrupts &&
+        !offeredSkills.length &&
+        !lookAtScreen &&
+        !NOTE_OR_MEETING_VOICE_RE.test(userText) &&
+        isScopedDesktopCommand(userText, desktopMode.scopedApp);
+      if (scopedCommand && registry) registry = scopedDesktopTools(registry);
       const toolFreeVoice =
         standaloneVoice &&
         !supportsTools &&
@@ -1469,6 +1500,7 @@ export function createChatTurnEngine(
         Boolean(groundingNote) ||
         Boolean(toolFreeReply) ||
         standaloneRequest ||
+        scopedCommand ||
         isDesktopVoiceCommand ||
         (inferenceScope === "dictationAgent" &&
           Boolean(requestedAttachment) &&
@@ -1552,7 +1584,9 @@ export function createChatTurnEngine(
         getAgentSystemPrompt(offeredTools, {
           // An answer typed into another app carries no hint about what to connect.
           unavailable:
-            nameUnavailableCapabilities && !options?.plainTextResponse ? unavailable : [],
+            nameUnavailableCapabilities && !options?.plainTextResponse && !scopedCommand
+              ? unavailable
+              : [],
           ...(toolHistory !== "none" ? { toolHistory } : {}),
           openNote: openNoteContext || undefined,
           openNoteTranscriptPreview: currentNote.transcriptPreview,
@@ -2157,6 +2191,24 @@ export function createChatTurnEngine(
                 isScreenContextAllowed(usePolicyStore.getState()) &&
                 (!screenRoute || screenRoute.key === agentScreenRoute().key) &&
                 (!(lookAtScreen || desktopControlActive) || canShareScreen()),
+              localToolReceipt: desktopRequest
+                ? (steps) => {
+                    if (
+                      !canShareScreen() ||
+                      !desktopRequestFulfilled(desktopRequest, clickedButtons, steps)
+                    )
+                      return;
+                    if (desktopRequest.kind === "open") {
+                      return t("agentWindow.desktopLaunchRequested", {
+                        target: desktopRequest.app,
+                      });
+                    }
+                    const [first, second] = desktopRequest.labels;
+                    return second
+                      ? t("agentWindow.desktopClickedPair", { first, second })
+                      : t("agentWindow.desktopClickedButton", { first });
+                  }
+                : undefined,
               isUnbackedClaim: isUnbacked,
             },
             aiTools,
@@ -2184,7 +2236,7 @@ export function createChatTurnEngine(
         // A later batch may still finish the request without a model retry.
         const releaseReply = (final: boolean) => {
           if (!heldReply) return;
-          if (!claimsClickSequence(heldReply)) appendReply(heldReply);
+          if (!holdReply || !claimsClickSequence(heldReply)) appendReply(heldReply);
           else if (final) appendReply(t("agentWindow.desktopStepsUnconfirmed"));
           heldReply = "";
         };
@@ -2195,7 +2247,7 @@ export function createChatTurnEngine(
             break;
           }
           if (chunk.type === "content") {
-            if (holdReply) heldReply += chunk.text;
+            if (holdReply || desktopRequest) heldReply += chunk.text;
             else appendReply(chunk.text);
           } else if (chunk.type === "reasoning") {
             if (reasoningAfterToolCall && reasoning && !/\s$/.test(reasoning)) reasoning += "\n\n";
@@ -2211,7 +2263,16 @@ export function createChatTurnEngine(
               unbackedClaim = true;
             }
           } else if (chunk.type === "tool_calls") {
-            releaseReply(false);
+            // Local models can narrate success or failure before attempting the
+            // action. Show the tool step and wait for its result instead.
+            if (
+              desktopRequest &&
+              chunk.calls.every(
+                ({ name }) => name === DESKTOP_ACTION_TOOL || name === OPEN_DESKTOP_TARGET_TOOL
+              )
+            )
+              heldReply = "";
+            else releaseReply(false);
             replaceAskedReply();
             afterToolCall = true;
             reasoningAfterToolCall = true;
@@ -2270,7 +2331,11 @@ export function createChatTurnEngine(
               const count = toolCalls
                 .slice(carriedCallCount)
                 .reduce((n, call) => n + confirmedClicks(call), 0);
-              holdReply = count < requestedClicks;
+              holdReply =
+                count < requestedClicks ||
+                (desktopRequest?.kind === "click" &&
+                  clickedButtons.length === requestedClicks &&
+                  !clickedRequestedButtons(desktopRequest, clickedButtons));
             }
             flushContentNow();
             setAgentState("streaming");

@@ -694,7 +694,11 @@ class DesktopApprovalLedger {
       const fresh =
         record.target && this.executor.canStreamScreen?.() !== false
           ? await this.observer
-              .getObservation?.({ forceFresh: true, scopedApp: record.scopedApp })
+              .getObservation?.({
+                forceFresh: true,
+                scopedApp: record.scopedApp,
+                mode: record.mode,
+              })
               .catch(() => null)
           : null;
       if (!this._confirming.has(approvalId)) return { ok: false, reason: "aborted" };

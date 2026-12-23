@@ -1,4 +1,5 @@
 import type { ToolCallInfo } from "./types";
+import type { StepResult, ToolSet } from "ai";
 
 // A narrow safety net for a final answer that says something was done when no
 // tool did it. It errs towards silence: a "not done" note on a truthful reply
@@ -316,6 +317,89 @@ function wentTo(call: ToolCallInfo, destination: string | null): boolean {
   if (!destination || typeof label !== "string") return true;
   const [named, sent] = [destination.toLowerCase(), label.toLowerCase()];
   return sent.includes(named) || named.includes(sent);
+}
+
+type DesktopRequest =
+  { kind: "open"; app: string } | { kind: "click"; labels: string[]; app?: string };
+
+// Only literal button and app names. An extra instruction, condition or
+// question still needs a model answer after the click.
+export function localDesktopRequest(text: string): DesktopRequest | undefined {
+  if (text.length > 256) return;
+  const request = text
+    .trim()
+    .replace(/^please,? +/i, "")
+    .replace(/[.!]$/, "");
+  if (
+    /\b(?:if|unless|instead|or|after|before|until|when|once|verify|check|whether)\b/i.test(request)
+  )
+    return;
+  const literal = (s: string) =>
+    /^[\p{L}\p{N}][\p{L}\p{N} -]{0,63}$/u.test(s) && !/\b(?:and|then)\b/i.test(s);
+  const open = /^(?:open|launch) (.+)$/i.exec(request);
+  if (open && literal(open[1])) return { kind: "open", app: open[1] };
+  if (!/^click /i.test(request)) return;
+  const parts = request.slice(6).split(/,? (?:and )?then click /i);
+  if (parts.length > 2) return;
+  const [first, app, extra] = parts[0].split(/ in /i);
+  if (extra != null || (app != null && !literal(app))) return;
+  parts[0] = first;
+  if (parts.length === 2) parts[1] = parts[1].replace(/ on the next (?:page|screen)$/i, "");
+  const labels = parts.map((s) => s.replace(/^the (.+) button$/i, "$1").replace(/ button$/i, ""));
+  if (labels.every(literal)) return { kind: "click", labels, app };
+}
+
+type ButtonClick = { app: string; name: string };
+
+export function clickedRequestedButtons(
+  request: Extract<DesktopRequest, { kind: "click" }>,
+  buttons: readonly ButtonClick[]
+): boolean {
+  return (
+    request.labels.length === buttons.length &&
+    buttons.every(
+      ({ app, name }, i) =>
+        app.toLowerCase() === (request.app ?? buttons[0].app).toLowerCase() &&
+        name.toLowerCase() === request.labels[i].toLowerCase()
+    )
+  );
+}
+
+export function desktopRequestFulfilled(
+  request: DesktopRequest,
+  buttons: readonly ButtonClick[],
+  steps: readonly Pick<StepResult<ToolSet>, "toolCalls" | "toolResults">[]
+): boolean {
+  let clicks = 0;
+  for (const step of steps) {
+    // Parallel calls, failures, approvals and unrelated tools still need an answer.
+    if (step.toolCalls.length !== 1 || step.toolResults.length !== 1) return false;
+    const { toolName, input, output } = step.toolResults[0];
+    if (toolName === "open_desktop_target" && !clicks) {
+      if (
+        !output ||
+        typeof output !== "object" ||
+        !("kind" in output) ||
+        output.kind !== "app" ||
+        !("opened" in output) ||
+        typeof output.opened !== "string" ||
+        output.opened.toLowerCase() !== (request.app ?? buttons[0]?.app)?.toLowerCase()
+      )
+        return false;
+    } else if (
+      toolName === "desktop_action" &&
+      request.kind === "click" &&
+      input &&
+      typeof input === "object" &&
+      "action" in input
+    ) {
+      if (input.action === "observe" && typeof output === "string") continue;
+      if (input.action !== "act") return false;
+      clicks++;
+    } else return false;
+  }
+  if (request.kind === "open") return steps.length === 1;
+  return clicks === request.labels.length && clickedRequestedButtons(request, buttons);
 }
 
 // A completed batch proves only its own steps. Keep this separate from the
