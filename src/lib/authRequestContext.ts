@@ -174,9 +174,9 @@ export function subscribeAuthBoundary(onChange: () => void): () => void {
  */
 export function subscribeAccountLeft(onLeft: () => void): () => void {
   let hadToken = snapshot.hasToken;
-  let accountId: string | null | undefined = snapshot.sessionResolved
-    ? snapshot.sessionUserId
-    : snapshot.offlineAccount?.userId;
+  let accountId: string | null | undefined =
+    (snapshot.sessionResolved ? snapshot.sessionUserId : snapshot.offlineAccount?.userId) ??
+    undefined;
   let active = true;
   let broadcastReceived = false;
   const unsubscribeAuth = subscribeAuthRequestContext(() => {
@@ -696,7 +696,7 @@ export function hasValidatedAuthContext(): boolean {
 
 export async function isSignedOutGeneration(generation: number): Promise<boolean> {
   const state = await readAuthTokenState();
-  return state.generation === generation && state.token === null;
+  return state.generation === generation && state.token === null && !state.locked;
 }
 
 export async function assertAuthGenerationCurrent(generation: number): Promise<void> {

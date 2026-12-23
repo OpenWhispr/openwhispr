@@ -5,7 +5,6 @@ import { signOut } from "../lib/auth";
 import { syncService } from "../services/SyncService.js";
 import { resetUnsavedNoteWrites, saveNoteEdits } from "../lib/unsavedNoteWrites";
 import {
-  resetMeetingPersistenceForAccountChange,
   saveTranscriptsBeforeQuit,
   stopRecording,
   useMeetingRecordingStore,
@@ -33,13 +32,22 @@ export function useSignOut({ showConfirmDialog, showAlertDialog }: SignOutDialog
       // End a live meeting and flush unsaved note/transcript writes while notes are still in scope:
       // signing out clears the account scope, and anything written after cannot be saved.
       await stopRecording(undefined, "account-change");
-      await Promise.allSettled([saveNoteEdits(), saveTranscriptsBeforeQuit()]);
+      let flushTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled([saveNoteEdits(), saveTranscriptsBeforeQuit()]),
+          new Promise<void>((resolve) => {
+            flushTimer = setTimeout(resolve, 5000);
+          }),
+        ]);
+      } finally {
+        if (flushTimer) clearTimeout(flushTimer);
+      }
       // Clear account-scoped renderer/session state before ending the session.
       // Workspace-owned rows remain cached behind their membership boundary.
       await syncService.purgeTeamSpacesForSignOut();
       await signOut();
       resetUnsavedNoteWrites();
-      resetMeetingPersistenceForAccountChange();
       window.location.reload();
     } catch (error) {
       logger.error("Sign out failed", error, "auth");

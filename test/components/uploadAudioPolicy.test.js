@@ -48,6 +48,13 @@ const callbacks = ts.transpileModule(
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }
 ).outputText;
 
+const UPLOAD_CANCELLED_CODES = new Set([
+  "UPLOAD_CANCELLED",
+  "AUDIO_OPERATION_CANCELLED",
+  "AUTH_CONTEXT_CHANGED",
+  "TRANSCRIPTION_CANCELLED",
+]);
+
 for (const phase of ["title", "save"]) {
   test(`upload revocation during ${phase} processing exits progress and suppresses late completion`, async () => {
     const entered = deferred();
@@ -73,12 +80,7 @@ for (const phase of ["title", "save"]) {
       captureInferenceOwner: () => () => true,
       activeRequestIdRef,
       subscribeAccountLeft: () => () => {},
-      UPLOAD_CANCELLED_CODES: new Set([
-        "UPLOAD_CANCELLED",
-        "AUDIO_OPERATION_CANCELLED",
-        "AUTH_CONTEXT_CHANGED",
-        "TRANSCRIPTION_CANCELLED",
-      ]),
+      UPLOAD_CANCELLED_CODES,
       singleDownloadIdRef: { current: null },
       crypto: { randomUUID: () => "upload-request" },
       setState: (state) => states.push(state),
@@ -237,12 +239,7 @@ test("main policy refusals appear in Spanish upload errors", async (t) => {
       captureInferenceOwner: () => () => true,
       activeRequestIdRef: { current: null },
       subscribeAccountLeft: () => () => {},
-      UPLOAD_CANCELLED_CODES: new Set([
-        "UPLOAD_CANCELLED",
-        "AUDIO_OPERATION_CANCELLED",
-        "AUTH_CONTEXT_CHANGED",
-        "TRANSCRIPTION_CANCELLED",
-      ]),
+      UPLOAD_CANCELLED_CODES,
       crypto: { randomUUID: () => "upload-request" },
       setState: (state) => states.push(state),
       setError: (error) => errors.push(error),

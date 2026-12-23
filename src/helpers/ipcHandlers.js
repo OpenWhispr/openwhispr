@@ -5839,10 +5839,12 @@ class IPCHandlers {
       const arg = Number.isSafeInteger(noteId) ? String(noteId) : "";
       let timer;
       try {
+        // Outer timeout exceeds the renderer's 5s settle limit so normal timeouts return
+        // exact renderer state; an unresponsive live page fails closed so pull won't overwrite.
         const hasFailed = await Promise.race([
           page.webContents.executeJavaScript(`window.settleNoteSaves?.(${arg})`).then(Boolean),
           new Promise((resolve) => {
-            timer = setTimeout(() => resolve(false), 5000);
+            timer = setTimeout(() => resolve(true), 6000);
           }),
         ]);
         return { hasFailed };

@@ -1971,6 +1971,7 @@ async function startRecordingAttempt(
       recordingNoteDeleted = false;
       recordingNoteDeletedByUser = false;
       recordingOwnerAccountId = undefined;
+      recordingOwnerPromise = null;
       recordingNoteSpaceId = null;
 
       useMeetingRecordingStore.setState({
@@ -3263,14 +3264,6 @@ function captureRecordingOwner(noteId: number | null): Promise<void> {
 async function resolveRecordingOwnerAccountId(): Promise<string | null | undefined> {
   if (recordingOwnerAccountId === undefined && recordingOwnerPromise) {
     await recordingOwnerPromise.catch(() => {});
-  }
-  if (recordingOwnerAccountId === undefined) {
-    try {
-      const guard = await window.electronAPI?.getNoteWriteGuard?.();
-      if (guard) recordingOwnerAccountId = guard.accountId;
-    } catch {
-      // Leave undefined if write guard cannot be read.
-    }
   }
   return recordingOwnerAccountId;
 }

@@ -234,7 +234,7 @@
       "title": "Nicht gespeicherte Änderungen",
       "message": "Einige deiner letzten Änderungen sind nicht gespeichert",
       "detail": "OpenWhispr konnte deine letzten Notizänderungen oder das Meeting-Transkript nicht speichern. Lass die App geöffnet, um sie zu sichern, oder beende sie und verliere die Änderungen.",
-      "retryDetail": "OpenWhispr konnte deine letzten Notizänderungen oder das Besprechungstranskript beim Beenden nicht speichern. Versuche es erneut oder beende die App und verliere sie.",
+      "retryDetail": "OpenWhispr konnte deine letzten Notizänderungen oder das Meeting-Transkript beim Beenden nicht speichern. Versuche es erneut oder beende die App und verliere sie.",
       "stay": "OpenWhispr geöffnet lassen",
       "quit": "Trotzdem beenden"
     },

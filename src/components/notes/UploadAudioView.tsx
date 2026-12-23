@@ -928,6 +928,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     const stopWatchingAccount = subscribeAccountLeft(() => {
       if (runId === runIdRef.current) cancelTranscription();
     });
+    let tempDeleted = false;
 
     try {
       const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
@@ -992,6 +993,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
           setNoteId(noteRes.note.id);
         }
         if (currentTempPath) {
+          tempDeleted = true;
           window.electronAPI.deleteTempFile(currentTempPath);
           setDownloadedTempPath(null);
         }
@@ -1029,6 +1031,9 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     } finally {
       stopWatchingAccount();
       if (activeRequestIdRef.current === requestId) activeRequestIdRef.current = null;
+      if (currentTempPath && !mountedRef.current && !tempDeleted) {
+        window.electronAPI.deleteTempFile(currentTempPath);
+      }
     }
   };
 
@@ -1075,8 +1080,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     try {
       const res = await window.electronAPI.downloadUrlAudio(trimmed, downloadId);
 
-      if (!mountedRef.current) {
-        // Unmounted mid-download: nothing owns the temp file anymore, delete it.
+      if (!mountedRef.current || singleDownloadIdRef.current !== downloadId) {
+        // Unmounted or cancelled (e.g. account switched) mid-download: delete the orphaned temp file.
         if (res.success) window.electronAPI.deleteTempFile(res.tempPath);
         return;
       }
@@ -1108,13 +1113,16 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       if (videosFolder) setSelectedFolderId(String(videosFolder.id));
       setState("selected");
     } catch (e) {
+      if (!mountedRef.current || singleDownloadIdRef.current !== downloadId) return;
       setError(e instanceof Error ? e.message : t("notes.upload.urlDownloadFailed"));
       setState("error");
     } finally {
-      urlDownloadActiveRef.current = false;
-      singleDownloadIdRef.current = null;
       cleanupProgress?.();
-      setDownloadProgress(null);
+      if (singleDownloadIdRef.current === downloadId) {
+        urlDownloadActiveRef.current = false;
+        singleDownloadIdRef.current = null;
+        setDownloadProgress(null);
+      }
     }
   };
 

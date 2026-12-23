@@ -774,9 +774,22 @@ test("non-darwin before-quit does not mutate autoInstallOnAppQuit while quitSave
   });
 
   const leaving = quitSave.leave(() => true);
-  await flush();
+  try {
+    await flush();
+    app.emit("before-quit");
+    assert.equal(
+      autoUpdater.autoInstallOnAppQuit,
+      true,
+      "held quit must not flip autoInstallOnAppQuit"
+    );
+  } finally {
+    releaseSave?.(false);
+    await leaving;
+  }
   app.emit("before-quit");
-  assert.equal(autoUpdater.autoInstallOnAppQuit, true, "held quit must not flip autoInstallOnAppQuit");
-  releaseSave(false);
-  await leaving;
+  assert.equal(
+    autoUpdater.autoInstallOnAppQuit,
+    false,
+    "unheld before-quit syncs autoInstallOnAppQuit to false while policy is not ready"
+  );
 });

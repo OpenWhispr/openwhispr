@@ -466,7 +466,9 @@ export default function PersonalNotesView({
           .saveNote(title, content, "personal", null, null, null, spaceId, null, guard)
           .catch(() => null);
       let saved = source?.kind === "private" ? await save(source.id) : null;
+      if (saved?.code === "AUTH_CONTEXT_CHANGED") return { copy: null, abandoned: true };
       if (!saved?.success) saved = await save(null);
+      if (saved?.code === "AUTH_CONTEXT_CHANGED") return { copy: null, abandoned: true };
       if (!saved?.success || !saved.note) return { copy: null };
       const copy: EditCopy = {
         note: saved.note,
@@ -943,12 +945,12 @@ export default function PersonalNotesView({
       pendingDocumentRef.current?.noteId === activeNote.id ||
       pendingEnhancedRef.current?.noteId === activeNote.id;
     if (!hasPendingLocalSave && !hasSavingNoteWrite(activeNote.id)) {
-      if (!hasActiveUnsavedWrites(activeNote.id)) {
-        clearLastSavedNote(activeNote.id);
-      }
       // External update (e.g. AI chat tool) — replace the complete draft only
       // when it has no local save pending or in flight.
       commitDraft(draftFromNote(activeNote));
+      if (!hasActiveUnsavedWrites(activeNote.id)) {
+        clearLastSavedNote(activeNote.id);
+      }
       if (!hasFailedNoteWrite(activeNote.id)) {
         editedNoteRowRef.current = activeNote;
       }
@@ -969,6 +971,12 @@ export default function PersonalNotesView({
       )
         return;
       commitDraft(draftFromNote(saved));
+      if (!hasActiveUnsavedWrites(noteId)) {
+        clearLastSavedNote(noteId);
+      }
+      if (!hasFailedNoteWrite(noteId) && !hasSavingNoteWrite(noteId)) {
+        editedNoteRowRef.current = saved;
+      }
     },
     [commitDraft]
   );

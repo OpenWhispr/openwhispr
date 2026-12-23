@@ -2592,7 +2592,12 @@ declare global {
         spaceId?: number | null,
         transcript?: string | null,
         writeGuard?: NoteWriteGuard
-      ) => Promise<{ success: boolean; note?: NoteItem; error?: string; code?: string }>;
+      ) => Promise<{
+        success: boolean;
+        note?: NoteItem;
+        error?: string;
+        code?: "AUTH_CONTEXT_CHANGED";
+      }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
         noteType?: string | null,

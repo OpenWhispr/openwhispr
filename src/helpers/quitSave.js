@@ -86,9 +86,7 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
       const outcome = await save();
       if (outcome === "saved") return outcome;
       debugLogger.warn("Quit with unsaved changes", { outcome });
-      if (await quitAnyway(t("dialog.unsavedChanges.stay"))) return "accepted";
-      onStay();
-      return "stay";
+      return (await quitAnyway(t("dialog.unsavedChanges.stay"))) ? "accepted" : "stay";
     })().finally(() => {
       confirming = null;
     });
@@ -110,7 +108,11 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
       if (!discard && confirming) return false;
       const epoch = ++leaveEpoch;
       const answer = discard ? "accepted" : await confirm();
-      if (answer === "stay" || leaving || epoch !== leaveEpoch) return false;
+      if (answer === "stay") {
+        if (!leaving && epoch === leaveEpoch) onStay();
+        return false;
+      }
+      if (leaving || epoch !== leaveEpoch) return false;
       leaving = true;
       lossAccepted = answer === "accepted";
       try {

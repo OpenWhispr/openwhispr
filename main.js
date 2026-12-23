@@ -1234,8 +1234,7 @@ async function exchangeSignedTokenForRawBearer(signedToken) {
 // to the normal sign-in flow.
 async function migrateCookieToBearerToken() {
   const tokenStore = require("./src/helpers/tokenStore");
-  const tokenState = tokenStore.getState();
-  if (tokenState.token || tokenState.locked) return;
+  if (tokenStore.get() || tokenStore.getState?.().locked) return;
 
   const cookieName = getOauthCookieName();
   const authUrl = resolveAuthUrl();

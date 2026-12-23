@@ -367,7 +367,12 @@ export function processBatchQueue(
             failItem(first.id, describeProviderError(error, i18n.t).description, error, true);
         }
       }
-      const writeGuard = await window.electronAPI.getNoteWriteGuard?.();
+      let writeGuard: NoteWriteGuard | undefined;
+      try {
+        writeGuard = await window.electronAPI.getNoteWriteGuard?.();
+      } catch {
+        // Proceed without writeGuard if IPC lookup fails transiently.
+      }
       const processed = new Set<string>();
       let next: QueueItem | undefined;
       while (

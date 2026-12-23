@@ -6,7 +6,7 @@ const { createQuitSave } = require("../../src/helpers/quitSave");
 
 test("quitSave.leave enforces single-flight ownership across concurrent exit callers", async () => {
   let releaseDialog;
-  let exits = [];
+  const exits = [];
   const quitSave = createQuitSave({
     getPage: () => ({
       isVisible: () => true,
@@ -27,16 +27,18 @@ test("quitSave.leave enforces single-flight ownership across concurrent exit cal
     exits.push("install");
     return "installed";
   });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(quitSave.needed(), true, "before-quit still sees quit as held while confirming");
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(quitSave.needed(), true, "before-quit still sees quit as held while confirming");
 
-  const duplicateQuit = await quitSave.leave(() => {
-    exits.push("quit");
-    return "quit";
-  });
-  assert.equal(duplicateQuit, false, "concurrent second leave does not race exit");
-
-  releaseDialog({ response: 1 });
+    const duplicateQuit = await quitSave.leave(() => {
+      exits.push("quit");
+      return "quit";
+    });
+    assert.equal(duplicateQuit, false, "concurrent second leave does not race exit");
+  } finally {
+    releaseDialog?.({ response: 1 });
+  }
   assert.equal(await installLeave, "installed");
   assert.deepEqual(exits, ["install"]);
 });
@@ -132,12 +134,14 @@ test("subscribeAccountLeft seeds baseline synchronously and prepareAuthRequest f
   });
 
   const authCtx = await import("../../src/lib/authRequestContext.ts");
+  t.after(() => authCtx.resetAuthRequestContextForTests());
 
   // Locked keychain blocks get-session (preventing false sign-out cleanup) but allows sign-in.
   await assert.rejects(
     () => authCtx.prepareAuthRequest({ url: "/api/auth/get-session", headers: {} }),
     { code: "AUTH_TOKEN_LOCKED" }
   );
+  assert.equal(await authCtx.isSignedOutGeneration(1), false);
   const signInReq = await authCtx.prepareAuthRequest({
     url: "/api/auth/sign-in/email",
     headers: {},
@@ -160,16 +164,13 @@ test("subscribeAccountLeft seeds baseline synchronously and prepareAuthRequest f
   const unsub = authCtx.subscribeAccountLeft(() => {
     leftCount += 1;
   });
-  t.after(() => {
-    unsub();
-    authCtx.resetAuthRequestContextForTests();
-  });
+  t.after(unsub);
 
   scopeListener?.({ accountId: "acct-b", visibleAccountId: "acct-b" });
   assert.equal(leftCount, 1, "detects direct A -> B switch before async scope IPC resolves");
 });
 
-test("unsavedNoteWrites resets cleanly on account change and scopes settleLocalNoteSaves to target noteId", async (t) => {
+test("unsavedNoteWrites resets cleanly, normalizes clear_fields in lastSaved, and scopes retries", async (t) => {
   const notes = new Map([
     [1, { id: 1, title: "One", content: "orig", enhanced_content: null, deleted_at: null }],
     [2, { id: 2, title: "Two", content: "orig2", enhanced_content: null, deleted_at: null }],
@@ -197,25 +198,52 @@ test("unsavedNoteWrites resets cleanly on account change and scopes settleLocalN
     mod.resetUnsavedNoteWrites();
   });
 
-  // Queue a failed write on note 1.
+  // Queue a failed write on note 1 and count actual send/retry invocations.
+  let sendAttempts = 0;
   await mod.sendNoteWrite(
     { noteId: 1, updates: { content: "unsaved local" } },
     notes.get(1),
-    async () => ({ result: { success: false }, kept: false, storedOnNote: false }),
+    async () => {
+      sendAttempts += 1;
+      return { result: { success: false }, kept: false, storedOnNote: false };
+    },
     async () => false
   );
+  assert.equal(sendAttempts, 1);
   assert.equal(mod.hasFailedNoteWrite(1), true);
 
-  // Settling note 2 must not report note 1's failure and must pass noteId=2 to the editor flush.
+  // Settling note 2 must not retry note 1 or report note 1's failure.
   assert.equal(await mod.settleLocalNoteSaves(2), false);
+  assert.equal(sendAttempts, 1);
   assert.deepEqual(flushedTargets, [{ noteId: 2, reason: "sync" }]);
 
-  // Settling note 1 retries and reports true when the write still fails.
+  // Settling note 1 retries note 1 once and reports true when the write still fails.
   assert.equal(await mod.settleLocalNoteSaves(1), true);
+  assert.equal(sendAttempts, 2);
+
+  // Clearing content then saving non-empty content must not retain stale clear_fields in lastSaved.
+  mod.resetUnsavedNoteWrites();
+  assert.equal(resetFired, 1);
+  mod.recordNoteSaved(1, { title: "One", content: "", clear_fields: ["content"] });
+  mod.recordNoteSaved(1, { title: "One", content: "Hello" });
+  let copied = 0;
+  await mod.sendNoteWrite(
+    { noteId: 1, updates: { content: "Hello world" } },
+    { title: "One", content: "Hello", enhanced_content: null },
+    async () => ({ result: { success: false }, kept: false, storedOnNote: false }),
+    async () => {
+      copied += 1;
+      return true;
+    }
+  );
+  // Another device cleared content to "": changedSince must detect the change (not match stale "").
+  notes.set(1, { id: 1, title: "One", content: "", enhanced_content: null, deleted_at: null });
+  assert.equal(await mod.saveNoteEdits(), true);
+  assert.equal(copied, 1, "stale clear_fields in lastSaved must not hide a remote clear");
 
   // Account switch reset clears unsaved writes and runs reset callbacks.
   mod.resetUnsavedNoteWrites();
-  assert.equal(resetFired, 1);
+  assert.equal(resetFired, 2);
   assert.equal(mod.hasFailedNoteWrite(1), false);
   assert.equal(await mod.saveNoteEdits(), true);
 });

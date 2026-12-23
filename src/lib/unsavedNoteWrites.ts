@@ -44,8 +44,8 @@ const SETTLE_LIMIT_MS = 5000;
 
 const unsaved = new Set<UnsavedWrite>();
 const running = new Map<Promise<unknown>, number>();
-// The text last saved to each note row here, which the store may not have given its editor back yet.
-const lastSaved = new Map<number, PendingNoteUpdates>();
+// The normalized text last saved to each note row here, which the store may not have returned yet.
+const lastSaved = new Map<number, Partial<StoredText>>();
 let flushEditor: NoteEditorFlush | null = null;
 
 const readStored = async (noteId: number): Promise<NoteItem | null | undefined> => {
@@ -59,12 +59,19 @@ const readStored = async (noteId: number): Promise<NoteItem | null | undefined> 
 /** Clears all account-scoped in-memory note write tracking on sign-out or account switch. */
 export function resetUnsavedNoteWrites(): void {
   unsaved.clear();
+  running.clear();
   lastSaved.clear();
   runUnsavedWritesResets();
 }
 
 export function recordNoteSaved(noteId: number, updates: PendingNoteUpdates): void {
-  lastSaved.set(noteId, { ...lastSaved.get(noteId), ...updates });
+  const next: Partial<StoredText> = { ...lastSaved.get(noteId) };
+  for (const field of TEXT_FIELDS) {
+    if (field in updates) {
+      next[field] = fieldValueOf(updates, field);
+    }
+  }
+  lastSaved.set(noteId, next);
 }
 
 export function clearLastSavedNote(noteId: number): void {
@@ -219,8 +226,8 @@ const matchingRunning = (noteId?: number): Promise<unknown>[] => {
   return pending;
 };
 
-/** Awaits in-flight saves and retries failed writes for one note; false when any remain failed. */
-export async function flushNoteWrites(noteId: number): Promise<boolean> {
+/** Awaits in-flight saves and retries failed writes for one note (or all); false when any remain failed. */
+export async function flushNoteWrites(noteId?: number): Promise<boolean> {
   let retried = false;
   for (;;) {
     const active = matchingRunning(noteId);
@@ -229,7 +236,8 @@ export async function flushNoteWrites(noteId: number): Promise<boolean> {
       continue;
     }
     const failed = [...unsaved].filter(
-      (entry) => entry.noteId === noteId && entry.state === "failed" && !entry.apart
+      (entry) =>
+        (noteId == null || entry.noteId === noteId) && entry.state === "failed" && !entry.apart
     );
     if (failed.length === 0) return true;
     if (retried) return false;
@@ -240,32 +248,14 @@ export async function flushNoteWrites(noteId: number): Promise<boolean> {
 
 /**
  * Flushes pending edits and retries failed saves for one note (or all notes) before a sync pull.
- * Bounded so a hung save never blocks sync indefinitely. Returns true if failed edits remain.
+ * Bounded so a hung save never blocks sync indefinitely. Returns true if unpersisted writes remain.
  */
 export async function settleLocalNoteSaves(noteId?: number): Promise<boolean> {
   flushEditor?.(noteId, "sync");
-  const work = async () => {
-    if (noteId != null) {
-      await flushNoteWrites(noteId);
-    } else {
-      let retried = false;
-      for (;;) {
-        const active = matchingRunning();
-        if (active.length > 0) {
-          await Promise.allSettled(active);
-          continue;
-        }
-        const failed = [...unsaved].filter((entry) => entry.state === "failed" && !entry.apart);
-        if (failed.length === 0 || retried) break;
-        retried = true;
-        failed.forEach(retry);
-      }
-    }
-  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      work(),
+      flushNoteWrites(noteId),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, SETTLE_LIMIT_MS);
       }),
@@ -274,8 +264,8 @@ export async function settleLocalNoteSaves(noteId?: number): Promise<boolean> {
     if (timer) clearTimeout(timer);
   }
   return noteId != null
-    ? hasFailedNoteWrite(noteId)
-    : [...unsaved].some((entry) => entry.state === "failed" && !entry.apart);
+    ? hasActiveUnsavedWrites(noteId)
+    : [...unsaved].some((entry) => !entry.apart);
 }
 
 setNoteSaveSettler(settleLocalNoteSaves);

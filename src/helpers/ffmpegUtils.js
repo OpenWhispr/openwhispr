@@ -342,7 +342,7 @@ function parseWavFormat(wavBuffer) {
     const chunkSize = wavBuffer.readUInt32LE(offset + 4);
 
     if (chunkId === "fmt ") {
-      if (offset + 24 > wavBuffer.length) return null;
+      if (chunkSize < 16 || offset + 24 > wavBuffer.length) return null;
       return {
         audioFormat: wavBuffer.readUInt16LE(offset + 8),
         channels: wavBuffer.readUInt16LE(offset + 10),
@@ -400,7 +400,7 @@ function wavToFloat32Samples(wavBuffer) {
     const chunkSize = wavBuffer.readUInt32LE(offset + 4);
 
     if (chunkId === "fmt ") {
-      if (offset + 24 > wavBuffer.length) {
+      if (chunkSize < 16 || offset + 24 > wavBuffer.length) {
         throw new Error("Truncated WAV fmt chunk");
       }
       bitsPerSample = wavBuffer.readUInt16LE(offset + 22);
