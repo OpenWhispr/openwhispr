@@ -98,7 +98,6 @@ jobs:
           REQUIRE_DB_TESTS: "1"
 
   test-windows:
-    # Left out of Desktop CI's needs, so a failure here shows on the PR without blocking it.
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: windows-latest
@@ -658,7 +657,7 @@ jobs:
 
   desktop-status:
     name: Desktop CI
-    needs: [changes, quality, test, build-linux, build-windows, build-macos]
+    needs: [changes, quality, test, test-windows, build-linux, build-windows, build-macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -670,6 +669,7 @@ jobs:
           DESKTOP: ${{ needs.changes.outputs.desktop }}
           QUALITY_RESULT: ${{ needs.quality.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          TEST_WINDOWS_RESULT: ${{ needs.test-windows.result }}
           BUILD: ${{ needs.quality.outputs.build }}
           LINUX_RESULT: ${{ needs.build-linux.result }}
           WINDOWS_RESULT: ${{ needs.build-windows.result }}
@@ -679,6 +679,7 @@ jobs:
           if [ "$DESKTOP" = true ]; then
             test "$QUALITY_RESULT" = success
             test "$TEST_RESULT" = success
+            test "$TEST_WINDOWS_RESULT" = success
             if [ "$BUILD" = true ]; then
               test "$LINUX_RESULT" = success
               test "$WINDOWS_RESULT" = success
