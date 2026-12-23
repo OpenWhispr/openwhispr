@@ -1,9 +1,10 @@
-// Quote marks models wrap generated titles in despite the prompt: ASCII,
-// typographic (curly, German low-9), guillemets, and CJK title brackets.
+// Match the opening and closing marks before removing an outer wrapper.
+// Include both guillemet directions and the low-9 variants.
 // prettier-ignore
-const WRAPPING_QUOTES = new Set([
-  '"', "'", "“", "”", "‘", "’", "„", "‚", "«", "»", "「", "」", "『", "』", "《", "》",
+const WRAPPING_PAIRS = new Set([
+  '""', "''", "“”", "‘’", "„“", "„”", "‚‘", "‚’", "«»", "»«", "「」", "『』", "《》",
 ]);
+const WRAPPING_QUOTES = new Set([...WRAPPING_PAIRS].join(""));
 
 // Apostrophe-shaped marks are never stripped one-sided: at a single end they
 // are usually part of the word (Workin’, ’Tis the Season), not a wrapper.
@@ -17,15 +18,11 @@ const hasQuoteBesides = (text: string, index: number): boolean => {
 };
 
 // Peel wrapping quotes the model added despite the prompt. Only matched
-// wrappers (a quote at BOTH ends) are peeled, so a title that merely contains
+// opening and closing marks are peeled, so a title that merely contains
 // a quoted phrase at one end — Feedback on “Project X” — stays intact.
 export function sanitizeGeneratedTitle(raw: string): string {
   let cleaned = raw.trim();
-  while (
-    cleaned.length >= 2 &&
-    WRAPPING_QUOTES.has(cleaned[0]) &&
-    WRAPPING_QUOTES.has(cleaned[cleaned.length - 1])
-  ) {
+  while (cleaned.length >= 2 && WRAPPING_PAIRS.has(cleaned[0] + cleaned[cleaned.length - 1])) {
     cleaned = cleaned.slice(1, -1).trim();
   }
 
