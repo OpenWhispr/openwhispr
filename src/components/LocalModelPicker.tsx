@@ -7,7 +7,7 @@ import { ConfirmDialog } from "./ui/dialog";
 import ModelCardList, { type ModelCardOption } from "./ui/ModelCardList";
 import { usePanelVisible } from "./ui/usePanelVisible";
 import { useDialogs } from "../hooks/useDialogs";
-import { useComputerProfile } from "../hooks/useComputerProfile";
+import { useComputerProfileResult } from "../hooks/useComputerProfile";
 import { getCachedPlatform } from "../utils/platform";
 import { WindowsControlWarning } from "./WindowsControlWarning";
 import { ControlCalibration, type ControlSample } from "./ControlCalibration";
@@ -120,7 +120,14 @@ function ComputerControlChoices({
 }) {
   const { t } = useTranslation();
   const hintId = useId();
-  const profile = useComputerProfile();
+  const profile = useComputerProfileResult();
+  if (profile === undefined) {
+    return (
+      <p role="status" className="mb-3 text-xs text-secondary">
+        {t("common.loading")}
+      </p>
+    );
+  }
   const choices = computerControlModels(models, profile);
   if (!choices) return null;
   const windows = getCachedPlatform() === "win32";

@@ -75,12 +75,13 @@ test("browsing a computer control choice opens its provider without changing the
   const { dom, container, render } = await mountAuditDom(t);
   const selections = [];
   const starts = [];
+  const profile = Promise.withResolvers();
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({ choices: [{ message: { content: "2" } }] })
   );
   dom.electronAPI = {
     getPlatform: () => "win32",
-    getComputerProfile: async () => ({ platform: "win32", arch: "x64", memoryGb: 24 }),
+    getComputerProfile: () => profile.promise,
     modelGetAll: async () =>
       [small.id, "qwen3.5-2b-q4_k_m"].map((id) => ({ id, isDownloaded: true })),
     modelGetActiveDownloads: async () => [],
@@ -136,6 +137,10 @@ test("browsing a computer control choice opens its provider without changing the
     });
   }
   await render(React.createElement(Settings, { scope: "dictationAgent" }));
+  assert.equal(container.querySelectorAll("[data-control-suggestion]").length, 0);
+  assert.doesNotMatch(container.textContent, /computerControl.unknown/);
+  assert.match(container.textContent, /common.loading/);
+  await React.act(async () => profile.resolve({ platform: "win32", arch: "x64", memoryGb: 24 }));
   const choice = (name) =>
     [...container.querySelectorAll("button")].find((b) => b.textContent.startsWith(name));
   assert.match(container.textContent, /computerControl.windowsWarning/);
