@@ -319,8 +319,9 @@ function wentTo(call: ToolCallInfo, destination: string | null): boolean {
   return sent.includes(named) || named.includes(sent);
 }
 
-type DesktopRequest =
+export type DesktopRequest =
   | { kind: "open"; app: string }
+  | { kind: "type"; app: string; text: string; field: string }
   | { kind: "click"; labels: string[]; app?: string; dismiss?: string };
 
 // Only literal button and app names. Allow one explicit instruction to
@@ -391,16 +392,17 @@ export function clickedRequestedButtons(
 export function desktopRequestFulfilled(
   request: DesktopRequest,
   buttons: readonly ButtonClick[],
-  steps: readonly Pick<StepResult<ToolSet>, "toolCalls" | "toolResults">[]
+  steps: readonly Pick<StepResult<ToolSet>, "toolCalls" | "toolResults">[],
+  verifiedField?: { app: string; name: string }
 ): boolean {
-  let clicks = 0;
+  let actions = 0;
   for (const step of steps) {
     // Parallel calls, failures, approvals and unrelated tools still need an answer.
     if (step.toolCalls.length !== 1 || step.toolResults.length !== 1) return false;
     const { toolName, input, output } = step.toolResults[0];
-    if (toolName === "open_desktop_target" && !clicks) {
+    if (toolName === "open_desktop_target" && !actions) {
       // The scoped launcher can return the already-running app's observation.
-      if (request.kind === "click" && typeof output === "string") continue;
+      if (request.kind !== "open" && typeof output === "string") continue;
       if (
         !output ||
         typeof output !== "object" ||
@@ -413,18 +415,24 @@ export function desktopRequestFulfilled(
         return false;
     } else if (
       toolName === "desktop_action" &&
-      request.kind === "click" &&
+      request.kind !== "open" &&
       input &&
       typeof input === "object" &&
       "action" in input
     ) {
       if (input.action === "observe" && typeof output === "string") continue;
       if (input.action !== "act") return false;
-      clicks++;
+      actions++;
     } else return false;
   }
   if (request.kind === "open") return steps.length === 1;
-  return clicks === buttons.length && clickedRequestedButtons(request, buttons);
+  if (request.kind === "type")
+    return (
+      actions === 1 &&
+      verifiedField?.app.toLowerCase() === request.app.toLowerCase() &&
+      verifiedField.name.toLowerCase() === request.field.toLowerCase()
+    );
+  return actions === buttons.length && clickedRequestedButtons(request, buttons);
 }
 
 // A completed batch proves only its own steps. Keep this separate from the

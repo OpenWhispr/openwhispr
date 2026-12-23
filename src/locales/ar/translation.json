@@ -3508,6 +3508,7 @@
     "desktopRoutineIncomplete": "توقف الروتين قبل إتمام كل الخطوات.",
     "desktopLaunchRequested": "طلبت من النظام فتح {{target}}.",
     "desktopClickedButton": "نقرت على «{{first}}».",
+    "desktopTextVerified": "تحققت من النص في الحقل ولم أرسله.",
     "desktopClickedPair": "نقرت على «{{first}}» ثم على «{{second}}».",
     "desktopStepsUnconfirmed": "لا يمكنني تأكيد اكتمال جميع الخطوات. تحقّق من التطبيق قبل المحاولة مرة أخرى.",
     "desktopRoutineSharingDisabled": "فعّل سياق الشاشة في إعدادات المساعد الصوتي لتشغيل هذا الروتين.",

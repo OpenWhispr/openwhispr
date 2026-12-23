@@ -6264,6 +6264,7 @@
     "desktopRoutineIncomplete": "例程在完成所有步骤之前已停止。",
     "desktopLaunchRequested": "已请求系统打开 {{target}}。",
     "desktopClickedButton": "已点击“{{first}}”。",
+    "desktopTextVerified": "我已核对输入框中的文本，未提交。",
     "desktopClickedPair": "已先点击“{{first}}”，再点击“{{second}}”。",
     "desktopStepsUnconfirmed": "我无法确认是否已完成所有步骤。请先检查应用中的实际情况，再决定是否重试。",
     "desktopRoutineSharingDisabled": "请在语音助手设置中开启屏幕上下文，以运行此例程。",

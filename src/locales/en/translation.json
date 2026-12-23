@@ -6634,6 +6634,7 @@
     "desktopRoutineIncomplete": "Routine stopped before all steps finished.",
     "desktopLaunchRequested": "I asked the system to open {{target}}.",
     "desktopClickedButton": "I clicked “{{first}}”.",
+    "desktopTextVerified": "I verified the text in the field. I didn’t submit it.",
     "desktopClickedPair": "I clicked “{{first}}” and then “{{second}}”.",
     "desktopStepsUnconfirmed": "I can’t confirm that all the steps were completed. Check the app before trying again.",
     "desktopRoutineSharingDisabled": "Turn on Screen Context in Voice Assistant settings to run this routine.",

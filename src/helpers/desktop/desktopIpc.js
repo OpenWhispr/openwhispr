@@ -18,7 +18,12 @@ const {
   isStepLiveExecution,
   showPreviewPointerForStep,
 } = require("./desktopActionRunner");
-const { DesktopApprovalLedger, DesktopExecutor, elementIdentity } = require("./desktopExecutor");
+const {
+  DesktopApprovalLedger,
+  DesktopExecutor,
+  elementIdentity,
+  matchesUniqueElement,
+} = require("./desktopExecutor");
 const { DesktopObserver } = require("./desktopObserver");
 const { desktopPolicyRefusal } = require("./desktopPolicy");
 const { DesktopRoutinesStore } = require("./desktopRoutinesStore");
@@ -1113,11 +1118,15 @@ function registerDesktopAgentIpc({
       };
     }
 
+    let after;
     const result = await actionRunner.runTask({
       signal: execution.signal,
       plannedObservation,
       canExecute: canObserve,
-      onAfterObservation: (obs) => rememberObservation(event, obs),
+      onAfterObservation: (obs) => {
+        after = obs;
+        return rememberObservation(event, obs);
+      },
       streamSource,
       goal: request?.goal || "",
       mode,
@@ -1133,17 +1142,44 @@ function registerDesktopAgentIpc({
     const step = result.executedSteps?.[0];
     const target = plannedObservation?.elementsById.get(step?.elementId);
     if (
-      result.ok &&
-      result.status === "completed_batch" &&
-      (mode === "background" || mode === "control") &&
-      result.executedSteps.length === 1 &&
+      !result.ok ||
+      result.status !== "completed_batch" ||
+      (mode !== "background" && mode !== "control") ||
+      result.executedSteps?.length !== 1 ||
+      !target?.name ||
+      !plannedObservation.frontmostApp ||
+      !canObserve()
+    )
+      return result;
+    // Only a fresh, exact field value can confirm typing. Never interpret
+    // formatted screen text or copy the field contents into a receipt.
+    if (
+      mode === "background" &&
+      step.type === "type" &&
+      !step.submit &&
+      step.text &&
+      step.text === request.steps?.[0]?.text &&
+      ["Edit", "AXTextField", "AXTextArea"].includes(target.role) &&
+      target.subrole !== "AXSecureTextField" &&
+      after?.ok &&
+      !after.held &&
+      plannedObservation.frontmostPid &&
+      plannedObservation.frontmostPid === after.frontmostPid &&
+      plannedObservation.frontmostApp === after.frontmostApp &&
+      plannedObservation.windowTitle === after.windowTitle &&
+      plannedObservation.offscreenWindowId === after.offscreenWindowId &&
+      plannedObservation.holdGeneration === after.holdGeneration
+    ) {
+      const field = after.elements.find((el) => el.name === target.name && el.value === step.text);
+      if (field && matchesUniqueElement(target, field.id, after.elementsById)) {
+        return { ...result, verifiedField: { app: after.frontmostApp, name: target.name } };
+      }
+    }
+    if (
       step.type === "click" &&
       (!step.button || step.button === "left") &&
       !step.modifiers?.length &&
-      (target?.role === "Button" || target?.role === "AXButton") &&
-      target.name &&
-      plannedObservation.frontmostApp &&
-      canObserve()
+      (target.role === "Button" || target.role === "AXButton")
     ) {
       return {
         ...result,

@@ -6264,6 +6264,7 @@
     "desktopRoutineIncomplete": "例行程序在完成所有步驟之前已停止。",
     "desktopLaunchRequested": "已要求系統開啟 {{target}}。",
     "desktopClickedButton": "已點擊「{{first}}」。",
+    "desktopTextVerified": "我已核對輸入欄位中的文字，未送出。",
     "desktopClickedPair": "已先點擊「{{first}}」，再點擊「{{second}}」。",
     "desktopStepsUnconfirmed": "我無法確認是否已完成所有步驟。請先查看應用程式的狀態，再決定是否重試。",
     "desktopRoutineSharingDisabled": "請在語音助理設定中開啟螢幕內容，以執行此例行程序。",

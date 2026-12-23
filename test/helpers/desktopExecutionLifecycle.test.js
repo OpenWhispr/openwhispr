@@ -877,6 +877,55 @@ test("a button receipt uses the pinned label, never the next page's reused ID or
   assert.deepEqual(buttons[1], { app: "Mail", name: "Continue" });
 });
 
+test("background typing verifies the exact value in the same unique field without reading a label as evidence", async (t) => {
+  const { invoke, client, state } = setup(t);
+  applyRemoteDesktopModeChange(await invoke("set-mode", { mode: "background", scopedApp: "Mail" }));
+  const snapshot = client.snapshot;
+  client.snapshot = async () => {
+    const result = await snapshot();
+    Object.assign(result.frame, { scopedApp: "Mail", scopedPid: 12, scopedProcessStart: "p1" });
+    return result;
+  };
+  const verified = [];
+  const tool = createDesktopActionTool({ onVerifiedField: (field) => verified.push(field) });
+  state.elements[1].role = "Edit";
+  const original = structuredClone(state);
+  for (const change of [
+    () => {},
+    () => {
+      state.elements[1].value = "Blue extra";
+    },
+    () => {
+      state.elements[1].value = "";
+      state.elements[2].value = "Blue";
+    },
+    () => {
+      state.elements[1].name = 'Subject value="Blue"';
+    },
+    () => {
+      state.elements.push({ ...state.elements[1], id: 4 });
+    },
+    () => {
+      state.windowTitle = "Another message";
+    },
+  ]) {
+    Object.assign(state, structuredClone(original));
+    await tool.execute({ action: "observe", forceFresh: true });
+    client.executeStep = async () => {
+      state.elements[1].value = "Blue";
+      change();
+      return { ok: true };
+    };
+    const result = await tool.execute({
+      action: "act",
+      steps: [{ type: "type", elementId: 2, text: "Blue", submit: false }],
+    });
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.data.verifiedField, undefined);
+    assert.deepEqual(verified, [{ app: "Mail", name: "Subject" }]);
+  }
+});
+
 test("implicit keystrokes and typing cannot move to a different field after observation", async (t) => {
   const { state, tool, actions } = setup(t);
   for (const step of [tab, { type: "type", text: "Draft" }]) {

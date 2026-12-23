@@ -1080,6 +1080,7 @@ export function createChatTurnEngine(
         !options?.attachedSkill &&
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
       const clickedButtons: { app: string; name: string }[] = [];
+      let verifiedField: { app: string; name: string } | undefined;
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
       // Policy rules already gate hosted web search (including Anthropic-only
@@ -1244,6 +1245,11 @@ export function createChatTurnEngine(
               createDesktopActionTool({
                 ...desktopOptions,
                 onButtonClick: localControl ? (button) => clickedButtons.push(button) : undefined,
+                onVerifiedField: localControl
+                  ? (field) => {
+                      verifiedField = field;
+                    }
+                  : undefined,
                 canAttachVisionImage: canAttachVision,
                 userPrompt: userText,
                 connectedIds: connectors?.readyConnectorIds ?? [],
@@ -1414,11 +1420,6 @@ export function createChatTurnEngine(
         !skillBlocks.length;
       const standaloneVoice = options?.voice && standaloneInput;
       const standaloneControl = localControl && standaloneInput;
-      const desktopRequest =
-        standaloneControl &&
-        (/^(?:please,? +)?click /i.test(userText.trim()) || requestsDesktopAction(userText, false))
-          ? localDesktopRequest(userText)
-          : undefined;
       const scopedCommand =
         standaloneControl &&
         desktopMode.mode === "background" &&
@@ -1426,6 +1427,12 @@ export function createChatTurnEngine(
         !offeredSkills.length &&
         !lookAtScreen &&
         scopedDesktopCommand(userText, desktopMode.scopedApp);
+      const desktopRequest =
+        scopedCommand ||
+        (standaloneControl &&
+        (/^(?:please,? +)?click /i.test(userText.trim()) || requestsDesktopAction(userText, false))
+          ? localDesktopRequest(userText)
+          : undefined);
       if (scopedCommand && registry) {
         registry = scopedDesktopTools(registry, desktopMode.scopedApp, scopedCommand, () =>
           pendingDesktopClick(desktopRequest, clickedButtons)
@@ -2211,9 +2218,10 @@ export function createChatTurnEngine(
                 ? (steps) => {
                     if (
                       !canShareScreen() ||
-                      !desktopRequestFulfilled(desktopRequest, clickedButtons, steps)
+                      !desktopRequestFulfilled(desktopRequest, clickedButtons, steps, verifiedField)
                     )
                       return;
+                    if (desktopRequest.kind === "type") return t("agentWindow.desktopTextVerified");
                     if (desktopRequest.kind === "open") {
                       return t("agentWindow.desktopLaunchRequested", {
                         target: desktopRequest.app,

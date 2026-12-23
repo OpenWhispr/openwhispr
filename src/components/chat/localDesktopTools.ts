@@ -2,10 +2,7 @@ import { z } from "zod";
 import { ToolRegistry } from "../../services/tools/ToolRegistry";
 import { DESKTOP_ACTION_TOOL } from "../../services/tools/desktopActionTool";
 import { OPEN_DESKTOP_TARGET_TOOL } from "../../services/tools/openDesktopTargetTool";
-import { localDesktopRequest } from "./actionClaims";
-
-type ScopedCommand =
-  NonNullable<ReturnType<typeof localDesktopRequest>> | { kind: "type"; text: string };
+import { localDesktopRequest, type DesktopRequest } from "./actionClaims";
 
 const elementId = z.int().positive();
 const click = z.strictObject({ type: z.literal("click"), elementId });
@@ -18,7 +15,7 @@ const typeText = z.strictObject({
 
 // Only narrow the tool set for self-contained operations in the selected app.
 // Keep the full assistant for mixed requests and actions requiring other tools.
-export function scopedDesktopCommand(text: string, app: string): ScopedCommand | undefined {
+export function scopedDesktopCommand(text: string, app: string): DesktopRequest | undefined {
   if (text.length > 512) return;
   const request = text.trim().replace(/^please,? +/i, "");
   const command = localDesktopRequest(request);
@@ -26,16 +23,16 @@ export function scopedDesktopCommand(text: string, app: string): ScopedCommand |
     return command.app?.toLowerCase() === app.toLowerCase() ? command : undefined;
   }
   const type =
-    /^type ("[^"\n]+"|“[^”\n]+”) (?:in|into) (?:the )?[\p{L}\p{N} -]{1,64} (?:field|box|editor) in (.+)$/iu.exec(
+    /^type ("[^"\n]+"|“[^”\n]+”) (?:in|into) (?:the )?([\p{L}\p{N} -]{1,64}) (?:field|box|editor) in (.+)$/iu.exec(
       request
     );
   if (!type) return;
-  const target = type[2].replace(
+  const target = type[3].replace(
     /(?:[.] +(?:do not submit(?: it)?|verify the text|check the text)){0,2}[.!]?$/i,
     ""
   );
   if (target.toLowerCase() === app.toLowerCase())
-    return { kind: "type", text: type[1].slice(1, -1) };
+    return { kind: "type", app, field: type[2], text: type[1].slice(1, -1) };
 }
 
 // Each extra schema adds to the cold CPU prompt. Reuse the live tools (including
@@ -44,7 +41,7 @@ export function scopedDesktopCommand(text: string, app: string): ScopedCommand |
 export function scopedDesktopTools(
   registry: ToolRegistry,
   app: string,
-  command: ScopedCommand,
+  command: DesktopRequest,
   pendingClick: () => string | undefined
 ): ToolRegistry {
   const launch = registry.get(OPEN_DESKTOP_TARGET_TOOL);

@@ -6288,6 +6288,7 @@
     "desktopRoutineIncomplete": "La routine si è interrotta prima del completamento di tutti i passaggi.",
     "desktopLaunchRequested": "Ho chiesto al sistema di aprire {{target}}.",
     "desktopClickedButton": "Ho fatto clic su «{{first}}».",
+    "desktopTextVerified": "Ho verificato il testo nel campo senza inviarlo.",
     "desktopClickedPair": "Ho fatto clic su «{{first}}» e poi su «{{second}}».",
     "desktopStepsUnconfirmed": "Non posso confermare che tutti i passaggi siano stati completati. Controlla l’app prima di riprovare.",
     "desktopRoutineSharingDisabled": "Attiva il contesto dello schermo nelle impostazioni dell’assistente vocale per eseguire la routine.",

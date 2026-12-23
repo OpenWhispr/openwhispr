@@ -6294,6 +6294,7 @@
     "desktopRoutineIncomplete": "A rotina parou antes de concluir todas as etapas.",
     "desktopLaunchRequested": "Pedi ao sistema para abrir {{target}}.",
     "desktopClickedButton": "Cliquei em “{{first}}”.",
+    "desktopTextVerified": "Verifiquei o texto no campo sem enviá-lo.",
     "desktopClickedPair": "Cliquei em “{{first}}” e depois em “{{second}}”.",
     "desktopStepsUnconfirmed": "Não consigo confirmar se todas as etapas foram concluídas. Verifique o aplicativo antes de tentar novamente.",
     "desktopRoutineSharingDisabled": "Ative o contexto da tela nas configurações do assistente de voz para executar esta rotina.",

@@ -6634,6 +6634,7 @@
     "desktopRoutineIncomplete": "Die Routine wurde angehalten, bevor alle Schritte abgeschlossen waren.",
     "desktopLaunchRequested": "Ich habe das System gebeten, {{target}} zu öffnen.",
     "desktopClickedButton": "Ich habe auf „{{first}}“ geklickt.",
+    "desktopTextVerified": "Ich habe den Text im Feld überprüft und nicht abgeschickt.",
     "desktopClickedPair": "Ich habe auf „{{first}}“ und dann auf „{{second}}“ geklickt.",
     "desktopStepsUnconfirmed": "Ich kann nicht bestätigen, dass alle Schritte abgeschlossen wurden. Prüfe die App, bevor du es erneut versuchst.",
     "desktopRoutineSharingDisabled": "Aktiviere den Bildschirmkontext in den Einstellungen des Sprachassistenten, um diese Routine auszuführen.",

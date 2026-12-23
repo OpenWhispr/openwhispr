@@ -465,6 +465,7 @@ export interface DesktopAfterActionState {
 
 export interface DesktopRunPlanResult {
   clickedButton?: { app: string; name: string };
+  verifiedField?: { app: string; name: string };
   previewedSteps?: DesktopStep[];
   textInserted?: boolean;
   remainingSteps?: number;

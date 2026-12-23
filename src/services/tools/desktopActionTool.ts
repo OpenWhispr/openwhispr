@@ -238,6 +238,7 @@ function modeInstruction(
 
 export function createDesktopActionTool({
   onButtonClick,
+  onVerifiedField,
   isAllowed = () => true,
   desktopSession = {},
   desktopMode = useDesktopModeStore.getState(),
@@ -250,6 +251,7 @@ export function createDesktopActionTool({
   describeCrop,
 }: {
   onButtonClick?: (button: NonNullable<DesktopRunPlanResult["clickedButton"]>) => void;
+  onVerifiedField?: (field: NonNullable<DesktopRunPlanResult["verifiedField"]>) => void;
   isAllowed?: () => boolean;
   desktopSession?: { observationId?: string };
   desktopMode?: ReturnType<typeof useDesktopModeStore.getState>;
@@ -901,6 +903,9 @@ export function createDesktopActionTool({
         }
 
         const count = planRes.executedSteps?.length ?? 0;
+        if (planRes.verifiedField && fullSteps.length === 1 && canSendScreenImage()) {
+          onVerifiedField?.(planRes.verifiedField);
+        }
         if (
           planRes.clickedButton &&
           fullSteps.length === 1 &&

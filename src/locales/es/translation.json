@@ -6340,6 +6340,7 @@
     "desktopRoutineIncomplete": "La rutina se detuvo antes de completar todos los pasos.",
     "desktopLaunchRequested": "Le pedí al sistema que abriera {{target}}.",
     "desktopClickedButton": "Hice clic en «{{first}}».",
+    "desktopTextVerified": "Verifiqué el texto en el campo sin enviarlo.",
     "desktopClickedPair": "Hice clic en «{{first}}» y después en «{{second}}».",
     "desktopStepsUnconfirmed": "No puedo confirmar que se hayan completado todos los pasos. Revisa la aplicación antes de volver a intentarlo.",
     "desktopRoutineSharingDisabled": "Activa el contexto de pantalla en los ajustes del asistente de voz para ejecutar esta rutina.",

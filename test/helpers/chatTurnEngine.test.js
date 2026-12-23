@@ -1312,6 +1312,26 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   await send(navigation, "I clicked “Review”. " + warning, 4);
   assert.equal(JSON.parse(requests[3].messages.at(-1).content).remainingButton, undefined);
 
+  const typeRequest =
+    'Type "Blue" into the Subject field in Editor. Do not submit it. Verify the text.';
+  const type = { action: "act", steps: [{ type: "type", elementId: 2, text: "Blue" }] };
+  let field = { app: "Editor", name: "Subject" };
+  desktopAgent.runPlan = async ({ steps }) => ({
+    ok: true,
+    status: "completed_batch",
+    executedSteps: steps,
+    verifiedField: field,
+    observationId: "next",
+    afterAction: { activeApp: "Editor", elementCount: 2 },
+  });
+  toolCalls.push(observe, type);
+  await send(typeRequest, "I verified the text in the field. I didn’t submit it.", 2);
+  failure = "I couldn't verify the text.";
+  for (field of [{ app: "Editor", name: "Body" }, { app: "Mail", name: "Subject" }, undefined]) {
+    toolCalls.push(observe, type);
+    await send(typeRequest, failure, 3);
+    assert.doesNotMatch(JSON.stringify(requests), /verifiedField/);
+  }
   desktopAgent.runPlan = async () => ({
     ok: false,
     status: "stopped",

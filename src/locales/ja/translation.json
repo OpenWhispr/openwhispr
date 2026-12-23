@@ -6264,6 +6264,7 @@
     "desktopRoutineIncomplete": "すべての手順が完了する前にルーティンが停止しました。",
     "desktopLaunchRequested": "システムに{{target}}を開くよう依頼しました。",
     "desktopClickedButton": "「{{first}}」をクリックしました。",
+    "desktopTextVerified": "入力欄のテキストを確認しました。送信していません。",
     "desktopClickedPair": "「{{first}}」をクリックし、次に「{{second}}」をクリックしました。",
     "desktopStepsUnconfirmed": "すべての手順が完了したか確認できません。もう一度試す前にアプリの状態を確認してください。",
     "desktopRoutineSharingDisabled": "このルーティンを実行するには、音声アシスタントの設定で画面コンテキストをオンにしてください。",

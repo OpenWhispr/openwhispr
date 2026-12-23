@@ -6904,6 +6904,7 @@
     "desktopRoutineIncomplete": "Сценарій зупинено до завершення всіх кроків.",
     "desktopLaunchRequested": "Системі надіслано запит відкрити {{target}}.",
     "desktopClickedButton": "Натиснуто кнопку «{{first}}».",
+    "desktopTextVerified": "Я перевірив текст у полі й не надсилав його.",
     "desktopClickedPair": "Спочатку натиснуто кнопку «{{first}}», а потім «{{second}}».",
     "desktopStepsUnconfirmed": "Не можу підтвердити, що всі кроки виконано. Перевірте результат у застосунку, перш ніж спробувати ще раз.",
     "desktopRoutineSharingDisabled": "Щоб запустити сценарій, увімкніть контекст екрана в налаштуваннях голосового помічника.",
