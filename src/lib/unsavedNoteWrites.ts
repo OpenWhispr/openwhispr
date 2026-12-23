@@ -13,7 +13,7 @@ interface UnsavedWrite {
   readonly send: SendNoteWrite<unknown>;
   readonly copy: (write: PendingNoteWrite) => Promise<boolean>;
   failed: boolean;
-  /** The note as stored when the save failed; undefined when it couldn't be read. */
+  /** The note as stored when the save first failed; undefined when it couldn't be read. */
   stored?: StoredText;
 }
 
@@ -53,7 +53,7 @@ export function dropUnsavedNoteWrites(
   }
 }
 
-function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>): Promise<T> {
+function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>, isRetry = false): Promise<T> {
   entry.failed = false;
   const attempt = async () => {
     let kept = false;
@@ -65,7 +65,7 @@ function run<T>(entry: UnsavedWrite, send: SendNoteWrite<T>): Promise<T> {
       if (kept) {
         unsaved.delete(entry);
       } else {
-        entry.stored = (await readStored(entry.noteId)) ?? undefined;
+        if (!isRetry) entry.stored = (await readStored(entry.noteId)) ?? undefined;
         entry.failed = true;
       }
     }
@@ -86,21 +86,27 @@ export function sendNoteWrite<T>(
   return run(entry, send);
 }
 
-// A note changed since (another device's edit) keeps that text; these edits go to a copy.
+// A note changed since (another device's edit), or that may have been, keeps its text; these edits
+// go to a copy.
 function retry(entry: UnsavedWrite): void {
   const { stored } = entry;
-  const send: SendNoteWrite<unknown> = async (write) => {
-    const note = stored && (await readStored(write.noteId));
+  const send: SendNoteWrite<unknown> = async ({ noteId }) => {
+    const note = await readStored(noteId);
+    // A newer save or a discard took these edits over during the read.
+    if (!unsaved.has(entry)) return { result: null, kept: true };
+    if (note === undefined) return { result: null, kept: false };
+    const write = { noteId, updates: entry.updates };
     const changed =
       note &&
       !note.deleted_at &&
       TEXT_FIELDS.some(
-        (field) => field in write.updates && (note[field] ?? "") !== (stored[field] ?? "")
+        (field) =>
+          field in write.updates && (!stored || (note[field] ?? "") !== (stored[field] ?? ""))
       );
     return changed ? { result: null, kept: await entry.copy(write) } : entry.send(write);
   };
   // A failure is kept again, and saveNoteEdits reports it.
-  void run(entry, send).catch(() => {});
+  void run(entry, send, true).catch(() => {});
 }
 
 /** The open editor's own pending edits; null when no editor is open. */
@@ -126,6 +132,9 @@ export async function saveNoteEdits(): Promise<boolean> {
 }
 
 if (typeof window !== "undefined") {
+  window.electronAPI?.onNoteDeleted?.(({ id, deletedHere }) => {
+    if (deletedHere) dropUnsavedNoteWrites(id);
+  });
   // Never return a value from this listener: Electron treats one as refusing the unload.
   window.addEventListener("beforeunload", () => {
     void saveNoteEdits();

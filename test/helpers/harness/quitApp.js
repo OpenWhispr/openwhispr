@@ -10,8 +10,8 @@ const { readSource } = require("./sourceText");
 const DatabaseManager = require("../../../src/helpers/database.js");
 const {
   createQuitSave,
+  isSavingBeforeQuit,
   SAVE_LIMIT_MS,
-  FINAL_SAVE_LIMIT_MS,
 } = require("../../../src/helpers/quitSave.js");
 const {
   createRendererServer,
@@ -24,7 +24,7 @@ const MOCKS = {
   "/ui/useToast": `const toast = () => "1"; export const useToast = () => ({ toast, dismiss() {} });`,
   "/icons": `export const Plus = () => null; export const Sparkles = () => null;`,
   "./NoteEditor": `export default (props) => { globalThis.__editor = props; return null; };`,
-  "./SpacesTree": `export default () => null;`,
+  "./SpacesTree": `export default (props) => { globalThis.__tree = props; return null; };`,
   "/overview/ContainerOverview": `export const ContainerOverview = () => null;`,
   "./NotesStructureIntroDialog": `export default () => null;`,
   "./ActionManagerDialog": `export default () => null;`,
@@ -59,14 +59,15 @@ const MOCKS = {
     export const markNoteEdited = () => {};`,
 };
 
-const QUIT_NULLS = [
+// What a shutdown stops. Each call on one is logged, so nothing can be stopped early unnoticed.
+const SHUT_DOWN = [
   "registryLoader",
   "disposeRegistryIpc",
-  "wakeRewarmTimer",
   "whisperManager",
   "authBridgeServer",
   "cliBridge",
   "hotkeyManager",
+  "globalShortcut",
   "globeKeyManager",
   "windowsKeyManager",
   "linuxKeyManager",
@@ -81,7 +82,33 @@ const QUIT_NULLS = [
   "meetingAecManager",
   "textEditMonitor",
   "managedDevicePolicy",
+  "meetingAuditLog",
+  "clearPendingNoteDeepLink",
 ];
+
+// Anything read from it can be called, which logs the path called; `own` answers first.
+function recorder(log, path, own = {}) {
+  return new Proxy(function () {}, {
+    get(_, key) {
+      if (key in own) return own[key];
+      return key === "then" || typeof key === "symbol"
+        ? undefined
+        : recorder(log, `${path}.${key}`);
+    },
+    set: (_, key, value) => Reflect.set(own, key, value),
+    apply() {
+      log.push(path);
+      return Promise.resolve();
+    },
+  });
+}
+
+const between = (source, start, end) => {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `found: ${start}`);
+  return source.slice(from, to);
+};
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async (turns = 30) => {
@@ -98,7 +125,8 @@ function deferred() {
 async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
   let db = createDb(t);
   if (!db) return null;
-  const app = { exited: false, prompts: [], shown: 0, answer: 0, write };
+  // `log`: what reached the disk ("stored") and what was shut down, in order.
+  const app = { exited: false, prompts: [], shown: 0, answer: 0, write, log: [] };
   const notes = Array.from(
     { length: noteCount },
     (_, i) => db.saveNote(`Note ${i + 1}`, "before", "personal").note
@@ -109,13 +137,16 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
       const gate = await app.write(channel, args);
       // The process is gone once main exits: nothing later reaches the disk.
       if (app.exited) return new Promise(() => {});
-      return gate?.answer ?? run(...args);
+      const result = gate?.answer ?? run(...args);
+      if (result?.success) app.log.push("stored");
+      return result;
     };
   const listeners = {};
   const listen = (name) => (callback) => {
-    listeners[name] = callback;
+    (listeners[name] ??= []).push(callback);
     return () => {};
   };
+  const tell = (name, payload) => listeners[name].forEach((listener) => listener(payload));
   const none = () => () => {};
   const guard = { accountId: null, authGeneration: 1 };
   const api = {
@@ -164,6 +195,7 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;
     delete globalThis.__editor;
+    delete globalThis.__tree;
     delete globalThis.__openNote;
   });
   installMicCaptureGlobals(t);
@@ -179,13 +211,13 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     const held = {
       1000: pageTimers,
       [SAVE_LIMIT_MS]: mainTimers,
-      [FINAL_SAVE_LIMIT_MS]: mainTimers,
     }[ms];
     if (!held) return realSetTimeout(callback, ms, ...args);
     const key = { hasRef: () => true, ref() {}, unref() {} };
     held.set(key, callback);
     return key;
   };
+  t.after(() => mainTimers.clear());
   globalThis.clearTimeout = (key) => {
     if (!pageTimers.delete(key) && !mainTimers.delete(key)) realClearTimeout(key);
   };
@@ -203,19 +235,48 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
   const render = () => React.act(async () => root.render(React.createElement(PersonalNotesView)));
 
   const source = readSource("main.js");
-  const quitCode = source.slice(
-    source.indexOf("  let isShuttingDown = false;"),
-    source.indexOf("\n}\n\nfunction performSyncTeardown")
+  const quitCode = between(
+    source,
+    "  let isShuttingDown = false;",
+    "\n}\n\nfunction performSyncTeardown"
   );
-  const wiring = source.slice(
-    source.indexOf("const isLiveWindow ="),
-    source.indexOf("// Ensure macOS menus use the proper casing")
+  const wiring = between(
+    source,
+    "const isLiveWindow =",
+    "// Ensure macOS menus use the proper casing"
   );
-  const callbacks = new Map();
+  const updaterWiring = between(
+    source,
+    "  updateManager = new UpdateManager({",
+    "  windowsKeyManager = new WindowsKeyManager()"
+  );
+  const windowListener = between(
+    readSource("src/helpers/windowManager.js"),
+    '    app.on("before-quit", () => {',
+    "\n    });\n"
+  );
+  const ipcSource = readSource("src/helpers/ipcHandlers.js");
+  const relaunchCode = between(
+    ipcSource,
+    "    const relaunch = async (",
+    '    ipcMain.handle("relaunch-app"'
+  );
+  const wipeMethod = between(
+    ipcSource,
+    "  _wipeForWorkspaceRemoval(removal) {",
+    "  _getPersonalDictionarySafe() {"
+  );
+  const deleteMethod = between(ipcSource, "  deleteNoteInternal(id) {", "\n}\n\nmodule.exports");
+  const beforeQuit = [];
   const context = {
-    require: () => ({ close() {} }),
+    process: { env: {}, platform: "darwin" },
+    require: (id) =>
+      id.endsWith("localDataWipe")
+        ? { requestWorkspaceRemovalWipe: () => true }
+        : recorder(app.log, "mediaPlayer"),
     app: {
-      on: (event, callback) => callbacks.set(event, callback),
+      on: (event, callback) => event === "before-quit" && beforeQuit.push(callback),
+      getPath: () => "",
       quit: () => quit(),
       exit: () => {
         app.exited = true;
@@ -226,29 +287,54 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     dialog: {
       showMessageBox: async (...args) => {
         app.prompts.push(args.at(-1));
-        app.onPrompt?.();
+        // A test that never lets the app close would otherwise be asked for ever.
+        if (app.prompts.length > 5) return { response: 1 };
+        await app.onPrompt?.();
         return { response: app.answer };
       },
     },
     i18nMain: { t: (key) => key },
     debugLogger: { warn() {}, error() {}, info() {}, debug() {} },
-    ipcHandlers: {
+    ipcHandlers: recorder(app.log, "ipcHandlers", {
       databaseManager: {
         get db() {
           return db.db;
         },
+        deleteNote: (id) => db.deleteNote(id),
       },
-      _noteFilesSync: { flushSync() {} },
-      _cleanupTextEditMonitor() {},
+      _captureMirrorDeletionNotes() {},
+      notifyVectorChanges() {},
+      _asyncMirrorDelete() {},
+      _diarizationClusterDurationsByNote: null,
+      _workspaceRemovalWipeRequested: false,
+    }),
+    UpdateManager: function (options) {
+      return recorder(app.log, "updateManager", {
+        ...options,
+        isQuittingForUpdate: false,
+        setWindowManager() {},
+        hasStagedUpdate: () => false,
+        deferInstallOnQuit() {},
+      });
     },
-    sidecarRegistry: { shutdownAll: async () => app.sidecars },
-    meetingAuditLog: { closeOpenSession: async () => {} },
-    updateManager: { isQuittingForUpdate: false, cleanup() {} },
+    autoStart: { scheduleRelaunch: () => app.relaunches++ },
+    generationChanged: () => false,
+    tokenStore: { get: () => null },
+    broadcastToWindows: (channel, payload) =>
+      channel === "note-deleted" && tell("noteDeleted", payload),
+    setImmediate: (callback) => callback(),
+    sidecarRegistry: {
+      async shutdownAll() {
+        app.log.push("sidecars");
+        await app.sidecars;
+      },
+    },
     windowManager: {
       showControlPanel: () => app.shown++,
       controlPanelWindow: {
         isDestroyed: () => false,
         isVisible: () => true,
+        isMinimized: () => false,
         webContents: {
           isCrashed: () => false,
           isLoadingMainFrame: () => false,
@@ -258,22 +344,38 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
     },
     setTimeout: (callback) => mainTimers.set({}, callback),
     clearTimeout() {},
-    globalShortcut: { unregisterAll() {} },
-    clearPendingNoteDeepLink() {},
+    wakeRewarmTimer: null,
+    isSavingBeforeQuit,
+    updateManager: null,
+    windows: recorder(app.log, "windowManager", { isQuitting: false }),
   };
-  for (const name of QUIT_NULLS) context[name] = null;
+  for (const name of SHUT_DOWN) context[name] = recorder(app.log, name);
+  app.relaunches = 0;
   vm.runInNewContext(
-    `${wiring}\nglobalThis.saveBeforeInstall = () => quitSave.confirm();\n${quitCode}\n${source.slice(source.indexOf("function performSyncTeardown()"))}`,
+    `${wiring}
+    ${quitCode}
+    ${source.slice(source.indexOf("function performSyncTeardown()"))}
+    ${updaterWiring}
+    ipcHandlers.updateManager = updateManager;
+    (function () {${relaunchCode}}).call(ipcHandlers);
+    (function () {${windowListener}\n});}).call(windows);
+    ipcHandlers._wipeForWorkspaceRemoval = ({${wipeMethod}})._wipeForWorkspaceRemoval;
+    ipcHandlers.deleteNoteInternal = ({${deleteMethod}}).deleteNoteInternal;`,
     context
   );
 
-  const quit = () => callbacks.get("before-quit")({ preventDefault() {} });
+  const quit = () => beforeQuit.forEach((listener) => listener({ preventDefault() {} }));
 
   return Object.assign(app, {
     notes,
     meeting,
     main: context,
-    saveBeforeInstall: () => context.saveBeforeInstall(),
+    /** What the updater does to install, whose own checks updaterPolicy.test.js covers. */
+    install: (exit) => context.updateManager.saveBeforeInstall(exit),
+    relaunch: () => context.ipcHandlers.relaunchApp(),
+    wipe: () => context.ipcHandlers._wipeForWorkspaceRemoval({ workspaceId: "w" }),
+    windowsQuitting: () => context.windows.isQuitting,
+    shutDown: () => app.log.filter((entry) => entry !== "stored"),
     settle,
     db: () => db,
     async show(note) {
@@ -310,12 +412,17 @@ async function openApp(t, { noteCount = 1, write = () => {} } = {}) {
       await settle();
       app.say(line);
     },
-    say: (text) => listeners.segment({ text, source: "mic", type: "final", timestamp: Date.now() }),
+    say: (text) => tell("segment", { text, source: "mic", type: "final", timestamp: Date.now() }),
     // Deleted on another device: main has the tombstone, and this page may have heard.
     vanish(note, { heard = true } = {}) {
       db.db.prepare("UPDATE notes SET deleted_at = datetime('now') WHERE id = ?").run(note.id);
-      if (heard) listeners.noteDeleted({ id: note.id });
+      if (heard) tell("noteDeleted", { id: note.id });
     },
+    deleteOpenNote: (note) => React.act(async () => globalThis.__tree.onDeleteNote(note.id)),
+    /** Deleted by the user in this app, wherever in it. */
+    remove: (note) => assert.ok(context.ipcHandlers.deleteNoteInternal(note.id).success),
+    /** Speaker labels for the finished recording, from main. */
+    diarize: (payload) => tell("diarized", payload),
     async quit() {
       quit();
       await settle();

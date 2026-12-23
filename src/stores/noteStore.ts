@@ -1,5 +1,6 @@
 import { forgetHeldSpaces, isSpaceHeld } from "../lib/heldSpaceDeletes";
 import { forgetHeldTeams } from "../lib/heldTeamDeletes";
+import { dropUnsavedNoteWrites } from "../lib/unsavedNoteWrites";
 import { create } from "zustand";
 import logger from "../utils/logger";
 import { syncService } from "../services/SyncService.js";
@@ -484,7 +485,8 @@ function ensureIpcListeners() {
   }
 
   if (window.electronAPI.onNoteDeleted) {
-    const dispose = window.electronAPI.onNoteDeleted(({ id }) => {
+    const dispose = window.electronAPI.onNoteDeleted(({ id, deletedHere }) => {
+      if (deletedHere) rememberNotesDeletedHere([id]);
       removeNote(id);
       loadFolders();
       // Push the tombstone right away so a shared link stops serving now,
@@ -1282,7 +1284,7 @@ export async function setFolderParent(
   return result;
 }
 
-// Notes the user deleted here with their folder. An open note's save that the delete refused is
+// Notes the user deleted here, alone or with their folder. A save that the delete refused is
 // then dropped as the delete intended, not rescued like a note deleted elsewhere (see
 // PersonalNotesView). Kept briefly: that save is sent as the view closes the note.
 const NOTE_DELETED_HERE_TTL_MS = 60_000;
@@ -1310,10 +1312,9 @@ export async function deleteFolder(id: number): Promise<{ success: boolean; erro
   const keys = folderAndSubfolderKeys(state.folders, id);
   const teardown = teardownNoteContainers(state, keys);
   // Before the teardown closes an open note in the folder, which sends its pending save.
-  rememberNotesDeletedHere([
-    ...(result.noteIds ?? []),
-    ...teardown.removedNotes.map((note) => note.id),
-  ]);
+  const deletedIds = [...(result.noteIds ?? []), ...teardown.removedNotes.map((note) => note.id)];
+  rememberNotesDeletedHere(deletedIds);
+  for (const noteId of deletedIds) dropUnsavedNoteWrites(noteId);
   persistExpandedContainers(teardown.expandedContainers);
   useNoteStore.setState({
     notesByContainer: teardown.notesByContainer,

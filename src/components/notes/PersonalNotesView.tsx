@@ -332,7 +332,8 @@ export default function PersonalNotesView({
       const updated = await api
         .updateNote(saved.note.id, { enhanced_content: enhancedContent })
         .catch(() => null);
-      return updated?.success && updated.note ? updated.note : saved.note;
+      // Without its summary the copy lacks some of these edits, so a retry makes a whole one.
+      return updated?.success && updated.note ? updated.note : null;
     },
     []
   );
@@ -420,7 +421,6 @@ export default function PersonalNotesView({
   // debounced save would clobber it with the pre-refresh buffer, so the
   // editor cancels pending saves for that note before the copy is applied.
   const cancelPendingSaves = useCallback((noteId: number) => {
-    dropUnsavedNoteWrites(noteId);
     const document = pendingDocumentRef.current;
     if (document?.noteId === noteId) {
       clearTimeout(document.timer);
@@ -899,6 +899,14 @@ export default function PersonalNotesView({
     loadFolders();
   }, [activeFolderId]);
 
+  const discardNoteEdits = useCallback(
+    (noteId: number) => {
+      cancelPendingSaves(noteId);
+      dropUnsavedNoteWrites(noteId);
+    },
+    [cancelPendingSaves]
+  );
+
   const handleDelete = useCallback(
     async (id: number) => {
       handleClearPendingSummary(id);
@@ -1369,7 +1377,7 @@ export default function PersonalNotesView({
             folders={editorFolders}
             onMoveToFolder={handleMoveToFolder}
             onCreateFolderAndMove={handleCreateFolderAndMove}
-            onCancelPendingSaves={cancelPendingSaves}
+            onCancelPendingSaves={discardNoteEdits}
             onFlushPendingSaves={savePendingNow}
             actionProcessingState={actionProcessingState}
             actionName={actionName}

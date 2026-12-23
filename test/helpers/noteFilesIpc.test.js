@@ -12,11 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
 
-const {
-  createQuitSave,
-  SAVE_LIMIT_MS,
-  FINAL_SAVE_LIMIT_MS,
-} = require("../../src/helpers/quitSave");
+const { createQuitSave, SAVE_LIMIT_MS } = require("../../src/helpers/quitSave");
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
@@ -301,6 +297,11 @@ test.afterEach(async () => {
 });
 
 const invoke = (channel, ...args) => handlers.get(channel)({ sender: {} }, ...args);
+
+// Lets promises and immediates run without settle()'s own flush of the queued notes.
+async function turns() {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+}
 
 // Everything the handlers schedule: setImmediate work, then the batches.
 async function settle() {
@@ -1498,6 +1499,8 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     );
     const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
     const callbacks = new Map();
+    // Everything the shutdown does, in order, beside the held save.
+    const order = [];
     let prevented = false;
     let exited = false;
     let bodyAtExit;
@@ -1507,21 +1510,33 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     const saveHeld = new Promise((resolve) => {
       releaseSave = resolve;
     });
-    const closeMediaPlayer = t.mock.fn();
+    // A quit left waiting by a failed assertion would hold up the next test's.
+    t.after(async () => {
+      releaseSave();
+      await turns();
+    });
+    const closeMediaPlayer = t.mock.fn(() => order.push("teardown"));
+    const flushNoteFiles = target._noteFilesSync.flushSync;
+    t.mock.method(target._noteFilesSync, "flushSync", () => {
+      order.push("drain");
+      flushNoteFiles();
+    });
     const context = {
       require: mockQuitRequire(closeMediaPlayer),
       app: {
         on: (event, callback) => callbacks.set(event, callback),
         quit: () => quit(),
         exit: () => {
+          order.push("exit");
           exited = true;
           bodyAtExit = fs.readFileSync(fileOf(103), "utf8");
         },
       },
       ipcHandlers: target,
-      sidecarRegistry: { shutdownAll: async () => {} },
+      sidecarRegistry: { shutdownAll: async () => order.push("sidecars") },
       meetingAuditLog: {
         closeOpenSession: async () => {
+          order.push("audit");
           auditCloses++;
         },
       },
@@ -1530,6 +1545,7 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
         ? {
             controlPanelWindow: {
               isVisible: () => true,
+              isMinimized: () => false,
               webContents: {
                 isCrashed: () => false,
                 isLoadingMainFrame: () => false,
@@ -1544,6 +1560,7 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
                           ...db.getNote(103),
                           content: `body from ${mode}`,
                         });
+                        order.push("saved");
                       },
                     },
                   }),
@@ -1574,11 +1591,13 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     // An unsaved edit or transcript holds the shutdown back until it is stored.
     const savesFirst = quitHook && mode !== "held delete";
     if (savesFirst) {
-      await settle();
-      assert.equal(auditCloses, 0, "nothing is shut down before the save");
+      await turns();
+      assert.deepEqual(order, [], "nothing is shut down before the save");
+      assert.doesNotMatch(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
       releaseSave();
     }
-    if (quitHook) await settle();
+    if (quitHook) await turns();
+    // Read before settle(), which writes the queued notes itself.
     assert.match(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
     assert.match(fs.readFileSync(fileOf(101), "utf8"), /local body at quit$/);
     if (updating) assert.equal(auditCloses, 1);
@@ -1598,6 +1617,12 @@ for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
     );
     assert.equal(prevented, !updating);
     assert.equal(exited, !updating);
+    const shutdown = ["drain", "teardown", "sidecars", "audit"];
+    if (updating) assert.deepEqual(order.slice(0, 4), ["audit", "drain", "teardown", "sidecars"]);
+    else if (savesFirst) assert.deepEqual(order.slice(0, 5), ["saved", ...shutdown]);
+    else assert.deepEqual(order.slice(0, 4), shutdown);
+    if (!updating)
+      assert.deepEqual(order.slice(-2), ["drain", "exit"], "the last writes land first");
     if (quitHook) assert.ok(bodyAtExit.endsWith(`body from ${mode}`));
   });
 }
@@ -1630,6 +1655,7 @@ test("quit asks about a page that never answers, and a second quit meanwhile cha
     windowManager: {
       controlPanelWindow: {
         isVisible: () => true,
+        isMinimized: () => false,
         webContents: {
           isCrashed: () => false,
           isLoadingMainFrame: () => false,
@@ -1647,9 +1673,7 @@ test("quit asks about a page that never answers, and a second quit meanwhile cha
   const pageLimits = [];
   const realSetTimeout = globalThis.setTimeout;
   t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) =>
-    ms === SAVE_LIMIT_MS || ms === FINAL_SAVE_LIMIT_MS
-      ? pageLimits.push(callback)
-      : realSetTimeout(callback, ms, ...args)
+    ms === SAVE_LIMIT_MS ? pageLimits.push(callback) : realSetTimeout(callback, ms, ...args)
   );
   let asked = 0;
   context.quitSave = createQuitSave({

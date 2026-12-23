@@ -366,17 +366,17 @@ class UpdateManager {
         };
       }
 
-      // Installing closes the windows without waiting for them.
-      if (this.saveBeforeInstall) {
-        if (!(await this.saveBeforeInstall())) {
-          return { success: false, cancelled: true, message: "Kept open to save changes" };
+      // Installing closes the windows without waiting for them, so their work is saved first.
+      // The policy is read again: the user may have taken a while to answer.
+      const install = () => this._policyFailure() ?? this._quitAndInstall();
+      if (!this.saveBeforeInstall) return install();
+      return (
+        (await this.saveBeforeInstall(install)) || {
+          success: false,
+          cancelled: true,
+          message: "Kept open to save changes",
         }
-        // The user may have taken a while to answer.
-        const refused = this._policyFailure();
-        if (refused) return refused;
-      }
-
-      return this._quitAndInstall();
+      );
     } catch (error) {
       console.error("❌ Update installation error:", error);
       throw error;

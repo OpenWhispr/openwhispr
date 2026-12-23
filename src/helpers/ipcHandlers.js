@@ -2223,7 +2223,8 @@ class IPCHandlers {
     const { requestWorkspaceRemovalWipe } = require("./localDataWipe");
     if (!requestWorkspaceRemovalWipe(app.getPath("userData"), removal)) return false;
     this._workspaceRemovalWipeRequested = true;
-    void this.relaunchApp();
+    // The next launch wipes everything here, so unsaved work must not hold the restart up.
+    void this.relaunchApp(undefined, { discard: true });
     return true;
   }
 
@@ -7273,14 +7274,12 @@ class IPCHandlers {
 
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
-    this.relaunchApp = async (expectedGeneration) => {
-      const superseded = () =>
+    const relaunch = async (expectedGeneration) => {
+      if (
         expectedGeneration !== undefined &&
-        (generationChanged(expectedGeneration) || tokenStore.get());
-      if (superseded()) return;
-      // Asked before a relaunch is scheduled, which a quit called off would leave behind.
-      if (this.saveBeforeRelaunch && !(await this.saveBeforeRelaunch())) return;
-      if (superseded()) return;
+        (generationChanged(expectedGeneration) || tokenStore.get())
+      )
+        return;
       if (process.env.NODE_ENV === "development") return app.quit();
       // Once Squirrel.Mac holds a downloaded update it installs it on this quit regardless
       // of any flag, so the updater owns that restart instead of racing app.relaunch().
@@ -7294,6 +7293,12 @@ class IPCHandlers {
       this.updateManager.deferInstallOnQuit();
       autoStart.scheduleRelaunch(this.oauthProtocol);
       app.quit();
+    };
+    // Unsaved work is asked about before a relaunch is scheduled, which a quit called off would
+    // leave behind.
+    this.relaunchApp = async (expectedGeneration, { discard = false } = {}) => {
+      const exit = () => relaunch(expectedGeneration);
+      await (this.saveBeforeRelaunch ? this.saveBeforeRelaunch(exit, { discard }) : exit());
     };
     ipcMain.handle("relaunch-app", (_event, expectedGeneration) =>
       this.relaunchApp(expectedGeneration)
@@ -24569,7 +24574,7 @@ class IPCHandlers {
     const result = this.databaseManager.deleteNote(id);
     if (result?.success) {
       this._diarizationClusterDurationsByNote?.delete(id);
-      setImmediate(() => broadcastToWindows("note-deleted", { id }));
+      setImmediate(() => broadcastToWindows("note-deleted", { id, deletedHere: true }));
       this.notifyVectorChanges();
       this._asyncMirrorDelete(id, snapshots);
     }

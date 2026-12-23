@@ -4,14 +4,15 @@
 const debugLogger = require("./debugLogger");
 
 const SAVE_LIMIT_MS = 5000;
-const FINAL_SAVE_LIMIT_MS = 1500;
 const SAVE_SCRIPT =
   "Promise.all([window.savePendingNoteEdits?.(), window.saveLiveTranscript?.()]).then((results) => results.every((saved) => saved !== false))";
 
 let confirming = null;
+// While an exit the save allowed is under way: it isn't held or asked about again.
+let leaving = false;
 
 // The quit may still be called off, so nothing may be torn down for it yet.
-const isSavingBeforeQuit = () => confirming !== null;
+const isSavingBeforeQuit = () => confirming !== null && !leaving;
 
 /** `getPage` answers the live control panel window; `canSave` is false once the database is closed. */
 function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
@@ -26,11 +27,11 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
       : null;
   };
 
-  // The user chose to lose what isn't saved, so the shutdown doesn't ask again.
-  let accepted = false;
+  // The user chose to lose what isn't saved, so this exit's shutdown doesn't ask again.
+  let lossAccepted = false;
 
   // "timeout" when the page doesn't answer in time.
-  const save = async (limitMs) => {
+  const save = async () => {
     const page = pageToSave();
     if (!page) return "saved";
     let timer;
@@ -40,7 +41,7 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
           .executeJavaScript(SAVE_SCRIPT)
           .then((saved) => (saved === false ? "unsaved" : "saved")),
         new Promise((resolve) => {
-          timer = setTimeout(() => resolve("timeout"), limitMs);
+          timer = setTimeout(() => resolve("timeout"), SAVE_LIMIT_MS);
         }),
       ]);
     } catch (error) {
@@ -64,39 +65,65 @@ function createQuitSave({ getPage, canSave, showMessageBox, t, onStay }) {
       noLink: true,
     };
     const page = getPage();
-    const { response } = page?.isVisible()
-      ? await showMessageBox(page, options)
-      : await showMessageBox(options);
-    return response === 1;
+    try {
+      const { response } =
+        page?.isVisible() && !page.isMinimized()
+          ? await showMessageBox(page, options)
+          : await showMessageBox(options);
+      return response === 1;
+    } catch (error) {
+      // An app that can neither ask nor quit would have to be killed.
+      debugLogger.error("Could not ask about unsaved changes", { error: error.message });
+      return true;
+    }
+  };
+
+  const confirm = () => {
+    confirming ??= (async () => {
+      const outcome = await save();
+      if (outcome === "saved") return outcome;
+      debugLogger.warn("Quit with unsaved changes", { outcome });
+      if (await quitAnyway(t("dialog.unsavedChanges.stay"))) return "accepted";
+      onStay();
+      return "stay";
+    })().finally(() => {
+      confirming = null;
+    });
+    return confirming;
   };
 
   return {
-    needed: () => pageToSave() !== null,
+    /** Whether a quit starting now has to be held for the save. */
+    needed: () => !leaving && pageToSave() !== null,
 
-    /** False when something isn't saved and the user keeps the app open. */
-    confirm() {
-      confirming ??= (async () => {
-        const outcome = await save(SAVE_LIMIT_MS);
-        if (outcome === "saved") return true;
-        debugLogger.warn("Quit with unsaved changes", { outcome });
-        accepted = await quitAnyway(t("dialog.unsavedChanges.stay"));
-        if (!accepted) onStay();
-        return accepted;
-      })().finally(() => {
-        confirming = null;
-      });
-      return confirming;
+    lossAccepted: () => lossAccepted,
+
+    /**
+     * Saves, then runs `exit`, which quits the app. False, without running it, when something
+     * isn't saved and the user keeps the app open. `discard` neither saves nor asks.
+     */
+    async leave(exit, { discard = false } = {}) {
+      const answer = discard ? "accepted" : await confirm();
+      if (answer === "stay") return false;
+      leaving = true;
+      lossAccepted = answer === "accepted";
+      try {
+        return await exit();
+      } finally {
+        leaving = false;
+        lossAccepted = false;
+      }
     },
 
     /** What was typed or said during the shutdown, too late to keep the app open. */
-    async finish() {
-      let outcome = await save(FINAL_SAVE_LIMIT_MS);
-      while (outcome === "unsaved" && !accepted && !(await quitAnyway(t("common.retry")))) {
-        outcome = await save(FINAL_SAVE_LIMIT_MS);
+    async finish(accepted) {
+      let outcome = await save();
+      while (outcome !== "saved" && !accepted && !(await quitAnyway(t("common.retry")))) {
+        outcome = await save();
       }
       if (outcome !== "saved") debugLogger.warn("Quit without its last changes", { outcome });
     },
   };
 }
 
-module.exports = { createQuitSave, isSavingBeforeQuit, SAVE_LIMIT_MS, FINAL_SAVE_LIMIT_MS };
+module.exports = { createQuitSave, isSavingBeforeQuit, SAVE_LIMIT_MS };

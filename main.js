@@ -806,10 +806,10 @@ function initializeCoreManagers() {
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
   updateManager = new UpdateManager({
     getPolicy: (options) => ipcHandlers?.getUpdatePolicy?.(options) ?? { success: false },
-    saveBeforeInstall: () => quitSave.confirm(),
+    saveBeforeInstall: quitSave.leave,
   });
   updateManager.setWindowManager(windowManager);
-  ipcHandlers.saveBeforeRelaunch = () => quitSave.confirm();
+  ipcHandlers.saveBeforeRelaunch = quitSave.leave;
   windowsKeyManager = new WindowsKeyManager();
   linuxKeyManager = new LinuxKeyManager();
   textEditMonitor = new TextEditMonitor();
@@ -3090,7 +3090,6 @@ if (gotSingleInstanceLock) {
   let isShuttingDown = false;
   // Only while the exit is sure to come, so a shutdown that fails can still be quit again.
   let exitPending = false;
-  let pagesSaved = false;
   app.on("before-quit", (event) => {
     if (isShuttingDown) {
       // Letting a second quit through would close the windows while the first still waits on them.
@@ -3098,15 +3097,12 @@ if (gotSingleInstanceLock) {
       return;
     }
     // Nothing is shut down until the pages' work is saved, so the user can still stay.
-    if (!pagesSaved && !updateManager?.isQuittingForUpdate && quitSave.needed()) {
+    if (!updateManager?.isQuittingForUpdate && quitSave.needed()) {
       event.preventDefault();
-      void quitSave.confirm().then((quit) => {
-        if (!quit || isShuttingDown) return;
-        pagesSaved = true;
-        app.quit();
-      });
+      void quitSave.leave(() => app.quit());
       return;
     }
+    const lossAccepted = quitSave.lossAccepted();
     isShuttingDown = true;
     managedDevicePolicy?.stop();
     if (updateManager && updateManager.isQuittingForUpdate) {
@@ -3151,7 +3147,7 @@ if (gotSingleInstanceLock) {
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
     ])
-      .then(() => quitSave.finish())
+      .then(() => quitSave.finish(lossAccepted))
       .finally(() => {
         exitPending = false;
         ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
