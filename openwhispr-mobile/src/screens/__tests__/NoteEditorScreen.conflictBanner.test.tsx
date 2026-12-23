@@ -952,4 +952,21 @@ describe('NoteEditorScreen — the conflict banner shows both versions and keeps
 
     expect(alertSpy).not.toHaveBeenCalled();
   });
+
+  it('parks a conflict instead of overwriting when a sync pull changed the row before flushDraft runs', () => {
+    mockNote = note({ title: 'Initial', content: 'V1' });
+    mockParkDraftConflict.mockReturnValue(true);
+    const screen = render(<NoteEditorScreen />);
+
+    fireEvent.changeText(screen.getByPlaceholderText('Type or dictate…'), 'V1 local');
+    // Simulate pullNotes writing desktop's edit to SQLite before syncEngine reloads the store.
+    mockNote = note({ title: 'Initial', content: 'V2 desktop', pendingSync: 0 });
+
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(mockParkDraftConflict).toHaveBeenCalledWith(7, { content: 'V1 local' });
+    expect(mockUpdateNote).not.toHaveBeenCalled();
+  });
 });

@@ -151,7 +151,10 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   // attendees. A stale route must never silently start a different meeting.
   const getNoteById = useNotesStore((s) => s.getNoteById);
   // The on-device pipeline moves the note through its statuses while this screen waits.
-  const processingNoteId = session.noteId ?? session.finishedNoteId;
+  const processingNoteId =
+    phase === 'processing' && session.path === 'local'
+      ? (session.noteId ?? session.finishedNoteId)
+      : null;
   const processingStatus = useNotesStore((s) =>
     processingNoteId == null
       ? null

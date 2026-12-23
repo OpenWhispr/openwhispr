@@ -19,7 +19,7 @@ export type ConflictVersion = {
 function describeVersion(version: ConflictVersion): string {
   if (version.deleted) return 'Deleted';
   return (
-    version.content.trim() ||
+    version.content?.trim() ||
     version.enhancedContent?.trim() ||
     version.title?.trim() ||
     'No text'

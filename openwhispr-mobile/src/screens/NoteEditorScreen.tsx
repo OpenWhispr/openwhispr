@@ -792,6 +792,30 @@ export default function NoteEditorScreen({
     const titleChanged = titleRef.current !== originalTitleRef.current;
     const contentChanged = contentRef.current !== originalContentRef.current;
     if (!titleChanged && !contentChanged) return;
+    // A sync pull can write a remote edit to SQLite before its store reload reaches this screen.
+    // Check the live row so flushing an unsaved draft parks a conflict instead of overwriting it.
+    const current = getNoteById(noteId);
+    const remoteTitleChanged =
+      titleChanged &&
+      current != null &&
+      current.title !== originalTitleRef.current &&
+      current.title !== titleRef.current;
+    const remoteContentChanged =
+      contentChanged &&
+      current != null &&
+      current.content !== originalContentRef.current &&
+      current.content !== contentRef.current;
+    if (
+      (remoteTitleChanged || remoteContentChanged) &&
+      parkDraftConflict(noteId, {
+        ...(titleChanged ? { title: titleRef.current } : {}),
+        ...(contentChanged ? { content: contentRef.current } : {}),
+      })
+    ) {
+      originalTitleRef.current = titleRef.current;
+      if (contentChanged) originalContentRef.current = contentRef.current;
+      return;
+    }
     updateNote(noteId, {
       ...(titleChanged ? { title: titleRef.current } : {}),
       ...(contentChanged ? { content: contentRef.current } : {}),
@@ -803,7 +827,7 @@ export default function NoteEditorScreen({
       // transcript aren't transcription corrections.
       if (shouldRenderPlainEditorRef.current) maybeLearnCorrections(contentRef.current);
     }
-  }, [noteId, updateNote, maybeLearnCorrections]);
+  }, [noteId, getNoteById, parkDraftConflict, updateNote, maybeLearnCorrections]);
 
   const debouncedSave = useCallback((): void => {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);

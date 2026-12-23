@@ -43,7 +43,10 @@ export function useNoteRowExtras(notes: Note[]): NoteRowExtras {
     ids: NO_IDS,
   });
   useEffect(() => {
-    if (!failedIdsKey) return;
+    if (!failedIdsKey) {
+      setAwaiting((prev) => (prev.key ? { key: '', ids: NO_IDS } : prev));
+      return;
+    }
     let cancelled = false;
     const ids = failedIdsKey.split(',').map(Number);
     Promise.all(ids.map((id) => isMeetingAwaitingConnection(id).catch(() => false))).then(

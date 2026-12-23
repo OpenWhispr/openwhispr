@@ -77,7 +77,8 @@ function makeDeps(notes: Note[], initialStorage: Record<string, string> = {}): H
     keepTranscript: jest.fn((id: number) => {
       calls.push(`keep:${id}`);
     }),
-    finishNotes: jest.fn(async (id: number) => {
+    finishNotes: jest.fn(async (id: number, options?: { onStart?: () => void }) => {
+      options?.onStart?.();
       calls.push(`finish:${id}`);
     }),
     markSummaryFailed: jest.fn((id: number) => {
@@ -1480,6 +1481,39 @@ describe('recoverOrphanedMeetings with a summary the last process never finished
     expect(deps.markSummaryFailed).toHaveBeenCalledWith(31);
     expect(store.has(markerKey)).toBe(false);
     expect(calls).toContain('summaryFailed:31');
+  });
+
+  it('skips an unfinished summary that was already settled or deleted while waiting to run', async () => {
+    const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`;
+    const settled = doneNote(31, 'running');
+    const { deps, store } = makeDeps([settled], { [markerKey]: '1' });
+    (deps.waitUntilActive as jest.Mock).mockImplementation(async () => {
+      settled.summaryStatus = null;
+    });
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(deps.finishNotes).not.toHaveBeenCalled();
+    expect(deps.markSummaryFailed).not.toHaveBeenCalled();
+    expect(store.has(markerKey)).toBe(false);
+  });
+
+  it('does not write the crash marker before the summary actually starts running', async () => {
+    const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}31`;
+    const { deps, store } = makeDeps([doneNote(31, 'pending')]);
+    let markerDuringQueue: string | null = 'unset';
+    (deps.finishNotes as jest.Mock).mockImplementationOnce(
+      async (_id: number, options?: { onStart?: () => void }) => {
+        markerDuringQueue = store.get(markerKey) ?? null;
+        options?.onStart?.();
+        expect(store.get(markerKey)).toBe('1');
+      },
+    );
+
+    await recoverOrphanedMeetings(deps);
+
+    expect(markerDuringQueue).toBeNull();
+    expect(store.has(markerKey)).toBe(false);
   });
 
   it.each([null, 'failed', 'unknown'])(

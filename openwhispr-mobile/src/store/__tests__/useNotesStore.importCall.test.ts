@@ -267,7 +267,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     useNotesStore.setState(originalState);
   });
 
-  it('initializes store on cold launch, transcodes, stores managed WAV + duration, and runs cloud transcription with keepNamedTitle', async () => {
+  it('initializes store on cold launch, transcodes, stores managed WAV + duration, and runs cloud transcription', async () => {
     const note = await useNotesStore.getState().importAudioIntoMeetingNote({
       audioUri: 'file:///app-group/shared-imports/abc.m4a',
       fileName: 'Call with Sarah.m4a',
@@ -289,7 +289,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     });
     expect(useNotesStore.getState().transcribeMeetingRecording).toHaveBeenCalledWith(
       40,
-      expect.objectContaining({ fence: expect.any(Object), keepNamedTitle: true }),
+      expect.objectContaining({ fence: expect.any(Object) }),
     );
     expect(useNotesStore.getState().runMeetingPipeline).not.toHaveBeenCalled();
   });
@@ -327,7 +327,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       40,
       'file:///app/documents/meeting-40.wav',
       2,
-      expect.objectContaining({ keepNamedTitle: true, skipDiarization: false }),
+      expect.objectContaining({ skipDiarization: false }),
     );
   });
 
@@ -346,7 +346,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       40,
       'file:///app/documents/meeting-40.wav',
       2,
-      expect.objectContaining({ keepNamedTitle: true, skipDiarization: true }),
+      expect.objectContaining({ skipDiarization: true }),
     );
   });
 
@@ -396,7 +396,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(mockTranscodeToWav).toHaveBeenCalledWith('file:///app-group/shared-imports/wa-1.opus');
     expect(useNotesStore.getState().transcribeMeetingRecording).toHaveBeenCalledWith(
       40,
-      expect.objectContaining({ keepNamedTitle: true }),
+      expect.objectContaining({ fence: expect.any(Object) }),
     );
 
     mockProcessingModeState.activeMode = 'private';
@@ -411,7 +411,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       41,
       'file:///app/documents/meeting-41.wav',
       2,
-      expect.objectContaining({ keepNamedTitle: true, skipDiarization: false }),
+      expect.objectContaining({ skipDiarization: false }),
     );
   });
 
@@ -679,7 +679,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
   });
 
-  it('preserves keepNamedTitle and skipDiarization on retryMeetingTranscription for imported calls', async () => {
+  it('preserves skipDiarization on retryMeetingTranscription for imported calls', async () => {
     mockProcessingModeState.activeMode = 'private';
     mockIsDiarizerModelReady.mockResolvedValue(false);
     const note = await useNotesStore.getState().importAudioIntoMeetingNote({
@@ -696,7 +696,6 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       'file:///app/documents/meeting-40.wav',
       2,
       expect.objectContaining({
-        keepNamedTitle: true,
         skipDiarization: true,
         abortIfDeleted: true,
       }),

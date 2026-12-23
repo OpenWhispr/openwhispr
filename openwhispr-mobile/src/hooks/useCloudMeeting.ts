@@ -340,12 +340,12 @@ export function useCloudMeeting({
         },
         onStreamEnded: ({ error: endError, capturing: keepsRecording, refusedStart }) => {
           if (!isLive()) return;
-          if (isMeetingLimitError(endError)) onPlanLimitReachedRef.current?.();
           // The org refused the meeting before any token: refused like a start the mic refused.
           if (refusedStart) {
             failStart(endError);
             return;
           }
+          if (isMeetingLimitError(endError)) onPlanLimitReachedRef.current?.();
           // Capture stopped: the onError and onClose that follow end the session.
           if (!keepsRecording) {
             notifyCaptureEnded();

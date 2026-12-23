@@ -4724,4 +4724,73 @@ describe('summary status', () => {
     expect(loadNotes).toHaveBeenCalledTimes(2);
     expect(loadFolders).toHaveBeenCalledTimes(2);
   });
+
+  it('does not stamp failed over a note settled while a background summary was running', async () => {
+    const summary = holdSummary();
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    // A manual action or sync pull settled the note and cleared summaryStatus to null.
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      deletedAt: null,
+      enhancedContent: null,
+      summaryStatus: null,
+    });
+    summary.fail(new Error('Network request failed'));
+    await summarySettled();
+
+    expect(statuses()).toEqual(['pending', 'running']);
+  });
+
+  it('routes Use Cloud Once fallback through startMeetingSummary so failures mark summaryStatus failed', async () => {
+    mockAuthState.user = signedInUser;
+    mockConfigState.config.inference = undefined;
+    mockConfigState.config.appleLocalIntelligenceEnabled = false;
+    mockProcessingModeState.activeMode = 'private';
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 1,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    });
+
+    await useNotesStore.getState().retryMeetingSummary(7);
+    expect(mockPromptLocalReasoningFallback).toHaveBeenCalledTimes(1);
+    const options = mockPromptLocalReasoningFallback.mock.calls[0][0] as {
+      onUseCloudOnce?: () => Promise<void>;
+    };
+    expect(typeof options.onUseCloudOnce).toBe('function');
+
+    (notesRepository.setSummaryStatus as jest.Mock).mockClear();
+    (ReasoningService.processText as jest.Mock).mockRejectedValueOnce(new Error('cloud down'));
+    await options.onUseCloudOnce?.();
+
+    expect(statuses()).toEqual(['pending', 'running', 'failed']);
+  });
+
+  it('keeps On-Device mode localOnly and never offers cloud when Apple FM is unavailable', async () => {
+    mockAuthState.user = signedInUser;
+    mockConfigState.config.inference = { notes: { mode: 'local' } };
+    mockConfigState.config.appleLocalIntelligenceEnabled = false;
+
+    await useNotesStore.getState().retryMeetingSummary(7);
+
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+    expect(mockPromptLocalReasoningFallback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        localOnly: true,
+        onUseCloudOnce: undefined,
+      }),
+    );
+  });
 });

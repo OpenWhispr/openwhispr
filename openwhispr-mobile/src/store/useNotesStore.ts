@@ -106,6 +106,7 @@ import {
   shouldUseLocalReasoning,
 } from '@/lib/localReasoning';
 import { promptLocalReasoningFallback } from '@/lib/localReasoningFallback';
+import { providerDisplayName } from '@/lib/mobileProviders';
 import {
   getCalendarParticipantEmails,
   parseCalendarParticipants,
@@ -396,6 +397,7 @@ const canUseCloudForMeetingNote = (note: Note | null | undefined): note is Note 
 const autoGenerateMeetingNotes = async (
   noteId: number,
   fence: MeetingAccountFence = captureMeetingAccount(),
+  { allowCloudOnce = false }: { allowCloudOnce?: boolean } = {},
 ): Promise<void> => {
   const note = notesRepository.getNoteById(noteId);
   if (!note || note.deletedAt || note.noteType !== 'meeting') return;
@@ -407,7 +409,7 @@ const autoGenerateMeetingNotes = async (
   if (!action) return;
 
   const segments = notesRepository.getSegments(noteId);
-  if (segments.length === 0) return;
+  if (!segments.some((segment) => segment.text.trim())) return;
 
   const hasLabeledSpeakers = transcriptHasSpeakerLabels(segments);
   const transcript = formatTranscriptForExport({
@@ -446,15 +448,27 @@ const autoGenerateMeetingNotes = async (
   };
 
   const routing = { isPrivateNote: note.isPrivate === 1 };
-  // Another account's credentials never carry this transcript to the cloud.
-  const canUseCloud = fence.isCurrent() && canUseCloudForMeetingNote(note);
-  const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
+  const notesInference = useConfigStore.getState().config?.inference?.notes;
+  const notesMode = notesInference?.mode;
+  const notesProviderId = notesInference?.providerId;
+  const providerNotes = notesMode === 'providers';
+  // Another account's credentials never carry this transcript to the cloud, and On-Device mode
+  // keeps notes on the phone.
+  const canUseCloud =
+    notesMode !== 'local' &&
+    fence.isCurrent() &&
+    (allowCloudOnce
+      ? (!!useAuthStore.getState().user || providerNotes) &&
+        !note.deletedAt &&
+        note.noteType === 'meeting'
+      : canUseCloudForMeetingNote(note));
   // On-Device notes take the chunked local path: a whole meeting rarely fits
   // the on-device context in one request.
   const canUseLocal =
-    notesMode === 'local'
+    !allowCloudOnce &&
+    (notesMode === 'local'
       ? (await getLocalReasoningReadiness()).status === 'ready'
-      : (notesMode !== 'providers' || !canUseCloud) && (await shouldUseLocalReasoning(routing));
+      : (!providerNotes || !canUseCloud) && (await shouldUseLocalReasoning(routing)));
   const dictionaryTiers = buildDictationHintTiers(false);
   const dictionary = splitLlmDictionary(dictionaryTiers);
   const systemPrompt = buildActionSystemPrompt({
@@ -486,45 +500,24 @@ const autoGenerateMeetingNotes = async (
     });
   };
 
-  const generateCloudOnce = async () => {
-    if (!fence.isCurrent()) return;
-    const result = await ReasoningService.processText({
-      inferenceScope: 'notes',
-      text: generationInput,
-      systemPrompt,
-      temperature: 0.3,
-      routing: {
-        ...routing,
-        allowCloudFallback: true,
-      },
-    });
-    writeGeneratedText(result.text);
-    useNotesStore.getState().loadNotes();
-  };
-
-  const captureError = (error: unknown) => {
-    Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
-  };
-
   if (!canUseCloud && !canUseLocal) {
     // A prompt about this meeting would be answered by whoever is signed in now.
-    if (fence.isCurrent() && isLocalReasoningRequired(routing)) {
+    if (fence.isCurrent() && (notesMode === 'local' || isLocalReasoningRequired(routing))) {
       const readiness = await getLocalReasoningReadiness();
       const signedIn = !!useAuthStore.getState().user;
+      const localOnly = notesMode === 'local';
       promptLocalReasoningFallback({
         readiness,
         signedIn,
+        localOnly,
+        destinationName: providerNotes ? providerDisplayName(notesProviderId ?? '') : undefined,
         onEnableLocal: async () => {
           await startMeetingSummary(noteId, fence, { serialized: true });
         },
         onUseCloudOnce:
-          signedIn && notesMode !== 'local'
+          !localOnly && (signedIn || providerNotes)
             ? async () => {
-                try {
-                  await generateCloudOnce();
-                } catch (error) {
-                  captureError(error);
-                }
+                await startMeetingSummary(noteId, fence, { allowCloudOnce: true });
               }
             : undefined,
       });
@@ -555,6 +548,7 @@ const autoGenerateMeetingNotes = async (
 const finalizeMeetingNoteContent = async (
   noteId: number,
   fence: MeetingAccountFence = captureMeetingAccount(),
+  { allowCloudOnce = false }: { allowCloudOnce?: boolean } = {},
 ): Promise<void> => {
   const currentNote = notesRepository.getNoteById(noteId);
   if (!currentNote || currentNote.deletedAt || currentNote.noteType !== 'meeting') return;
@@ -604,7 +598,7 @@ const finalizeMeetingNoteContent = async (
       }
     }
   }
-  await autoGenerateMeetingNotes(noteId, fence);
+  await autoGenerateMeetingNotes(noteId, fence, { allowCloudOnce });
 };
 
 const isLiveNote = (noteId: number): boolean => {
@@ -799,15 +793,24 @@ const startMeetingSummary = (
   fence: MeetingAccountFence,
   {
     serialized = false,
+    allowCloudOnce = false,
+    onStart,
   }: {
     /** Waits its turn behind on-device pipelines: an on-device summary must not share memory with ASR. */
     serialized?: boolean;
+    /** Explicit one-off cloud fallback approved by the user for a private note. */
+    allowCloudOnce?: boolean;
+    /** Runs once this note's summary actually begins executing (after any queued local work). */
+    onStart?: () => void;
   } = {},
 ): Promise<void> => {
   const inFlight = meetingSummariesInFlight.get(noteId);
   if (inFlight) return inFlight;
   const note = notesRepository.getNoteById(noteId);
   if (!note || note.deletedAt || note.noteType !== 'meeting') return Promise.resolve();
+  const notesMode = useConfigStore.getState().config?.inference?.notes?.mode;
+  const shouldSerialize =
+    serialized || (!allowCloudOnce && (notesMode === 'local' || note.isPrivate === 1));
   setMeetingSummaryStatus(noteId, 'pending');
   const run = async (): Promise<void> => {
     try {
@@ -815,13 +818,23 @@ const startMeetingSummary = (
         setMeetingSummaryStatus(noteId, null);
         return;
       }
+      onStart?.();
       setMeetingSummaryStatus(noteId, 'running');
-      await finalizeMeetingNoteContent(noteId, fence);
+      await finalizeMeetingNoteContent(noteId, fence, { allowCloudOnce });
       setMeetingSummaryStatus(noteId, null);
     } catch (error) {
       Sentry.captureException(error, { tags: { feature: 'meeting-auto-notes' } });
       try {
-        setMeetingSummaryStatus(noteId, 'failed');
+        const latest = notesRepository.getNoteById(noteId);
+        // Only record failure if this run still owns the note (not deleted or settled meanwhile).
+        if (
+          latest &&
+          !latest.deletedAt &&
+          !latest.enhancedContent?.trim() &&
+          latest.summaryStatus !== null
+        ) {
+          setMeetingSummaryStatus(noteId, 'failed');
+        }
       } catch (statusError) {
         Sentry.captureException(statusError, { tags: { feature: 'meeting-auto-notes' } });
       }
@@ -830,7 +843,7 @@ const startMeetingSummary = (
     }
   };
   // Never settled in this turn, so the entry below is in place before `run` can remove it.
-  const settled = serialized ? enqueueLocalMeetingPipeline(run) : Promise.resolve().then(run);
+  const settled = shouldSerialize ? enqueueLocalMeetingPipeline(run) : Promise.resolve().then(run);
   meetingSummariesInFlight.set(noteId, settled);
   return settled;
 };
@@ -942,7 +955,6 @@ interface NotesStore {
     /** The account the meeting was recorded under; defaults to the one signed in now. */
     options?: {
       fence?: MeetingAccountFence;
-      keepNamedTitle?: boolean;
       skipDiarization?: boolean;
       abortIfDeleted?: boolean;
     },
@@ -994,7 +1006,7 @@ interface NotesStore {
   /** A meeting with a recording and no transcript: transcribes the whole file through cloud chunks. */
   transcribeMeetingRecording: (
     noteId: number,
-    options?: { fence?: MeetingAccountFence; keepNamedTitle?: boolean },
+    options?: { fence?: MeetingAccountFence },
   ) => Promise<void>;
   /** Runs the diarizer on the note's recording and labels its segments. Never throws; false when it did nothing. */
   labelMeetingSpeakers: (
@@ -1033,7 +1045,10 @@ interface NotesStore {
    * or for one whose summary pass a kill cut off. Its backfill resume may already have written
    * both. Never rejects.
    */
-  finishRecoveredMeetingNotes: (noteId: number) => Promise<void>;
+  finishRecoveredMeetingNotes: (
+    noteId: number,
+    options?: { onStart?: () => void },
+  ) => Promise<void>;
   /**
    * Runs a done meeting's title and summary pass again, after one that failed. Resolves when the
    * pass settles, or with the pass already running for the note. Never rejects.
@@ -1107,9 +1122,7 @@ const transcribeAwaitedRecording = async (
   if (notesRepository.getTranscriptionStatus(noteId) !== 'failed' || !fence.isCurrent()) return;
   store.transitionStatus(noteId, 'transcribing'); // failed -> transcribing, as Retry does
   // A failure leaves the note failed with its recording, the count kept for the backoff.
-  await store
-    .transcribeMeetingRecording(noteId, { fence, keepNamedTitle: true })
-    .catch(() => undefined);
+  await store.transcribeMeetingRecording(noteId, { fence }).catch(() => undefined);
 };
 
 async function normalizeAudioMoveError(error: unknown, sourceUri: string): Promise<unknown> {
@@ -1616,7 +1629,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
               failIfLive();
               return;
             }
-            await get().transcribeMeetingRecording(note.id, { fence, keepNamedTitle: true });
+            await get().transcribeMeetingRecording(note.id, { fence });
           } catch {
             failIfLive();
           } finally {
@@ -1630,7 +1643,6 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         get()
           .runMeetingPipeline(note.id, destUri, 2, {
             fence,
-            keepNamedTitle: true,
             skipDiarization: !canDiarize,
             abortIfDeleted: true,
           })
@@ -1852,7 +1864,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
           get().loadNotes();
           return 'waiting-for-connection';
         }
-        await get().transcribeMeetingRecording(noteId, { keepNamedTitle: true });
+        await get().transcribeMeetingRecording(noteId);
         return 'transcribed';
       } finally {
         meetingBackfillsInFlight.delete(noteId);
@@ -1870,7 +1882,6 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         note.sourceFile,
         note.expectedSpeakerCount ?? undefined,
         {
-          keepNamedTitle: true,
           abortIfDeleted: true,
           ...(skipDiarization ? { skipDiarization: true } : {}),
         },
@@ -2363,9 +2374,10 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   },
 
   // Serialized behind on-device pipelines so an on-device summary never shares RAM with ASR.
-  finishRecoveredMeetingNotes: (noteId) =>
+  finishRecoveredMeetingNotes: (noteId, options) =>
     startMeetingSummary(noteId, captureMeetingAccount(), {
       serialized: true,
+      onStart: options?.onStart,
     }),
 
   retryMeetingSummary: (noteId) =>

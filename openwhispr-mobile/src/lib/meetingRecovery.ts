@@ -80,7 +80,7 @@ export interface MeetingRecoveryDeps {
    * Title and AI summary for a note whose transcript was kept, or whose summary pass the last
    * process never finished.
    */
-  finishNotes(noteId: number): Promise<void>;
+  finishNotes(noteId: number, options?: { onStart?: () => void }): Promise<void>;
   /** Marks a summary that crashed its recovery attempt as failed so the note offers Retry. */
   markSummaryFailed?(noteId: number): void;
   /** Fixes the header of a recording cut off by a kill; false when it is missing or unusable. */
@@ -494,14 +494,30 @@ export async function recoverOrphanedMeetings(deps: MeetingRecoveryDeps): Promis
     await deps.waitUntilActive();
     for (const note of unfinishedSummaries) {
       const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}${note.id}`;
+      // Re-read after awaiting orphans/active: sync, a manual action, or delete may have settled it.
+      const current = deps.getNote(note.id);
+      if (
+        !current ||
+        current.deletedAt != null ||
+        current.transcriptionStatus !== 'done' ||
+        !isSummaryInProgress(current.summaryStatus)
+      ) {
+        if (deps.storage.getItem(markerKey) != null) deps.storage.removeItem(markerKey);
+        continue;
+      }
       if (deps.storage.getItem(markerKey) != null) {
         deps.storage.removeItem(markerKey);
         deps.markSummaryFailed?.(note.id);
         continue;
       }
-      deps.storage.setItem(markerKey, '1');
-      await attempt(deps, note.id, () => deps.finishNotes(note.id));
-      deps.storage.removeItem(markerKey);
+      let markerSet = false;
+      const markAttempt = (): void => {
+        if (markerSet) return;
+        markerSet = true;
+        deps.storage.setItem(markerKey, '1');
+      };
+      await attempt(deps, note.id, () => deps.finishNotes(note.id, { onStart: markAttempt }));
+      if (markerSet) deps.storage.removeItem(markerKey);
     }
   }
 
@@ -769,7 +785,8 @@ export function createMeetingRecoveryDeps(input: {
     waitUntilActive: () => waitForAppActive(AppState),
     hasTranscript: (noteId) => repository.getSegments(noteId).length > 0,
     keepTranscript: (noteId) => useNotesStore.getState().keepCloudMeetingTranscript(noteId),
-    finishNotes: (noteId) => useNotesStore.getState().finishRecoveredMeetingNotes(noteId),
+    finishNotes: (noteId, options) =>
+      useNotesStore.getState().finishRecoveredMeetingNotes(noteId, options),
     markSummaryFailed: (noteId) => {
       repository.setSummaryStatus(noteId, 'failed');
       useNotesStore.getState().loadNotes();

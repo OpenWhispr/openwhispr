@@ -777,4 +777,41 @@ describe('identifyNoteSpeakers', () => {
     ]);
     expect(result.decisions.find((d) => d.speakerId === 101)?.decision).toBe('auto');
   });
+
+  it('does not auto-label a second speaker under onlyProfileId when an unlocked confirmed speaker already owns that profile', () => {
+    const { deps, calls } = makeIdentificationDeps({
+      profiles: [profile({ id: 10, displayName: 'Alice', embedding: [1, 0] })],
+      speakers: [
+        speaker({
+          id: 100,
+          speakerLabel: 'speaker_0',
+          displayName: 'Alice',
+          profileId: 10,
+          speakerStatus: 'confirmed',
+          speakerLocked: 0,
+        }),
+        speaker({ id: 101, speakerLabel: 'speaker_1', displayName: 'Speaker 2' }),
+      ],
+    });
+
+    const result = identifyNoteSpeakers(7, { speaker_0: [0.8, 0.6], speaker_1: [1, 0] }, deps, {
+      onlyProfileId: 10,
+    });
+
+    expect(calls.updateSpeaker).toEqual([
+      [
+        101,
+        {
+          displayName: 'Alice',
+          speakerStatus: 'suggested',
+          speakerLocked: 0,
+          speakerLockSource: null,
+          profileId: 10,
+        },
+      ],
+    ]);
+    expect(result.decisions).toEqual([
+      { speakerId: 101, speakerLabel: 'speaker_1', decision: 'suggest', profileId: 10 },
+    ]);
+  });
 });

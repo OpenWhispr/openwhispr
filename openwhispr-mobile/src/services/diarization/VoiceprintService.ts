@@ -1,5 +1,7 @@
 import type { NewSpeakerProfile, NotesRepository, Speaker, SpeakerProfile } from '@/data/types';
 import type { DiarizationResult, Diarizer } from '@/lib/diarization/diarizer';
+import { speakerRowToState } from '@/lib/diarization/speakerEdits';
+import { isLocked } from '@/lib/diarization/speakerState';
 import {
   averageEmbeddings,
   buildAutoLabelSpeakerPatch,
@@ -643,20 +645,26 @@ export const identifyNoteSpeakers = (
 
   const { onlyProfileId } = options;
 
-  // One profile names one speaker: locked owners keep theirs, and among unlocked speakers
-  // matching the same profile, the closer voice takes the name and the other is only offered it.
-  const lockedProfileIds = new Set<number>();
+  // One profile names one speaker: locked owners and confirmed owners kept by onlyProfileId keep
+  // theirs, and among unlocked speakers matching the same profile, the closer voice takes the name.
+  const speakerIsLocked = (speaker: Speaker): boolean => isLocked(speakerRowToState(speaker));
+  const ownedProfileIds = new Set<number>();
   for (const speaker of speakers) {
-    if (speaker.speakerLocked === 1 && speaker.profileId !== null) {
-      lockedProfileIds.add(speaker.profileId);
+    if (speaker.profileId === null) continue;
+    const keptConfirmedOwner =
+      onlyProfileId !== undefined &&
+      speaker.speakerStatus === 'confirmed' &&
+      profilesById.has(speaker.profileId);
+    if (speakerIsLocked(speaker) || keptConfirmedOwner) {
+      ownedProfileIds.add(speaker.profileId);
     }
   }
   const namedLabelByProfile = new Map<number, string>();
   for (const speaker of speakers) {
-    if (speaker.speakerLocked === 1) continue;
+    if (speakerIsLocked(speaker)) continue;
     const match = matchesByLabel[speaker.speakerLabel];
     if (match?.decision !== 'auto' || match.profileId === null) continue;
-    if (lockedProfileIds.has(match.profileId)) continue;
+    if (ownedProfileIds.has(match.profileId)) continue;
     if (
       onlyProfileId !== undefined &&
       (match.profileId !== onlyProfileId ||
@@ -676,8 +684,8 @@ export const identifyNoteSpeakers = (
     const sharesProfile =
       found.decision === 'auto' &&
       found.profileId !== null &&
-      speaker.speakerLocked !== 1 &&
-      (lockedProfileIds.has(found.profileId) ||
+      !speakerIsLocked(speaker) &&
+      (ownedProfileIds.has(found.profileId) ||
         namedLabelByProfile.get(found.profileId) !== speaker.speakerLabel);
     const match: VoiceprintMatch = sharesProfile ? { ...found, decision: 'suggest' } : found;
     if (
