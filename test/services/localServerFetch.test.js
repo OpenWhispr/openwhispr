@@ -166,12 +166,15 @@ test("local tool steps honor the model's thinking toggle without changing LAN re
     observe: { inputSchema: jsonSchema({ type: "object" }), execute: async () => "ready" },
   };
   const qwen = "qwen3.5-4b-q4_k_m";
+  const oss = "gpt-oss-20b-mxfp4";
   const originalFetch = globalThis.fetch;
   t.after(() => (globalThis.fetch = originalFetch));
   for (const [model, disableThinking, suppressed, lanUrl] of [
     [qwen, true, true],
     [qwen, false, false],
     [qwen, undefined, false],
+    [oss, true, true],
+    [oss, false, false],
     ["ministral-3-8b-instruct-2512-q4_k_m", true, false],
     [qwen, true, false, "http://127.0.0.1:11434/v1"],
   ]) {
@@ -214,7 +217,11 @@ test("local tool steps honor the model's thinking toggle without changing LAN re
       assert.equal(body.think, suppressed ? false : undefined);
       assert.deepEqual(
         body.chat_template_kwargs,
-        suppressed ? { enable_thinking: false } : undefined
+        suppressed
+          ? model === oss
+            ? { reasoning_effort: "low" }
+            : { enable_thinking: false }
+          : undefined
       );
     }
   }

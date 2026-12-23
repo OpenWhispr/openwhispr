@@ -1469,8 +1469,11 @@ test("a local background command uses only the selected app tools and keeps live
         await run({ action: "observe" });
         for (const step of [
           { ...type, submit: true },
+          { ...type, text: "Changed" },
+          { type: "click", elementId: 1 },
           { type: "click", x: 1, y: 1 },
           { type: "key", key: "enter" },
+          type,
           type,
         ]) {
           results.push(await run({ action: "act", steps: [step] }));
@@ -1498,8 +1501,9 @@ test("a local background command uses only the selected app tools and keeps live
     "only an explicit launch and a confirmed absent app can open"
   );
   assert.match(results[0].error, /Observe/);
-  assert.equal(results.length, 5);
-  assert.match(results.at(-1).error, /policy_blocked/);
+  assert.equal(results.length, 8);
+  assert.match(results.at(-2).error, /policy_blocked/);
+  assert.match(results.at(-1).error, /once/);
   assert.equal(plans.length, 1);
   assert.equal(plans[0].observationId, "live");
   assert.equal(plans[0].scopedApp, "Editor");

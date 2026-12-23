@@ -179,7 +179,7 @@ import {
   requestedClickSequence,
 } from "./actionClaims";
 import { readCaretResponse } from "./caretResponse";
-import { isScopedDesktopCommand, scopedDesktopTools } from "./localDesktopTools";
+import { scopedDesktopCommand, scopedDesktopTools } from "./localDesktopTools";
 import type { ContainerScope } from "../../types/chat";
 import type { NoteAttendeesRequest } from "../../types/connectors";
 import type { ConversationClaim } from "./useChatPersistence";
@@ -1424,13 +1424,9 @@ export function createChatTurnEngine(
         desktopMode.scopedApp &&
         !offeredSkills.length &&
         !lookAtScreen &&
-        isScopedDesktopCommand(userText, desktopMode.scopedApp);
+        scopedDesktopCommand(userText, desktopMode.scopedApp);
       if (scopedCommand && registry) {
-        registry = scopedDesktopTools(
-          registry,
-          desktopMode.scopedApp,
-          desktopRequest?.kind === "open"
-        );
+        registry = scopedDesktopTools(registry, desktopMode.scopedApp, scopedCommand);
       }
       const toolFreeVoice =
         standaloneVoice &&
