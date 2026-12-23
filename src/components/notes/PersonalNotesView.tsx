@@ -182,16 +182,20 @@ interface EditCopy {
   stored: Pick<PendingNoteWrite["updates"], (typeof COPIED_FIELDS)[number]>;
 }
 
-// Writes only what the copy doesn't hold yet: the user may have changed the rest there since.
+// The latest copy made for each note, past the view that made it.
+const editCopies = new Map<number, EditCopy>();
+// One copy is made at a time, so two failed saves of a note find each other's.
+let editCopyQueue: Promise<unknown> = Promise.resolve();
+
+const missingFrom = (copy: EditCopy, updates: PendingNoteWrite["updates"]) =>
+  COPIED_FIELDS.filter((field) => field in updates && !(field in copy.stored));
+
 async function addToCopy(
   copy: EditCopy,
   updates: PendingNoteWrite["updates"]
 ): Promise<NoteItem | null> {
   const missing = Object.fromEntries(
-    COPIED_FIELDS.filter((field) => field in updates && !(field in copy.stored)).map((field) => [
-      field,
-      updates[field],
-    ])
+    missingFrom(copy, updates).map((field) => [field, updates[field]])
   );
   if (Object.keys(missing).length === 0) return copy.note;
   const result = await window.electronAPI.updateNote(copy.note.id, missing).catch(() => null);
@@ -294,10 +298,6 @@ export default function PersonalNotesView({
   const draftOwnerRef = useRef<{ noteId: number; accountId: string | null } | null>(null);
   // One copy per vanished note, so its later saves land in that copy.
   const lostNoteCopiesRef = useRef(new Map<number, Promise<NoteItem | null>>());
-  // The latest copy made for each note.
-  const editCopiesRef = useRef(new Map<number, EditCopy>());
-  // One copy is made at a time, so two failed saves of a note find each other's.
-  const editCopyQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
   const captureDraftOwner = useCallback(async (noteId: number): Promise<void> => {
     draftOwnerRef.current = null;
@@ -345,10 +345,9 @@ export default function PersonalNotesView({
       if (!guard || context.ownerAccountId === undefined) return null;
       if (guard.accountId !== context.ownerAccountId) return null;
       const { title = "", content = "", enhanced_content: enhancedContent } = write.updates;
-      const copies = editCopiesRef.current;
       // The note's other failed save, or an attempt that got only so far, already made a copy. One
       // holding other text in these fields has edits of its own.
-      const earlier = copies.get(write.noteId);
+      const earlier = editCopies.get(write.noteId);
       if (
         earlier &&
         COPIED_FIELDS.every(
@@ -359,7 +358,13 @@ export default function PersonalNotesView({
       ) {
         const row = await api.getNote(earlier.note.id).catch(() => undefined);
         if (row === undefined) return null;
-        if (row && !row.deleted_at) return addToCopy(earlier, write.updates);
+        // One the user has since written in or moved is theirs.
+        const untouched =
+          row &&
+          !row.deleted_at &&
+          row.space_id === earlier.note.space_id &&
+          missingFrom(earlier, write.updates).every((field) => !row[field]?.trim());
+        if (untouched) return addToCopy(earlier, write.updates);
       }
       // Its own Private when it was in one; otherwise main's pick, the active workspace's.
       const source = getSpacesValue().find((space) => space.id === context.spaceId);
@@ -377,7 +382,7 @@ export default function PersonalNotesView({
           ...("content" in write.updates && { content }),
         },
       };
-      copies.set(write.noteId, copy);
+      editCopies.set(write.noteId, copy);
       // Without its summary the copy lacks some of these edits; a retry adds it.
       return enhancedContent?.trim() ? addToCopy(copy, write.updates) : copy.note;
     },
@@ -385,8 +390,8 @@ export default function PersonalNotesView({
   );
   const copyLostNote = useCallback(
     (write: PendingNoteWrite, context: LostNoteContext): Promise<NoteItem | null> => {
-      const copy = editCopyQueueRef.current.then(() => makeLostNoteCopy(write, context));
-      editCopyQueueRef.current = copy.catch(() => null);
+      const copy = editCopyQueue.then(() => makeLostNoteCopy(write, context));
+      editCopyQueue = copy.catch(() => null);
       return copy;
     },
     [makeLostNoteCopy]
