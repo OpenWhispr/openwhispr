@@ -358,6 +358,20 @@ export function localDesktopRequest(text: string): DesktopRequest | undefined {
 
 type ButtonClick = { app: string; name: string };
 
+// A verified dismissal or first navigation step changes the screen, but
+// neither completes the user's request. Use only names the user supplied.
+export function pendingDesktopClick(
+  request: DesktopRequest | undefined,
+  buttons: readonly ButtonClick[]
+): string | undefined {
+  if (request?.kind !== "click" || !request.app || buttons.length !== 1) return;
+  const [button] = buttons;
+  if (request.app.toLowerCase() !== button.app.toLowerCase()) return;
+  const [first, second] = request.labels;
+  if (first.toLowerCase() === button.name.toLowerCase()) return second;
+  if (request.dismiss?.toLowerCase() === button.name.toLowerCase()) return first;
+}
+
 export function clickedRequestedButtons(
   request: Extract<DesktopRequest, { kind: "click" }>,
   buttons: readonly ButtonClick[]
@@ -448,7 +462,7 @@ export function claimsClickSequence(text: string, single = false): boolean {
     return false;
   return (
     (single &&
-      (/^\W*(?:i(?:['’]ve| have)?\s+)?(?:successfully\s+)?clicked\b/i.test(reply) ||
+      (/(?:^|[.!?\n])\W*(?:i(?:['’]ve| have)?\s+)?(?:successfully\s+)?clicked\b/i.test(reply) ||
         /\b(?:was|has been) (?:successfully )?clicked\b/i.test(reply))) ||
     /^\W*(?:all done|done|completed|both (?:steps|buttons) (?:completed|clicked))\W*$/i.test(
       reply

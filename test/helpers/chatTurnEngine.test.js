@@ -1260,6 +1260,17 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   first = "Dismiss";
   toolCalls.push(observe, click(3), click(1));
   await send(recovery, "I clicked “Dismiss” and then “Publish”.", 3);
+  const progress = JSON.parse(requests[2].messages.at(-1).content);
+  assert.equal(progress.taskComplete, false);
+  assert.equal(progress.remainingButton, "Publish");
+  failure = 'The warning was dismissed. I clicked the **"Publish"** button for you.';
+  toolCalls.push(observe, click(3));
+  await send(
+    recovery,
+    "I clicked “Dismiss”. I can’t confirm that all the steps were completed. Check the app before trying again.",
+    3
+  );
+  failure = "I couldn't complete the task.";
   first = "Review";
   toolCalls.push(observe, click(3), click(1));
   await send(recovery, failure, 4);
@@ -1293,7 +1304,8 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
   second = "Publish";
   stalled = true;
   toolCalls.push(observe, click(3), click(1));
-  await send(navigation, warning, 4);
+  await send(navigation, "I clicked “Review”. " + warning, 4);
+  assert.equal(JSON.parse(requests[3].messages.at(-1).content).remainingButton, undefined);
 
   desktopAgent.runPlan = async () => ({
     ok: false,

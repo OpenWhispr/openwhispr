@@ -88,6 +88,10 @@ test("desktop receipts require literal names, ordered clicks, matching apps and 
 test("only direct click sequences and affirmative completion reports need click receipts", async () => {
   const { requestedClickSequence, claimsClickSequence, confirmedClicks } = await load();
   assert.equal(requestedClickSequence("Please click A, then click B, then click C."), 3);
+  assert.equal(
+    claimsClickSequence('The notice was dismissed. I clicked the **"Save"** button.', true),
+    true
+  );
   for (const text of [
     "Click A",
     'Click "Save then click Next"',

@@ -176,6 +176,7 @@ import {
   desktopRequestFulfilled,
   isUnbackedClaim,
   localDesktopRequest,
+  pendingDesktopClick,
   requestedClickSequence,
 } from "./actionClaims";
 import { readCaretResponse } from "./caretResponse";
@@ -1426,7 +1427,9 @@ export function createChatTurnEngine(
         !lookAtScreen &&
         scopedDesktopCommand(userText, desktopMode.scopedApp);
       if (scopedCommand && registry) {
-        registry = scopedDesktopTools(registry, desktopMode.scopedApp, scopedCommand);
+        registry = scopedDesktopTools(registry, desktopMode.scopedApp, scopedCommand, () =>
+          pendingDesktopClick(desktopRequest, clickedButtons)
+        );
       }
       const toolFreeVoice =
         standaloneVoice &&
@@ -2249,6 +2252,20 @@ export function createChatTurnEngine(
         // Keep an unverified completion out of speech, the UI and checkpoints.
         // A later batch may still finish the request without a model retry.
         const releaseReply = (final: boolean) => {
+          if (
+            final &&
+            holdReply &&
+            pendingDesktopClick(namedClick, clickedButtons) &&
+            canShareScreen()
+          ) {
+            appendReply(
+              t("agentWindow.desktopClickedButton", { first: clickedButtons[0].name }) +
+                " " +
+                t("agentWindow.desktopStepsUnconfirmed")
+            );
+            heldReply = "";
+            return;
+          }
           if (!heldReply) return;
           if (!holdReply || !claimsClickSequence(heldReply, namedClick?.labels.length === 1))
             appendReply(heldReply);

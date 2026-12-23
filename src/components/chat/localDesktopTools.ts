@@ -43,7 +43,8 @@ export function scopedDesktopCommand(text: string, app: string): ScopedCommand |
 export function scopedDesktopTools(
   registry: ToolRegistry,
   app: string,
-  command: ScopedCommand
+  command: ScopedCommand,
+  pendingClick: () => string | undefined
 ): ToolRegistry {
   const launch = registry.get(OPEN_DESKTOP_TARGET_TOOL);
   const action = registry.get(DESKTOP_ACTION_TOOL);
@@ -99,6 +100,7 @@ export function scopedDesktopTools(
       .optional(),
   });
   let insertionAttempted = false;
+  let clickAttempted = false;
   tools.register({
     ...action,
     description: "Observe the selected background app or act on a numbered control.",
@@ -115,7 +117,23 @@ export function scopedDesktopTools(
       if (data?.action === "observe" && !step) return action.execute(data, context);
       if (data?.action === "act" && step) {
         if (step.type === "click" && command.kind === "click") {
-          return action.execute({ action: "act", steps: [step] }, context);
+          // Never prompt a retry after an unverified second click.
+          const first = !clickAttempted;
+          clickAttempted = true;
+          const result = await action.execute({ action: "act", steps: [step] }, context);
+          const remaining = first && pendingClick();
+          if (!remaining || !result.success || !result.data || typeof result.data !== "object")
+            return result;
+          return {
+            ...result,
+            data: {
+              ...result.data,
+              taskComplete: false,
+              remainingButton: remaining,
+              nextStep:
+                "Use the updated controls to click the remaining button if present. Do not repeat the first click.",
+            },
+          };
         }
         if (step.type === "type" && typing && step.text === command.text && !insertionAttempted) {
           // A failed dispatch can still have inserted text. Only a missing
