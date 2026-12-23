@@ -318,6 +318,25 @@ test("a Windows focus probe alone is not a modal overlay", async (t) => {
   assert.equal(result.reply, complete);
 });
 
+test("a click rejected before observation does not disable exact recovery", async (t) => {
+  const result = await replay(t, { calls: [dismiss, observe, dismiss, dismiss] });
+  assert.deepEqual(result.clicks, ["Dismiss", "Mark ready"]);
+  assert.equal(result.reply, complete);
+  assert.equal(result.requests, 2);
+});
+
+test("a stalled click followed by another observation never triggers automatic recovery", async (t) => {
+  const result = await replay(t, {
+    calls: [observe, dismiss, observe],
+    stalled: true,
+    change(obs, scene) {
+      if (scene === "alert") obs.frontmostPid = null;
+    },
+  });
+  assert.deepEqual(result.clicks, ["Dismiss"]);
+  assert.notEqual(result.reply, complete);
+});
+
 test("emergency stop interrupts the second click without speaking or retrying", async (t) => {
   const result = await replay(t, { voice: true, stop: true });
   assert.deepEqual(result.clicks, ["Dismiss"]);

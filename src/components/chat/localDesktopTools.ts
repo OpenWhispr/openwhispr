@@ -55,6 +55,21 @@ function needsObservation(result: ToolResult): boolean {
   );
 }
 
+// A model can guess a control number before it has seen the app. Only
+// renderer precondition failures are safe to disregard, never a plan
+// returned by IPC (even if it reports zero completed steps).
+export function rejectedBeforeDispatch(result: ToolResult): boolean {
+  const data = result.data;
+  return (
+    !result.success &&
+    data != null &&
+    typeof data === "object" &&
+    !("completedSteps" in data) &&
+    "reason" in data &&
+    (data.reason === "invalid_step" || needsObservation(result))
+  );
+}
+
 function isButton(el: DesktopUiElement) {
   return el.role === "Button" || el.role === "AXButton";
 }

@@ -184,6 +184,7 @@ import {
   clickReceipt,
   dismissalHint,
   finishScopedCommand,
+  rejectedBeforeDispatch,
   scopedDesktopCommand,
   scopedDesktopTools,
   scopedTarget,
@@ -2198,7 +2199,10 @@ export function createChatTurnEngine(
             control.controller.signal
           );
         } else {
+          let rejectedCalls = 0;
           const aiTools = registry?.toAISDKFormat(toolContext, (id, text, result, name) => {
+            if (scopedCommand && name === DESKTOP_ACTION_TOOL && rejectedBeforeDispatch(result))
+              rejectedCalls++;
             toolDisplayTexts.set(currentToolCallId(id), text);
             recordExecutedResult(currentToolCallId(id), result);
             // The tool can return before the renderer receives the emergency
@@ -2243,10 +2247,11 @@ export function createChatTurnEngine(
                       scopedCommand &&
                       scopedCommand.kind !== "open" &&
                       observedTarget !== undefined &&
-                      steps.length === 1 &&
-                      steps[0].toolCalls.length === 1 &&
-                      steps[0].toolResults.length === 1 &&
-                      typeof steps[0].toolResults[0].output === "string"
+                      steps.length === rejectedCalls + 1 &&
+                      steps.every(
+                        (step) => step.toolCalls.length === 1 && step.toolResults.length === 1
+                      ) &&
+                      typeof steps.at(-1)?.toolResults[0].output === "string"
                     ) {
                       if (observedTarget === null) return t("agentWindow.desktopStepsUnconfirmed");
                       return finishScopedCommand(
