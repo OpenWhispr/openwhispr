@@ -3377,6 +3377,7 @@ class AudioManager {
         result = await window.electronAPI.transcribeLocalParakeet(arrayBuffer, {
           model,
           language: getBaseLanguageCode(this.getEffectiveSttLanguage(getSettings())),
+          speechGate: true,
           ...(session ? { session, closeSession: true } : {}),
         });
         if (isTranscriptionPolicyRefusal(result)) throw errorFromIpcResult(result);

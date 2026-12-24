@@ -368,7 +368,7 @@ function isPcm16Mono16kWav(buffer) {
   );
 }
 
-function getWavDataByteLength(wavBuffer) {
+function getWavDataRange(wavBuffer) {
   if (!isWavFormat(wavBuffer)) return null;
   let offset = 12;
   while (offset <= wavBuffer.length - 8) {
@@ -376,11 +376,25 @@ function getWavDataByteLength(wavBuffer) {
     const chunkSize = wavBuffer.readUInt32LE(offset + 4);
     const payloadOffset = offset + 8;
     if (chunkId === "data") {
-      return Math.max(0, Math.min(chunkSize, wavBuffer.length - payloadOffset));
+      return {
+        offset: payloadOffset,
+        length: Math.max(0, Math.min(chunkSize, wavBuffer.length - payloadOffset)),
+      };
     }
     offset = payloadOffset + chunkSize + (chunkSize % 2);
   }
   return null;
+}
+
+function getWavDataByteLength(wavBuffer) {
+  return getWavDataRange(wavBuffer)?.length ?? null;
+}
+
+function extractPcm16Mono16kWavData(wavBuffer) {
+  if (!isPcm16Mono16kWav(wavBuffer)) return null;
+  const range = getWavDataRange(wavBuffer);
+  if (!range || range.length < 2) return null;
+  return wavBuffer.subarray(range.offset, range.offset + (range.length - (range.length % 2)));
 }
 
 function wavToFloat32Samples(wavBuffer) {
@@ -795,6 +809,7 @@ module.exports = {
   parseWavFormat,
   isPcm16Mono16kWav,
   getWavDataByteLength,
+  extractPcm16Mono16kWavData,
   convertToWav,
   convertToPcm16,
   convertBufferToWav,
