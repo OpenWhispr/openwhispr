@@ -146,3 +146,13 @@ test("unknown sources are ignored", () => {
 
   assert.deepEqual(changes, []);
 });
+
+test("an RMS the caller already measured stands in for the chunk's own", () => {
+  const { monitor } = createMonitor();
+
+  monitor.recordChunk("mic", pcmAtRms(0), MEETING_MIC_ACTIVITY_RMS);
+  monitor.recordChunk("system", pcmAtRms(MEETING_SYSTEM_ACTIVITY_RMS), 0);
+  monitor.tick(START);
+
+  assert.deepEqual(monitor.getState(), { micActive: true, systemActive: false });
+});

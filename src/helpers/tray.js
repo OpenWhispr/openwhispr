@@ -297,9 +297,13 @@ class TrayManager {
         click: () => {
           if (!this.windowManager) return;
           if (this.windowManager.isDictationPanelVisible()) {
-            this.windowManager.hideDictationPanel();
+            this.windowManager.hideDictationPanel({ reason: "user" });
           } else {
-            this.windowManager.showDictationPanel({ focus: true, reposition: true });
+            this.windowManager.showDictationPanel({
+              focus: true,
+              reposition: true,
+              reason: "user",
+            });
           }
           this.updateTrayMenu();
         },

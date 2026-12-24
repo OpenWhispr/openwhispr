@@ -9,11 +9,13 @@ const vm = require("node:vm");
 
 // Same stub set as windowManagerMeetingNotification.test.js: WindowManager
 // pulls in electron + sibling managers at require time.
+// Each WindowManager registers its own before-quit listener here.
+const appListeners = [];
 const originalLoad = Module._load;
 Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   if (request === "electron") {
     return {
-      app: { on: () => undefined },
+      app: { on: (event, listener) => appListeners.push({ event, listener }) },
       screen: {
         getPrimaryDisplay: () => ({}),
         getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }),
@@ -907,4 +909,173 @@ test("sendRunTransform skips during active push-to-talk hold and re-checks guard
     [],
     "onboarding starting during target capture blocks run-transform"
   );
+});
+
+function meetingPillManager({ visible }) {
+  const { manager, calls } = makeManager({ visible });
+  const sent = [];
+  manager.mainWindow.webContents = { send: (channel, payload) => sent.push({ channel, payload }) };
+  manager._repositionToActiveDisplay = async () => undefined;
+  return { manager, calls, sent };
+}
+
+const MEETING = { active: true, generation: 1, micMuted: false };
+const MEETING_OVER = { active: false, generation: 1, micMuted: false };
+
+// While a meeting records, the pill is its only indicator outside the control
+// panel: dictation's own hides (a short push-to-talk tap, auto-hide) leave it
+// up, and only the user's explicit hide takes it down for the session.
+test("a recording meeting shows the pill and keeps it through every hide but the user's", () => {
+  const { manager, sent } = meetingPillManager({ visible: false });
+
+  manager.setMeetingIndicatorState(MEETING);
+  assert.equal(manager.mainWindow.isVisible(), true);
+  const shown = { ...MEETING, hiddenByUser: false };
+  assert.deepEqual(sent[0], { channel: "meeting-indicator-changed", payload: shown });
+  assert.deepEqual(manager.getMeetingIndicatorState(), shown);
+
+  manager.macCompoundPushState = { active: true, isRecording: false };
+  manager.forceStopMacCompoundPush("manual");
+  assert.equal(manager.mainWindow.isVisible(), true);
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.hideDictationPanel({ reason: "user" });
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  // A dictation still brings the pill back, and its hides work as before.
+  manager.showDictationPanel();
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+  assert.deepEqual(sent.at(-1), {
+    channel: "meeting-indicator-changed",
+    payload: { ...MEETING_OVER, hiddenByUser: false },
+  });
+  manager.setMeetingIndicatorState({ ...MEETING, generation: 2 });
+  assert.equal(manager.mainWindow.isVisible(), true);
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.setMeetingIndicatorState({ ...MEETING_OVER, generation: 2 });
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), false);
+});
+
+test("a hidden pill comes back for the next recording after a switch", () => {
+  const { manager } = meetingPillManager({ visible: true });
+
+  manager.setMeetingIndicatorState(MEETING);
+  manager.hideDictationPanel({ reason: "user" });
+  manager.setMeetingIndicatorState({ ...MEETING, generation: 2 });
+  assert.equal(manager.mainWindow.isVisible(), true);
+  manager.setMeetingIndicatorState({ ...MEETING_OVER, generation: 2 });
+});
+
+test("onboarding neither shows the meeting pill nor is blocked from hiding it", () => {
+  const { manager } = meetingPillManager({ visible: false });
+  manager._onboardingActive = true;
+
+  manager.setMeetingIndicatorState(MEETING);
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  manager.mainWindow.showInactive();
+  manager.hideDictationPanel();
+  assert.equal(manager.mainWindow.isVisible(), false);
+  manager.setMeetingIndicatorState(MEETING_OVER);
+});
+
+test("the meeting level reaches the visible pill only while a meeting records", () => {
+  const { manager, sent } = meetingPillManager({ visible: true });
+  const levels = [0.2, null];
+  manager.meetingDetectionEngine = { takeRecordingIndicatorLevel: () => levels.shift() };
+
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent, []);
+
+  manager.setMeetingIndicatorState(MEETING);
+  sent.length = 0;
+  manager._sendMeetingIndicatorLevel();
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent, [{ channel: "meeting-indicator-level", payload: 0.2 }]);
+
+  levels.push(0.3, null);
+  manager.hideDictationPanel({ reason: "user" });
+  sent.length = 0;
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(levels, [null]);
+
+  // Back on screen in silence, the pill hears silence rather than a stale level.
+  manager.showDictationPanel();
+  manager._sendMeetingIndicatorLevel();
+  assert.deepEqual(sent.at(-1), { channel: "meeting-indicator-level", payload: 0 });
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+  assert.equal(manager._meetingIndicatorLevelTimer, null);
+});
+
+test("quitting during a meeting stops the pill's level timer", () => {
+  const registered = appListeners.length;
+  const { manager } = meetingPillManager({ visible: true });
+  const [beforeQuit] = appListeners
+    .slice(registered)
+    .filter(({ event }) => event === "before-quit");
+
+  manager.setMeetingIndicatorState(MEETING);
+  assert.notEqual(manager._meetingIndicatorLevelTimer, null);
+  beforeQuit.listener();
+  assert.equal(manager._meetingIndicatorLevelTimer, null);
+});
+
+// After the user hides it, the pill behaves as without a meeting: the renderer
+// learns that from the published state, so its own auto-hide applies again.
+test("the user's hide and show reach the pill as part of the meeting state", () => {
+  const { manager, sent } = meetingPillManager({ visible: true });
+  const published = () =>
+    sent.filter(({ channel }) => channel === "meeting-indicator-changed").map((m) => m.payload);
+
+  manager.setMeetingIndicatorState(MEETING);
+  manager.hideDictationPanel({ reason: "user" });
+  assert.deepEqual(published().at(-1), { ...MEETING, hiddenByUser: true });
+  assert.equal(manager.getMeetingIndicatorState().hiddenByUser, true);
+
+  // A dictation's show leaves the user's choice alone.
+  manager.showDictationPanel();
+  assert.equal(manager.getMeetingIndicatorState().hiddenByUser, true);
+  manager.hideDictationPanel({ onlyIfIdle: true });
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  // Tray → Show gives the meeting its pill back: a short push-to-talk tap no
+  // longer takes it down.
+  manager.showDictationPanel({ reason: "user" });
+  assert.deepEqual(published().at(-1), { ...MEETING, hiddenByUser: false });
+  manager.macCompoundPushState = { active: true, isRecording: false };
+  manager.forceStopMacCompoundPush("manual");
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+});
+
+test("a pill reloaded mid-meeting comes back after onboarding's gate even with auto-hide on", () => {
+  const { manager } = meetingPillManager({ visible: false });
+  manager.setFloatingIconAutoHide(true);
+  manager.setMeetingIndicatorState(MEETING);
+
+  manager.setOnboardingActive(true);
+  assert.equal(manager.mainWindow.isVisible(), false);
+  manager.setOnboardingActive(false);
+  assert.equal(manager.mainWindow.isVisible(), true);
+
+  manager.hideDictationPanel({ reason: "user" });
+  manager.setOnboardingActive(true);
+  manager.setOnboardingActive(false);
+  assert.equal(manager.mainWindow.isVisible(), false);
+
+  manager.setMeetingIndicatorState(MEETING_OVER);
+  manager.setOnboardingActive(true);
+  manager.setOnboardingActive(false);
+  assert.equal(manager.mainWindow.isVisible(), false);
 });

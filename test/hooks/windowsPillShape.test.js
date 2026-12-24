@@ -13,6 +13,14 @@ const box = (left, top, right, bottom) => ({ left, top, right, bottom });
 const IDLE_PILL = box(156, 68, 196, 108);
 // The idle pill plus 12px of glow room, clamped to the window's right and bottom.
 const IDLE_SHAPE = { x: 144, y: 56, width: 64, height: 64, ...VIEWPORT };
+// Mutation targets as the hook sees them: an element outside the waveform, and
+// a waveform bar (inside PillWaveform's data-waveform-track conveyor).
+const PILL_CHILD = { nodeType: 1, closest: () => null };
+const WAVEFORM_TRACK = { nodeType: 1 };
+const WAVEFORM_BAR = {
+  nodeType: 1,
+  closest: (selector) => (selector === "[data-waveform-track]" ? WAVEFORM_TRACK : null),
+};
 
 async function mountPill(t, { platform = "win32", visible = true, descendants = [] } = {}) {
   let root;
@@ -118,7 +126,12 @@ async function mountPill(t, { platform = "win32", visible = true, descendants = 
       await React.act(async () => t.mock.timers.tick(50));
     },
     wake: async (type) => {
-      await React.act(async () => (type ? listeners.get(type)() : mutationCallback()));
+      await React.act(async () =>
+        type ? listeners.get(type)() : mutationCallback([{ target: PILL_CHILD }])
+      );
+    },
+    mutate: async (records) => {
+      await React.act(async () => mutationCallback(records));
     },
     setVisible: async (next) => {
       await React.act(async () => visibilityListener(next));
@@ -321,3 +334,21 @@ for (const platform of ["darwin", "linux"]) {
     assert.equal(mounted.measurements(), 0);
   });
 }
+
+// A meeting keeps the waveform running for hours; its per-frame writes stay
+// inside the pill and must not keep the shape measuring every frame.
+test("Windows ignores the waveform's own redraws but still measures the pill's changes", async (t) => {
+  const mounted = await mountPill(t);
+  await mounted.frame(3);
+
+  const before = mounted.measurements();
+  await mounted.mutate([{ target: WAVEFORM_BAR }, { target: WAVEFORM_BAR }]);
+  await mounted.frame(3);
+  assert.equal(mounted.measurements(), before);
+  assert.equal(mounted.pendingFrames(), 0);
+
+  await mounted.mutate([{ target: WAVEFORM_BAR }, { target: PILL_CHILD }]);
+  await mounted.frame(3);
+  assert.equal(mounted.measurements() - before, 4);
+  assert.deepEqual(mounted.regions, [null, IDLE_SHAPE]);
+});

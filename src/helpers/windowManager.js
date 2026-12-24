@@ -42,6 +42,7 @@ const DRAG_MOVE_TOLERANCE_PX = 5;
 const BASE_SIZE_TOLERANCE_DIP = 2;
 const DISPLAY_EVENTS = ["display-metrics-changed", "display-removed", "display-added"];
 const IDLE_SCREEN_FOLLOW_INTERVAL_MS = 400;
+const MEETING_INDICATOR_LEVEL_INTERVAL_MS = 50;
 const PARKED_CURSOR_WAKE_DISTANCE_PX = 24;
 const ERR_ABORTED = -3;
 const {
@@ -149,11 +150,17 @@ class WindowManager {
     this._externalStartTimer = null;
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
+    // Mirrors meetingDetectionEngine's recording session for the floating pill.
+    this._meetingIndicator = { active: false, generation: 0, micMuted: false };
+    this._meetingIndicatorHiddenByUser = false;
+    this._meetingIndicatorLevelTimer = null;
+    this._meetingIndicatorLevelSkipped = false;
 
     app.on("before-quit", () => {
       if (isSavingBeforeQuit()) return;
       this.isQuitting = true;
       this._stopIdleScreenFollow();
+      this._stopMeetingIndicatorLevel();
       this.hotkeyManager.unregisterAll();
     });
   }
@@ -2027,7 +2034,7 @@ class WindowManager {
     if (
       this.isQuitting ||
       this._onboardingActive ||
-      this._floatingIconAutoHide ||
+      (this._floatingIconAutoHide && !this._meetingIndicator.active) ||
       !this.mainWindow ||
       this.mainWindow.isDestroyed() ||
       typeof this.mainWindow.isVisible !== "function" ||
@@ -2133,6 +2140,8 @@ class WindowManager {
     win.setBounds({ ...bounds, width, height });
   }
 
+  // reason "user" marks the user's explicit show (tray), which hands a meeting
+  // back the pill the user hid; a dictation's show does not.
   showDictationPanel(options = {}) {
     if (this._onboardingActive) return;
     const {
@@ -2140,7 +2149,9 @@ class WindowManager {
       reposition = false,
       targetPidPromise,
       useLastTarget = Boolean(targetPidPromise),
+      reason = null,
     } = options;
+    if (reason === "user") this._setMeetingIndicatorHiddenByUser(false);
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
     if (reposition) {
       void this._repositionToActiveDisplay(targetPidPromise, { useLastTarget });
@@ -2181,7 +2192,7 @@ class WindowManager {
     this.sendCancelDictation();
     this.hideDictationPanel();
     this._onboardingActive = false;
-    if (!this._floatingIconAutoHide) this.showDictationPanel({ reposition: true });
+    if (this._shouldPillBeVisible()) this.showDictationPanel({ reposition: true });
     this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
     if (this.hotkeyManager.getSlotHotkeys("annotate").length > 0) this.annotateWindow?.prewarm();
@@ -2415,16 +2426,98 @@ class WindowManager {
     dockManager.setControlPanelVisible(false);
   }
 
-  hideDictationPanel({ onlyIfIdle = false } = {}) {
+  // reason "user" marks the user's explicit hide (tray, the pill's "Hide for
+  // now"). While a meeting records, only that hide or onboarding takes the pill
+  // down; once the user has hidden it, the pill behaves as it does without a
+  // meeting until the meeting ends or the user shows it again.
+  hideDictationPanel({ onlyIfIdle = false, reason = null } = {}) {
     if (
       onlyIfIdle &&
       (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
     ) {
       return;
     }
+    if (this._meetingIndicator.active && !this._onboardingActive) {
+      if (reason === "user") this._setMeetingIndicatorHiddenByUser(true);
+      else if (!this._meetingIndicatorHiddenByUser) return;
+    }
     this._mainWindowPlacementCoordinator.cancelPending();
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.hide();
     this._stopIdleScreenFollow();
+  }
+
+  setMeetingIndicatorState({ active, generation, micMuted }) {
+    const previous = this._meetingIndicator;
+    const next = { active: active === true, generation, micMuted: micMuted === true };
+    this._meetingIndicator = next;
+    const started = next.active && (!previous.active || next.generation !== previous.generation);
+    const ended = !next.active && previous.active;
+    if (started || ended) this._meetingIndicatorHiddenByUser = false;
+    this._publishMeetingIndicator();
+    if (started) {
+      this._startMeetingIndicatorLevel();
+      this.showDictationPanel({ reposition: !this.isDictationPanelVisible() });
+    } else if (ended) {
+      this._stopMeetingIndicatorLevel();
+      this._syncIdleScreenFollow();
+    }
+  }
+
+  getMeetingIndicatorState() {
+    return { ...this._meetingIndicator, hiddenByUser: this._meetingIndicatorHiddenByUser };
+  }
+
+  _publishMeetingIndicator() {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send(
+        "meeting-indicator-changed",
+        this.getMeetingIndicatorState()
+      );
+    }
+  }
+
+  _setMeetingIndicatorHiddenByUser(hidden) {
+    if (!this._meetingIndicator.active || this._meetingIndicatorHiddenByUser === hidden) return;
+    this._meetingIndicatorHiddenByUser = hidden;
+    this._publishMeetingIndicator();
+  }
+
+  // Whether an idle pill belongs on screen: always without auto-hide, and while
+  // a meeting records unless the user hid it.
+  _shouldPillBeVisible() {
+    return (
+      !this._floatingIconAutoHide ||
+      (this._meetingIndicator.active && !this._meetingIndicatorHiddenByUser)
+    );
+  }
+
+  _startMeetingIndicatorLevel() {
+    if (this._meetingIndicatorLevelTimer) return;
+    this._meetingIndicatorLevelTimer = setInterval(
+      () => this._sendMeetingIndicatorLevel(),
+      MEETING_INDICATOR_LEVEL_INTERVAL_MS
+    );
+    this._meetingIndicatorLevelTimer.unref?.();
+  }
+
+  _stopMeetingIndicatorLevel() {
+    if (!this._meetingIndicatorLevelTimer) return;
+    clearInterval(this._meetingIndicatorLevelTimer);
+    this._meetingIndicatorLevelTimer = null;
+  }
+
+  // Reads every window even while the pill is hidden, so it reappears with the
+  // current level instead of the loudest chunk since it hid.
+  _sendMeetingIndicatorLevel() {
+    if (!this._meetingIndicator.active) return;
+    const level = this.meetingDetectionEngine?.takeRecordingIndicatorLevel?.();
+    if (!this.isDictationPanelVisible()) {
+      this._meetingIndicatorLevelSkipped = true;
+      return;
+    }
+    if (level == null && !this._meetingIndicatorLevelSkipped) return;
+    this._meetingIndicatorLevelSkipped = false;
+    this.mainWindow.webContents.send("meeting-indicator-level", level ?? 0);
   }
 
   isDictationPanelVisible() {
@@ -2480,7 +2573,7 @@ class WindowManager {
         this.mainWindow &&
         !this.mainWindow.isDestroyed() &&
         !this.mainWindow.isVisible() &&
-        !this._floatingIconAutoHide
+        this._shouldPillBeVisible()
       ) {
         this.showDictationPanel?.({ reposition: true });
       }
@@ -2489,7 +2582,7 @@ class WindowManager {
     win.once("ready-to-show", () => {
       clearTimeout(showTimeout);
       this.enforceMainWindowOnTop();
-      if (!this.mainWindow.isVisible() && !this._floatingIconAutoHide) {
+      if (!this.mainWindow.isVisible() && this._shouldPillBeVisible()) {
         this.showDictationPanel?.({ reposition: true });
       }
     });

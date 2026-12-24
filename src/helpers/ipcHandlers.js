@@ -405,6 +405,7 @@ const {
 const MeetingEchoLeakDetector = require("./meetingEchoLeakDetector");
 const createMeetingSystemAudioWatchdog = require("./meetingSystemAudioWatchdog");
 const createMeetingSystemAudioHandover = require("./meetingSystemAudioHandover");
+const { isStartupBacklogChunk } = require("./meetingIndicatorLevel");
 const {
   partitionPendingMicFinals,
   isRiskyMicDuplicateProfile,
@@ -3589,7 +3590,23 @@ class IPCHandlers {
     });
 
     ipcMain.handle("hide-window", (_event, options) => {
-      this.windowManager.hideDictationPanel({ onlyIfIdle: options?.onlyIfIdle === true });
+      this.windowManager.hideDictationPanel({
+        onlyIfIdle: options?.onlyIfIdle === true,
+        reason: options?.reason === "user" ? "user" : null,
+      });
+    });
+
+    ipcMain.handle("get-meeting-indicator-state", () =>
+      this.windowManager.getMeetingIndicatorState()
+    );
+
+    // Only the floating pill may stop a recording it does not own.
+    ipcMain.handle("meeting-indicator-stop", (event, generation) => {
+      const mainWindow = this.windowManager.mainWindow;
+      if (!mainWindow || mainWindow.isDestroyed() || event?.sender !== mainWindow.webContents) {
+        return false;
+      }
+      return this.meetingDetectionEngine?.stopRecordingFromIndicator(generation) ?? false;
     });
 
     ipcMain.handle("show-dictation-panel", () => {
@@ -17797,9 +17814,14 @@ class IPCHandlers {
       const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
       if (sarvam) capturedAt ??= captureStartFromDelivery(outboundBuffer, Date.now());
       // Auto-end judges "is anyone audible" from the raw chunk of either
-      // channel, before AEC/holdback/muting can swallow it.
+      // channel, before AEC/holdback/muting can swallow it. holdAt is the
+      // capture time as sent, before Sarvam fills one in.
       if (!synthetic) {
-        this.meetingDetectionEngine?.recordMeetingAudioChunk(source, outboundBuffer);
+        this.meetingDetectionEngine?.recordMeetingAudioChunk(
+          source,
+          outboundBuffer,
+          isStartupBacklogChunk(sender, holdAt)
+        );
       }
 
       if (source === "system") {

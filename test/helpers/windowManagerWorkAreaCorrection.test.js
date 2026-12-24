@@ -561,6 +561,48 @@ test("idle screen-follow never supersedes an in-flight active-display lookup, an
   assert.deepEqual(window.bounds, baseOnLeft);
 });
 
+// Auto-hide normally leaves a visible pill where its dictation put it, but a
+// recording meeting keeps the pill up for hours, so it follows the cursor.
+test("with auto-hide on, the pill follows the cursor across monitors only while a meeting records", async () => {
+  plasmaAnswered = true;
+  activeDisplays = DISPLAYS;
+  const baseOnLeft = WindowPositionUtil.getMainWindowPosition(
+    { ...DISPLAYS[0], workArea: PLASMA_WORK_AREAS[33] },
+    WINDOW_SIZES.BASE,
+    "bottom-right"
+  );
+  const baseOnRight = WindowPositionUtil.getMainWindowPosition(
+    { ...DISPLAYS[1], workArea: PLASMA_WORK_AREAS[35] },
+    WINDOW_SIZES.BASE,
+    "bottom-right"
+  );
+
+  const { manager, window } = makeManager(baseOnLeft);
+  window.isVisible = () => true;
+  window.isMinimized = () => false;
+  manager._onboardingActive = false;
+  manager.setFloatingIconAutoHide(true);
+
+  try {
+    cursor = { x: 3000, y: 600 };
+    assert.equal((await manager._tickIdleScreenFollow()).applied, false);
+    assert.deepEqual(window.bounds, baseOnLeft);
+
+    manager.setMeetingIndicatorState({ active: true, generation: 1, micMuted: false });
+    assert.notEqual(manager._idleScreenFollowTimer, null);
+    await manager._tickIdleScreenFollow();
+    assert.deepEqual(window.bounds, baseOnRight);
+
+    manager.setMeetingIndicatorState({ active: false, generation: 1, micMuted: false });
+    assert.equal(manager._idleScreenFollowTimer, null);
+    cursor = { x: 400, y: 400 };
+    assert.equal((await manager._tickIdleScreenFollow()).applied, false);
+    assert.deepEqual(window.bounds, baseOnRight);
+  } finally {
+    manager._stopIdleScreenFollow();
+  }
+});
+
 test("Linux Wayland skips passive idle cursor-following because XWayland pointer queries freeze over native Wayland windows", async (t) => {
   const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
   const originalSessionType = process.env.XDG_SESSION_TYPE;

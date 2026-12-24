@@ -8,6 +8,8 @@ interface PillCommandMenuProps {
   isRecording: boolean;
   agentAllowed: boolean;
   meetingAllowed: boolean;
+  /** A meeting is recording; main answers the meeting item by opening its note. */
+  meetingActive?: boolean;
   isHovered: boolean;
   setWindowInteractivity: (capture: boolean) => void;
   onToggleListening: () => void;
@@ -27,6 +29,7 @@ export function PillCommandMenu({
   isRecording,
   agentAllowed,
   meetingAllowed,
+  meetingActive = false,
   isHovered,
   setWindowInteractivity,
   onToggleListening,
@@ -101,7 +104,9 @@ export function PillCommandMenu({
             className="w-full px-3 py-2 text-start text-sm hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none"
             onClick={onStartMeeting}
           >
-            {t("app.commandMenu.startMeetingRecording")}
+            {meetingActive
+              ? t("notes.meetingPill.returnToNote")
+              : t("app.commandMenu.startMeetingRecording")}
           </button>
         </>
       )}

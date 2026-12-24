@@ -12,6 +12,8 @@ const { meetingAttendeeVerdict, meetingAttendeeRefusalCode } = require("./meetin
 const { tagEventAttendeesJson } = require("./eventAttendees");
 const createMeetingAutoEndController = require("./meetingAutoEndController");
 const { createMeetingAudioActivityMonitor } = require("./meetingAudioActivityMonitor");
+const { createMeetingIndicatorLevel } = require("./meetingIndicatorLevel");
+const { computePcm16Rms } = require("../utils/audioUtils");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isIgnorableCaptureApp } = require("./meetingCaptureApps");
 const { mobileGoogleEventId } = require("./calendarNoteLink");
@@ -73,6 +75,10 @@ class MeetingDetectionEngine {
     this._pendingReminders = new Set();
     this._postRecordingCooldown = null;
     this._recordingSession = null;
+    // The floating pill's stop answers with the generation it was shown, so a
+    // click that lands after a switch cannot stop the newer recording.
+    this._recordingIndicatorGeneration = 0;
+    this._recordingIndicatorLevel = createMeetingIndicatorLevel();
     this._now = now;
     this._setInterval = setInterval;
     this._clearInterval = clearInterval;
@@ -169,9 +175,52 @@ class MeetingDetectionEngine {
   }
 
   // Hot path — called for every meeting PCM chunk of both channels.
-  recordMeetingAudioChunk(source, buffer) {
+  // startupBacklog marks audio the renderer held while main connected: it
+  // still counts for auto-end, but the pill shows only what is heard now.
+  recordMeetingAudioChunk(source, buffer, startupBacklog = false) {
+    let rms = null;
+    if (this._recordingSession && !startupBacklog) {
+      rms = computePcm16Rms(buffer);
+      this._recordingIndicatorLevel.recordRms(source, rms);
+    }
     if (!this._autoEndActive) return;
-    this._audioActivityMonitor.recordChunk(source, buffer);
+    this._audioActivityMonitor.recordChunk(source, buffer, rms);
+  }
+
+  takeRecordingIndicatorLevel() {
+    const session = this._recordingSession;
+    if (!session) return null;
+    return this._recordingIndicatorLevel.take(this._now(), session.micMuted);
+  }
+
+  _publishRecordingIndicator() {
+    const session = this._recordingSession;
+    this.windowManager?.setMeetingIndicatorState?.({
+      active: session !== null,
+      generation: this._recordingIndicatorGeneration,
+      micMuted: session?.micMuted === true,
+    });
+  }
+
+  // Stop from the floating pill, routed like any user stop to the renderer
+  // that owns the recording.
+  stopRecordingFromIndicator(generation) {
+    const session = this._recordingSession;
+    if (!session || generation !== this._recordingIndicatorGeneration) return false;
+    const { sessionId, ownerWebContents } = session;
+    if (!ownerWebContents || ownerWebContents.isDestroyed?.()) return false;
+    debugLogger.info("Meeting stop requested from the floating pill", { sessionId }, "meeting");
+    try {
+      ownerWebContents.send("meeting-stop-requested", { sessionId });
+      return true;
+    } catch (error) {
+      debugLogger.error(
+        "Failed to request a meeting stop from the floating pill",
+        { error: error?.message, sessionId },
+        "meeting"
+      );
+      return false;
+    }
   }
 
   _isAutoEndWanted() {
@@ -285,6 +334,9 @@ class MeetingDetectionEngine {
       // Preserves same-event identity even if the note vanishes into a recovery copy.
       calendarEventId,
     };
+    this._recordingIndicatorGeneration += 1;
+    this._recordingIndicatorLevel.reset();
+    this._publishRecordingIndicator();
     this._syncMeetingProcessDetector();
 
     if (!this._isAutoEndWanted()) {
@@ -329,7 +381,9 @@ class MeetingDetectionEngine {
     ) {
       return false;
     }
+    const wasMuted = session.micMuted;
     session.micMuted = muted === true;
+    if (session.micMuted !== wasMuted) this._publishRecordingIndicator();
     if (this._autoEndActive) {
       this._autoEndController.handleMicMuteChanged({ sessionId, micMuted: session.micMuted });
     }
@@ -363,6 +417,7 @@ class MeetingDetectionEngine {
       "meeting"
     );
     this._recordingSession = null;
+    this._publishRecordingIndicator();
     // Meeting mode was entered when the note was created; the recording it led
     // to is over, so the next call (or the next meeting's reminder) must prompt
     // again. Only the narrow layout's "Back to notes" button cleared it before,
@@ -1129,7 +1184,9 @@ class MeetingDetectionEngine {
     debugLogger.info("Meeting detection engine stopped", {}, "meeting");
     this._deactivateAutoEnd();
     this._clearMeetingNoteSession();
+    const hadRecordingSession = this._recordingSession !== null;
     this._recordingSession = null;
+    if (hadRecordingSession) this._publishRecordingIndicator();
     this.meetingProcessDetector.stop();
     this.audioActivityDetector.stop();
     this.retireNotificationScope();

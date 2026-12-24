@@ -69,3 +69,14 @@ test("the command menu offers a meeting recording only while idle and allowed", 
   assert.doesNotMatch(await renderMenu(t, { isRecording: true }), /startMeetingRecording/);
   assert.doesNotMatch(await renderMenu(t, { meetingAllowed: false }), /startMeetingRecording/);
 });
+
+// The meeting item starts in main, which opens the live note while one records.
+test("while a meeting records, the meeting item returns to its note", async (t) => {
+  const markup = await renderMenu(t, { meetingActive: true });
+  assert.match(markup, /notes\.meetingPill\.returnToNote/);
+  assert.doesNotMatch(markup, /startMeetingRecording/);
+  assert.doesNotMatch(
+    await renderMenu(t, { meetingActive: true, isRecording: true }),
+    /returnToNote/
+  );
+});

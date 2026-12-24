@@ -59,6 +59,7 @@ function harness() {
     meetingSystemAudioHandover: { acceptRendererChunk: () => "send" },
     _audioFeaturePolicy: { activeFailure: () => null },
     meetingDetectionEngine: null,
+    isStartupBacklogChunk: require("../../src/helpers/meetingIndicatorLevel").isStartupBacklogChunk,
     processMeetingMicWithAec: () => false,
     meetingMicNeedsReferenceAlignment: () => true,
     meetingEchoLeakDetector: {
@@ -81,6 +82,7 @@ function harness() {
   return {
     context,
     events,
+    handlers,
     spools,
     send: (capturedAt) => handlers["meeting-transcription-send"]({}, CHUNK, "mic", capturedAt),
   };
@@ -149,4 +151,26 @@ test("without private storage the mic keeps dispatching and does not retry a par
       ["dispatch", "mic", capturedAt + 10],
     ]
   );
+});
+
+// The floating pill's level skips the burst of held startup audio but follows
+// every live chunk, native or from the renderer, Sarvam's filled-in capture
+// time included.
+test("only held startup audio is flagged as backlog for the pill's level", () => {
+  for (const provider of [null, "sarvam-realtime"]) {
+    const { context, handlers } = harness();
+    context.meetingConnectionOptions = provider ? { provider } : null;
+    const flags = [];
+    context.meetingDetectionEngine = {
+      recordMeetingAudioChunk: (_source, _buffer, startupBacklog) => flags.push(startupBacklog),
+    };
+    const renderer = { sender: { id: "control-panel" } };
+
+    handlers["meeting-transcription-send"](renderer, CHUNK, "mic");
+    handlers["meeting-transcription-send"](renderer, CHUNK, "mic", Date.now() - 2000);
+    context.chunk = CHUNK;
+    vm.runInContext(`sendMeetingAudio(chunk, "mic", false, ${Date.now()})`, context);
+
+    assert.deepEqual(flags, [false, true, false], provider ?? "default provider");
+  }
 });

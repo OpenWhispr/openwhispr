@@ -97,3 +97,15 @@ test("an error card dismissed while idle still auto-hides the window", async (t)
 
   assert.deepEqual(hideCalls, ["hide"]);
 });
+
+// A meeting recording keeps the pill up as its indicator; auto-hide waits for
+// the meeting to end, or for the user to hide the pill.
+test("an error card dismissed during a meeting keeps the pill window on screen", async (t) => {
+  const { hideCalls, render, settle, state } = await mountWithErrorCard(t);
+
+  await render({ dictationErrorActionCount: 0, meetingHoldsPill: true });
+  await settle();
+
+  assert.deepEqual(hideCalls, []);
+  assert.equal(state().dictationErrorPillHandoffActive, false);
+});
