@@ -283,8 +283,9 @@ class ParakeetServerManager {
 
     const useCohereOnnx = this.shouldUseCohereOnnx(modelName);
     const useCoreMl = !useCohereOnnx && this.shouldUseCoreMl(modelName);
-    if (cacheOnly && (!useCoreMl || this.coreMlServer.activeTranscriptions.size > 0)) {
-      return { text: "", elapsed: 0, skipped: !useCoreMl };
+    const supportsWindowReuse = useCoreMl && getCoreMlModelSpec(modelName)?.version !== "unified";
+    if (cacheOnly && (!supportsWindowReuse || this.coreMlServer.activeTranscriptions.size > 0)) {
+      return { text: "", elapsed: 0, skipped: !supportsWindowReuse };
     }
     const activeServer = useCohereOnnx
       ? this.cohereOnnxServer
