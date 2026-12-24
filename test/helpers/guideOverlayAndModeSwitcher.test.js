@@ -1,5 +1,12 @@
 const test = require("node:test");
+const { before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const {
+  setDesktopControlReleaseOverrideForTests,
+} = require("../../src/config/desktopControlRelease");
+
+before(() => setDesktopControlReleaseOverrideForTests(true));
+after(() => setDesktopControlReleaseOverrideForTests(null));
 
 const { hitTestGuideOverlay } = require("../../src/utils/guideHitTest.ts");
 const { DesktopObserver } = require("../../src/helpers/desktop/desktopObserver");

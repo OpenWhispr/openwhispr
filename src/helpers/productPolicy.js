@@ -1,4 +1,5 @@
 const rules = require("../stores/policyRules.ts");
+const { isDesktopControlReleaseEnabled } = require("../config/desktopControlRelease");
 const {
   HOSTED_STT_PROVIDER,
   HOSTED_STT_SESSION_PATH,
@@ -165,6 +166,7 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
       : rules.isLlmSelectionAllowed(state, { mode, provider });
   if (channel === "desktop-agent:start-live-session")
     return (
+      isDesktopControlReleaseEnabled() &&
       rules.isDesktopControlAllowed(state) &&
       transcription({ mode: "providers", provider: "gemini" }) &&
       llm("providers", "gemini")

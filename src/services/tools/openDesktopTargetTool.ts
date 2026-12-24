@@ -1,3 +1,4 @@
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import i18n from "../../i18n";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import type { ToolDefinition, ToolResult } from "./ToolRegistry";
@@ -42,6 +43,13 @@ export function createOpenDesktopTargetTool({
     promptInstruction:
       "Use open_desktop_target when the user asks to open, launch, or go to an installed desktop app (e.g. App Store, Slack, Safari, Chrome, Spotify, Finder, Settings), common user folder (Downloads, Documents, Desktop), or website URL. When desktop_action is also available and the user asked to search, click, navigate, or type inside that app, inspect the returned 'observation' first: if it already lists numeric #id controls for that app, pass those integer elementIds directly to desktop_action (action='act'); otherwise call desktop_action (action='observe') or press Cmd+N / Ctrl+N to open a new document window first. Never ask the user to connect an OAuth integration for on-screen desktop tasks. Do not use it to open an OpenWhispr note—use search_notes and get_note for notes.",
     async execute(args, context): Promise<ToolResult> {
+      if (!isDesktopControlReleaseEnabled()) {
+        return {
+          success: false,
+          data: { reason: "feature_disabled" },
+          displayText: "Desktop app launching is unavailable.",
+        };
+      }
       if (!isAllowed()) {
         return {
           success: false,
