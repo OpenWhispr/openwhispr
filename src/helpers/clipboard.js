@@ -24,6 +24,8 @@ function pasteCancelledError() {
   return Object.assign(new Error("Paste cancelled"), { code: "PASTE_CANCELLED" });
 }
 
+const PASTE_CHORD_SETTLE_MS = 100;
+
 const PASTE_DELAYS = {
   darwin: 120,
   win32_fast: 10,
@@ -1119,6 +1121,20 @@ class ClipboardManager {
     if (options.isCancelled?.()) throw pasteCancelledError();
   }
 
+  // `releasePasteChord` is set by main.js (HotkeyManager.releasePasteChord).
+  async _withPasteChordReleased(paste) {
+    const takeBack = this.releasePasteChord?.();
+    try {
+      return await paste();
+    } finally {
+      // The injected keys can still be on their way when the paste helper exits.
+      if (takeBack) {
+        await new Promise((resolve) => setTimeout(resolve, PASTE_CHORD_SETTLE_MS));
+        takeBack();
+      }
+    }
+  }
+
   async _pasteText(text, options = {}) {
     const startTime = Date.now();
     const platform = process.platform;
@@ -1216,11 +1232,13 @@ class ClipboardManager {
         }
       } else if (platform === "win32") {
         method = this.resolveWindowsFastPasteBinary() ? "sendinput" : "powershell";
-        pasteResult = await this.pasteWindows(originalClipboard, {
-          ...options,
-          expectedClipboardText: text,
-          targetWindow: options.targetWindow,
-        });
+        pasteResult = await this._withPasteChordReleased(() =>
+          this.pasteWindows(originalClipboard, {
+            ...options,
+            expectedClipboardText: text,
+            targetWindow: options.targetWindow,
+          })
+        );
       } else if (
         getLinuxSessionInfo().requiresWlCopy &&
         !(waylandWrites.clipboard && waylandWrites.primary)
@@ -1235,11 +1253,13 @@ class ClipboardManager {
         );
         pasteResult = { pasted: false, reason, restoreComplete: Promise.resolve() };
       } else {
-        pasteResult = await this.pasteLinux(originalClipboard, {
-          ...options,
-          originalPrimary,
-          expectedClipboardText: text,
-        });
+        pasteResult = await this._withPasteChordReleased(() =>
+          this.pasteLinux(originalClipboard, {
+            ...options,
+            originalPrimary,
+            expectedClipboardText: text,
+          })
+        );
         method = pasteResult?.method || "linux-tools";
       }
 

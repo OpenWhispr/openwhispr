@@ -592,6 +592,7 @@ function initializeCoreManagers() {
   if (bootAccountId) databaseManager.setActiveAccountId(bootAccountId, { atLaunch: true });
   databaseManager.ensureAccountDefaultFolders();
   clipboardManager = new ClipboardManager();
+  clipboardManager.releasePasteChord = () => hotkeyManager.releasePasteChord();
   const { createConnectorManager } = require("./src/helpers/connectors/connectorManager");
   const { createPendingActions } = require("./src/helpers/connectors/pendingActions");
   const { createActionLog } = require("./src/helpers/connectors/actionLog");

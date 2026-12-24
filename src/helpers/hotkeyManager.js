@@ -21,6 +21,8 @@ const FALLBACK_HOTKEYS = ["F8", "F9", "Control+Shift+Space"];
 // Default hotkey for dictation if no saved value exists
 const DEFAULT_HOTKEY = "Control+Super";
 
+const TERMINAL_PASTE_ACCELERATORS = new Set(["Control+Shift+V", "CommandOrControl+Shift+V"]);
+
 // Dictation has a dedicated native path because it also supports push-to-talk.
 const LINUX_NATIVE_TAP_SLOTS = new Set([
   "meeting",
@@ -658,6 +660,34 @@ class HotkeyManager extends EventEmitter {
       }
       return callback(hotkey);
     });
+  }
+
+  /**
+   * Releases any shortcut on the chord that pastes into terminals, and returns a
+   * function that takes it back, or null if there was none. A global shortcut catches our own injected keys
+   * too: the terminal would never see them, and a shortcut that pastes would
+   * start itself again.
+   */
+  releasePasteChord() {
+    const released = [];
+    for (const [slotName, slot] of this.slots) {
+      (slot.accelerators ?? []).forEach((accelerator, i) => {
+        if (!TERMINAL_PASTE_ACCELERATORS.has(accelerator)) return;
+        globalShortcut.unregister(accelerator);
+        released.push({ slotName, accelerator, hotkey: slot.hotkeys[i], callback: slot.callback });
+      });
+    }
+    if (released.length === 0) return null;
+    return () => {
+      for (const { slotName, accelerator, hotkey, callback } of released) {
+        // The shortcut may have been changed or cleared in the meantime.
+        if (!this.slots.get(slotName)?.accelerators?.includes(accelerator)) continue;
+        if (globalShortcut.isRegistered(accelerator)) continue;
+        if (!this.registerGlobalShortcut(accelerator, hotkey, callback)) {
+          debugLogger.warn("Could not take back a shortcut after pasting", { hotkey }, "hotkey");
+        }
+      }
+    };
   }
 
   // Name of the slot that owns `key`, or null. First match wins.
