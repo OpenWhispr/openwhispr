@@ -2376,8 +2376,18 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
   const fixture = await setup(t, {
     electronAPI: {
       desktopAgent: {
+        getObservation: async () => ({
+          ok: true,
+          observationId: "obs-1",
+          frontmostApp: "Codex",
+          elements: [],
+          frame: { width: 1200, height: 800 },
+        }),
         openTarget: async (request) => dispatches.push(request),
-        runPlan: async (request) => dispatches.push(request),
+        runPlan: async (request) => {
+          dispatches.push(request);
+          return { ok: true, status: "completed", executedSteps: request.steps };
+        },
       },
       annotateSendToApp: async (payload) => {
         handoffs.push(payload);
@@ -2412,8 +2422,9 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
     if (offered.includes("send_capture_to_app")) {
       await attempt("send_capture_to_app", { ...handoff, target: "Terminal" });
       await attempt("send_capture_to_app", handoff);
-    } else if (!offered.length) {
-      // Try all three even when the provider was never offered these tools.
+    } else if (offered.length === 0 || (offered.length === 1 && offered[0] === "desktop_action")) {
+      // Try all three even when the provider was never offered these tools (or in Guide mode,
+      // where desktop_action stays available for annotations but must reject physical typing).
       for (const [name, args] of Object.entries(simulatedCalls)) await attempt(name, args);
     }
     yield { type: "content", text: prompt };
@@ -2439,7 +2450,7 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
         "Thanks!",
       ]) {
         await send(content);
-        assert.deepEqual(offered, [], content);
+        assert.deepEqual(offered, mode === "guide" ? ["desktop_action"] : [], content);
         assert.equal(results.length, 3);
         for (const result of results) assert.equal(result.isError, true);
         assert.deepEqual(handoffs, []);
@@ -2463,6 +2474,182 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
       ]);
     }
   }
+});
+
+test("Guide mode can observe and draw annotations on how-to questions while blocking physical actions", async (t) => {
+  const plans = [];
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        getObservation: async () => ({
+          ok: true,
+          observationId: "obs-guide",
+          frontmostApp: "Codex",
+          elements: [],
+          frame: { width: 1200, height: 800 },
+        }),
+        openTarget: async () => {
+          throw new Error("must not launch apps in guide how-to");
+        },
+        runPlan: async (request) => {
+          plans.push(request);
+          return { ok: true, status: "completed", executedSteps: request.steps };
+        },
+      },
+    },
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+  });
+  useDesktopModeStore.setState({ mode: "guide", hydrated: true });
+
+  let ringResult, typeResult;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    assert.ok(config.tools.some((tool) => tool.name === "desktop_action"));
+    assert.ok(!config.tools.some((tool) => tool.name === "open_desktop_target"));
+    ringResult = await config.executeToolCall(
+      "desktop_action",
+      JSON.stringify({ action: "act", steps: [{ type: "ring", x: 120, y: 80, radius: 24 }] }),
+      crypto.randomUUID()
+    );
+    typeResult = await config.executeToolCall(
+      "desktop_action",
+      JSON.stringify({ action: "act", steps: [{ type: "type", text: "should not type" }] }),
+      crypto.randomUUID()
+    );
+    yield { type: "content", text: "Click the highlighted button." };
+  });
+
+  await fixture.engine.send("How do I create a new cloud chat in Codex?", [
+    {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: "How do I create a new cloud chat in Codex?",
+    },
+  ]);
+  assert.equal(ringResult.isError, false);
+  assert.equal(typeResult.isError, true);
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].steps[0].type, "ring");
+});
+
+test("Control mode Q&A does not inject unconnected OAuth connector stubs and preserves ask_user handoffs", async (t) => {
+  const handoffs = [];
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        openTarget: async () => ({ ok: true }),
+        runPlan: async () => ({ ok: true }),
+      },
+      annotateSendToApp: async (payload) => {
+        handoffs.push(payload);
+        return { success: true, mode: "text-only", autoSubmitted: false };
+      },
+    },
+    options: {
+      inferenceScope: "dictationAgent",
+      allowConnectors: true,
+      allowInteractions: true,
+      screenOnRequest: true,
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const { useConnectorStatusStore } = await fixture.vite.ssrLoadModule(
+    "/stores/connectorStatusStore.ts"
+  );
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+  });
+  useDesktopModeStore.setState({ mode: "control", hydrated: true });
+  useConnectorStatusStore.setState({
+    statuses: {
+      gmail: { connected: false, configured: true, needsReconnect: false },
+      slack: { connected: false, configured: true, needsReconnect: false },
+    },
+  });
+
+  const offeredSets = [];
+  let handoffRes, rejectedRes;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    offeredSets.push(config.tools.map((tool) => tool.name));
+    if (config.tools.some((tool) => tool.name === "send_capture_to_app")) {
+      rejectedRes = await config.executeToolCall(
+        "send_capture_to_app",
+        JSON.stringify({ target: "Terminal", prompt: "Check this", include_screenshot: true }),
+        crypto.randomUUID()
+      );
+      handoffRes = await config.executeToolCall(
+        "send_capture_to_app",
+        JSON.stringify({ target: "Claude", prompt: "Check this", include_screenshot: true }),
+        crypto.randomUUID()
+      );
+    }
+    yield { type: "content", text: "Done." };
+  });
+
+  await fixture.engine.send("What is the weather in Tokyo?", [
+    { id: crypto.randomUUID(), role: "user", content: "What is the weather in Tokyo?" },
+  ]);
+  assert.ok(!offeredSets[0].some((name) => name.startsWith("gmail_") || name.startsWith("slack_")));
+
+  // Multi-turn ask_user continuation preserves the prior turn's requested app handoff.
+  await fixture.engine.send("Yes, include the screenshot", [
+    { id: "u1", role: "user", content: "Send this to Claude" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "Should I include the screenshot?",
+      toolCalls: [{ id: "tc1", name: "ask_user", arguments: "{}", status: "completed" }],
+    },
+    { id: "u2", role: "user", content: "Yes, include the screenshot" },
+  ]);
+  assert.ok(offeredSets[1].includes("send_capture_to_app"));
+  assert.equal(rejectedRes.isError, true);
+  assert.equal(handoffRes.isError, false);
+  assert.equal(handoffs.length, 1);
+  assert.equal(handoffs[0].target, "Claude");
+});
+
+test("onSettled fires when a turn fails or returns empty without invoking onComplete", async (t) => {
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent" },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+  });
+
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* () {
+    yield { type: "done", finishReason: "stop" };
+  });
+  let settled = 0;
+  let completed = 0;
+  await fixture.engine.send(
+    "Insert a reply here",
+    [{ id: "u1", role: "user", content: "Insert a reply here" }],
+    {
+      onComplete: () => {
+        completed += 1;
+      },
+      onSettled: () => {
+        settled += 1;
+      },
+    }
+  );
+  assert.equal(completed, 0);
+  assert.equal(settled, 1);
 });
 
 test("a delayed model response cannot cross a mode change or an app round trip", async (t) => {

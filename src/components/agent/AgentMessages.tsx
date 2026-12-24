@@ -50,6 +50,7 @@ export interface ReadAloud {
 export interface InsertAction {
   assistantId: string;
   insert?: () => void;
+  inserting?: boolean;
 }
 
 interface AssistantMessageProps {
@@ -123,9 +124,10 @@ function ResponseActions({
         (insertAction.insert ? (
           <button
             type="button"
+            onPointerDown={(event) => event.stopPropagation()}
             onMouseDown={(event) => event.preventDefault()}
             onClick={insertAction.insert}
-            disabled={busy || savingNote}
+            disabled={busy || savingNote || Boolean(insertAction.inserting)}
             className={cn(ACTION_BUTTON, "w-auto px-2 text-xs font-medium")}
           >
             {t("agentWindow.actions.insert")}

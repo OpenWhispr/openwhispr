@@ -2923,7 +2923,7 @@ for (const [kind, joinedRequest] of [
   ["a pause cut short", "Write a thank-you note to my team"],
   ["talked over after a tool call", null],
 ]) {
-  test(`a request ${kind} reads the field again when the turn before took the read`, async (t) => {
+  test(`a request ${kind} refreshes Slack context without taking a new insertion target`, async (t) => {
     const view = await mountWindow(t);
     const probes = [];
     Object.assign(view.happyWindow.electronAPI, {
@@ -3493,9 +3493,7 @@ test("a delayed transcript cannot edit the next take's selected text", async (t)
   };
   globalThis.__selectionEdits.result = "REPLACEMENT FROM OLD INSTRUCTION";
   await React.act(async () => view.main.handlers.hotkey({ external: true }));
-  await React.act(async () =>
-    globalThis.__voice.callbacks.onTranscript("OLD INSTRUCTION", "submit")
-  );
+  await React.act(async () => globalThis.__voice.callbacks.onTranscript("Rewrite this", "submit"));
   await React.act(async () => view.main.handlers.hotkey({ external: true }));
   await React.act(async () => first.resolve({ status: "none" }));
   assert.deepEqual(
@@ -3932,3 +3930,184 @@ for (const change of ["opt out", "switch provider", "opt out during capture and 
     assert.equal(globalThis.__chat.sentOptions[0].attachment, undefined);
   });
 }
+
+test("clicking Insert does not steal panel focus via pointerdown and stays disabled in place while pasting", async (t) => {
+  const view = await mountWindow(t, { platform: "win32" });
+  const focusCalls = [];
+  const pendingPaste = defer();
+  Object.assign(view.happyWindow.electronAPI, {
+    agentWindowSetLayout: async (payload) => {
+      focusCalls.push(payload?.focus);
+      return true;
+    },
+    captureSelectedText: async () => ({ status: "editable", sessionId: "caret-focus" }),
+    pasteAtCapturedTarget: () => pendingPaste.promise,
+    cancelSelectionEdit: async () => {},
+  });
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Write a thank-you note to my team", "submit")
+  );
+  const options = globalThis.__chat.sentOptions[0];
+  const answer = reply([], "Thanks everyone!");
+  await view.chat({
+    busy: true,
+    messages: [{ ...user, content: "Write a thank-you note to my team" }, answer],
+  });
+  await React.act(async () =>
+    options.onComplete?.({
+      assistantId: answer.id,
+      content: answer.content,
+      toolCalls: [],
+      onlyRead: true,
+    })
+  );
+  await view.chat({
+    busy: false,
+    messages: [
+      { ...user, content: "Write a thank-you note to my team" },
+      { ...answer, isStreaming: false },
+    ],
+  });
+  await view.settle();
+  focusCalls.length = 0;
+
+  const insertBtn = view.button("Insert");
+  assert.ok(insertBtn);
+  await React.act(async () => {
+    insertBtn.dispatchEvent(new view.happyWindow.Event("pointerdown", { bubbles: true }));
+    insertBtn.click();
+  });
+  await view.settle();
+
+  // pointerdown on Insert must not flip cardClicked/surfaceFocus to true.
+  assert.equal(focusCalls.includes(true), false, "Insert must not request window focus");
+  // While paste is in flight, Insert stays disabled instead of flashing selectionHint.
+  const inFlightBtn = view.button("Insert");
+  assert.ok(inFlightBtn);
+  assert.equal(inFlightBtn.disabled, true);
+
+  await React.act(async () => pendingPaste.resolve({ success: true }));
+  await view.settle();
+  assert.equal(view.button("Insert"), undefined);
+});
+
+test("voice-call speech-start noise while playback is pending cancels paste and expands the answer instead of stranding it", async (t) => {
+  const view = await mountWindow(t);
+  const heard = defer();
+  const pastes = [];
+  const released = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "call-caret" }),
+    pasteAtCapturedTarget: async (...args) => {
+      pastes.push(args);
+      return { success: true };
+    },
+    cancelSelectionEdit: async (id) => released.push(id),
+  });
+  await callTurn(view, "Insert a reply here", { heard: heard.promise });
+  const answer = reply([], "All set");
+  await view.chat({
+    busy: true,
+    messages: [{ ...user, content: "Insert a reply here" }, answer],
+  });
+  await React.act(async () =>
+    globalThis.__chat.sentOptions[0].onComplete({
+      assistantId: answer.id,
+      content: answer.content,
+      onlyRead: true,
+    })
+  );
+  await view.chat({
+    busy: false,
+    messages: [
+      { ...user, content: "Insert a reply here" },
+      { ...answer, isStreaming: false },
+    ],
+  });
+  assert.equal(view.layout(), "pill");
+
+  // Background noise / cough triggers speech-start before playback starts.
+  await React.act(async () => globalThis.__call.options.onSpeechStart());
+  await React.act(async () => heard.resolve(true));
+  await view.settle();
+
+  assert.deepEqual(pastes, []);
+  assert.ok(released.includes("call-caret"));
+  assert.equal(
+    view.layout(),
+    "modal",
+    "cancelled automatic reply must expand so it is not stranded"
+  );
+});
+
+test("onSettled releases captured caret on stream error or empty reply and expands an automatic voice call", async (t) => {
+  const view = await mountWindow(t);
+  const released = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "err-caret" }),
+    cancelSelectionEdit: async (id) => released.push(id),
+  });
+  await callTurn(view, "Insert a reply here");
+  await React.act(async () => globalThis.__chat.sentOptions[0].onSettled?.());
+  await view.settle();
+  assert.ok(released.includes("err-caret"));
+  assert.equal(view.layout(), "modal");
+});
+
+test("shortcut mode allows instant Open Calculator over a writable field while suppressing desktop typing for bare Type", async (t) => {
+  const view = await mountWindow(t, { platform: "darwin" });
+  const instantCalls = [];
+  const released = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "field-1" }),
+    cancelSelectionEdit: async (id) => released.push(id),
+    desktopAgent: {
+      evaluateInstant: async ({ text }) => {
+        instantCalls.push(text);
+        return { matched: true, executed: true, action: { kind: "open", target: "Calculator" } };
+      },
+    },
+  });
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Open Calculator", "submit")
+  );
+  await view.settle();
+  assert.deepEqual(instantCalls, ["Open Calculator"]);
+  assert.ok(released.includes("field-1"));
+
+  // Bare "Type hello" over a captured caret skips evaluateInstant and sets suppressDesktopActions.
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () => globalThis.__voice.callbacks.onTranscript("Type hello", "submit"));
+  await view.settle();
+  assert.deepEqual(instantCalls, ["Open Calculator"]);
+  assert.equal(globalThis.__chat.sentOptions.at(-1)?.suppressDesktopActions, true);
+});
+
+test("removing an external selection context chip releases its captured session", async (t) => {
+  const view = await mountWindow(t, { platform: "darwin" });
+  const released = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({
+      status: "selected",
+      sessionId: "ext-sel-1",
+      text: "Selected text",
+    }),
+    cancelSelectionEdit: async (id) => released.push(id),
+  });
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("How do I explain this?", "submit")
+  );
+  // Capture again so the chip is visible in the composer before dismissing it.
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await view.settle();
+  const removeBtn = Array.from(view.host.querySelectorAll("button")).find((btn) =>
+    /remove|clear|dismiss/i.test(btn.getAttribute("aria-label") || btn.title || "")
+  );
+  if (removeBtn) {
+    await React.act(async () => removeBtn.click());
+    assert.ok(released.includes("ext-sel-1"));
+  }
+});

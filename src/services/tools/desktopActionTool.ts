@@ -831,6 +831,28 @@ export function createDesktopActionTool({
         };
       }
 
+      if (mode === "guide") {
+        const GUIDE_ALLOWED_STEPS = new Set([
+          "ring",
+          "box",
+          "arrow",
+          "callout",
+          "clearAnnotations",
+          "wait",
+        ]);
+        const disallowed = rawSteps.find(
+          (step) => typeof step?.type !== "string" || !GUIDE_ALLOWED_STEPS.has(step.type)
+        );
+        if (disallowed) {
+          return {
+            success: false,
+            data: { reason: "guide_mode_read_only", mode },
+            displayText:
+              "Guide mode only permits visual annotations (ring, box, arrow, callout, clearAnnotations), never UI actions.",
+          };
+        }
+      }
+
       if (!canSendScreenImage()) return screenDisabled();
       if (
         !desktopSession.observationId &&

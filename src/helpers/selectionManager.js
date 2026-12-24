@@ -104,6 +104,13 @@ const HELD_BACK_CODES = {
   "target-changed": "target_changed",
 };
 
+function normalizeWindowTitle(title) {
+  if (typeof title !== "string") return title;
+  // Strip leading unread-count badges like "(2) Slack" so an incoming message
+  // during a response turn does not spuriously invalidate the captured target.
+  return title.trim().replace(/^\(\d+\)\s*/, "");
+}
+
 function heldBackCode(fallback, { code, reason } = {}) {
   return code === "modifiers_held" ? code : HELD_BACK_CODES[reason] || fallback;
 }
@@ -300,9 +307,10 @@ class SelectionManager {
         const sessionId = crypto.randomUUID();
         this.sessions.set(sessionId, {
           kind: "caret",
+          ...(options.assistant ? { assistant: true } : {}),
           fieldKey: capture.fieldKey,
           target: capture.target,
-          windowTitle: await this._macWindowTitle(capture.target),
+          windowTitle: await this._targetWindowTitle(capture.target),
           expiresAt: this.now() + SESSION_TTL_MS,
         });
         return { status: "editable", sessionId };
@@ -325,7 +333,7 @@ class SelectionManager {
           ? {
               assistant: true,
               fieldKey: capture.fieldKey,
-              windowTitle: await this._macWindowTitle(capture.target),
+              windowTitle: await this._targetWindowTitle(capture.target),
             }
           : {}),
         text: capture.text,
@@ -339,6 +347,12 @@ class SelectionManager {
         characterCount,
       };
     });
+  }
+
+  hasCaretSession(sessionId) {
+    this._pruneSessions();
+    const session = this.sessions.get(sessionId);
+    return Boolean(session && session.kind === "caret" && !session.delivering);
   }
 
   cancelSelectionEdit(sessionId) {
@@ -370,12 +384,10 @@ class SelectionManager {
       const current = await this._readCurrentSelection(session.target, {
         activate: !session.assistant,
       });
-      const changed =
-        session.assistant &&
-        (options.webContents?.isDestroyed?.() ||
-          options.webContents?.isFocused() ||
-          current.fieldKey !== session.fieldKey ||
-          (await this._macWindowTitle(session.target)) !== session.windowTitle);
+      const windowTitle =
+        session.assistant && current.status === "selected"
+          ? await this._targetWindowTitle(current.target || session.target)
+          : undefined;
       const inTerminal =
         current.status === "selected" && (await this._isTerminalTarget(current.target));
       if (this.sessions.get(sessionId) !== session || session.delivering)
@@ -384,11 +396,23 @@ class SelectionManager {
         this.sessions.delete(sessionId);
         return { success: false, code };
       };
-      if (changed || current.status === "target_changed") return decline("target_changed");
+      if (
+        current.status === "target_changed" ||
+        (session.assistant &&
+          (options.webContents?.isDestroyed?.() || options.webContents?.isFocused()))
+      ) {
+        return decline("target_changed");
+      }
       if (current.status === "unavailable")
         return decline(heldBackCode("selection_unavailable", current));
       if (current.status !== "selected" || current.text !== session.text)
         return decline("selection_changed");
+      if (
+        session.assistant &&
+        (current.fieldKey !== session.fieldKey || windowTitle !== session.windowTitle)
+      ) {
+        return decline("target_changed");
+      }
       // Text pasted into a shell executes on its embedded newlines.
       if (inTerminal) return decline("paste_failed");
 
@@ -443,7 +467,9 @@ class SelectionManager {
       }
       const current = await this._readCurrentSelection(session.target, { probeEditable: true });
       const windowTitle =
-        current.status === "editable" ? await this._macWindowTitle(session.target) : undefined;
+        current.status === "editable"
+          ? await this._targetWindowTitle(current.target || session.target)
+          : undefined;
       if (this.sessions.get(sessionId) !== session || session.delivering) {
         return this._declineAssistantPaste("cancelled");
       }
@@ -461,6 +487,7 @@ class SelectionManager {
       if (
         current.fieldKey !== session.fieldKey ||
         windowTitle !== session.windowTitle ||
+        options.webContents?.isDestroyed?.() ||
         options.webContents?.isFocused()
       ) {
         this.sessions.delete(sessionId);
@@ -476,6 +503,8 @@ class SelectionManager {
     // retries, while preventing another request from reusing this session.
     session.delivering = true;
     session.deliveryController = new AbortController();
+    // AutoLearn would read an assistant paste as edits to the last dictation.
+    this.textEditMonitor?.stopMonitoring?.();
     try {
       const pasteResult = await this.clipboardManager._pasteText(text, {
         ...options,
@@ -483,7 +512,10 @@ class SelectionManager {
           this.sessions.get(sessionId) !== session || session.expiresAt <= this.now(),
         signal: session.deliveryController.signal,
         validateTarget: () => this._isCapturedCaretTarget(session, options.webContents),
-        ...(session.target?.kind === "win-hwnd" ? { targetWindow: session.target.id } : {}),
+        // Assistant pastes must fail closed rather than pulling focus back on Windows.
+        ...(!session.assistant && session.target?.kind === "win-hwnd"
+          ? { targetWindow: session.target.id }
+          : {}),
       });
       await pasteResult?.restoreComplete;
       if (pasteResult?.pasted === false || (await pasteResult?.notRead)) {
@@ -512,25 +544,31 @@ class SelectionManager {
         if (selection.fieldKey !== session.fieldKey || selection.text !== session.text)
           return false;
       }
-      if ((await this._macWindowTitle(target)) !== session.windowTitle) return false;
       const current =
         this.platform === "darwin"
           ? { kind: "mac-pid", pid: await this.textEditMonitor._readFrontmostPid() }
           : await this._probeTarget();
-      return (
-        this._sameTarget(current, target) &&
-        !webContents?.isDestroyed?.() &&
-        !webContents?.isFocused()
-      );
+      if (!this._sameTarget(current, target)) return false;
+      if ((await this._targetWindowTitle(current || target)) !== session.windowTitle) return false;
+      return !webContents?.isDestroyed?.() && !webContents?.isFocused();
     } catch {
       return false;
     }
   }
 
-  // The focused window's title for a macOS target; undefined for other targets.
-  async _macWindowTitle(target) {
-    if (target?.kind !== "mac-pid") return undefined;
-    return (await this.textEditMonitor.getAppContext?.(target.pid))?.windowTitle;
+  // Normalized window title across macOS, Windows, and Linux to catch tab
+  // switches inside reused-editor windows (e.g. VS Code) while ignoring unread badges.
+  async _targetWindowTitle(target) {
+    if (!target) return undefined;
+    if (target.kind === "mac-pid") {
+      return normalizeWindowTitle(
+        (await this.textEditMonitor.getAppContext?.(target.pid))?.windowTitle
+      );
+    }
+    const cached = this._targetTitles.get(target);
+    if (cached !== undefined) return normalizeWindowTitle(cached);
+    const live = await this._readWindowTitle(target);
+    return live ? normalizeWindowTitle(live) : undefined;
   }
 
   // One line per refusal: the renderer keeps the answer in the window either

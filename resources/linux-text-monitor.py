@@ -11,7 +11,7 @@ Protocol (stdout):
   INITIAL_VALUE_B64:<base64> - Initial text field value (multiline)
   CHANGED:<text>        - Text field value after a change
   CHANGED_B64:<base64>  - Text field value after a change (multiline)
-  EDITABLE              - Focused element in the active window of <pid> is
+  EDITABLE:<x>,<y>,<w>,<h>,<caret> - Focused element in the active window of <pid> is
                           writable with no live selection (--probe-editable <pid>)
   NOT_EDITABLE          - Focused element is not safely writable
   NO_ELEMENT            - Could not get focused element (with --probe-editable,
@@ -211,8 +211,9 @@ def main():
         if editable:
             try:
                 caret = Atspi.Text.get_caret_offset(text_iface)
-                rect = Atspi.Component.get_extents(focused, Atspi.CoordType.SCREEN)
-                if rect.width > 0 and rect.height > 0 and caret >= 0:
+                component = focused.get_component_iface()
+                rect = component.get_extents(Atspi.CoordType.SCREEN) if component else None
+                if rect and rect.width > 0 and rect.height > 0 and caret >= 0:
                     verdict = f"EDITABLE:{rect.x},{rect.y},{rect.width},{rect.height},{caret}"
             except Exception:
                 pass

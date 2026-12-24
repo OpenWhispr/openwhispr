@@ -44,7 +44,7 @@ func elementRole(_ element: AXUIElement) -> String? {
 
 // An app and window can contain several writable fields. Compare the AX
 // geometry and selection range as well, without reading the field's value.
-func fieldKey(_ element: AXUIElement) -> String? {
+func fieldKey(_ element: AXUIElement, role: String? = nil) -> String? {
     func attribute(_ name: String) -> AnyObject? {
         var value: AnyObject?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
@@ -64,7 +64,7 @@ func fieldKey(_ element: AXUIElement) -> String? {
           AXValueGetValue(selected as! AXValue, .cfRange, &range)
     else { return nil }
     let identifier = attribute(kAXIdentifierAttribute) as? String ?? ""
-    let fields = [elementRole(element) ?? "", identifier, NSStringFromPoint(point),
+    let fields = [role ?? elementRole(element) ?? "", identifier, NSStringFromPoint(point),
                   NSStringFromSize(size), "\(range.location)", "\(range.length)"]
     return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
 }
@@ -396,6 +396,9 @@ if !selectionReadMode && !editableTargetMode, let line = readLine(strippingNewli
 // Target the specific application by PID (passed from the Electron host
 // which captures it BEFORE the overlay steals focus).
 let appElement = AXUIElementCreateApplication(monitoredPid)
+if selectionReadMode || editableTargetMode {
+    AXUIElementSetMessagingTimeout(appElement, 0.5)
+}
 let maxRetries = 5
 var focusedElement: AXUIElement? = nil
 
@@ -438,10 +441,11 @@ if editableTargetMode {
         writeOutput("UNKNOWN")
         exit(0)
     }
-    if isEditableTextElement(element), let key = fieldKey(element) {
+    let role = elementRole(element)
+    if isEditableTextElement(element), let key = fieldKey(element, role: role) {
         writeOutput("EDITABLE:\(key)")
     } else {
-        writeOutput(elementRole(element) == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
+        writeOutput(role == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
     }
     exit(0)
 }

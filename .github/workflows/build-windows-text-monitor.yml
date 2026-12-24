@@ -65,6 +65,10 @@ jobs:
             Write-Error "Expected exit code 1 for --url-host 0, got $($proc.ExitCode)"
             exit 1
           }
+          if (-not (Select-String -Path windows-text-monitor.exe -Pattern "EDITABLE:" -SimpleMatch -Quiet)) {
+            Write-Error "EDITABLE:<runtime-id> protocol string missing from binary"
+            exit 1
+          }
         shell: pwsh
 
       - name: Create zip archive
@@ -79,14 +83,14 @@ jobs:
           name: windows-text-monitor
           path: windows-text-monitor-win32-x64.zip
 
-      # 1.1.0 is the first release with --url-host; bump this default
-      # whenever the binary's command-line protocol changes.
+      # 1.2.0 adds EDITABLE:<runtime-id> field keys to --probe-editable; bump
+      # this default whenever the binary's command-line protocol changes.
       - name: Create or update release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: windows-text-monitor-v${{ inputs.version || '1.1.0' }}
-          name: Windows Text Monitor v${{ inputs.version || '1.1.0' }}
+          tag_name: windows-text-monitor-v${{ inputs.version || '1.2.0' }}
+          name: Windows Text Monitor v${{ inputs.version || '1.2.0' }}
           body: |
             Prebuilt Windows text monitor binary for auto-learn correction monitoring.
 

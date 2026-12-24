@@ -6358,10 +6358,44 @@ class IPCHandlers {
       if (!this.selectionManager) {
         return { success: false, code: "selection_manager_unavailable" };
       }
-      // Clicking Insert can make the non-activating macOS panel key. Give up
-      // its keys, but never activate or recapture another app on its behalf.
-      const panel = this.windowManager.agentWindow?.window;
-      if (options?.manual && isFromWindow(event, panel) && panel.isFocused()) panel.blur();
+      // Clicking Insert can focus the panel. Give up panel focus without
+      // activating or recapturing another app, and let focus settle before
+      // target revalidation checks webContents.isFocused().
+      const agentWindow = this.windowManager?.agentWindow;
+      const panel = agentWindow?.window;
+      const canBlur =
+        options?.manual &&
+        typeof text === "string" &&
+        text.length > 0 &&
+        (this.selectionManager.hasCaretSession?.(sessionId) ?? true) &&
+        isFromWindow(event, panel) &&
+        (panel.isFocused() || event.sender?.isFocused?.());
+      if (canBlur) {
+        const waitForBlur =
+          typeof panel.once === "function" && typeof event.sender?.isFocused === "function"
+            ? new Promise((resolve) => {
+                const done = () => {
+                  clearTimeout(timer);
+                  panel.removeListener?.("blur", done);
+                  resolve();
+                };
+                const timer = setTimeout(done, 80);
+                panel.once("blur", done);
+              })
+            : null;
+        if (process.platform === "darwin") {
+          panel.blur();
+        } else if (typeof agentWindow?._setKeyboardFocus === "function") {
+          agentWindow._setKeyboardFocus(false);
+        } else {
+          panel.blur();
+          if (process.platform === "linux") this.windowManager?.returnLinuxKeyboardFocus?.();
+        }
+        if (waitForBlur) await waitForBlur;
+        if (process.platform !== "darwin" && event.sender?.isFocused?.()) {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+        }
+      }
       return this.selectionManager.pasteAtCapturedTarget(sessionId, text, {
         webContents: event.sender,
       });

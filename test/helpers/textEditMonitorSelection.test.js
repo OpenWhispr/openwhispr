@@ -139,6 +139,69 @@ test(
   }
 );
 
+test("cross-platform field-key parsing handles Linux/Windows formats, empty keys, legacy bare EDITABLE, and plain SELECTED", async () => {
+  const m = new TextEditMonitor();
+  const withStdout = (text) => {
+    m.resolveBinary = () => ({
+      command: process.execPath,
+      args: ["-e", `process.stdout.write(${JSON.stringify(text)})`, "--"],
+    });
+  };
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+
+  try {
+    // Linux AT-SPI geometry + caret format
+    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    withStdout("EDITABLE:10,20,300,40,5\n");
+    const linuxKeys = [];
+    assert.equal(
+      await m.isFocusedEditable({ kind: "x11-window", pid: 42 }, (k) => linuxKeys.push(k)),
+      "editable"
+    );
+    assert.deepEqual(linuxKeys, ["10,20,300,40,5"]);
+
+    // Windows UIA runtime-id format
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    withStdout("EDITABLE:42.1234.567\n");
+    const winKeys = [];
+    assert.equal(
+      await m.isFocusedEditable({ kind: "win-hwnd", id: "0x100" }, (k) => winKeys.push(k)),
+      "editable"
+    );
+    assert.deepEqual(winKeys, ["42.1234.567"]);
+  } finally {
+    Object.defineProperty(process, "platform", originalPlatform);
+  }
+
+  // Empty EDITABLE: must not emit a field key and must fail closed
+  withStdout("EDITABLE:\n");
+  const emptyKeys = [];
+  assert.equal(
+    await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }, (k) => emptyKeys.push(k)),
+    "not_editable"
+  );
+  assert.deepEqual(emptyKeys, []);
+
+  // Legacy bare EDITABLE returns editable with no field key
+  withStdout("EDITABLE\n");
+  const legacyKeys = [];
+  assert.equal(
+    await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }, (k) => legacyKeys.push(k)),
+    "editable"
+  );
+  assert.deepEqual(legacyKeys, []);
+
+  // Unencoded SELECTED fallback preserves FIELD key
+  if (process.platform === "darwin") {
+    withStdout("FIELD:YWJj\nSELECTED:plain selection\n");
+    assert.deepEqual(await m.getSelectedText(42), {
+      state: "selected",
+      fieldKey: "YWJj",
+      text: "plain selection",
+    });
+  }
+});
+
 test(
   "isFocusedEditable maps the native verdicts, including the dormant-tree UNKNOWN",
   darwinOnly,

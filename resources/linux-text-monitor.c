@@ -10,7 +10,7 @@
  *   INITIAL_VALUE_B64:<base64> - Initial text field value (multiline)
  *   CHANGED:<text>        - Text field value after a change
  *   CHANGED_B64:<base64>  - Text field value after a change (multiline)
- *   EDITABLE              - Focused element in the active window of <pid> is
+ *   EDITABLE:<x>,<y>,<w>,<h>,<caret> - Focused element in the active window of <pid> is
  *                           writable with no live selection (--probe-editable <pid>)
  *   NOT_EDITABLE          - Focused element is not safely writable
  *   NO_ELEMENT            - Could not get focused element (with --probe-editable,
@@ -475,7 +475,15 @@ int main(int argc, char **argv) {
                     }
                     if (selection) g_free(selection);
                 }
-                if (editable) caret = atspi_text_get_caret_offset(probe_text, NULL);
+                if (editable) {
+                    GError *caret_error = NULL;
+                    caret = atspi_text_get_caret_offset(probe_text, &caret_error);
+                    if (caret_error) {
+                        g_error_free(caret_error);
+                        editable = 0;
+                        caret = -1;
+                    }
+                }
                 g_object_unref(probe_text);
             } else {
                 editable = 0;
@@ -483,8 +491,14 @@ int main(int argc, char **argv) {
         }
         /* Recheck the particular field, not just its owning window. */
         AtspiComponent *component = editable ? atspi_accessible_get_component_iface(focused) : NULL;
+        GError *extents_error = NULL;
         AtspiRect *rect = component ?
-            atspi_component_get_extents(component, ATSPI_COORD_TYPE_SCREEN, NULL) : NULL;
+            atspi_component_get_extents(component, ATSPI_COORD_TYPE_SCREEN, &extents_error) : NULL;
+        if (extents_error) {
+            g_error_free(extents_error);
+            g_free(rect);
+            rect = NULL;
+        }
         if (rect && rect->width > 0 && rect->height > 0 && caret >= 0)
             printf("EDITABLE:%d,%d,%d,%d,%d\n", rect->x, rect->y, rect->width, rect->height, caret);
         else

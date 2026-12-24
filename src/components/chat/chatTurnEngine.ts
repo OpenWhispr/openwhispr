@@ -531,6 +531,8 @@ export interface SendToAIOptions {
   onSkillPicked?: (skill: { name: string; displayName: string }) => void;
   /** The answer is typed at the user's caret in another app: ask for plain prose. */
   plainTextResponse?: boolean;
+  /** Keep desktop typing/launching tools withheld for this turn (e.g. bare "type ..." over a captured caret). */
+  suppressDesktopActions?: boolean;
   /** Per-request completion hook used to deliver a finished voice response. */
   onComplete?: (result: {
     assistantId: string;
@@ -542,6 +544,8 @@ export interface SendToAIOptions {
      */
     onlyRead: boolean;
   }) => void | Promise<void>;
+  /** Called when a turn finishes without invoking `onComplete` (error, abort, or empty reply). */
+  onSettled?: () => void;
   /**
    * Regenerates this reply in place (same message, same saved row) instead of
    * adding one. Sends and completed note writes stay with the reply.
@@ -1062,8 +1066,36 @@ export function createChatTurnEngine(
         inferenceScope === "dictationAgent" &&
         isDesktopControlAllowed(policy) &&
         Boolean(window.electronAPI?.desktopAgent?.openTarget);
+      // A model cannot open a window or type around the captured target
+      // checks. Keep launch/typing/handoff tools out of answers and drafts;
+      // Guide mode stays available for read-only observation & visual callouts.
+      const allowAppActions =
+        intent === "other" && !options?.plainTextResponse && !options?.suppressDesktopActions;
+      const allowDesktopActions = desktopAvailable && allowAppActions;
+      const directHandoff = allowAppActions ? requestedAppHandoff(userText) : undefined;
+      const priorAskUserHandoff = (() => {
+        if (!allowAppActions || directHandoff) return undefined;
+        let idx = allMessages.length - 1;
+        if (idx >= 0 && allMessages[idx]?.role === "user") idx -= 1;
+        const prevAssistant = idx >= 0 ? allMessages[idx] : undefined;
+        if (
+          prevAssistant?.role !== "assistant" ||
+          !prevAssistant.toolCalls?.some((call) => call.name === "ask_user")
+        ) {
+          return undefined;
+        }
+        for (let i = idx - 1; i >= 0; i--) {
+          if (allMessages[i]?.role === "user") {
+            return requestedAppHandoff(allMessages[i].content);
+          }
+        }
+        return undefined;
+      })();
+      const handoffTarget = directHandoff ?? priorAskUserHandoff;
       if (
         desktopAvailable &&
+        intent !== "panel" &&
+        intent !== "draft" &&
         llmMode === "local" &&
         !supportsTools &&
         !options?.selectedContext &&
@@ -1076,17 +1108,19 @@ export function createChatTurnEngine(
         });
         return;
       }
-      // A model cannot open a window or type around the captured target
-      // checks. Keep both tools out of the registry for answers and drafts.
-      const allowAppActions = intent === "other" && !options?.plainTextResponse;
-      const allowDesktopActions = desktopAvailable && allowAppActions;
-      const handoffTarget = allowAppActions ? requestedAppHandoff(userText) : undefined;
-      const desktopControlActive =
-        allowDesktopActions &&
+      const desktopControlModeActive =
+        desktopAvailable &&
         supportsTools &&
         canShareScreen() &&
         desktopMode.mode !== "assist" &&
         hasDesktopActionBridge;
+      const allowGuideAnnotations =
+        desktopControlModeActive &&
+        desktopMode.mode === "guide" &&
+        !options?.plainTextResponse &&
+        !options?.suppressDesktopActions;
+      const desktopControlActive =
+        desktopControlModeActive && (allowAppActions || allowGuideAnnotations);
       const localControl =
         desktopControlActive &&
         llmMode === "local" &&
@@ -1151,7 +1185,7 @@ export function createChatTurnEngine(
               inferenceScope,
             }
           : undefined;
-        const offerConnectableStubs = !desktopControlActive || CONNECT_INTENT_RE.test(userText);
+        const offerConnectableStubs = !desktopControlModeActive || CONNECT_INTENT_RE.test(userText);
         const connectors = connectorsAvailable
           ? {
               emailDraftTarget: currentEmailDraftTarget(),
@@ -1252,7 +1286,7 @@ export function createChatTurnEngine(
             })
           );
         }
-        if (allowDesktopActions) {
+        if (allowDesktopActions || desktopControlActive) {
           const desktopSession: { observationId?: string } = {};
           const desktopOptions = {
             desktopMode,
@@ -1260,7 +1294,9 @@ export function createChatTurnEngine(
             isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
             canSendScreenImage: canShareScreen,
           };
-          registry.register(createOpenDesktopTargetTool(desktopOptions));
+          if (allowDesktopActions) {
+            registry.register(createOpenDesktopTargetTool(desktopOptions));
+          }
           if (desktopControlActive) {
             registry.register(
               createDesktopActionTool({
@@ -1321,7 +1357,8 @@ export function createChatTurnEngine(
 
       // Named in the prompt so the model says how to turn a capability on
       // instead of claiming it can't; built for this send.
-      const showConnectableUnavailable = !desktopControlActive || CONNECT_INTENT_RE.test(userText);
+      const showConnectableUnavailable =
+        !desktopControlModeActive || CONNECT_INTENT_RE.test(userText);
       const unavailable = resolveUnavailableCapabilities({
         supportsTools,
         isSignedIn: settings.isSignedIn,
@@ -2141,6 +2178,7 @@ export function createChatTurnEngine(
             })
         : undefined;
 
+      let completedDelivered = false;
       try {
         // Saved before it streams, so the conversation shows a turn in progress.
         if (!replaced) await checkpoint();
@@ -2538,6 +2576,7 @@ export function createChatTurnEngine(
         saveReply();
         if (hasDeliverableContent) {
           const calls = currentToolCalls();
+          completedDelivered = true;
           await options?.onComplete?.({
             assistantId,
             content: fullContent,
@@ -2646,6 +2685,9 @@ export function createChatTurnEngine(
         }
       }
 
+      if (!completedDelivered) {
+        options?.onSettled?.();
+      }
       setAgentState("idle");
       completeToolActivity();
     }

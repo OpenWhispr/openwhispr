@@ -264,4 +264,21 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
   });
   assert.equal(calls.at(-1).includeScreenshot, true);
   assert.equal(calls.at(-1).captureId, "cap-prev-turn");
+
+  const countBeforeReject = calls.length;
+  const restrictedTool = createSendCaptureToAppTool({
+    allowsTarget: (name) => name === "Codex",
+    getActiveCaptureId: () => "cap-1",
+    getAutoSubmit: () => false,
+  });
+  const missingTarget = await restrictedTool.execute({ target: "   ", prompt: "Hello" });
+  assert.equal(missingTarget.success, false);
+  assert.equal(missingTarget.data.status, "invalid_target");
+  assert.equal(missingTarget.displayText, "Missing target app name.");
+
+  const unrequestedTarget = await restrictedTool.execute({ target: "Terminal", prompt: "Hello" });
+  assert.equal(unrequestedTarget.success, false);
+  assert.equal(unrequestedTarget.data.status, "invalid_target");
+  assert.match(unrequestedTarget.displayText, /Terminal/);
+  assert.equal(calls.length, countBeforeReject);
 });

@@ -2306,7 +2306,7 @@ declare global {
       pasteAtCapturedTarget?: (
         sessionId: string,
         text: string,
-        options?: { manual: boolean }
+        options?: { manual?: boolean }
       ) => Promise<{ success: boolean; code?: string }>;
       hideWindow: (options?: { onlyIfIdle?: boolean }) => Promise<void>;
       showDictationPanel: () => Promise<void>;

@@ -207,6 +207,173 @@ for (const selected of [false, true]) {
   }
 }
 
+test("assistant replaceSelectedText preserves selection_changed and modifiers_held codes without probing app context", async () => {
+  for (const [revalidation, expectedCode] of [
+    [{ status: "none", target: { kind: "mac-pid", pid: 42 } }, "selection_changed"],
+    [{ status: "unavailable", code: "modifiers_held" }, "modifiers_held"],
+  ]) {
+    let contextCalls = 0;
+    const { manager } = makeHarness({
+      selections: [{ state: "selected", text: "original", fieldKey: "one" }],
+    });
+    manager.textEditMonitor.getAppContext = async () => {
+      contextCalls += 1;
+      return { windowTitle: "Doc" };
+    };
+    const capture = await manager.captureSelectedText({ assistant: true });
+    assert.equal(contextCalls, 1);
+    manager._readCurrentSelection = async () => revalidation;
+    const result = await manager.replaceSelectedText(capture.sessionId, "Replacement");
+    assert.deepEqual(result, { success: false, code: expectedCode });
+    assert.equal(
+      contextCalls,
+      1,
+      "must not probe app context when selection is missing/unavailable"
+    );
+    assert.equal(manager.sessions.size, 0);
+  }
+});
+
+test("pasteAtCapturedTarget handles a webContents destroyed mid-probe cleanly", async () => {
+  let destroyed = false;
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  const originalRead = manager._readCurrentSelection.bind(manager);
+  manager._readCurrentSelection = async (...args) => {
+    const res = await originalRead(...args);
+    destroyed = true;
+    return res;
+  };
+  const webContents = {
+    isDestroyed: () => destroyed,
+    isFocused: () => {
+      if (destroyed) throw new TypeError("Object has been destroyed");
+      return false;
+    },
+  };
+  const result = await manager.pasteAtCapturedTarget(capture.sessionId, "Answer", { webContents });
+  assert.deepEqual(result, { success: false, code: "target_changed" });
+  assert.equal(manager.sessions.size, 0);
+});
+
+test("assistant caret tolerates macOS unread badge changes while rejecting real tab/window title switches", async () => {
+  const titles = ["(1) Slack - #general", "(2) Slack - #general", "(2) Slack - #general"];
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  manager.textEditMonitor.getAppContext = async () => ({ windowTitle: titles.shift() });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Answer"), {
+    success: true,
+  });
+
+  // Real tab/document change must still reject.
+  const tabTitles = ["Doc A", "Doc B"];
+  const { manager: m2 } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  m2.textEditMonitor.getAppContext = async () => ({ windowTitle: tabTitles.shift() });
+  const c2 = await m2.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await m2.pasteAtCapturedTarget(c2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
+test("Windows assistant caret rejects tab switches via window title and omits targetWindow restore", async () => {
+  const pastes = [];
+  const winTarget1 = { kind: "win-hwnd", id: "00001A2B" };
+  const winTarget2 = { kind: "win-hwnd", id: "00001A2B" };
+  const manager = new SelectionManager({
+    clipboardManager: {
+      runClipboardOperation: (op) => op(),
+      _pasteText: async (text, options) => {
+        pastes.push({ text, options });
+        return { pasted: true, restoreComplete: Promise.resolve() };
+      },
+    },
+    textEditMonitor: {
+      stopMonitoring: () => {},
+    },
+    platform: "win32",
+    now: () => 1000,
+  });
+  manager.lastTarget = winTarget1;
+  manager._targetTitles.set(winTarget1, "fileA.ts - Visual Studio Code");
+  manager._targetTitles.set(winTarget2, "fileA.ts - Visual Studio Code");
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget1,
+  });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(capture.status, "editable");
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget2,
+  });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Answer"), {
+    success: true,
+  });
+  assert.equal(pastes.length, 1);
+  assert.equal(
+    "targetWindow" in pastes[0].options,
+    false,
+    "assistant paste must fail closed, not restore"
+  );
+
+  // Now switch VS Code tab on the same HWND + RuntimeId.
+  const winTarget3 = { kind: "win-hwnd", id: "00001A2B" };
+  manager._targetTitles.set(winTarget3, "fileB.ts - Visual Studio Code");
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget1,
+  });
+  const c2 = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget3,
+  });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(c2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
+test("assistant paste declines when pasteResult.notRead resolves true", async () => {
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  manager.clipboardManager._pasteText = async () => ({
+    pasted: true,
+    notRead: Promise.resolve(true),
+    restoreComplete: Promise.resolve(),
+  });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Answer"), {
+    success: false,
+    code: "paste_failed",
+  });
+  assert.equal(manager.sessions.size, 0);
+});
+
 test("the editable probe only runs when the capture requests it", async () => {
   const { manager } = makeHarness({ selections: [{ state: "none", editable: true }] });
   manager._isTerminalPid = async () => {

@@ -45,11 +45,18 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
     async execute(args: Record<string, unknown>): Promise<ToolResult> {
       const target = typeof args.target === "string" ? args.target.trim() : "";
       const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
-      if (!target || !deps.allowsTarget(target)) {
+      if (!target) {
         return {
           success: false,
           data: { status: "invalid_target" },
-          displayText: "The request must name the destination app.",
+          displayText: "Missing target app name.",
+        };
+      }
+      if (!deps.allowsTarget(target)) {
+        return {
+          success: false,
+          data: { status: "invalid_target" },
+          displayText: `Target app "${target}" was not requested by the user.`,
         };
       }
 
