@@ -4429,3 +4429,25 @@ test("removing an external selection context chip releases its captured session"
   await React.act(async () => removeBtn.click());
   assert.deepEqual(released, ["ext-sel-1"]);
 });
+
+test("unconfirmed automatic paste in a dormant Chromium browser expands the panel instead of auto-hiding", async (t) => {
+  const view = await mountWindow(t, { platform: "darwin" });
+  let hides = 0;
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "chrome-typed-1" }),
+    pasteAtCapturedTarget: async () => ({ success: true, unconfirmed: true }),
+    cancelSelectionEdit: async () => {},
+    hideAgentWindow: async () => {
+      hides += 1;
+    },
+  });
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () => globalThis.__voice.callbacks.onTranscript("Type hello", "submit"));
+  const options = globalThis.__chat.sentOptions[0];
+  await React.act(async () =>
+    options.onComplete?.({ assistantId: "a-unconfirmed", content: "hello", onlyRead: true })
+  );
+  await view.settle();
+  assert.equal(hides, 0, "unconfirmed typed paste must not auto-hide the panel");
+  assert.equal(view.layout(), "modal", "panel expands so the reply stays accessible");
+});

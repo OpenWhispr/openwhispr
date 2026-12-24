@@ -25,6 +25,7 @@ const LINE_COPY_EDITOR_SIGNATURES = [
   "code", // VS Code and forks (VSCodium, code-oss)
   "cursor",
   "windsurf",
+  "antigravity",
   "notepad++",
   "sublime",
   "jetbrains",
@@ -308,10 +309,16 @@ class SelectionManager {
       if (!expectedTarget) {
         return { status: "unavailable", code: "target_unavailable" };
       }
-      const capture = await this._readCurrentSelection(expectedTarget, { probeEditable });
+      const capture = await this._readCurrentSelection(expectedTarget, {
+        probeEditable,
+        allowUnknown: options.assistant === true,
+      });
       if (capture.status === "editable") {
         // Older native helpers only confirmed that *some* field was editable.
-        if (options.assistant && !capture.fieldKey) {
+        // Dormant macOS Chromium/Electron apps explicitly report `unknown`
+        // (unverifiedEditable), which is only permitted for assistant sessions
+        // whose delivery requires an explicit placement command or manual click.
+        if (options.assistant && !capture.fieldKey && !capture.unverifiedEditable) {
           if (!this._warnedMissingFieldKey) {
             this._warnedMissingFieldKey = true;
             debugLogger.warn(
@@ -322,13 +329,20 @@ class SelectionManager {
           }
           return { status: "none" };
         }
+        const windowTitle = await this._targetWindowTitle(capture.target);
+        // Without a field key, windowTitle is the only guard against cross-tab
+        // or cross-channel pastes inside the same dormant-AX app.
+        if (capture.unverifiedEditable && !windowTitle) {
+          return { status: "none" };
+        }
         const sessionId = crypto.randomUUID();
         this.sessions.set(sessionId, {
           kind: "caret",
           ...(options.assistant ? { assistant: true } : {}),
+          ...(capture.unverifiedEditable ? { unverifiedEditable: true } : {}),
           fieldKey: capture.fieldKey,
           target: capture.target,
-          windowTitle: await this._targetWindowTitle(capture.target),
+          windowTitle,
           expiresAt: this.now() + SESSION_TTL_MS,
         });
         return { status: "editable", sessionId };
@@ -483,7 +497,10 @@ class SelectionManager {
         this.sessions.delete(sessionId);
         return this._declineAssistantPaste("target_changed");
       }
-      const current = await this._readCurrentSelection(session.target, { probeEditable: true });
+      const current = await this._readCurrentSelection(session.target, {
+        probeEditable: true,
+        allowUnknown: Boolean(session.unverifiedEditable),
+      });
       const windowTitle =
         current.status === "editable"
           ? await this._targetWindowTitle(current.target || session.target, { fresh: true })
@@ -506,7 +523,9 @@ class SelectionManager {
       // panel, can hold the keys while the app stays in front, so ⌘V would
       // land there.
       if (
-        current.fieldKey !== session.fieldKey ||
+        (session.unverifiedEditable
+          ? !session.windowTitle || !windowTitle || !current.unverifiedEditable
+          : current.fieldKey !== session.fieldKey) ||
         windowTitle !== session.windowTitle ||
         options.webContents?.isDestroyed?.() ||
         options.webContents?.isFocused()
@@ -551,7 +570,15 @@ class SelectionManager {
         }
         return this._declineAssistantPaste(code);
       }
-      return { success: true };
+      return {
+        success: true,
+        // Chromium typedBrowsers use Unicode CGEvent typing for single-line text,
+        // which cannot report PASTE_NOT_READ on a blank page; signal the renderer
+        // to keep the answer visible rather than auto-hiding the panel.
+        ...(session.unverifiedEditable && pasteResult?.method === "typed"
+          ? { unconfirmed: true }
+          : {}),
+      };
     } catch (error) {
       debugLogger.warn("Assistant response paste failed", { error: error.message }, "clipboard");
       return { success: false, code: "paste_failed", error: error.message };
@@ -575,7 +602,13 @@ class SelectionManager {
       const target = session.target;
       if (session.kind === "caret") {
         const field = await this._probeEditableField(target);
-        if (field.verdict !== "editable" || field.fieldKey !== session.fieldKey) return false;
+        if (session.unverifiedEditable) {
+          // A concrete fieldKey suddenly appearing on a previously dormant app
+          // signals focus moved to a native toolbar control (e.g. URL omnibox).
+          if (field.verdict !== "unknown") return false;
+        } else if (field.verdict !== "editable" || field.fieldKey !== session.fieldKey) {
+          return false;
+        }
       } else if (target.kind === "mac-pid" && session.fieldKey) {
         const selection = await this.textEditMonitor.getSelectedText(target.pid);
         if (selection.fieldKey !== session.fieldKey || selection.text !== session.text)
@@ -586,7 +619,13 @@ class SelectionManager {
           ? { kind: "mac-pid", pid: await this.textEditMonitor._readFrontmostPid() }
           : await this._probeTarget();
       if (!this._sameTarget(current, target)) return false;
-      if ((await this._targetWindowTitle(current || target)) !== session.windowTitle) return false;
+      const currentTitle = await this._targetWindowTitle(current || target);
+      if (
+        (session.unverifiedEditable && (!session.windowTitle || !currentTitle)) ||
+        currentTitle !== session.windowTitle
+      ) {
+        return false;
+      }
       return !webContents?.isDestroyed?.() && !webContents?.isFocused();
     } catch {
       return false;
@@ -651,7 +690,10 @@ class SelectionManager {
     return { status: "unavailable", code: "unsupported_platform" };
   }
 
-  async _readMacSelection(expectedTarget, { activate = false, probeEditable = false } = {}) {
+  async _readMacSelection(
+    expectedTarget,
+    { activate = false, probeEditable = false, allowUnknown = false } = {}
+  ) {
     const pid = expectedTarget?.pid || this.textEditMonitor?.lastTargetPid;
     if (!pid || !this.textEditMonitor?.getSelectedText) {
       return { status: "unavailable", code: "target_unavailable" };
@@ -686,10 +728,15 @@ class SelectionManager {
     // native read's "unknown" state) — so the read above cannot tell a
     // selection from an empty field. A synthetic copy still can — the same
     // route Windows and Linux take by default.
-    return this._readMacSelectionViaClipboard(pid, expectedTarget, probeEditable);
+    return this._readMacSelectionViaClipboard(pid, expectedTarget, probeEditable, { allowUnknown });
   }
 
-  async _readMacSelectionViaClipboard(pid, expectedTarget, probeEditable) {
+  async _readMacSelectionViaClipboard(
+    pid,
+    expectedTarget,
+    probeEditable,
+    { allowUnknown = false } = {}
+  ) {
     const binary = this.clipboardManager.resolveFastPasteBinary?.();
     if (!binary) return { status: "unavailable", code: "accessibility_unavailable" };
 
@@ -721,7 +768,9 @@ class SelectionManager {
     ) {
       return { status: "none", target: capture.target };
     }
-    return this._markEditableCaret(capture, capture.target || expectedTarget, probeEditable);
+    return this._markEditableCaret(capture, capture.target || expectedTarget, probeEditable, {
+      allowUnknown,
+    });
   }
 
   _runCopyHelper(binary, args) {
@@ -860,7 +909,7 @@ class SelectionManager {
     );
   }
 
-  async _markEditableCaret(capture, target, probeEditable) {
+  async _markEditableCaret(capture, target, probeEditable, { allowUnknown = false } = {}) {
     if (!probeEditable || capture.status !== "none" || !target) return capture;
     // Generated text pasted into a shell executes on its embedded newlines, so
     // a terminal target never becomes a caret destination — the same rule the
@@ -873,9 +922,18 @@ class SelectionManager {
       "clipboard"
     );
     if (verdict === "editable") return { status: "editable", target, fieldKey };
-    // An empty copy cannot distinguish a caret from an integrated terminal or
-    // a page without an input; it can also hide a selection matching the clipboard.
-    // Unknown accessibility must keep the panel fallback, including on revalidation.
+    // Chromium/Electron apps on macOS keep their AX tree dormant unless
+    // screen-reader mode is forced, so the probe returns "unknown" (distinct
+    // from "not_editable", which still catches password fields and non-text
+    // native elements). Assistant sessions only auto-paste on explicit user
+    // placement commands or manual Insert clicks (matching dictation's explicit
+    // behavior in IDEs with integrated terminals), require a non-empty matching
+    // window title and empty selection, verify PASTE_READ on ⌘V targets, and
+    // keep the panel open when Chromium typedBrowsers use unconfirmed typing.
+    if (allowUnknown && this.platform === "darwin" && verdict === "unknown") {
+      return { status: "editable", target, unverifiedEditable: true };
+    }
+    // Non-assistant callers keep the panel fallback when AX cannot verify a field.
     return capture;
   }
 

@@ -400,3 +400,22 @@ test("startMonitoring skips the native monitor for a cached PID", darwinOnly, ()
   assert.equal(m.currentOriginalText, null);
   assert.equal(m.process, null);
 });
+
+test(
+  "isFocusedEditable appends --once for a PID already cached as dormant AX on macOS",
+  darwinOnly,
+  async () => {
+    const m = new TextEditMonitor();
+    m.resolveBinary = () => ({
+      command: "/bin/sh",
+      args: [
+        "-c",
+        'if [ "$0" = "--editable-target" ] && [ "$1" = "42" ] && [ "$2" = "--once" ]; then echo UNKNOWN; else echo NOT_EDITABLE; fi',
+      ],
+    });
+
+    assert.equal(await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }), "not_editable");
+    m._nativeSelectionUnsupportedPids.add(42);
+    assert.equal(await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }), "unknown");
+  }
+);
