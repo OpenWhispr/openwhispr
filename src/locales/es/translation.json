@@ -2866,6 +2866,10 @@
         "invalidName": "Los nombres de cabecera no pueden contener espacios, dos puntos ni otros separadores.",
         "reserved": "OpenWhispr ya establece esta cabecera.",
         "invalidValue": "Este valor tiene un carácter que una cabecera no admite, como una comilla tipográfica."
+      },
+      "convertToWav": {
+        "title": "Convertir audio a WAV (16 kHz mono)",
+        "description": "Recodificar las grabaciones antes de subirlas cuando un servidor rechace WebM/Opus (p. ej., llama-server)."
       }
     },
     "workspace": {

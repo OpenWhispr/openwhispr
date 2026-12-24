@@ -2814,6 +2814,10 @@
         "invalidName": "標頭名稱不能包含空格、冒號或其他分隔符號。",
         "reserved": "OpenWhispr 會自行設定此標頭。",
         "invalidValue": "此值包含標頭無法攜帶的字元，例如彎引號。"
+      },
+      "convertToWav": {
+        "title": "將音訊轉換為 WAV（16 kHz 單聲道）",
+        "description": "當伺服器拒絕 WebM/Opus（例如 llama-server）時，於上傳前重新編碼錄音。"
       }
     },
     "workspace": {

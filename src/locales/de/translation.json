@@ -3586,6 +3586,10 @@
         "invalidName": "Headernamen dürfen keine Leerzeichen, Doppelpunkte oder andere Trennzeichen enthalten.",
         "reserved": "Diesen Header setzt OpenWhispr selbst.",
         "invalidValue": "Dieser Wert enthält ein Zeichen, das ein Header nicht übertragen kann, etwa ein typografisches Anführungszeichen."
+      },
+      "convertToWav": {
+        "title": "Audio in WAV (16 kHz Mono) konvertieren",
+        "description": "Aufnahmen vor dem Hochladen neu kodieren, wenn ein Server WebM/Opus ablehnt (z. B. llama-server)."
       }
     },
     "enterpriseCheckout": {

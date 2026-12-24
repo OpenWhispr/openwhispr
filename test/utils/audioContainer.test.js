@@ -38,6 +38,42 @@ test("only the custom provider re-encodes, and only for containers a WAV/MP3/FLA
   // misleading "re-encode failed" warning.
   assert.equal(needsWavConversion("custom", "audio/webm", 0), false);
   assert.equal(needsWavConversion("custom", "audio/webm", 1024), true);
+
+  // Explicit per-endpoint override: Self-Hosted can opt in while Custom can opt out.
+  assert.equal(needsWavConversion("self-hosted", "audio/webm", 1024, { convertToWav: true }), true);
+  assert.equal(needsWavConversion("self-hosted", "audio/wav", 1024, { convertToWav: true }), false);
+  assert.equal(needsWavConversion("custom", "audio/webm", 1024, { convertToWav: false }), false);
+});
+
+test("shouldConvertRouteToWav applies Custom-on / Self-Hosted-off defaults and overrides", async () => {
+  const { shouldConvertRouteToWav } = await load();
+
+  assert.equal(shouldConvertRouteToWav("custom"), true);
+  assert.equal(shouldConvertRouteToWav("custom", { customTranscriptionConvertToWav: true }), true);
+  assert.equal(
+    shouldConvertRouteToWav("custom", { customTranscriptionConvertToWav: false }),
+    false
+  );
+
+  assert.equal(shouldConvertRouteToWav("self-hosted"), false);
+  assert.equal(
+    shouldConvertRouteToWav("self-hosted", { remoteTranscriptionConvertToWav: false }),
+    false
+  );
+  assert.equal(
+    shouldConvertRouteToWav("self-hosted", { remoteTranscriptionConvertToWav: true }),
+    true
+  );
+
+  for (const provider of ["openai", "groq", "mistral", "xai", "gemini", undefined]) {
+    assert.equal(
+      shouldConvertRouteToWav(provider, {
+        remoteTranscriptionConvertToWav: true,
+        customTranscriptionConvertToWav: true,
+      }),
+      false
+    );
+  }
 });
 
 test("downmixToMono averages channels and passes mono through untouched", async () => {

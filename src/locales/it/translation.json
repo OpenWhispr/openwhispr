@@ -2814,6 +2814,10 @@
         "invalidName": "I nomi delle intestazioni non possono contenere spazi, due punti o altri separatori.",
         "reserved": "OpenWhispr imposta già questa intestazione.",
         "invalidValue": "Questo valore contiene un carattere che un'intestazione non può trasportare, come una virgoletta curva."
+      },
+      "convertToWav": {
+        "title": "Converti audio in WAV (16 kHz mono)",
+        "description": "Ricodifica le registrazioni prima del caricamento quando un server rifiuta WebM/Opus (es. llama-server)."
       }
     },
     "workspace": {

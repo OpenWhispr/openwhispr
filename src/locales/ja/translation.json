@@ -2814,6 +2814,10 @@
         "invalidName": "ヘッダー名にスペース、コロン、その他の区切り文字は使えません。",
         "reserved": "このヘッダーは OpenWhispr が自動で設定します。",
         "invalidValue": "この値には、ヘッダーで送れない文字（曲がった引用符など）が含まれています。"
+      },
+      "convertToWav": {
+        "title": "音声を WAV（16 kHz モノラル）に変換",
+        "description": "サーバーが WebM/Opus を受け付けない場合（llama-server など）、アップロード前に録音を再エンコードします。"
       }
     },
     "workspace": {

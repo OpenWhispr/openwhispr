@@ -12186,8 +12186,25 @@ class IPCHandlers {
             : undefined;
         const { resolveTranscriptionRoute, batchTranscriptionHttpError } =
           await import("./transcriptionRoute.ts");
+        const { shouldConvertRouteToWav } = await import("../utils/audioContainer.ts");
         assertRetryCurrent();
         const { convertBufferToWav, isWavFormat } = require("./ffmpegUtils");
+        const prepareRetryUpload = async () => {
+          const upload = { buffer, contentType: "audio/webm", fileName: "audio.webm" };
+          if (!shouldConvertRouteToWav(route.provider, settings)) return upload;
+          if (!buffer.length || isWavFormat(buffer)) return upload;
+          try {
+            const wavBuffer = await convertBufferToWav(buffer, { signal });
+            if (route.sizeCapBytes == null || wavBuffer.length <= route.sizeCapBytes) {
+              return { buffer: wavBuffer, contentType: "audio/wav", fileName: "audio.wav" };
+            }
+          } catch (conversionError) {
+            debugLogger.warn("WAV re-encode failed on retry; uploading stored container", {
+              error: conversionError?.message,
+            });
+          }
+          return upload;
+        };
         // Renderer pre-flight owns policy; retry re-routes stored audio through
         // whatever is selected NOW.
         const retryPolicy = productPolicyState(
@@ -12252,8 +12269,14 @@ class IPCHandlers {
             model: route.deployment,
           };
         } else if (route.transport === "http-batch" && route.provider === "self-hosted") {
+          const {
+            buffer: uploadBuffer,
+            contentType: uploadType,
+            fileName: uploadName,
+          } = await prepareRetryUpload();
+          assertRetryCurrent();
           const formData = new FormData();
-          formData.append("file", new Blob([buffer], { type: "audio/webm" }), "audio.webm");
+          formData.append("file", new Blob([uploadBuffer], { type: uploadType }), uploadName);
           if (route.model) {
             formData.append("model", route.model);
           }
@@ -12510,32 +12533,14 @@ class IPCHandlers {
             });
           }
 
-          // The renderer re-encodes WebM before uploading to a Custom endpoint
-          // (src/utils/audioContainer.ts); retries re-upload stored audio from
-          // the main process, so without the same step here every retry of a
-          // dictation that failed for that reason fails again -- which is the
-          // exact recovery a user reaches for after hitting it.
-          let uploadBuffer = buffer;
-          let uploadType = "audio/webm";
-          let uploadName = "audio.webm";
-          if (provider === "custom" && buffer.length && !isWavFormat(buffer)) {
-            try {
-              const wavBuffer = await convertBufferToWav(buffer, { signal });
-              // Match fresh dictation: PCM expansion must not break an upload
-              // that the endpoint could accept in its original container.
-              if (wavBuffer.length <= route.sizeCapBytes) {
-                uploadBuffer = wavBuffer;
-                uploadType = "audio/wav";
-                uploadName = "audio.wav";
-              }
-            } catch (conversionError) {
-              // Fail open, matching the renderer: an unconverted retry is no
-              // worse than today's behaviour.
-              debugLogger.warn("WAV re-encode failed on retry; uploading stored container", {
-                error: conversionError?.message,
-              });
-            }
-          }
+          // The renderer re-encodes WebM before uploading when WAV compatibility
+          // is enabled for Custom/Self-Hosted; retries re-upload stored audio
+          // from the main process and share the same setting.
+          const {
+            buffer: uploadBuffer,
+            contentType: uploadType,
+            fileName: uploadName,
+          } = await prepareRetryUpload();
 
           assertRetryCurrent();
           const formData = new FormData();
@@ -20196,6 +20201,7 @@ class IPCHandlers {
           transcriptionMode,
           remoteTranscriptionUrl,
           remoteTranscriptionModel,
+          convertToWav,
           managed,
         } = {}
       ) => {
@@ -20348,7 +20354,15 @@ class IPCHandlers {
               return { success: true, ...transcription, provider: route.provider };
             }
 
-            const upload = await prepareProviderUpload(sourcePath, { signal });
+            const { shouldConvertRouteToWav } = await import("../utils/audioContainer.ts");
+            const shouldConvertUploadToWav = shouldConvertRouteToWav(route.provider, {
+              remoteTranscriptionConvertToWav: convertToWav,
+              customTranscriptionConvertToWav: convertToWav,
+            });
+            const upload = await prepareProviderUpload(sourcePath, {
+              signal,
+              convertToWav: shouldConvertUploadToWav,
+            });
             cleanupUpload = upload.cleanup;
             signal.throwIfAborted();
             const realByok = upload.path;

@@ -3592,6 +3592,10 @@
         "invalidName": "Un nom d’en-tête ne peut contenir ni espaces, ni deux-points, ni autres séparateurs.",
         "reserved": "OpenWhispr définit lui-même cet en-tête.",
         "invalidValue": "Cette valeur contient un caractère qu’un en-tête ne peut pas transmettre, comme un guillemet typographique."
+      },
+      "convertToWav": {
+        "title": "Convertir l’audio en WAV (16 kHz mono)",
+        "description": "Réencoder les enregistrements avant l’envoi lorsqu’un serveur refuse WebM/Opus (par ex. llama-server)."
       }
     },
     "enterpriseCheckout": {

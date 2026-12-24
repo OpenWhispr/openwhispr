@@ -221,3 +221,94 @@ test("prepareProviderUpload removes any partial temp MP3 on conversion failure o
   assert.equal(createdPaths.length, 2);
   assert.equal(fs.existsSync(createdPaths[1]), false, "partial MP3 removed on abort");
 });
+
+test("prepareProviderUpload with convertToWav keeps WAV/MP3/FLAC and converts other containers to WAV", async (t) => {
+  const Module = require("node:module");
+  const { createAbortError } = require("../../src/helpers/abortError");
+  const uploadModulePath = require.resolve("../../src/helpers/providerUploadAudio");
+  const originalLoad = Module._load;
+  const dir = makeTempDir(t);
+  const wavCalls = [];
+  let failureMode = null;
+
+  delete require.cache[uploadModulePath];
+  Module._load = function loadWithMocks(request, parent, isMain) {
+    if (parent?.filename === uploadModulePath && request === "./safeTempDir") {
+      return { getSafeTempDir: () => dir };
+    }
+    if (parent?.filename === uploadModulePath && request === "./ffmpegUtils") {
+      return {
+        convertToMp3: async () => {
+          throw new Error("should not convert to MP3 when convertToWav is enabled");
+        },
+        convertToWav: async (source, outputPath, options) => {
+          wavCalls.push({ source, outputPath, options });
+          fs.writeFileSync(outputPath, "RIFF....WAVEfmt ");
+          if (failureMode === "error") throw new Error("FFmpeg exited with code 1");
+          if (failureMode === "abort") throw createAbortError();
+        },
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+    delete require.cache[uploadModulePath];
+  });
+
+  const { prepareProviderUpload: isolatedPrepare, providerContentType: isolatedMime } = require(
+    uploadModulePath
+  );
+
+  for (const ext of ["wav", "mp3", "flac"]) {
+    const nativeFile = path.join(dir, `clip.${ext}`);
+    fs.writeFileSync(nativeFile, "bytes");
+    const upload = await isolatedPrepare(nativeFile, { convertToWav: true });
+    assert.equal(upload.path, nativeFile, `${ext} passes through untouched`);
+    upload.cleanup();
+  }
+  assert.equal(wavCalls.length, 0);
+
+  for (const ext of ["webm", "ogg", "m4a"]) {
+    const source = path.join(dir, `clip.${ext}`);
+    fs.writeFileSync(source, "bytes");
+    const upload = await isolatedPrepare(source, { convertToWav: true });
+    assert.notEqual(upload.path, source);
+    assert.equal(path.extname(upload.path), ".wav");
+    assert.equal(isolatedMime(upload.path), "audio/wav");
+    upload.cleanup();
+    assert.equal(fs.existsSync(upload.path), false, `temp WAV cleaned up for ${ext}`);
+    assert.ok(fs.existsSync(source), `${ext} source untouched`);
+  }
+  assert.equal(wavCalls.length, 3);
+  assert.deepEqual(
+    wavCalls.map((c) => ({ sampleRate: c.options.sampleRate, channels: c.options.channels })),
+    [
+      { sampleRate: 16000, channels: 1 },
+      { sampleRate: 16000, channels: 1 },
+      { sampleRate: 16000, channels: 1 },
+    ]
+  );
+
+  const brokenWebm = path.join(dir, "broken.webm");
+  fs.writeFileSync(brokenWebm, "bytes");
+  failureMode = "error";
+  const fallback = await isolatedPrepare(brokenWebm, { convertToWav: true });
+  assert.equal(fallback.path, brokenWebm, "native container falls open to source on WAV error");
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed on fallback");
+
+  const brokenMov = path.join(dir, "broken.mov");
+  fs.writeFileSync(brokenMov, "bytes");
+  await assert.rejects(isolatedPrepare(brokenMov, { convertToWav: true }), {
+    message: "FFmpeg exited with code 1",
+  });
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed on error");
+
+  failureMode = "abort";
+  const controller = new AbortController();
+  await assert.rejects(
+    isolatedPrepare(brokenWebm, { convertToWav: true, signal: controller.signal }),
+    { name: "AbortError" }
+  );
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed on abort");
+});

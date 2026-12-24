@@ -28,7 +28,7 @@ import {
   getProviderLanguageHint,
   getWhisperLanguageHint,
 } from "../utils/languageSupport";
-import { convertToWav, needsWavConversion } from "../utils/audioContainer";
+import { convertToWav, needsWavConversion, shouldConvertRouteToWav } from "../utils/audioContainer";
 import { closeAudioContextQuietly, resumeAudioContextWithTimeout } from "../utils/audioContext";
 import { analyserRms } from "../utils/audioLevel";
 import {
@@ -5416,23 +5416,29 @@ class AudioManager {
         };
       }
 
-      // Some Custom endpoints decode the upload and reject anything that isn't
-      // WAV/MP3/FLAC (Azure MAI-Transcribe via OpenRouter, for one), which
-      // Chromium's WebM/Opus recordings always are. Re-encode for those rather
-      // than failing the dictation; a conversion failure falls through to the
-      // original bytes so this can only widen what works.
+      // Some Custom or Self-Hosted endpoints decode the upload and reject anything
+      // that isn't WAV/MP3/FLAC (Azure MAI-Transcribe via OpenRouter or
+      // llama.cpp's llama-server), which Chromium's WebM/Opus recordings always
+      // are. Re-encode when enabled for the active route; a conversion failure
+      // falls through to the original bytes so this can only widen what works.
       let uploadAudio = optimizedAudio;
-      if (needsWavConversion(provider, optimizedAudio.type, optimizedAudio.size)) {
+      const wavConversionEnabled = shouldConvertRouteToWav(route.provider, apiSettings);
+      if (
+        needsWavConversion(route.provider, optimizedAudio.type, optimizedAudio.size, {
+          convertToWav: wavConversionEnabled,
+        })
+      ) {
         try {
           const wavAudio = await convertToWav(optimizedAudio);
-          // Keep compressed recordings usable on endpoints that already accept
-          // them when PCM expansion would exceed the upload limit.
-          if (wavAudio.size <= byokFileSizeLimit(provider)) {
+          // Keep compressed recordings usable on size-capped endpoints when
+          // PCM expansion would exceed the upload limit.
+          if (route.sizeCapBytes == null || wavAudio.size <= route.sizeCapBytes) {
             uploadAudio = wavAudio;
           }
           logger.debug(
-            "Prepared recording for custom endpoint",
+            "Prepared recording for endpoint",
             {
+              provider: route.provider,
               fromType: optimizedAudio.type,
               fromSize: optimizedAudio.size,
               toType: uploadAudio.type,

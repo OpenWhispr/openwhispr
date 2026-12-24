@@ -24,12 +24,40 @@ const TARGET_SAMPLE_RATE = 16000;
 // uploaded and rejected.
 const ACCEPTED_CONTAINERS = ["wav", "x-wav", "wave", "mpeg", "mp3", "flac"];
 
+export interface WavConversionSettings {
+  remoteTranscriptionConvertToWav?: boolean;
+  customTranscriptionConvertToWav?: boolean;
+}
+
+export interface NeedsWavConversionOptions {
+  convertToWav?: boolean;
+}
+
+// Custom endpoints historically opted into WAV re-encoding by default because
+// several OpenAI-compatible gateways reject WebM/Opus; Self-Hosted keeps
+// raw Opus off by default unless explicitly enabled per endpoint.
+export function shouldConvertRouteToWav(
+  provider: string | undefined,
+  settings?: WavConversionSettings
+): boolean {
+  if (provider === "self-hosted") {
+    return settings?.remoteTranscriptionConvertToWav === true;
+  }
+  if (provider === "custom") {
+    return settings?.customTranscriptionConvertToWav !== false;
+  }
+  return false;
+}
+
 export function needsWavConversion(
   provider: string | undefined,
   mimeType: string | undefined,
-  size?: number
+  size?: number,
+  options?: NeedsWavConversionOptions
 ): boolean {
-  if (provider !== "custom") return false;
+  const enabled =
+    options?.convertToWav !== undefined ? options.convertToWav : provider === "custom";
+  if (!enabled) return false;
   // An empty recording has nothing to decode; converting it would only turn a
   // silent no-op into a spurious "re-encode failed" warning.
   if (size === 0) return false;

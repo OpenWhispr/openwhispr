@@ -2814,6 +2814,10 @@
         "invalidName": "请求头名称不能包含空格、冒号或其他分隔符。",
         "reserved": "OpenWhispr 会自行设置此请求头。",
         "invalidValue": "此值包含请求头无法携带的字符，例如弯引号。"
+      },
+      "convertToWav": {
+        "title": "将音频转换为 WAV（16 kHz 单声道）",
+        "description": "当服务器拒绝 WebM/Opus（例如 llama-server）时，上传前重新编码录音。"
       }
     },
     "workspace": {

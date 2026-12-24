@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { convertToMp3 } = require("./ffmpegUtils");
+const { convertToMp3, convertToWav: convertFileToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
 
 // Containers every transcription provider we post to accepts as-is. Anything
@@ -19,6 +19,11 @@ const AUDIO_MIME_TYPES = {
   opus: "audio/ogg",
 };
 
+// Subset accepted natively by WAV/MP3/FLAC-only servers (e.g. llama-server).
+// Containers outside this set (.webm, .ogg, .m4a, .aac, .mov, etc.) convert to
+// 16 kHz mono WAV when WAV compatibility mode is enabled.
+const WAV_COMPATIBLE_EXTENSIONS = new Set(["wav", "mp3", "flac"]);
+
 function uploadExtension(filePath) {
   return path.extname(filePath).slice(1).toLowerCase();
 }
@@ -27,30 +32,64 @@ function providerContentType(filePath) {
   return AUDIO_MIME_TYPES[uploadExtension(filePath)] || "audio/mpeg";
 }
 
-// Resolves to the path to upload plus a cleanup for any temp file it created.
-async function prepareProviderUpload(sourcePath, { signal } = {}) {
-  if (Object.hasOwn(AUDIO_MIME_TYPES, uploadExtension(sourcePath))) {
-    return { path: sourcePath, cleanup() {} };
-  }
-
-  const mp3Path = path.join(
+async function transcodeToTempFile(sourcePath, targetExt, transcodeFn, signal) {
+  const tempPath = path.join(
     getSafeTempDir(),
-    `ow-upload-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.mp3`
+    `ow-upload-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${targetExt}`
   );
   try {
-    await convertToMp3(sourcePath, mp3Path, { signal });
+    await transcodeFn(sourcePath, tempPath, signal);
   } catch (error) {
     try {
-      fs.rmSync(mp3Path, { force: true });
+      fs.rmSync(tempPath, { force: true });
     } catch {}
     throw error;
   }
   return {
-    path: mp3Path,
+    path: tempPath,
     cleanup() {
-      fs.rmSync(mp3Path, { force: true });
+      fs.rmSync(tempPath, { force: true });
     },
   };
+}
+
+// Resolves to the path to upload plus a cleanup for any temp file it created.
+async function prepareProviderUpload(sourcePath, { signal, convertToWav = false } = {}) {
+  const ext = uploadExtension(sourcePath);
+  const nativeContainer = Object.hasOwn(AUDIO_MIME_TYPES, ext);
+  if (convertToWav) {
+    if (WAV_COMPATIBLE_EXTENSIONS.has(ext)) {
+      return { path: sourcePath, cleanup() {} };
+    }
+    try {
+      return await transcodeToTempFile(
+        sourcePath,
+        "wav",
+        (input, output, abortSignal) =>
+          convertFileToWav(input, output, { sampleRate: 16000, channels: 1, signal: abortSignal }),
+        signal
+      );
+    } catch (error) {
+      // Fail open on already-uploadable containers (matching live dictation and
+      // retry) unless the caller cancelled, while still failing loudly for
+      // non-native media like .mov that providers cannot ingest raw.
+      if (nativeContainer && error?.name !== "AbortError") {
+        return { path: sourcePath, cleanup() {} };
+      }
+      throw error;
+    }
+  }
+
+  if (nativeContainer) {
+    return { path: sourcePath, cleanup() {} };
+  }
+
+  return transcodeToTempFile(
+    sourcePath,
+    "mp3",
+    (input, output, abortSignal) => convertToMp3(input, output, { signal: abortSignal }),
+    signal
+  );
 }
 
 module.exports = { AUDIO_MIME_TYPES, providerContentType, prepareProviderUpload };

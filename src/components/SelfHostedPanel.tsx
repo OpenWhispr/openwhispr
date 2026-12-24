@@ -11,6 +11,7 @@ import { withHttpsScheme } from "../utils/urlUtils";
 import { Button } from "./ui/button";
 import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
 import { ProviderCheckField } from "./ui/ProviderCheckField";
+import { Toggle } from "./ui/toggle";
 import { usePanelVisible } from "./ui/usePanelVisible";
 
 interface SelfHostedPanelProps {
@@ -22,6 +23,9 @@ interface SelfHostedPanelProps {
   /** This server's custom HTTP headers, editable when `onHeadersChange` is given. */
   headers?: SelfHostedSttHeader[];
   onHeadersChange?: (headers: SelfHostedSttHeader[]) => void;
+  /** Re-encode non-WAV/MP3/FLAC recordings to 16 kHz mono WAV before upload. */
+  convertToWav?: boolean;
+  onConvertToWavChange?: (enabled: boolean) => void;
 }
 
 export default function SelfHostedPanel({
@@ -32,6 +36,8 @@ export default function SelfHostedPanel({
   onModelChange,
   headers,
   onHeadersChange,
+  convertToWav,
+  onConvertToWavChange,
 }: SelfHostedPanelProps) {
   const { t } = useTranslation();
   const urlHold = useFocusHold();
@@ -209,6 +215,38 @@ export default function SelfHostedPanel({
           </Button>
         </div>
       )}
+      {onConvertToWavChange && (
+        <ConvertToWavToggleRow checked={Boolean(convertToWav)} onChange={onConvertToWavChange} />
+      )}
+    </div>
+  );
+}
+
+export function ConvertToWavToggleRow({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div className="flex items-start justify-between gap-3 pt-1">
+      <div className="min-w-0 space-y-0.5">
+        <p className="text-xs font-medium text-primary">
+          {t("settingsPage.selfHosted.convertToWav.title")}
+        </p>
+        <p className="text-xs text-secondary">
+          {t("settingsPage.selfHosted.convertToWav.description")}
+        </p>
+      </div>
+      <Toggle
+        ariaLabel={t("settingsPage.selfHosted.convertToWav.title")}
+        checked={checked}
+        onChange={onChange}
+        size="sm"
+      />
     </div>
   );
 }
