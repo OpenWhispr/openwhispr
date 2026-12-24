@@ -55,7 +55,13 @@ function getMelFilterbank() {
           ? (mel - leftMel) / (centerMel - leftMel)
           : (rightMel - mel) / (rightMel - centerMel);
     }
-    _melFilterbank[m] = filter;
+    // Each triangle covers a few bins; the rest of its row is zeros.
+    const start = filter.findIndex((weight) => weight !== 0);
+    const end = filter.findLastIndex((weight) => weight !== 0) + 1;
+    _melFilterbank[m] = {
+      start: Math.max(0, start),
+      weights: filter.slice(Math.max(0, start), end),
+    };
   }
 
   return _melFilterbank;
@@ -72,12 +78,12 @@ function getPoveyWindow() {
   return _poveyWindow;
 }
 
-function realFFT(frame) {
+let _fftTables = null;
+function getFftTables() {
+  if (_fftTables) return _fftTables;
   const n = FBANK_FFT_SIZE;
-  const re = new Float64Array(n);
-  const im = new Float64Array(n);
-  for (let i = 0; i < frame.length && i < n; i++) re[i] = frame[i];
 
+  const bitReversed = new Uint16Array(n);
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
     while (j & bit) {
@@ -85,36 +91,66 @@ function realFFT(frame) {
       bit >>= 1;
     }
     j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
+    bitReversed[i] = j;
+  }
+
+  // Twiddles of the stage with half-length h sit at h..2h-1. They come from the
+  // repeated multiplication the FFT used to do inline, not from Math.cos per entry:
+  // that differs in the last bits, and features must not change (EMBEDDING_VERSION).
+  const twiddleRe = new Float64Array(n);
+  const twiddleIm = new Float64Array(n);
+  for (let half = 1; half < n; half <<= 1) {
+    const angle = (-2 * Math.PI) / (half * 2);
+    const wRe = Math.cos(angle);
+    const wIm = Math.sin(angle);
+    let curRe = 1;
+    let curIm = 0;
+    for (let j = 0; j < half; j++) {
+      twiddleRe[half + j] = curRe;
+      twiddleIm[half + j] = curIm;
+      const tmpRe = curRe * wRe - curIm * wIm;
+      curIm = curRe * wIm + curIm * wRe;
+      curRe = tmpRe;
     }
   }
 
-  for (let len = 2; len <= n; len <<= 1) {
-    const angle = (-2 * Math.PI) / len;
-    const wRe = Math.cos(angle);
-    const wIm = Math.sin(angle);
-    for (let i = 0; i < n; i += len) {
-      let curRe = 1;
-      let curIm = 0;
-      for (let j = 0; j < len / 2; j++) {
-        const uRe = re[i + j];
-        const uIm = im[i + j];
-        const vRe = re[i + j + len / 2] * curRe - im[i + j + len / 2] * curIm;
-        const vIm = re[i + j + len / 2] * curIm + im[i + j + len / 2] * curRe;
-        re[i + j] = uRe + vRe;
-        im[i + j] = uIm + vIm;
-        re[i + j + len / 2] = uRe - vRe;
-        im[i + j + len / 2] = uIm - vIm;
-        const tmpRe = curRe * wRe - curIm * wIm;
-        curIm = curRe * wIm + curIm * wRe;
-        curRe = tmpRe;
+  _fftTables = {
+    bitReversed,
+    twiddleRe,
+    twiddleIm,
+    re: new Float64Array(n),
+    im: new Float64Array(n),
+    powerSpectrum: new Float32Array(n / 2 + 1),
+  };
+  return _fftTables;
+}
+
+// The returned spectrum is reused by the next call.
+function realFFT(frame) {
+  const n = FBANK_FFT_SIZE;
+  const { bitReversed, twiddleRe, twiddleIm, re, im, powerSpectrum } = getFftTables();
+  re.fill(0);
+  im.fill(0);
+  for (let i = 0; i < frame.length; i++) re[bitReversed[i]] = frame[i];
+
+  for (let half = 1; half < n; half <<= 1) {
+    for (let i = 0; i < n; i += half * 2) {
+      for (let j = 0; j < half; j++) {
+        const a = i + j;
+        const b = a + half;
+        const wRe = twiddleRe[half + j];
+        const wIm = twiddleIm[half + j];
+        const vRe = re[b] * wRe - im[b] * wIm;
+        const vIm = re[b] * wIm + im[b] * wRe;
+        re[b] = re[a] - vRe;
+        im[b] = im[a] - vIm;
+        re[a] += vRe;
+        im[a] += vIm;
       }
     }
   }
 
   const numBins = n / 2 + 1;
-  const powerSpectrum = new Float32Array(numBins);
   for (let i = 0; i < numBins; i++) {
     powerSpectrum[i] = re[i] * re[i] + im[i] * im[i];
   }
@@ -155,9 +191,9 @@ function computeFbank(samples) {
     const power = realFFT(frame);
     for (let m = 0; m < FBANK_NUM_MELS; m++) {
       let energy = 0;
-      const filter = melBank[m];
-      for (let k = 0; k < power.length; k++) {
-        energy += filter[k] * power[k];
+      const { start, weights } = melBank[m];
+      for (let k = 0; k < weights.length; k++) {
+        energy += weights[k] * power[start + k];
       }
       features[f * FBANK_NUM_MELS + m] = Math.log(Math.max(energy, FBANK_ENERGY_FLOOR));
     }

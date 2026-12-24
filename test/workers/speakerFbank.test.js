@@ -76,3 +76,10 @@ test("produces finite features (no NaN/Inf) including on silence", () => {
     }
   }
 });
+
+test("an utterance leaves nothing behind for the next one", () => {
+  const quiet = makeSignal(0.5, 1e-3);
+  const first = computeFbank(quiet).features;
+  computeFbank(makeSignal(1, 0.9));
+  assert.deepStrictEqual(computeFbank(quiet).features, first);
+});
