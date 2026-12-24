@@ -17049,7 +17049,12 @@ class IPCHandlers {
       ]);
     };
 
-    const connectDictationStreaming = async (event, options, capture) => {
+    const connectDictationStreaming = async (
+      event,
+      options,
+      capture,
+      { cancelOnStop = false } = {}
+    ) => {
       // Older renderers did not label the OpenAI dictation adapter. Dictation
       // realtime was OpenAI-only before Tinfoil support, so preserve that
       // established default while requiring new adapters to be explicit.
@@ -17085,6 +17090,8 @@ class IPCHandlers {
       }
 
       const connectInner = async () => {
+        const connectStopGeneration = dictationStopGeneration;
+        const isCancelled = () => cancelOnStop && connectStopGeneration !== dictationStopGeneration;
         const isCloud = options.mode !== "byok";
         // Dictation renderers before 1.8.4 omit `provider` and mean OpenAI; the
         // default lives here, at the boundary, so the token allowlist stays
@@ -17150,10 +17157,15 @@ class IPCHandlers {
                 baseUrl: options.baseUrl,
               });
             }
+            if (isCancelled()) {
+              await streaming.disconnect().catch(() => {});
+              throw cancelledDictation();
+            }
             return;
           }
           if (provider === "zoom-realtime") {
             const apiKey = await fetchRealtimeToken(event, { mode: options.mode, provider });
+            if (isCancelled()) throw cancelledDictation();
             await streaming.connect({
               apiKey,
               model: options.model,
@@ -17161,6 +17173,10 @@ class IPCHandlers {
               keyterms: options.keyterms,
               context: "dictation",
             });
+            if (isCancelled()) {
+              await streaming.disconnect({ commit: false }).catch(() => {});
+              throw cancelledDictation();
+            }
             return;
           }
           if (provider === "elevenlabs-realtime" && isCloud) {
@@ -17186,6 +17202,7 @@ class IPCHandlers {
             ? await runAbortableOperation(() => fetchRealtimeToken(event, tokenOptions), liveSignal)
             : await fetchRealtimeToken(event, tokenOptions);
           liveSignal?.throwIfAborted();
+          if (isCancelled()) throw cancelledDictation();
           ownProductStream(streaming);
           if (provider === "elevenlabs-realtime") {
             await streaming.connect({
@@ -17215,6 +17232,10 @@ class IPCHandlers {
               captureRate: 16000,
               preconfigured: isCloud,
             });
+          }
+          if (isCancelled()) {
+            await streaming.disconnect({ commit: false }).catch(() => {});
+            throw cancelledDictation();
           }
         } catch (err) {
           if (provider === HOSTED_STT_PROVIDER || provider === "sarvam")
@@ -18663,7 +18684,7 @@ class IPCHandlers {
           !this._dictationStreaming?.isConnected ||
           this._dictationStreaming.connectionKey !== dictationConnectionKey(options)
         ) {
-          await connectDictationStreaming(event, options, capture);
+          await connectDictationStreaming(event, options, capture, { cancelOnStop: !capture });
         } else {
           if (capture?.kind === "live") capture.streaming = this._dictationStreaming;
           setupDictationCallbacks(this._dictationStreaming, event, capture);
@@ -18869,16 +18890,25 @@ class IPCHandlers {
       }
       if (sarvamCapture && sarvamCapture.streaming !== this._dictationStreaming)
         return { success: true, text: "" };
+      const wasConnecting = Boolean(this._dictationConnectPromise);
       dictationStopGeneration += 1;
       dictationRecordingOwner = null;
       clearDictationIdleTimer();
+      this._dictationConnectPromise = null;
       // A policy retirement may already have taken the stream; its preview is still up.
       const streaming = this._dictationStreaming;
+      if (wasConnecting && this._dictationStreaming === streaming) {
+        this._dictationStreaming = null;
+      }
       const result = streaming
-        ? await streaming.disconnect().catch(() => ({ text: "" }))
+        ? await streaming.disconnect(wasConnecting ? { commit: false } : undefined).catch(() => ({
+            text: "",
+          }))
         : { text: "" };
-      if (this._dictationStreaming !== streaming) return { success: true, ...result };
-      this._dictationStreaming = null;
+      if (this._dictationStreaming && this._dictationStreaming !== streaming) {
+        return { success: true, ...result, text: result.text || "" };
+      }
+      if (this._dictationStreaming === streaming) this._dictationStreaming = null;
       if (sarvamCapture && sarvamCapture.streaming === streaming) sarvamCapture.streaming = null;
       if (this._dictationPreviewEnabled) {
         this.windowManager.hideTranscriptionPreview();
@@ -20918,15 +20948,22 @@ class IPCHandlers {
       }
     });
 
-    let streamingStartInProgress = false;
+    let assemblyAiStartGeneration = 0;
+    let assemblyAiActiveStartGeneration = null;
+    let assemblyAiStopGeneration = 0;
 
     handleRemoteProduct("assemblyai-streaming-start", async (event, options = {}) => {
-      if (streamingStartInProgress) {
+      if (assemblyAiActiveStartGeneration !== null) {
         debugLogger.debug("Streaming start already in progress, ignoring", {}, "streaming");
         return { success: false, error: "Operation in progress" };
       }
 
-      streamingStartInProgress = true;
+      const startGeneration = ++assemblyAiStartGeneration;
+      assemblyAiActiveStartGeneration = startGeneration;
+      const stopGeneration = assemblyAiStopGeneration;
+      const isStale = () =>
+        stopGeneration !== assemblyAiStopGeneration ||
+        startGeneration !== assemblyAiStartGeneration;
       let streaming;
       try {
         const byok = options.mode === "byok";
@@ -20950,6 +20987,7 @@ class IPCHandlers {
             "streaming"
           );
           await streaming.disconnect({ commit: false });
+          if (isStale()) throw cancelledDictation();
           ownProductStream(streaming);
         }
 
@@ -20968,6 +21006,7 @@ class IPCHandlers {
         if (!token) {
           debugLogger.debug("Fetching streaming token", { byok }, "streaming");
           token = await fetchAssemblyAiToken(event, byok);
+          if (isStale()) throw cancelledDictation();
           ownProductStream(streaming);
           if (!byok) streaming.cacheToken(token);
         } else {
@@ -21001,6 +21040,11 @@ class IPCHandlers {
 
         if (byok) dropStaleWarmConnection(streaming);
         await streaming.connect({ ...options, token });
+        if (isStale()) {
+          await streaming.disconnect({ commit: false }).catch(() => {});
+          if (this.assemblyAiStreaming !== streaming) streaming.cleanupAll();
+          throw cancelledDictation();
+        }
         ownProductStream(streaming);
         debugLogger.debug("AssemblyAI streaming started", {}, "streaming");
 
@@ -21011,13 +21055,17 @@ class IPCHandlers {
       } catch (error) {
         debugLogger.error("AssemblyAI streaming start error", { error: error.message });
         // Nothing is in flight after a failed start, so its held audio goes too.
-        streaming?.cleanup();
+        if (streaming && (!isStale() || this.assemblyAiStreaming !== streaming)) {
+          streaming.cleanup();
+        }
         if (error.code === "AUTH_EXPIRED") {
           return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
         }
         return streamingStartFailure(error);
       } finally {
-        streamingStartInProgress = false;
+        if (assemblyAiActiveStartGeneration === startGeneration) {
+          assemblyAiActiveStartGeneration = null;
+        }
       }
     });
 
@@ -21036,12 +21084,16 @@ class IPCHandlers {
     });
 
     ipcMain.handle("assemblyai-streaming-stop", async () => {
+      const wasStarting = assemblyAiActiveStartGeneration !== null;
+      assemblyAiStopGeneration += 1;
+      assemblyAiActiveStartGeneration = null;
       try {
         let result = { text: "" };
-        if (this.assemblyAiStreaming) {
-          result = await this.assemblyAiStreaming.disconnect();
-          this.assemblyAiStreaming.cleanupAll();
+        const streaming = this.assemblyAiStreaming;
+        if (streaming) {
           this.assemblyAiStreaming = null;
+          result = await streaming.disconnect(wasStarting ? { commit: false } : undefined);
+          streaming.cleanupAll();
         }
 
         return { success: true, text: result?.text || "" };
@@ -21202,11 +21254,13 @@ class IPCHandlers {
       }
     });
 
-    let deepgramStreamingStartInProgress = false;
+    let deepgramStartGeneration = 0;
+    let deepgramActiveStartGeneration = null;
+    let deepgramStopGeneration = 0;
     let sendDropCount = 0;
 
     handleRemoteProduct("deepgram-streaming-start", async (event, options = {}) => {
-      if (deepgramStreamingStartInProgress) {
+      if (deepgramActiveStartGeneration !== null) {
         debugLogger.debug(
           "Deepgram streaming start already in progress, ignoring",
           {},
@@ -21215,7 +21269,12 @@ class IPCHandlers {
         return { success: false, error: "Operation in progress" };
       }
 
-      deepgramStreamingStartInProgress = true;
+      const startGeneration = ++deepgramStartGeneration;
+      deepgramActiveStartGeneration = startGeneration;
+      const stopGeneration = deepgramStopGeneration;
+      const isStale = () =>
+        stopGeneration !== deepgramStopGeneration || startGeneration !== deepgramStartGeneration;
+      let streaming;
       try {
         const byok = options.mode === "byok";
         if (!byok && !getApiUrl()) {
@@ -21230,7 +21289,7 @@ class IPCHandlers {
         if (!this.deepgramStreaming) {
           this.deepgramStreaming = new DeepgramStreaming();
         }
-        const streaming = ownProductStream(this.deepgramStreaming);
+        streaming = ownProductStream(this.deepgramStreaming);
         streaming.adoptMode(options);
         if (byok) dropStaleWarmConnection(streaming);
 
@@ -21239,6 +21298,7 @@ class IPCHandlers {
         if (streaming.isConnected) {
           debugLogger.debug("Deepgram cleaning up stale connection before start", {}, "streaming");
           await streaming.disconnect({ commit: false });
+          if (isStale()) throw cancelledDictation();
           ownProductStream(streaming);
         }
 
@@ -21249,6 +21309,7 @@ class IPCHandlers {
         if (!token) {
           debugLogger.debug("Fetching Deepgram streaming token", { byok }, "streaming");
           token = await fetchDeepgramToken(event, byok);
+          if (isStale()) throw cancelledDictation();
           ownProductStream(streaming);
           if (!byok) streaming.cacheToken(token);
         } else {
@@ -21281,6 +21342,11 @@ class IPCHandlers {
 
         sendDropCount = 0;
         await streaming.connect({ ...options, token });
+        if (isStale()) {
+          await streaming.disconnect({ commit: false }).catch(() => {});
+          if (this.deepgramStreaming !== streaming) streaming.cleanupAll();
+          throw cancelledDictation();
+        }
         ownProductStream(streaming);
         debugLogger.debug(
           "Deepgram streaming started",
@@ -21299,12 +21365,17 @@ class IPCHandlers {
         };
       } catch (error) {
         debugLogger.error("Deepgram streaming start error", { error: error.message });
+        if (streaming && this.deepgramStreaming !== streaming) {
+          streaming.cleanupAll();
+        }
         if (error.code === "AUTH_EXPIRED") {
           return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
         }
         return streamingStartFailure(error);
       } finally {
-        deepgramStreamingStartInProgress = false;
+        if (deepgramActiveStartGeneration === startGeneration) {
+          deepgramActiveStartGeneration = null;
+        }
       }
     });
 
@@ -21349,12 +21420,22 @@ class IPCHandlers {
     });
 
     ipcMain.handle("deepgram-streaming-stop", async () => {
+      const wasStarting = deepgramActiveStartGeneration !== null;
+      deepgramStopGeneration += 1;
+      deepgramActiveStartGeneration = null;
       try {
-        const model = this.deepgramStreaming?.currentModel || "nova-3";
-        const audioBytesSent = this.deepgramStreaming?.audioBytesSent || 0;
+        const streaming = this.deepgramStreaming;
+        const model = streaming?.currentModel || "nova-3";
+        const audioBytesSent = streaming?.audioBytesSent || 0;
         let result = { text: "" };
-        if (this.deepgramStreaming) {
-          result = await this.deepgramStreaming.disconnect();
+        if (streaming) {
+          if (wasStarting && this.deepgramStreaming === streaming) {
+            this.deepgramStreaming = null;
+          }
+          result = await streaming.disconnect(wasStarting ? { commit: false } : undefined);
+          if (wasStarting) {
+            streaming.cleanupAll();
+          }
         }
 
         return { success: true, text: result?.text || "", model, audioBytesSent };
@@ -21529,14 +21610,16 @@ class IPCHandlers {
           controller.signal
         );
         if (stopGeneration !== geminiStopGeneration || controller.signal.aborted) {
-          await streaming.disconnect({ commit: false }).catch(() => {});
+          if (this.geminiStreaming !== streaming || !geminiRecordingActive) {
+            await streaming.disconnect({ commit: false }).catch(() => {});
+          }
           throw cancelledDictation();
         }
       })().finally(() => {
         if (geminiConnectAbortController === controller) {
           geminiConnectAbortController = null;
+          geminiConnectInFlight = null;
         }
-        geminiConnectInFlight = null;
       });
       return geminiConnectInFlight;
     };
@@ -21650,7 +21733,9 @@ class IPCHandlers {
           supportsLivePartials: streaming.supportsLivePartials !== false,
         };
       } catch (error) {
-        geminiRecordingActive = false;
+        if (geminiStartAbortController === startController) {
+          geminiRecordingActive = false;
+        }
         debugLogger.error("Gemini streaming start error", { error: error.message });
         if (error.code === "AUTH_EXPIRED") {
           return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
@@ -21659,10 +21744,10 @@ class IPCHandlers {
       } finally {
         if (geminiStartAbortController === startController) {
           geminiStartAbortController = null;
+          geminiStreamingStartInProgress = false;
+          geminiStartAudio = [];
+          geminiStartAudioBytes = 0;
         }
-        geminiStreamingStartInProgress = false;
-        geminiStartAudio = [];
-        geminiStartAudioBytes = 0;
       }
     });
 
@@ -21792,7 +21877,13 @@ class IPCHandlers {
       const wasStarting = geminiStreamingStartInProgress;
       geminiStopGeneration += 1;
       geminiStartAbortController?.abort(cancelledDictation());
+      geminiStartAbortController = null;
+      geminiStreamingStartInProgress = false;
+      geminiStartAudio = [];
+      geminiStartAudioBytes = 0;
       geminiConnectAbortController?.abort(cancelledDictation());
+      geminiConnectAbortController = null;
+      geminiConnectInFlight = null;
       geminiRecordingActive = false;
       clearGeminiIdleTimer();
       try {
@@ -21856,7 +21947,21 @@ class IPCHandlers {
       }
     });
 
+    let cortiStartGeneration = 0;
+    let cortiActiveStartGeneration = null;
+    let cortiStopGeneration = 0;
+
     handleRemoteProduct("corti-streaming-start", async (event, options = {}) => {
+      if (cortiActiveStartGeneration !== null) {
+        debugLogger.debug("Corti streaming start already in progress, ignoring", {}, "streaming");
+        return { success: false, error: "Operation in progress" };
+      }
+
+      const startGeneration = ++cortiStartGeneration;
+      cortiActiveStartGeneration = startGeneration;
+      const stopGeneration = cortiStopGeneration;
+      const isStale = () =>
+        stopGeneration !== cortiStopGeneration || startGeneration !== cortiStartGeneration;
       let streaming;
       try {
         if (!this.cortiStreaming) {
@@ -21865,6 +21970,7 @@ class IPCHandlers {
         streaming = ownProductStream(this.cortiStreaming);
         if (streaming.isConnected) {
           await streaming.disconnect({ commit: false });
+          if (isStale()) throw cancelledDictation();
           ownProductStream(streaming);
         }
 
@@ -21872,6 +21978,7 @@ class IPCHandlers {
         // corti-streaming-send has somewhere to put the first frames.
         streaming.beginConnecting();
         const { token, environment, tenant } = await this._mintStoredCortiToken(options);
+        if (isStale()) throw cancelledDictation();
         ownProductStream(streaming);
         const win = BrowserWindow.fromWebContents(event.sender);
 
@@ -21888,7 +21995,7 @@ class IPCHandlers {
           if (win && !win.isDestroyed()) win.webContents.send("corti-session-end", data);
         };
 
-        dropStaleWarmConnection(this.cortiStreaming);
+        dropStaleWarmConnection(streaming);
         await streaming.connect({
           token,
           environment,
@@ -21896,12 +22003,24 @@ class IPCHandlers {
           language: options.language,
           keyterms: options.keyterms,
         });
+        if (isStale()) {
+          await streaming.disconnect({ commit: false }).catch(() => {});
+          if (this.cortiStreaming !== streaming) streaming.cleanupWarmConnection();
+          throw cancelledDictation();
+        }
+        ownProductStream(streaming);
         return { success: true };
       } catch (error) {
         debugLogger.error("Corti streaming start error", { error: error.message }, "streaming");
         // Nothing is in flight after a failed start, so its held audio goes too.
-        streaming?.cleanup();
+        if (streaming && (!isStale() || this.cortiStreaming !== streaming)) {
+          streaming.cleanup();
+        }
         return { success: false, error: error.message, code: error.code };
+      } finally {
+        if (cortiActiveStartGeneration === startGeneration) {
+          cortiActiveStartGeneration = null;
+        }
       }
     });
 
@@ -21914,12 +22033,22 @@ class IPCHandlers {
     });
 
     ipcMain.handle("corti-streaming-stop", async () => {
+      const wasStarting = cortiActiveStartGeneration !== null;
+      cortiStopGeneration += 1;
+      cortiActiveStartGeneration = null;
       try {
-        const model = this.cortiStreaming?.currentModel || "corti-transcribe";
-        const audioBytesSent = this.cortiStreaming?.audioBytesSent || 0;
+        const streaming = this.cortiStreaming;
+        const model = streaming?.currentModel || "corti-transcribe";
+        const audioBytesSent = streaming?.audioBytesSent || 0;
         let result = { text: "" };
-        if (this.cortiStreaming) {
-          result = await this.cortiStreaming.disconnect();
+        if (streaming) {
+          if (wasStarting && this.cortiStreaming === streaming) {
+            this.cortiStreaming = null;
+          }
+          result = await streaming.disconnect(wasStarting ? { commit: false } : undefined);
+          if (wasStarting) {
+            streaming.cleanupWarmConnection();
+          }
         }
         return { success: true, text: result?.text || "", model, audioBytesSent };
       } catch (error) {
