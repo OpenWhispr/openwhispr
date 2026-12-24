@@ -9,6 +9,7 @@ export type LiveTranscriptPhase = "listening" | "live" | "cleanup" | "final";
 
 interface LiveTranscriptPanelProps {
   text: string;
+  settledLength?: number | null;
   measurementText: string;
   phase: LiveTranscriptPhase;
   processing: boolean;
@@ -22,6 +23,7 @@ const COPIED_RESET_MS = 1600;
 
 export function LiveTranscriptPanel({
   text,
+  settledLength = null,
   measurementText,
   phase,
   processing,
@@ -42,8 +44,11 @@ export function LiveTranscriptPanel({
   const { copied, copy: handleCopy } = useCopyFeedback(text, { resetMs: COPIED_RESET_MS });
   const shouldShimmer = Boolean(text) && (phase === "live" || phase === "cleanup" || processing);
   const shimmerParts = useMemo(
-    () => (shouldShimmer ? splitTranscriptForShimmer(text) : { settled: text, active: "" }),
-    [shouldShimmer, text]
+    () =>
+      shouldShimmer
+        ? splitTranscriptForShimmer(text, undefined, settledLength)
+        : { settled: text, active: "" },
+    [settledLength, shouldShimmer, text]
   );
 
   return (

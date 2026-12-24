@@ -161,18 +161,20 @@ function createRollingPreviewBuffer(options = {}) {
       if (trailingSilenceMs >= pauseCommitMs && !pauseReached) {
         pauseReached = true;
         dirty = true;
+        return { pauseTriggered: true };
       }
-      return;
+      return { pauseTriggered: false };
     }
 
     onsetSpeechFrames = 0;
     entries.push({ pcm, speechFrames: 0, countsAsNonSpeech: true, trailingSilenceMs: 0 });
     totalBytes += pcm.length;
     trimPreRoll();
+    return { pauseTriggered: false };
   }
 
   function pushPcm(pcm, speechInfo = null) {
-    if (!pcm || pcm.length < BYTES_PER_SAMPLE) return;
+    if (!pcm || pcm.length < BYTES_PER_SAMPLE) return { pauseTriggered: false };
 
     if (speechInfo?.mode === "silero-vad") {
       const totalFrames = speechInfo.totalFrames || 0;
@@ -183,7 +185,7 @@ function createRollingPreviewBuffer(options = {}) {
         entries.push({ pcm, speechFrames: 0, countsAsNonSpeech: false, trailingSilenceMs: 0 });
         totalBytes += pcm.length;
         if (!hasSpeech) trimPreRoll();
-        return;
+        return { pauseTriggered: false };
       }
 
       if (speechFrames > 0) {
@@ -209,11 +211,10 @@ function createRollingPreviewBuffer(options = {}) {
         } else {
           trimPreRoll();
         }
-        return;
+        return { pauseTriggered: false };
       }
 
-      pushNonSpeech(pcm, totalFrames * VAD_FRAME_MS);
-      return;
+      return pushNonSpeech(pcm, totalFrames * VAD_FRAME_MS);
     }
 
     // RMS silence or synchronous acoustic fallback.
@@ -231,10 +232,10 @@ function createRollingPreviewBuffer(options = {}) {
       });
       totalBytes += pcm.length;
       dirty = true;
-      return;
+      return { pauseTriggered: false };
     }
 
-    pushNonSpeech(pcm, pcmDurationMs(pcm.length));
+    return pushNonSpeech(pcm, pcmDurationMs(pcm.length));
   }
 
   // If a natural pause was reached and no new speech arrived since the last
@@ -242,7 +243,8 @@ function createRollingPreviewBuffer(options = {}) {
   function commitSettledIfReady() {
     if (!hasSpeech || !pauseReached || !activeText) return null;
     if (speechGeneration !== lastDecodedSpeechGeneration) return null;
-    committedText = joinTranscriptSegments([committedText, activeText]);
+    const committedSegment = activeText;
+    committedText = joinTranscriptSegments([committedText, committedSegment]);
     activeText = "";
     entries = [];
     totalBytes = 0;
@@ -253,6 +255,8 @@ function createRollingPreviewBuffer(options = {}) {
     dirty = false;
     return {
       fullText: committedText,
+      committedSegment,
+      activeText: "",
       committed: true,
       changed: false,
       reusedActive: true,
@@ -293,6 +297,8 @@ function createRollingPreviewBuffer(options = {}) {
       lastDecodedSpeechGeneration = snapshot.speechGeneration;
       return {
         fullText: committedText,
+        committedSegment: decoded,
+        activeText: "",
         committed: true,
         changed: committedText !== previousFull,
       };
@@ -305,6 +311,8 @@ function createRollingPreviewBuffer(options = {}) {
     const fullText = currentFullText();
     return {
       fullText,
+      committedSegment: "",
+      activeText,
       committed: false,
       changed: fullText !== previousFull,
     };

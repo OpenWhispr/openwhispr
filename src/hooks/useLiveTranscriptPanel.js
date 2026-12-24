@@ -12,6 +12,28 @@ const LIVE_TRANSCRIPT_SHELL_GROW_MS = 180;
 const LIVE_TRANSCRIPT_CLOSE_UNMOUNT_MS = 320;
 const LIVE_TRANSCRIPT_FINAL_HIDE_MS = 4000;
 
+const EMPTY_PREVIEW_CONTENT = Object.freeze({
+  text: "",
+  settledLength: null,
+});
+
+function normalizePreviewPayload(incoming) {
+  if (typeof incoming === "string") {
+    return { text: incoming.trim(), settledLength: null, cleaning: false };
+  }
+  if (incoming && typeof incoming === "object") {
+    const raw = typeof incoming.text === "string" ? incoming.text : "";
+    const leadingTrim = raw.length - raw.trimStart().length;
+    const text = raw.trim();
+    const settledLength =
+      typeof incoming.settledLength === "number" && Number.isFinite(incoming.settledLength)
+        ? Math.min(text.length, Math.max(0, Math.floor(incoming.settledLength - leadingTrim)))
+        : null;
+    return { text, settledLength, cleaning: Boolean(incoming.cleaning) };
+  }
+  return { text: "", settledLength: null, cleaning: false };
+}
+
 /**
  * Owns the live transcript panel: its open/close/entrance choreography, the
  * buffered text scheduler, and the measure-then-reveal pipeline that keeps a
@@ -27,11 +49,15 @@ export function useLiveTranscriptPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [text, setText] = useState("");
-  const [measurementText, setMeasurementText] = useState("");
+  const [revealedContent, setRevealedContent] = useState(EMPTY_PREVIEW_CONTENT);
+  const [measurementContent, setMeasurementContent] = useState(EMPTY_PREVIEW_CONTENT);
   const [phase, setPhase] = useState("listening");
   const [entrancePhase, setEntrancePhase] = useState("idle");
   const [manuallyCollapsed, setManuallyCollapsed] = useState(false);
+
+  const text = revealedContent.text;
+  const settledLength = revealedContent.settledLength;
+  const measurementText = measurementContent.text;
 
   const openRef = useRef(open);
   const suppressedRef = useRef(false);
@@ -44,7 +70,7 @@ export function useLiveTranscriptPanel({
   const openPromiseRef = useRef(null);
   const openGenerationRef = useRef(0);
   const entranceTimersRef = useRef([]);
-  const sourceTextRef = useRef("");
+  const sourceContentRef = useRef(EMPTY_PREVIEW_CONTENT);
   const contentReadyRef = useRef(false);
   const textSchedulerRef = useRef(null);
   const resizePromiseRef = useRef(Promise.resolve({ success: true }));
@@ -56,7 +82,7 @@ export function useLiveTranscriptPanel({
 
   if (textSchedulerRef.current === null) {
     textSchedulerRef.current = createLatestValueScheduler(
-      setMeasurementText,
+      setMeasurementContent,
       LIVE_TRANSCRIPT_RENDER_INTERVAL_MS
     );
   }
@@ -81,35 +107,39 @@ export function useLiveTranscriptPanel({
     [resizeToContent]
   );
 
-  const updateText = useCallback((value, { immediate = false } = {}) => {
-    sourceTextRef.current = value;
-    if (contentReadyRef.current) {
-      textSchedulerRef.current.push(value, { immediate });
-    }
-  }, []);
+  const updateText = useCallback(
+    (value, { immediate = false, settledLength: nextSettled = null } = {}) => {
+      const nextContent = { text: value, settledLength: nextSettled };
+      sourceContentRef.current = nextContent;
+      if (contentReadyRef.current) {
+        textSchedulerRef.current.push(nextContent, { immediate });
+      }
+    },
+    []
+  );
 
   const prepareBufferedText = useCallback(() => {
     textSchedulerRef.current.cancel();
-    setMeasurementText(sourceTextRef.current);
+    setMeasurementContent(sourceContentRef.current);
   }, []);
 
   const resumeText = useCallback(() => {
     contentReadyRef.current = true;
-    setMeasurementText(sourceTextRef.current);
-    setText(sourceTextRef.current);
+    setMeasurementContent(sourceContentRef.current);
+    setRevealedContent(sourceContentRef.current);
   }, []);
 
   const resetText = useCallback(() => {
     textSchedulerRef.current.cancel();
-    sourceTextRef.current = "";
+    sourceContentRef.current = EMPTY_PREVIEW_CONTENT;
     contentReadyRef.current = false;
     presentationGenerationRef.current += 1;
     measurementResizeRef.current = {
       revision: null,
       promise: Promise.resolve({ success: true }),
     };
-    setText("");
-    setMeasurementText("");
+    setRevealedContent(EMPTY_PREVIEW_CONTENT);
+    setMeasurementContent(EMPTY_PREVIEW_CONTENT);
   }, []);
 
   // Pending transcript text is rendered invisibly first. Its real wrapping is
@@ -128,7 +158,7 @@ export function useLiveTranscriptPanel({
         let measurementResize = null;
         for (let attempt = 0; attempt < 8; attempt += 1) {
           const pending = measurementResizeRef.current;
-          if (pending.revision === measurementText) {
+          if (pending.revision === measurementContent.text) {
             measurementResize = pending.promise;
             break;
           }
@@ -141,7 +171,7 @@ export function useLiveTranscriptPanel({
         if (generation !== presentationGenerationRef.current) return;
         revealFrame = requestAnimationFrame(() => {
           if (generation === presentationGenerationRef.current) {
-            setText(measurementText);
+            setRevealedContent(measurementContent);
           }
         });
       });
@@ -152,7 +182,7 @@ export function useLiveTranscriptPanel({
       cancelAnimationFrame(measurementFrame);
       cancelAnimationFrame(revealFrame);
     };
-  }, [measurementText, open]);
+  }, [measurementContent, open]);
 
   const clearEntranceTimers = useCallback(() => {
     for (const timer of entranceTimersRef.current) clearTimeout(timer);
@@ -224,7 +254,7 @@ export function useLiveTranscriptPanel({
       setManuallyCollapsed(false);
       contentReadyRef.current = false;
       textSchedulerRef.current.cancel();
-      setText("");
+      setRevealedContent(EMPTY_PREVIEW_CONTENT);
       setEntrancePhase("encapsulate");
       setMounted(true);
       cancelAnimationFrame(openFrameRef.current);
@@ -353,16 +383,20 @@ export function useLiveTranscriptPanel({
 
     const disposeText = window.electronAPI?.onPreviewText?.((incoming) => {
       clearFinalHide();
-      const value = incoming?.trim?.() || "";
-      updateText(value);
-      setPhase(value ? "live" : "listening");
+      const {
+        text: value,
+        settledLength: nextSettled,
+        cleaning,
+      } = normalizePreviewPayload(incoming);
+      updateText(value, { settledLength: nextSettled });
+      setPhase(value ? (cleaning ? "cleanup" : "live") : "listening");
       reveal();
     });
     const disposeAppend = window.electronAPI?.onPreviewAppend?.((chunk) => {
       clearFinalHide();
       const value = chunk?.trim?.();
       if (!value) return;
-      const current = sourceTextRef.current;
+      const current = sourceContentRef.current.text;
       updateText(current ? `${current} ${value}` : value);
       setPhase("live");
       reveal();
@@ -452,6 +486,7 @@ export function useLiveTranscriptPanel({
     open,
     mounted,
     text,
+    settledLength,
     measurementText,
     phase,
     entrancePhase,

@@ -435,6 +435,7 @@ const {
 } = require("./meetingMicGate");
 const { DEFAULT_VAD_MIN_SPEECH_FRAMES, createSileroVadSession } = require("./sileroVadSession");
 const { createRollingPreviewBuffer } = require("./rollingPreviewBuffer");
+const { createLivePreviewCleaner } = require("./livePreviewCleaner");
 const { deriveDetectorPreferences } = require("./meetingDetectionPreferencePolicy");
 const {
   resolveDiarizationInput,
@@ -16452,6 +16453,7 @@ class IPCHandlers {
     let dictationPreviewMode = false;
     let dictationPreviewBuffer = [];
     let dictationPreviewRolling = null;
+    let dictationPreviewCleaner = null;
     let dictationPreviewChunkHasSpeech = false;
     let dictationPreviewChunkSpeechFrames = 0;
     let dictationPreviewVadPending = null;
@@ -16490,6 +16492,10 @@ class IPCHandlers {
       dictationPreviewVadPending = null;
       dictationPreviewChunkHasSpeech = false;
       dictationPreviewChunkSpeechFrames = 0;
+      if (dictationPreviewCleaner) {
+        dictationPreviewCleaner.reset();
+        dictationPreviewCleaner = null;
+      }
       if (dictationPreviewRolling) {
         dictationPreviewRolling.reset();
         dictationPreviewRolling = null;
@@ -16561,7 +16567,11 @@ class IPCHandlers {
       const rolling = dictationPreviewRolling;
       if (rolling) {
         dispatchPreviewVad(pcm, (speechInfo) => {
-          if (dictationPreviewRolling === rolling) rolling.pushPcm(pcm, speechInfo);
+          if (dictationPreviewRolling !== rolling) return;
+          const { pauseTriggered } = rolling.pushPcm(pcm, speechInfo);
+          if (pauseTriggered && !dictationPreviewTranscribing) {
+            void transcribeDictationPreviewChunk();
+          }
         });
         return;
       }
@@ -16608,11 +16618,40 @@ class IPCHandlers {
       }
     };
 
+    const createLocalPreviewCleaner = (gen) => {
+      const candidateModel = this._syncedLocalCleanup?.model;
+      const cleanupModel =
+        typeof candidateModel === "string" && candidateModel.trim() ? candidateModel.trim() : null;
+      if (!cleanupModel || !dictationPreviewDisplay) return null;
+      const LocalReasoningService = require("../services/localReasoningBridge").default;
+      const cleaner = createLivePreviewCleaner({
+        isBusy: () => Boolean(LocalReasoningService?.isProcessing),
+        cleanText: (text, { signal }) =>
+          this.cleanupLocalTranscript(text, { model: cleanupModel, signal }),
+        onUpdate: ({ text, settledLength, cleaning }) => {
+          if (gen !== dictationPreviewGen || dictationPreviewCleaner !== cleaner) return;
+          if (text) {
+            this.windowManager.showTranscriptionPreview(text, { settledLength, cleaning });
+          }
+        },
+        onError: (error) => {
+          if (error?.name === "AbortError" || error?.code === "LOCAL_MODEL_CANCELLED") return;
+          debugLogger.debug("Local live preview cleanup skipped", {
+            model: cleanupModel,
+            code: error?.code,
+            error: error?.message,
+          });
+        },
+      });
+      return cleaner;
+    };
+
     const startDictationPreviewTimer = () => {
       const queued = !dictationPreviewTimer ? dictationPreviewBuffer : [];
       if (queued.length) dictationPreviewBuffer = [];
       if (usesRollingTransducerPreview() && !dictationPreviewRolling) {
         dictationPreviewRolling = createRollingPreviewBuffer();
+        dictationPreviewCleaner = createLocalPreviewCleaner(dictationPreviewGen);
       }
       if (!dictationPreviewTimer) {
         const intervalMs = dictationPreviewRolling ? 800 : 1500;
@@ -16633,6 +16672,7 @@ class IPCHandlers {
       const model = dictationPreviewModel;
       const language = dictationPreviewLanguage;
       const rolling = dictationPreviewRolling;
+      const cleaner = dictationPreviewCleaner;
 
       if (rolling) {
         dictationPreviewTranscribing = true;
@@ -16643,7 +16683,13 @@ class IPCHandlers {
           }
           // If a natural pause settled after the last active decode with no new
           // speech, commit in place without paying for a redundant ASR call.
-          if (rolling.commitSettledIfReady()) return;
+          const settled = rolling.commitSettledIfReady();
+          if (settled) {
+            if (cleaner && settled.committedSegment) {
+              cleaner.commitSegment(settled.committedSegment, settled.activeText);
+            }
+            return;
+          }
 
           const snapshot = rolling.takeDecodeSnapshot();
           if (!snapshot) return;
@@ -16660,7 +16706,13 @@ class IPCHandlers {
             result?.message === "No audio detected"
           ) {
             const update = rolling.applyDecodeResult(snapshot, result?.success ? result.text : "");
-            if (update.fullText && update.changed) {
+            if (cleaner) {
+              if (update.committed && update.committedSegment) {
+                cleaner.commitSegment(update.committedSegment, update.activeText);
+              } else if (update.fullText) {
+                cleaner.setActiveText(update.activeText);
+              }
+            } else if (update.fullText && update.changed) {
               this.windowManager.showTranscriptionPreview(update.fullText);
             }
           } else if (result && !result.success) {

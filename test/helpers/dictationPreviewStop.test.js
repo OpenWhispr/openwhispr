@@ -73,7 +73,10 @@ function deferred() {
   return { promise, resolve };
 }
 
-function scenario(t, { decode, stream, online = false, vadModelPath = null } = {}) {
+function scenario(
+  t,
+  { decode, stream, online = false, vadModelPath = null, localCleanupModel = null, cleanup } = {}
+) {
   const timers = new Map();
   t.mock.method(global, "setInterval", (callback) => {
     const id = { unref() {} };
@@ -81,7 +84,16 @@ function scenario(t, { decode, stream, online = false, vadModelPath = null } = {
     return id;
   });
   t.mock.method(global, "clearInterval", (id) => timers.delete(id));
-  const calls = { decode: [], appended: [], shown: [], completed: [], held: [], hidden: 0 };
+  const calls = {
+    decode: [],
+    appended: [],
+    shown: [],
+    shownMeta: [],
+    completed: [],
+    held: [],
+    hidden: 0,
+    cleanup: [],
+  };
   const target = {
     parakeetManager: {
       supportsOnlineStreaming: () => online,
@@ -96,7 +108,10 @@ function scenario(t, { decode, stream, online = false, vadModelPath = null } = {
       },
     },
     windowManager: {
-      showTranscriptionPreview: (text) => calls.shown.push(text),
+      showTranscriptionPreview: (text, meta = null) => {
+        calls.shown.push(text);
+        calls.shownMeta.push(meta);
+      },
       appendTranscriptionPreview: (text) => calls.appended.push(text),
       completeTranscriptionPreview: (text) => calls.completed.push(text),
       holdTranscriptionPreview: (options) => calls.held.push(options),
@@ -104,6 +119,15 @@ function scenario(t, { decode, stream, online = false, vadModelPath = null } = {
         calls.hidden++;
       },
     },
+    _syncedLocalCleanup: localCleanupModel ? { model: localCleanupModel, prompt: undefined } : null,
+    ...(cleanup
+      ? {
+          cleanupLocalTranscript: async (text, options) => {
+            calls.cleanup.push({ text, options });
+            return cleanup(text, options);
+          },
+        }
+      : {}),
     ...(vadModelPath ? { diarizationManager: { getVadModelPath: () => vadModelPath } } : {}),
   };
   const IPCHandlers = require(handlersModulePath);
@@ -671,4 +695,71 @@ test("real Silero VAD skips loud non-speech room noise in Ribbon 1 preview and f
   });
   assert.equal(directResult.success, true);
   assert.equal(s.calls.decode.length, 1);
+});
+
+test("Ribbon 1 with local 2B cleanup polishes sentences immediately on natural pause, rewrites corrections live, and aborts on stop", async (t) => {
+  let decodeStep = 0;
+  const decodeOutputs = [
+    "The door was red period",
+    "Actually wait no scratch that comma make it blue period",
+  ];
+  const pendingStopCleanup = deferred();
+  let lastSignal = null;
+
+  const s = scenario(t, {
+    localCleanupModel: "openwhispr-text-edit-2b-v1",
+    decode: async () => ({ success: true, text: decodeOutputs[decodeStep++] || "" }),
+    cleanup: async (text, { signal }) => {
+      lastSignal = signal;
+      if (text.includes("scratch that")) {
+        return pendingStopCleanup.promise;
+      }
+      return { text: "The door was red." };
+    },
+  });
+
+  await s.start("openwhispr-ribbon-1");
+
+  const speechPcm = Buffer.alloc(16000 * 2 * 0.4);
+  for (let i = 0; i < speechPcm.length; i += 2) speechPcm.writeInt16LE(7000, i);
+  const silencePcm = Buffer.alloc(16000 * 2 * 0.7);
+
+  // Active speech streams unpolished (settledLength === 0).
+  s.audio(speechPcm);
+  await s.tick();
+  assert.equal(s.calls.shown.at(-1), "The door was red period");
+  assert.deepEqual(s.calls.shownMeta.at(-1), { settledLength: 0, cleaning: false });
+
+  // Natural pause commits immediately (no timer wait needed!) and triggers 2B cleanup.
+  s.audio(silencePcm);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.calls.cleanup.length, 1);
+  assert.equal(s.calls.cleanup[0].options.model, "openwhispr-text-edit-2b-v1");
+  assert.equal(s.calls.shown.at(-1), "The door was red.");
+  assert.deepEqual(s.calls.shownMeta.at(-1), {
+    settledLength: "The door was red.".length,
+    cleaning: false,
+  });
+
+  // Next spoken correction streams after the settled sentence, then starts cleaning on pause.
+  s.audio(speechPcm);
+  await s.tick();
+  assert.equal(
+    s.calls.shown.at(-1),
+    "The door was red. Actually wait no scratch that comma make it blue period"
+  );
+  assert.equal(s.calls.shownMeta.at(-1).settledLength, "The door was red. ".length);
+
+  s.audio(silencePcm);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.calls.cleanup.length, 2);
+  assert.equal(lastSignal.aborted, false);
+
+  // Stopping recording immediately aborts the in-flight preview cleanup so final dictation is unblocked.
+  await s.invoke("stop-dictation-preview", { showCleanup: true });
+  assert.equal(lastSignal.aborted, true);
+  pendingStopCleanup.resolve({ text: "The door was blue." });
+  await new Promise((r) => setImmediate(r));
+  assert.notEqual(s.calls.shown.at(-1), "The door was blue.");
 });

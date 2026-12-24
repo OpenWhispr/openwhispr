@@ -10,10 +10,22 @@ export interface ShimmerTranscriptParts {
  */
 export function splitTranscriptForShimmer(
   text: string,
-  activeWordCount = 6
+  activeWordCount = 6,
+  settledLength?: number | null
 ): ShimmerTranscriptParts {
   const normalized = text.trim();
   if (!normalized) return { settled: "", active: "" };
+
+  // When live local cleanup knows the exact boundary between polished prose
+  // and still-speaking raw words, shimmer only the unpolished tail so cleaned
+  // sentences lock cleanly into primary ink without flickering.
+  if (typeof settledLength === "number" && Number.isFinite(settledLength) && settledLength >= 0) {
+    const splitAt = Math.min(normalized.length, Math.floor(settledLength));
+    return {
+      settled: normalized.slice(0, splitAt),
+      active: normalized.slice(splitAt),
+    };
+  }
 
   const wordLimit = Math.max(0, Math.floor(activeWordCount));
   if (wordLimit === 0) return { settled: normalized, active: "" };

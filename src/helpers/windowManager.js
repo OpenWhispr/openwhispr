@@ -1804,10 +1804,10 @@ class WindowManager {
     await this.loadWindowContent(this.controlPanelWindow, true);
   }
 
-  async showTranscriptionPreview(text) {
+  async showTranscriptionPreview(text, meta = null) {
     if (this._onboardingActive) return;
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
-    this.mainWindow.webContents.send("preview-text", text);
+    this.mainWindow.webContents.send("preview-text", meta ? { text, ...meta } : text);
     // Partials arrive several times a second; re-showing a visible window
     // restacks it (and re-fires "show") on every chunk (#1262).
     if (!this.mainWindow.isVisible()) {

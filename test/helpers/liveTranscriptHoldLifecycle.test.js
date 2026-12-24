@@ -244,3 +244,33 @@ test("hovering a final transcript pauses its active hide countdown and leaving r
   await React.act(async () => resumedHideTimer.callback());
   assert.equal(getPanel().openRef.current, false);
 });
+
+test("structured preview-text payloads preserve settledLength alongside text and clear it on final result", async (t) => {
+  const { getPanel, emitPreview } = await mountLiveTranscript(t, { isRecording: true });
+  const advance = capturePresentationClock(t);
+
+  await emitPreview("onPreviewText", {
+    text: "The door was red. Actually make it blue",
+    settledLength: "The door was red. ".length,
+    cleaning: false,
+  });
+  await advance(2200);
+  assert.equal(getPanel().text, "The door was red. Actually make it blue");
+  assert.equal(getPanel().settledLength, "The door was red. ".length);
+  assert.equal(getPanel().phase, "live");
+
+  await emitPreview("onPreviewText", {
+    text: "The door was blue.",
+    settledLength: "The door was blue.".length,
+    cleaning: true,
+  });
+  await advance(250);
+  assert.equal(getPanel().text, "The door was blue.");
+  assert.equal(getPanel().settledLength, "The door was blue.".length);
+  assert.equal(getPanel().phase, "cleanup");
+
+  await emitPreview("onPreviewResult", { text: "The door was blue." });
+  await advance(250);
+  assert.equal(getPanel().settledLength, null);
+  assert.equal(getPanel().phase, "final");
+});

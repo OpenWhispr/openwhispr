@@ -5285,7 +5285,11 @@ declare global {
         recordingSessionId?: string;
       } | null>;
       onNoteNavigationPending?: (callback: () => void) => () => void;
-      onPreviewText?: (callback: (text: string) => void) => () => void;
+      onPreviewText?: (
+        callback: (
+          payload: string | { text: string; settledLength?: number; cleaning?: boolean }
+        ) => void
+      ) => () => void;
       onPreviewAppend?: (callback: (text: string) => void) => () => void;
       onPreviewHold?: (callback: (payload: { showCleanup: boolean }) => void) => () => void;
       onPreviewResult?: (callback: (payload: { text: string }) => void) => () => void;
