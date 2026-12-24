@@ -2513,6 +2513,12 @@
         "title": "Scorciatoia di traduzione",
         "description": "Detta in qualsiasi lingua: il testo incollato esce tradotto"
       },
+      "pasteLastHotkey": {
+        "title": "Scorciatoia per incollare l'ultima trascrizione",
+        "description": "Incolla la trascrizione più recente della cronologia dove stai scrivendo",
+        "enableLabel": "Attiva incolla ultima trascrizione",
+        "enableDescription": "Dopo, gli appunti vengono ripristinati: un'immagine o altro contenuto copiato resta lì"
+      },
       "transformHotkeys": {
         "title": "Scorciatoie riscritture",
         "description": "Scorciatoie attive assegnate alle tue riscritture.",
@@ -5850,6 +5856,11 @@
       "hideForNow": "Nascondi per ora",
       "askAssistant": "Chiedi all'assistente",
       "startMeetingRecording": "Avvia registrazione meeting"
+    },
+    "pasteLast": {
+      "empty": "Nessuna trascrizione da incollare nella cronologia",
+      "failed": "Impossibile incollare l'ultima trascrizione",
+      "failedCopied": "Impossibile incollare l'ultima trascrizione. È negli appunti"
     }
   },
   "dictationAgent": {

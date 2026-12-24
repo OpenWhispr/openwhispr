@@ -115,6 +115,7 @@ export default function TransformsView({
     translationKey,
     annotateEnabled,
     annotateKey,
+    pasteLastKey,
     customTransforms,
     transformHotkeys,
     followsToneStyle,
@@ -131,6 +132,7 @@ export default function TransformsView({
       translationKey: s.translationKey,
       annotateEnabled: s.annotateEnabled,
       annotateKey: s.annotateKey,
+      pasteLastKey: s.pasteLastKey,
       customTransforms: s.customTransforms,
       transformHotkeys: s.transformHotkeys,
       followsToneStyle: s.toneStyleEnabled || hasEnabledAppRules(s.appDictationRules),
@@ -206,6 +208,7 @@ export default function TransformsView({
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
         "settingsPage.general.annotateHotkey.title": annotateActive ? annotateKey : "",
+        "settingsPage.general.pasteLastHotkey.title": pasteLastKey,
       },
       t,
       otherTransformSlots

@@ -2565,6 +2565,12 @@
         "title": "Atajo de Traducción",
         "description": "Dicta en cualquier idioma: el texto pegado sale traducido"
       },
+      "pasteLastHotkey": {
+        "title": "Atajo para pegar la última transcripción",
+        "description": "Pega la transcripción más reciente de tu historial donde estés escribiendo",
+        "enableLabel": "Activar pegar la última transcripción",
+        "enableDescription": "Después se restaura el portapapeles, así que la imagen o lo que hubieras copiado sigue ahí"
+      },
       "transformHotkeys": {
         "title": "Atajos de reescrituras",
         "description": "Atajos activos asignados a tus reescrituras.",
@@ -5902,6 +5908,11 @@
       "hideForNow": "Ocultar por ahora",
       "askAssistant": "Preguntar al asistente",
       "startMeetingRecording": "Iniciar grabación de reunión"
+    },
+    "pasteLast": {
+      "empty": "No hay ninguna transcripción en el historial para pegar",
+      "failed": "No se pudo pegar la última transcripción",
+      "failedCopied": "No se pudo pegar la última transcripción. Está en el portapapeles"
     }
   },
   "dictationAgent": {

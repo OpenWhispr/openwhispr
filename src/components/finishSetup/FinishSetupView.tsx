@@ -144,6 +144,7 @@ export default function FinishSetupView({
       voiceAgentScreenContext: s.voiceAgentScreenContext,
       annotateEnabled: s.annotateEnabled,
       annotateKey: s.annotateKey,
+      pasteLastKey: s.pasteLastKey,
       useDictationAgentVisionModel: s.useDictationAgentVisionModel,
       useDictationTranslation: s.useDictationTranslation,
       translationTargetLanguage: s.translationTargetLanguage,
@@ -320,6 +321,7 @@ export default function FinishSetupView({
         "settingsPage.general.meetingHotkey.title": settingsSlice.meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": settingsSlice.voiceAgentKey,
         "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
+        "settingsPage.general.pasteLastHotkey.title": settingsSlice.pasteLastKey,
       },
       t,
       transformConflictSlots
@@ -333,6 +335,7 @@ export default function FinishSetupView({
         "settingsPage.general.meetingHotkey.title": settingsSlice.meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": settingsSlice.voiceAgentKey,
         "settingsPage.general.translationHotkey.title": settingsSlice.translationKey,
+        "settingsPage.general.pasteLastHotkey.title": settingsSlice.pasteLastKey,
       },
       t,
       transformConflictSlots

@@ -12,6 +12,7 @@ const SLOT_DBUS_METHOD = Object.freeze({
   voiceAgent: "ToggleVoiceAgent",
   translation: "ToggleTranslation",
   annotate: "ToggleAnnotate",
+  pasteLast: "PasteLastTranscript",
 });
 
 function buildToggleCommand(slotName = "dictation") {
@@ -54,6 +55,7 @@ class LinuxDbusService {
       voiceAgent: null,
       translation: null,
       annotate: null,
+      pasteLast: null,
     };
     this.defaultCallbacks = {
       dictation: null,
@@ -61,6 +63,7 @@ class LinuxDbusService {
       voiceAgent: null,
       translation: null,
       annotate: null,
+      pasteLast: null,
     };
     this.defaultTransformCallback = null;
     this.handlers = {
@@ -211,6 +214,7 @@ class LinuxDbusService {
         ToggleVoiceAgent: () => invokeToggle("voiceAgent"),
         ToggleTranslation: () => invokeToggle("translation"),
         ToggleAnnotate: () => invokeToggle("annotate"),
+        PasteLastTranscript: () => invokeToggle("pasteLast"),
         RunTransform: (transformId) => {
           if (!isValidTransformId(transformId)) return;
           const slot = toTransformSlot(transformId);

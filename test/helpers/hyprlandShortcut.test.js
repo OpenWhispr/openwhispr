@@ -103,6 +103,7 @@ test("exports every Hyprland D-Bus toggle", async () => {
       "Cancel",
       "CancelDictation",
       "GetStatus",
+      "PasteLastTranscript",
       "PttDown",
       "PttUp",
       "RunTransform",

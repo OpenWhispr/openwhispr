@@ -2513,6 +2513,12 @@
         "title": "翻訳ショートカット",
         "description": "どの言語で話しても、貼り付けられるテキストは翻訳済みになります"
       },
+      "pasteLastHotkey": {
+        "title": "最後の文字起こしを貼り付けるショートカット",
+        "description": "履歴にある最新の文字起こしを、入力中の場所に貼り付けます",
+        "enableLabel": "最後の文字起こしの貼り付けを有効にする",
+        "enableDescription": "貼り付け後にクリップボードは元に戻るため、コピーした画像などはそのまま残ります"
+      },
       "transformHotkeys": {
         "title": "リライトのショートカット",
         "description": "リライトに割り当てられているショートカット。",
@@ -5826,6 +5832,11 @@
       "hideForNow": "一時的に非表示",
       "askAssistant": "アシスタントに質問",
       "startMeetingRecording": "ミーティングの録音を開始"
+    },
+    "pasteLast": {
+      "empty": "履歴に貼り付けできる文字起こしがありません",
+      "failed": "最後の文字起こしを貼り付けできませんでした",
+      "failedCopied": "最後の文字起こしを貼り付けできませんでした。クリップボードにコピーされています"
     }
   },
   "dictationAgent": {

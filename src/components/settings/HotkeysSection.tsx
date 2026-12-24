@@ -36,6 +36,9 @@ interface Props {
   onOpenTransforms?: () => void;
 }
 
+const PASTE_LAST_SUGGESTED = "Alt+Shift+Z";
+const PASTE_LAST_SUGGESTED_MAC = "Control+Command+V";
+
 const meetingRegisterFn = async (hotkey: string) => {
   const result = await window.electronAPI?.registerMeetingHotkey?.(hotkey);
   // Omit message so useHotkeyRegistration uses its translated failure text.
@@ -57,6 +60,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
     setAnnotateEnabled,
     annotateKey,
     setAnnotateKey,
+    pasteLastKey,
+    setPasteLastKey,
     annotateDefaultTarget,
     setAnnotateDefaultTarget,
     annotateAutoSubmit,
@@ -89,6 +94,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
       setAnnotateEnabled: settings.setAnnotateEnabled,
       annotateKey: settings.annotateKey,
       setAnnotateKey: settings.setAnnotateKey,
+      pasteLastKey: settings.pasteLastKey,
+      setPasteLastKey: settings.setPasteLastKey,
       annotateDefaultTarget: settings.annotateDefaultTarget,
       setAnnotateDefaultTarget: settings.setAnnotateDefaultTarget,
       annotateAutoSubmit: settings.annotateAutoSubmit,
@@ -216,6 +223,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
         "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
+        "settingsPage.general.pasteLastHotkey.title": pasteLastKey,
       },
       t,
       transformConflictSlots
@@ -229,6 +237,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
         "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
+        "settingsPage.general.pasteLastHotkey.title": pasteLastKey,
       },
       t,
       transformConflictSlots
@@ -242,6 +251,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.translationHotkey.title": translationKey,
         "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
+        "settingsPage.general.pasteLastHotkey.title": pasteLastKey,
       },
       t,
       transformConflictSlots
@@ -255,6 +265,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
+        "settingsPage.general.pasteLastHotkey.title": pasteLastKey,
       },
       t,
       transformConflictSlots
@@ -268,10 +279,41 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
+        "settingsPage.general.pasteLastHotkey.title": pasteLastKey,
       },
       t,
       transformConflictSlots
     );
+
+  const validatePasteLastHotkey = (hotkey: string) =>
+    validateHotkeyForSlot(
+      hotkey,
+      {
+        "settingsPage.general.hotkey.title": dictationKey,
+        "settingsPage.general.meetingHotkey.title": meetingKey,
+        "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
+        "settingsPage.general.translationHotkey.title": translationKey,
+        "settingsPage.general.annotateHotkey.title": activeAnnotateKey,
+      },
+      t,
+      transformConflictSlots
+    );
+
+  // A saved shortcut is what turns this on. The field stays open without one, so
+  // a suggested shortcut that is taken can be replaced right there.
+  const [pasteLastOpen, setPasteLastOpen] = useState(false);
+  const pasteLastActive = pasteLastOpen || !!pasteLastKey;
+  const handlePasteLastToggle = async (enabled: boolean) => {
+    if (!enabled) {
+      if (pasteLastKey && !(await commitAgentHotkey(setPasteLastKey, ""))) return;
+      setPasteLastOpen(false);
+      return;
+    }
+    setPasteLastOpen(true);
+    const suggested =
+      getCachedPlatform() === "darwin" ? PASTE_LAST_SUGGESTED_MAC : PASTE_LAST_SUGGESTED;
+    if (!validatePasteLastHotkey(suggested)) await commitAgentHotkey(setPasteLastKey, suggested);
+  };
 
   const handleAnnotateToggle = async (enabled: boolean) => {
     if (!enabled) {
@@ -467,6 +509,42 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
               maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
             />
           </SettingsPanelRow>
+        </SettingsPanel>
+      </div>
+
+      {/* Paste Last Transcript Hotkey */}
+      <div>
+        <SectionHeader
+          title={t("settingsPage.general.pasteLastHotkey.title")}
+          description={t("settingsPage.general.pasteLastHotkey.description")}
+        />
+        <SettingsPanel>
+          <SettingsPanelRow>
+            <SettingsRow
+              label={t("settingsPage.general.pasteLastHotkey.enableLabel")}
+              description={t("settingsPage.general.pasteLastHotkey.enableDescription")}
+            >
+              <Toggle
+                ariaLabel={t("settingsPage.general.pasteLastHotkey.enableLabel")}
+                checked={pasteLastActive}
+                disabled={isAgentHotkeyCommitting}
+                onChange={(checked) => void handlePasteLastToggle(checked)}
+              />
+            </SettingsRow>
+          </SettingsPanelRow>
+          {pasteLastActive && (
+            <SettingsPanelRow>
+              <HotkeyListInput
+                ariaLabel={t("settingsPage.general.pasteLastHotkey.title")}
+                value={pasteLastKey}
+                onChange={(list) => commitAgentHotkey(setPasteLastKey, list)}
+                onClear={() => commitAgentHotkey(setPasteLastKey, "")}
+                validate={validatePasteLastHotkey}
+                disabled={isAgentHotkeyCommitting}
+                maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
+              />
+            </SettingsPanelRow>
+          )}
         </SettingsPanel>
       </div>
 

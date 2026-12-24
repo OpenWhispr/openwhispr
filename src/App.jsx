@@ -46,6 +46,12 @@ const formatPillHotkeyLabel = (value) =>
     .replace(/\s+/g, " ")
     .trim();
 
+const PASTE_LAST_FAILURE_KEYS = {
+  empty: "app.pasteLast.empty",
+  failed: "app.pasteLast.failed",
+  "failed-copied": "app.pasteLast.failedCopied",
+};
+
 const UNMOUNTED_RESIZE = {
   success: false,
   superseded: true,
@@ -323,6 +329,15 @@ export default function App() {
   useEffect(
     () =>
       window.electronAPI?.onMeetingStartRefused?.((code) => refuse(meetingStartRefusalKey(code))),
+    [refuse]
+  );
+
+  // A paste-last press shows nothing when it works, so say why when it doesn't.
+  useEffect(
+    () =>
+      window.electronAPI?.onPasteLastFailed?.((code) =>
+        refuse(PASTE_LAST_FAILURE_KEYS[code] ?? "app.pasteLast.failed")
+      ),
     [refuse]
   );
 

@@ -3285,6 +3285,12 @@
         "title": "Übersetzungs-Tastenkürzel",
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
       },
+      "pasteLastHotkey": {
+        "title": "Tastenkürzel für letzte Transkription",
+        "description": "Die neueste Transkription aus Ihrem Verlauf dort einfügen, wo Sie gerade schreiben",
+        "enableLabel": "Einfügen der letzten Transkription aktivieren",
+        "enableDescription": "Die Zwischenablage wird danach wiederhergestellt, sodass ein kopiertes Bild oder anderer Inhalt erhalten bleibt"
+      },
       "transformHotkeys": {
         "title": "Tastenkürzel für Umformulierungen",
         "description": "Aktive Tastenkürzel für deine Umformulierungen.",
@@ -6196,6 +6202,11 @@
       "hideForNow": "Vorerst ausblenden",
       "askAssistant": "Assistent fragen",
       "startMeetingRecording": "Meeting-Aufnahme starten"
+    },
+    "pasteLast": {
+      "empty": "Keine Transkription im Verlauf zum Einfügen",
+      "failed": "Die letzte Transkription konnte nicht eingefügt werden",
+      "failedCopied": "Die letzte Transkription konnte nicht eingefügt werden. Sie liegt in der Zwischenablage"
     }
   },
   "dictationAgent": {

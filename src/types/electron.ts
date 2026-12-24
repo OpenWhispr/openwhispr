@@ -2329,6 +2329,9 @@ declare global {
       onToggleTranslation?: (callback: () => void) => () => void;
       onRunTransform?: (callback: (payload: { transformId: string }) => void) => () => void;
       onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
+      onPasteLastFailed?: (
+        callback: (code: "empty" | "failed" | "failed-copied") => void
+      ) => () => void;
       onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
       onStopDictation?: (callback: () => void) => () => void;
@@ -4371,6 +4374,8 @@ declare global {
       getVoiceAgentKey?: () => Promise<string>;
       updateTranslationHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getTranslationKey?: () => Promise<string>;
+      updatePasteLastHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
+      getPasteLastKey?: () => Promise<string>;
       updateAnnotateHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getAnnotateKey?: () => Promise<string>;
       updateTransformHotkey?: (

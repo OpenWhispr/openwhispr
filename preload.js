@@ -210,6 +210,10 @@ const fullElectronApi = {
     "meeting-start-refused",
     (callback) => (_event, code) => callback(code)
   ),
+  onPasteLastFailed: registerListener(
+    "paste-last-failed",
+    (callback) => (_event, code) => callback(code)
+  ),
   onMeetingRecordingSwitched: registerListener(
     "meeting-recording-switched",
     (callback) => (_event, stoppedTitle) => callback(stoppedTitle)
@@ -1510,6 +1514,8 @@ const fullElectronApi = {
   getVoiceAgentKey: () => ipcRenderer.invoke("get-voice-agent-key"),
   updateTranslationHotkey: (hotkey) => ipcRenderer.invoke("update-translation-hotkey", hotkey),
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
+  updatePasteLastHotkey: (hotkey) => ipcRenderer.invoke("update-paste-last-hotkey", hotkey),
+  getPasteLastKey: () => ipcRenderer.invoke("get-paste-last-key"),
   updateAnnotateHotkey: (hotkey) => ipcRenderer.invoke("update-annotate-hotkey", hotkey),
   getAnnotateKey: () => ipcRenderer.invoke("get-annotate-key"),
   updateTransformHotkey: (transformId, hotkey, label, options) =>

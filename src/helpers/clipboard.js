@@ -1159,6 +1159,9 @@ class ClipboardManager {
         clipboard.writeText(text);
       }
       this.safeLog("📋 Text copied to clipboard:", text.substring(0, 50) + "...");
+      if (options.settleMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, options.settleMs));
+      }
 
       let pasteResult = { restoreComplete: Promise.resolve() };
 
@@ -1616,7 +1619,7 @@ class ClipboardManager {
             if (originalClipboard != null) {
               resolve({
                 restoreComplete: this._restoreClipboardAfterDelay(originalClipboard, {
-                  delayMs: RESTORE_DELAYS.win32_pwsh,
+                  delayMs: options.restoreDelayMs ?? RESTORE_DELAYS.win32_pwsh,
                   expectedText: options.expectedClipboardText,
                 }),
               });
@@ -1659,7 +1662,7 @@ class ClipboardManager {
   async pasteWithPowerShell(originalClipboard, options = {}) {
     return new Promise((resolve, reject) => {
       const pasteDelay = PASTE_DELAYS.win32_pwsh;
-      const restoreDelay = RESTORE_DELAYS.win32_pwsh;
+      const restoreDelay = options.restoreDelayMs ?? RESTORE_DELAYS.win32_pwsh;
 
       setTimeout(async () => {
         try {

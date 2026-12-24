@@ -1473,6 +1473,7 @@ export interface SettingsState
   // Screen annotation overlay: circle UI while dictating and send to coding agents.
   annotateEnabled: boolean;
   annotateKey: string;
+  pasteLastKey: string;
   annotateDefaultTarget: string;
   annotateLastTargetId: string;
   annotateAutoSubmit: boolean;
@@ -1715,6 +1716,7 @@ export interface SettingsState
   setTranslationKey: (key: string) => Promise<HotkeyRegistrationResult>;
   setAnnotateEnabled: (enabled: boolean) => void;
   setAnnotateKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  setPasteLastKey: (key: string) => Promise<HotkeyRegistrationResult>;
   setAnnotateDefaultTarget: (target: string) => void;
   setAnnotateLastTargetId: (targetId: string) => void;
   setAnnotateAutoSubmit: (enabled: boolean) => void;
@@ -1879,7 +1881,7 @@ function createNumberSetter(key: string) {
 // being persisted. Rolls back to the previous key if registration fails.
 // Resolves to false on failure so optimistic UIs (HotkeyListInput) can revert.
 function createRegisteredHotkeySetter(
-  key: "voiceAgentKey" | "translationKey" | "annotateKey",
+  key: "voiceAgentKey" | "translationKey" | "annotateKey" | "pasteLastKey",
   label: string,
   getRegisterFn: () => ((hotkey: string) => Promise<HotkeyRegistrationResult>) | undefined,
   fallbackSave?: (hotkey: string) => void
@@ -2210,6 +2212,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
   annotateKey: readString("annotateKey", ""),
+  pasteLastKey: readString("pasteLastKey", ""),
   customTransforms: (() => {
     if (!isBrowser) return createDefaultTransforms();
     try {
@@ -3051,6 +3054,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "annotateKey",
     "annotate hotkey",
     () => window.electronAPI?.updateAnnotateHotkey
+  ),
+  setPasteLastKey: createRegisteredHotkeySetter(
+    "pasteLastKey",
+    "paste last transcript hotkey",
+    () => window.electronAPI?.updatePasteLastHotkey
   ),
   setCustomTransforms: (transforms: CustomTransform[]) => {
     const normalized = normalizeCustomTransforms(transforms);
@@ -5250,6 +5258,20 @@ export async function initializeSettings(): Promise<void> {
     } catch (err) {
       logger.warn(
         "Failed to sync translation hotkey on startup",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+
+    // Sync paste last transcript hotkey from main process
+    try {
+      const envKey = await window.electronAPI.getPasteLastKey?.();
+      if (typeof envKey === "string" && envKey !== state.pasteLastKey) {
+        createStringSetter("pasteLastKey")(envKey);
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to sync paste last transcript hotkey on startup",
         { error: (err as Error).message },
         "settings"
       );

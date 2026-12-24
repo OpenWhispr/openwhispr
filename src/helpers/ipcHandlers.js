@@ -37,6 +37,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const { isRestorablePasteTarget } = require("./windowsPasteTarget");
+const { pasteLastTranscript } = require("./pasteLastTranscript");
 const crypto = require("crypto");
 const { getSafeTempDir, getUserTempDir } = require("./safeTempDir");
 const { AsyncLocalStorage } = require("node:async_hooks");
@@ -1724,6 +1725,15 @@ class IPCHandlers {
   // The dictation slot reports its own changes from the renderer. Slots
   // registered through IPC have to announce theirs here so macOS can re-derive
   // which keys the native Globe listener owns.
+  async pasteLastTranscript() {
+    const outcome = await pasteLastTranscript({
+      databaseManager: this.databaseManager,
+      clipboardManager: this.clipboardManager,
+      selectionManager: this.selectionManager,
+    });
+    if (outcome !== "pasted") this.windowManager?.sendPasteLastFailed?.(outcome);
+  }
+
   _notifyHotkeyChanged(hotkey) {
     ipcMain.emit("hotkey-changed", null, hotkey);
   }
@@ -22200,6 +22210,41 @@ class IPCHandlers {
 
     ipcMain.handle("get-translation-key", async () => {
       return this.environmentManager.getTranslationKey?.() || "";
+    });
+
+    ipcMain.handle("update-paste-last-hotkey", async (_event, hotkey) =>
+      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const pasteLastCallback = this.windowManager._pasteLastHotkeyCallback;
+        if (!pasteLastCallback) {
+          return { success: false };
+        }
+
+        if (!hotkey) {
+          const removed = await hotkeyManager.unregisterSlot("pasteLast");
+          if (removed === false) return { success: false };
+          this.environmentManager.savePasteLastKey?.("");
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true, message: "Paste last transcript shortcut cleared" };
+        }
+
+        const result = await hotkeyManager.registerSlot("pasteLast", hotkey, pasteLastCallback, {
+          atomic: true,
+        });
+        this.windowManager.reconcileNativeKeyListeners();
+        if (result.success) {
+          this.environmentManager.savePasteLastKey?.(hotkey);
+          this._notifyHotkeyChanged(hotkey);
+          return { success: true, message: `Paste last transcript shortcut updated to: ${hotkey}` };
+        }
+
+        return { success: false, message: result.error };
+      })
+    );
+
+    ipcMain.handle("get-paste-last-key", async () => {
+      return this.environmentManager.getPasteLastKey?.() || "";
     });
 
     ipcMain.handle("update-annotate-hotkey", async (event, hotkey) => {

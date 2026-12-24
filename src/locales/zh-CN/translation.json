@@ -2513,6 +2513,12 @@
         "title": "翻译快捷键",
         "description": "用任何语言听写——粘贴的文本会自动翻译"
       },
+      "pasteLastHotkey": {
+        "title": "粘贴上次转录快捷键",
+        "description": "将历史记录中最新的转录内容粘贴到您正在输入的位置",
+        "enableLabel": "启用粘贴上次转录",
+        "enableDescription": "粘贴后会恢复剪贴板，您复制的图片或其他内容不会丢失"
+      },
       "transformHotkeys": {
         "title": "改写快捷键",
         "description": "为改写设置的活动快捷键。",
@@ -5826,6 +5832,11 @@
       "hideForNow": "暂时隐藏",
       "askAssistant": "询问助手",
       "startMeetingRecording": "开始会议录音"
+    },
+    "pasteLast": {
+      "empty": "历史记录中没有可粘贴的转录内容",
+      "failed": "无法粘贴上次的转录内容",
+      "failedCopied": "无法粘贴上次的转录内容，它已在剪贴板中"
     }
   },
   "dictationAgent": {

@@ -3285,6 +3285,12 @@
         "title": "Translation Shortcut",
         "description": "Dictate in any language — the pasted text comes out translated"
       },
+      "pasteLastHotkey": {
+        "title": "Paste Last Transcript Shortcut",
+        "description": "Paste the newest transcript from your history wherever you're typing",
+        "enableLabel": "Enable paste last transcript",
+        "enableDescription": "Your clipboard is put back afterwards, so an image or anything else you copied stays there"
+      },
       "transformHotkeys": {
         "title": "Rewrite Shortcuts",
         "description": "Active shortcuts assigned to your rewrites.",
@@ -6196,6 +6202,11 @@
       "hideForNow": "Hide for now",
       "askAssistant": "Ask assistant",
       "startMeetingRecording": "Start meeting recording"
+    },
+    "pasteLast": {
+      "empty": "No transcript in your history to paste",
+      "failed": "Couldn't paste your last transcript",
+      "failedCopied": "Couldn't paste your last transcript. It's on your clipboard"
     }
   },
   "dictationAgent": {

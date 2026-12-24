@@ -22,6 +22,11 @@
  * Mode and blocks its Add-Type fallback. Callers must see media-key-v1 in
  * --capabilities first: older builds ignore unknown flags and paste.
  *
+ * --await-key-release <ms> first waits, at most that long, until no key is held.
+ * A shortcut that pastes needs it: ReleaseModifiers lifts Alt and Shift, but the
+ * shortcut's letter is still down and would repeat into the target. Pass it with
+ * --detect-only, which older builds, ignoring it, answer without waiting.
+ *
  * Compile with: cl /O2 windows-fast-paste.c /Fe:windows-fast-paste.exe user32.lib
  * Or with MinGW: gcc -O2 windows-fast-paste.c -o windows-fast-paste.exe -luser32
  */
@@ -239,6 +244,21 @@ static void ReleaseModifiers(void) {
     }
 }
 
+static BOOL AnyKeyDown(void) {
+    /* Below VK_BACK are the mouse buttons and VK_CANCEL. */
+    for (int vk = VK_BACK; vk < 0xFF; vk++) {
+        if (GetAsyncKeyState(vk) & 0x8000) return TRUE;
+    }
+    return FALSE;
+}
+
+static void AwaitKeyRelease(DWORD timeoutMs) {
+    DWORD start = GetTickCount();
+    while (AnyKeyDown() && GetTickCount() - start < timeoutMs) {
+        Sleep(10);
+    }
+}
+
 static int SendPasteNormal(void) {
     INPUT inputs[4];
     ZeroMemory(inputs, sizeof(inputs));
@@ -441,6 +461,7 @@ int main(int argc, char* argv[]) {
     BOOL listWindowsMode = FALSE;
     BOOL pressEnterMode = FALSE;
     HWND restoreWindow = NULL;
+    DWORD awaitKeyReleaseMs = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--detect-only") == 0) {
@@ -455,6 +476,8 @@ int main(int argc, char* argv[]) {
             listWindowsMode = TRUE;
         } else if (strcmp(argv[i], "--press-enter") == 0) {
             pressEnterMode = TRUE;
+        } else if (strcmp(argv[i], "--await-key-release") == 0 && i + 1 < argc) {
+            awaitKeyReleaseMs = (DWORD)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--restore-window") == 0 && i + 1 < argc) {
             /* Base 16: the handle comes back exactly as --detect-only printed
                it with "TARGET %p" (hex, with or without an 0x prefix). */
@@ -486,6 +509,8 @@ int main(int argc, char* argv[]) {
         }
         return 0;
     }
+
+    if (awaitKeyReleaseMs > 0) AwaitKeyRelease(awaitKeyReleaseMs);
 
     /* Restore the captured target to the foreground before pasting. If it is
        gone or can't be restored we fall through to whatever is foreground now,

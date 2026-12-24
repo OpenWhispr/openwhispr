@@ -1256,6 +1256,12 @@ class WindowManager {
     this.mainWindow.webContents.send("meeting-start-refused", code);
   }
 
+  // A paste-last press with nothing to paste, or that could not paste, says why.
+  sendPasteLastFailed(code) {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    this.mainWindow.webContents.send("paste-last-failed", code);
+  }
+
   // A meeting start that stopped another note's recording says so on the pill,
   // which stays visible over the call the user just joined.
   sendMeetingRecordingSwitched(stoppedTitle) {

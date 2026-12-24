@@ -3291,6 +3291,12 @@
         "title": "Raccourci de Traduction",
         "description": "Dictez dans n'importe quelle langue : le texte collé ressort traduit"
       },
+      "pasteLastHotkey": {
+        "title": "Raccourci pour coller la dernière transcription",
+        "description": "Collez la transcription la plus récente de votre historique là où vous écrivez",
+        "enableLabel": "Activer le collage de la dernière transcription",
+        "enableDescription": "Le presse-papiers est ensuite rétabli : une image ou tout autre contenu copié y reste"
+      },
       "transformHotkeys": {
         "title": "Raccourcis de réécriture",
         "description": "Raccourcis actifs attribués à vos réécritures.",
@@ -6226,6 +6232,11 @@
       "hideForNow": "Masquer pour l’instant",
       "askAssistant": "Demander à l'assistant",
       "startMeetingRecording": "Démarrer l’enregistrement de la réunion"
+    },
+    "pasteLast": {
+      "empty": "Aucune transcription à coller dans l'historique",
+      "failed": "Impossible de coller la dernière transcription",
+      "failedCopied": "Impossible de coller la dernière transcription. Elle est dans le presse-papiers"
     }
   },
   "dictationAgent": {

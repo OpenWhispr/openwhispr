@@ -171,11 +171,20 @@ class SelectionManager {
     }
   }
 
-  async _probeTarget() {
+  // The Windows window in front right now. Leaves the captured target alone: a
+  // dictation still being transcribed pastes into that one.
+  async probeForegroundWindow({ keyReleaseTimeoutMs = 0 } = {}) {
+    if (this.platform !== "win32") return null;
+    return this._probeTarget({ keyReleaseTimeoutMs });
+  }
+
+  async _probeTarget({ keyReleaseTimeoutMs = 0 } = {}) {
     if (this.platform === "win32") {
       const binary = this.clipboardManager.resolveWindowsFastPasteBinary?.();
       if (!binary) return null;
-      const result = await runSpawn(binary, ["--detect-only"], { timeout: 700 });
+      const args = ["--detect-only"];
+      if (keyReleaseTimeoutMs > 0) args.push("--await-key-release", String(keyReleaseTimeoutMs));
+      const result = await runSpawn(binary, args, { timeout: 700 + keyReleaseTimeoutMs });
       const match = result.stdout.match(/TARGET\s+(\S+)/);
       if (!result.success || !match) return null;
       const target = {

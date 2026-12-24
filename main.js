@@ -858,6 +858,7 @@ function initializeCoreManagers() {
     linuxDbus.setDefaultSlotCallback("voiceAgent", () => windowManager.sendToggleVoiceAgent());
     linuxDbus.setDefaultSlotCallback("translation", () => windowManager.sendToggleTranslation());
     linuxDbus.setDefaultSlotCallback("annotate", () => windowManager.sendToggleAnnotate());
+    linuxDbus.setDefaultSlotCallback("pasteLast", () => void ipcHandlers?.pasteLastTranscript());
     linuxDbus.setDefaultTransformCallback((transformId) => {
       void windowManager.sendRunTransform(transformId);
     });
@@ -1971,6 +1972,31 @@ async function startApp() {
     hotkeyManager.notifyRestoreFailures(savedTranslationKey, result);
   }
 
+  // Set up the paste last transcript hotkey
+  const isPasteLastPress = createHotkeyRepeatGate();
+  const pasteLastHotkeyCallback = () => {
+    if (!isPasteLastPress()) return;
+    void ipcHandlers.pasteLastTranscript();
+  };
+  windowManager._pasteLastHotkeyCallback = pasteLastHotkeyCallback;
+
+  const savedPasteLastKey = environmentManager.getPasteLastKey?.() || "";
+  if (savedPasteLastKey) {
+    const result = await hotkeyManager.registerSlot(
+      "pasteLast",
+      savedPasteLastKey,
+      pasteLastHotkeyCallback
+    );
+    if (!result.success) {
+      debugLogger.warn(
+        "Failed to restore paste last transcript hotkey",
+        { hotkey: savedPasteLastKey },
+        "hotkey"
+      );
+    }
+    hotkeyManager.notifyRestoreFailures(savedPasteLastKey, result);
+  }
+
   // Set up annotate hotkey (circle screen + dictate -> coding agent)
   const isAnnotatePress = createHotkeyRepeatGate();
   const annotateHotkeyCallback = () => {
@@ -2291,6 +2317,7 @@ async function startApp() {
         .getSlotHotkeys("translation")
         .some(isGlobeLikeHotkey);
       const annotateUsesGlobe = hotkeyManager.getSlotHotkeys("annotate").some(isGlobeLikeHotkey);
+      const pasteLastUsesGlobe = hotkeyManager.getSlotHotkeys("pasteLast").some(isGlobeLikeHotkey);
       let transformUsesGlobe = false;
       for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
         if (hotkeyManager.getSlotHotkeys(slotName).some(isGlobeLikeHotkey)) {
@@ -2310,10 +2337,14 @@ async function startApp() {
       if (annotateUsesGlobe) {
         windowManager.sendToggleAnnotate();
       }
+      if (pasteLastUsesGlobe) {
+        void ipcHandlers.pasteLastTranscript();
+      }
       if (
         !voiceAgentUsesGlobe &&
         !translationUsesGlobe &&
         !annotateUsesGlobe &&
+        !pasteLastUsesGlobe &&
         !transformUsesGlobe &&
         !dictationUsesGlobe
       ) {
@@ -2401,6 +2432,9 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("annotate", modifier)) {
         windowManager.sendToggleAnnotate();
       }
+      if (hotkeyManager.slotHasHotkey("pasteLast", modifier)) {
+        void ipcHandlers.pasteLastTranscript();
+      }
       for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
         if (hotkeyManager.slotHasHotkey(slotName, modifier)) {
           const transformId = parseTransformSlot(slotName);
@@ -2475,7 +2509,13 @@ async function startApp() {
       }
     });
 
-    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation", "annotate"];
+    const MAC_NATIVE_HOTKEY_SLOTS = [
+      "dictation",
+      "voiceAgent",
+      "translation",
+      "annotate",
+      "pasteLast",
+    ];
     const syncMacNativeHotkeyConfiguration = () => {
       globeKeyManager.setConfiguration(
         hotkeyManager.getMacNativeListenerConfig([
@@ -2504,6 +2544,9 @@ async function startApp() {
       }
       if (hotkeyManager.slotHasHotkey("annotate", button)) {
         windowManager.sendToggleAnnotate();
+      }
+      if (hotkeyManager.slotHasHotkey("pasteLast", button)) {
+        void ipcHandlers.pasteLastTranscript();
       }
       for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
         if (hotkeyManager.slotHasHotkey(slotName, button)) {
@@ -2668,6 +2711,8 @@ async function startApp() {
         windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
       } else if (hotkeyManager.slotHasHotkey("annotate", key)) {
         windowManager.sendToggleAnnotate();
+      } else if (hotkeyManager.slotHasHotkey("pasteLast", key)) {
+        void ipcHandlers.pasteLastTranscript();
       } else if (hotkeyManager.slotHasHotkey("cancel", key)) {
         hotkeyManager.slots.get("cancel")?.callback?.(key);
       } else {

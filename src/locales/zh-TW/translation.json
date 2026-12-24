@@ -2513,6 +2513,12 @@
         "title": "翻譯快捷鍵",
         "description": "用任何語言聽寫——貼上的文字會自動翻譯"
       },
+      "pasteLastHotkey": {
+        "title": "貼上上次轉錄快捷鍵",
+        "description": "將歷史記錄中最新的轉錄內容貼到您正在輸入的位置",
+        "enableLabel": "啟用貼上上次轉錄",
+        "enableDescription": "貼上後會還原剪貼簿，您複製的圖片或其他內容不會遺失"
+      },
       "transformHotkeys": {
         "title": "改寫快捷鍵",
         "description": "為改寫指派的作用中快捷鍵。",
@@ -5826,6 +5832,11 @@
       "hideForNow": "暫時隱藏",
       "askAssistant": "詢問助理",
       "startMeetingRecording": "開始會議錄音"
+    },
+    "pasteLast": {
+      "empty": "歷史記錄中沒有可貼上的轉錄內容",
+      "failed": "無法貼上上次的轉錄內容",
+      "failedCopied": "無法貼上上次的轉錄內容，內容已在剪貼簿中"
     }
   },
   "dictationAgent": {

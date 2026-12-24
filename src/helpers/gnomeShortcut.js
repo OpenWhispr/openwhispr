@@ -32,6 +32,10 @@ const SLOT_CONFIG = {
     path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-annotate/",
     name: "OpenWhispr Annotate",
   },
+  pasteLast: {
+    path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-paste-last/",
+    name: "OpenWhispr Paste Last Transcript",
+  },
 };
 
 const KEYBINDING_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding";

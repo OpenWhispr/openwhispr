@@ -2477,6 +2477,12 @@
         "title": "Atalho de Tradução",
         "description": "Dite em qualquer idioma: o texto colado sai traduzido"
       },
+      "pasteLastHotkey": {
+        "title": "Atalho para colar a última transcrição",
+        "description": "Cole a transcrição mais recente do seu histórico onde você estiver digitando",
+        "enableLabel": "Ativar colar última transcrição",
+        "enableDescription": "Depois, a área de transferência é restaurada, então uma imagem ou qualquer outra coisa copiada continua lá"
+      },
       "transformHotkeys": {
         "title": "Atalhos de reescritas",
         "description": "Atalhos ativos atribuídos às suas reescritas.",
@@ -5856,6 +5862,11 @@
       "hideForNow": "Ocultar por agora",
       "askAssistant": "Perguntar ao assistente",
       "startMeetingRecording": "Iniciar gravação da reunião"
+    },
+    "pasteLast": {
+      "empty": "Nenhuma transcrição no histórico para colar",
+      "failed": "Não foi possível colar a última transcrição",
+      "failedCopied": "Não foi possível colar a última transcrição. Ela está na área de transferência"
     }
   },
   "dictationAgent": {
