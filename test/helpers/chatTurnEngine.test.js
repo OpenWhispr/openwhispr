@@ -2388,6 +2388,18 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
           dispatches.push(request);
           return { ok: true, status: "completed", executedSteps: request.steps };
         },
+        saveRoutine: async (request) => {
+          dispatches.push({ kind: "saveRoutine", ...request });
+          return { ok: true };
+        },
+        deleteRoutine: async (request) => {
+          dispatches.push({ kind: "deleteRoutine", ...request });
+          return { ok: true, deleted: true };
+        },
+        replayRoutine: async (request) => {
+          dispatches.push({ kind: "replayRoutine", ...request });
+          return { ok: true };
+        },
       },
       annotateSendToApp: async (payload) => {
         handoffs.push(payload);
@@ -2441,6 +2453,10 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
           options
         );
       };
+      const guideHowTos = new Set([
+        "How do I create a new cloud chat instead of a local one in Codex?",
+        "Can you show me how to send this to Codex",
+      ]);
       for (const content of [
         "How do I create a new cloud chat instead of a local one in Codex?",
         "Can you show me how to send this to Codex",
@@ -2450,7 +2466,9 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
         "Thanks!",
       ]) {
         await send(content);
-        assert.deepEqual(offered, mode === "guide" ? ["desktop_action"] : [], content);
+        const expectedOffered =
+          mode === "guide" && guideHowTos.has(content) ? ["desktop_action"] : [];
+        assert.deepEqual(offered, expectedOffered, content);
         assert.equal(results.length, 3);
         for (const result of results) assert.equal(result.isError, true);
         assert.deepEqual(handoffs, []);
@@ -2478,6 +2496,7 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
 
 test("Guide mode can observe and draw annotations on how-to questions while blocking physical actions", async (t) => {
   const plans = [];
+  const routineMutations = [];
   const fixture = await setup(t, {
     electronAPI: {
       desktopAgent: {
@@ -2495,6 +2514,18 @@ test("Guide mode can observe and draw annotations on how-to questions while bloc
           plans.push(request);
           return { ok: true, status: "completed", executedSteps: request.steps };
         },
+        saveRoutine: async (request) => {
+          routineMutations.push(["save", request]);
+          return { ok: true };
+        },
+        deleteRoutine: async (request) => {
+          routineMutations.push(["delete", request]);
+          return { ok: true, deleted: true };
+        },
+        replayRoutine: async (request) => {
+          routineMutations.push(["replay", request]);
+          return { ok: true };
+        },
       },
     },
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
@@ -2509,7 +2540,8 @@ test("Guide mode can observe and draw annotations on how-to questions while bloc
   });
   useDesktopModeStore.setState({ mode: "guide", hydrated: true });
 
-  let ringResult, typeResult;
+  let ringResult;
+  const blockedResults = [];
   t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
     assert.ok(config.tools.some((tool) => tool.name === "desktop_action"));
     assert.ok(!config.tools.some((tool) => tool.name === "open_desktop_target"));
@@ -2518,11 +2550,24 @@ test("Guide mode can observe and draw annotations on how-to questions while bloc
       JSON.stringify({ action: "act", steps: [{ type: "ring", x: 120, y: 80, radius: 24 }] }),
       crypto.randomUUID()
     );
-    typeResult = await config.executeToolCall(
-      "desktop_action",
-      JSON.stringify({ action: "act", steps: [{ type: "type", text: "should not type" }] }),
-      crypto.randomUUID()
-    );
+    for (const badCall of [
+      { action: "act", steps: [{ type: "type", text: "should not type" }] },
+      { action: "act", steps: [{ type: "click", x: 10, y: 10 }] },
+      {
+        action: "act",
+        steps: [
+          { type: "ring", x: 10, y: 10, radius: 10 },
+          { type: "key", key: "Return" },
+        ],
+      },
+      { action: "save_routine", routineName: "Injected", steps: [{ type: "type", text: "x" }] },
+      { action: "delete_routine", routineName: "Existing" },
+      { action: "replay_routine", routineName: "Existing" },
+    ]) {
+      blockedResults.push(
+        await config.executeToolCall("desktop_action", JSON.stringify(badCall), crypto.randomUUID())
+      );
+    }
     yield { type: "content", text: "Click the highlighted button." };
   });
 
@@ -2534,9 +2579,90 @@ test("Guide mode can observe and draw annotations on how-to questions while bloc
     },
   ]);
   assert.equal(ringResult.isError, false);
-  assert.equal(typeResult.isError, true);
+  assert.equal(blockedResults.length, 6);
+  for (const res of blockedResults) assert.equal(res.isError, true);
   assert.equal(plans.length, 1);
   assert.equal(plans[0].steps[0].type, "ring");
+  assert.deepEqual(routineMutations, []);
+});
+
+test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated commands", async (t) => {
+  const fixture = await setup(t, {
+    electronAPI: {
+      desktopAgent: {
+        openTarget: async () => ({ ok: true }),
+        runPlan: async () => ({ ok: true }),
+      },
+      annotateSendToApp: async () => ({ success: true, mode: "text-only", autoSubmitted: false }),
+    },
+    options: { inferenceScope: "dictationAgent", allowInteractions: true, screenOnRequest: true },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+  });
+
+  let offeredTools = [];
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
+    offeredTools = config.tools.map((tool) => tool.name);
+    yield { type: "content", text: "Okay." };
+  });
+
+  for (const replyText of [
+    "Cancel",
+    "No",
+    "No thanks",
+    "No, don't send it",
+    "Forget it",
+    "Just answer here",
+    "Open Calculator",
+  ]) {
+    offeredTools = [];
+    await fixture.engine.send(replyText, [
+      { id: "u1", role: "user", content: "Send this to Claude" },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "Should I include the screenshot?",
+        toolCalls: [{ id: "tc1", name: "ask_user", arguments: "{}", status: "completed" }],
+      },
+      { id: "u2", role: "user", content: replyText },
+    ]);
+    assert.equal(
+      offeredTools.includes("send_capture_to_app"),
+      false,
+      `${replyText} must not inherit prior ask_user handoff`
+    );
+  }
+
+  for (const confirmText of [
+    "Send text only",
+    "Send the screenshot",
+    "Send it",
+    "Please send the screenshot",
+    "Send it with the screenshot",
+    "Share the screenshot",
+  ]) {
+    offeredTools = [];
+    await fixture.engine.send(confirmText, [
+      { id: "u1", role: "user", content: "Send this to Claude" },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "Should I include the screenshot?",
+        toolCalls: [{ id: "tc1", name: "ask_user", arguments: "{}", status: "completed" }],
+      },
+      { id: "u2", role: "user", content: confirmText },
+    ]);
+    assert.equal(
+      offeredTools.includes("send_capture_to_app"),
+      true,
+      `${confirmText} must preserve prior ask_user handoff`
+    );
+  }
 });
 
 test("Control mode Q&A does not inject unconnected OAuth connector stubs and preserves ask_user handoffs", async (t) => {

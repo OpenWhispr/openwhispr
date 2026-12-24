@@ -1233,6 +1233,9 @@ function registerDesktopAgentIpc({
       return { ok: false, reason: "secret_step_refused" };
     }
     if (!matchesMode(request)) return { ok: false, reason: "mode_changed" };
+    if (guideOverlay.mode === "guide") {
+      return { ok: false, reason: "guide_mode_read_only" };
+    }
     const observed = request.observationId ? observations.get(event.sender?.id) : null;
     if (request.observationId && observed?.observationId !== request.observationId) {
       return { ok: false, reason: "observation_expired" };
@@ -1330,6 +1333,14 @@ function registerDesktopAgentIpc({
         ok: false,
         status: "assist_mode_active",
         reason: "assist_mode_active",
+        executedSteps: [],
+      };
+    }
+    if (mode === "guide") {
+      return {
+        ok: false,
+        status: "guide_mode_read_only",
+        reason: "guide_mode_read_only",
         executedSteps: [],
       };
     }

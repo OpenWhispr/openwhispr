@@ -651,6 +651,13 @@ export function createDesktopActionTool({
       }
 
       if (args?.action === "save_routine") {
+        if (mode === "guide") {
+          return {
+            success: false,
+            data: { reason: "guide_mode_read_only", mode },
+            displayText: "Guide mode is read-only and cannot save desktop routines.",
+          };
+        }
         if (!api.saveRoutine) {
           return {
             success: false,
@@ -690,6 +697,13 @@ export function createDesktopActionTool({
       }
 
       if (args?.action === "delete_routine") {
+        if (mode === "guide") {
+          return {
+            success: false,
+            data: { reason: "guide_mode_read_only", mode },
+            displayText: "Guide mode is read-only and cannot delete desktop routines.",
+          };
+        }
         if (!api.deleteRoutine) {
           return {
             success: false,
@@ -736,6 +750,13 @@ export function createDesktopActionTool({
       }
 
       if (args?.action === "replay_routine") {
+        if (mode === "guide") {
+          return {
+            success: false,
+            data: { reason: "guide_mode_read_only", mode },
+            displayText: "Guide mode is read-only and cannot replay desktop routines.",
+          };
+        }
         if (!api.replayRoutine) {
           return {
             success: false,

@@ -374,6 +374,113 @@ test("assistant paste declines when pasteResult.notRead resolves true", async ()
   assert.equal(manager.sessions.size, 0);
 });
 
+test("Windows real _readWindowsSelection preserves press-time window title across object spread and validates at dispatch", async () => {
+  let liveTitle = "fileA.ts - Visual Studio Code";
+  let validatePassed = null;
+  const manager = new SelectionManager({
+    clipboardManager: {
+      runClipboardOperation: (op) => op(),
+      resolveWindowsFastPasteBinary: () => "mock-win-paste",
+      isTerminalSignature: () => false,
+      _pasteText: async (_text, options) => {
+        validatePassed = await options.validateTarget();
+        return { pasted: validatePassed, restoreComplete: Promise.resolve() };
+      },
+    },
+    textEditMonitor: {
+      isFocusedEditable: async (_target, onField) => {
+        onField("42.100");
+        return "editable";
+      },
+      stopMonitoring: () => {},
+    },
+    platform: "win32",
+    now: () => 1000,
+  });
+  manager._probeTarget = async () => {
+    const t = { kind: "win-hwnd", id: "00001A2B", exeName: "Code.exe" };
+    manager._targetTitles.set(t, liveTitle);
+    return t;
+  };
+  manager._captureViaClipboard = async () => ({
+    status: "none",
+    target: { kind: "win-hwnd", id: "00001A2B" },
+  });
+
+  await manager.captureTarget();
+  const cap = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(cap.status, "editable");
+  // Same tab succeeds through real _readWindowsSelection + real _isCapturedCaretTarget.
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap.sessionId, "Answer"), {
+    success: true,
+  });
+  assert.equal(validatePassed, true);
+
+  // Switching tab on the same HWND + RuntimeId declines with target_changed.
+  await manager.captureTarget();
+  const cap2 = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  liveTitle = "fileB.ts - Visual Studio Code";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
+test("Linux Wayland AT-SPI preserves press-time window title across fresh target construction and validates at dispatch", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX helper script test");
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const scriptPath = path.join(os.tmpdir(), `mock-atspi-${process.pid}-${Date.now()}.sh`);
+  fs.writeFileSync(scriptPath, "#!/bin/sh\necho 'ATSPI_NONE 777'\n", { mode: 0o755 });
+  t.after(() => fs.rmSync(scriptPath, { force: true }));
+
+  let liveTitle = "fileA.ts - Visual Studio Code";
+  let validatePassed = null;
+  const manager = new SelectionManager({
+    clipboardManager: {
+      runClipboardOperation: (op) => op(),
+      _isWayland: () => true,
+      isLinuxTerminalWindowClass: () => false,
+      resolveLinuxFastPasteBinary: () => scriptPath,
+      _pasteText: async (_text, options) => {
+        validatePassed = await options.validateTarget();
+        return { pasted: validatePassed, restoreComplete: Promise.resolve() };
+      },
+    },
+    textEditMonitor: {
+      isFocusedEditable: async (_target, onField) => {
+        onField("10,20,300,40,0");
+        return "editable";
+      },
+      stopMonitoring: () => {},
+    },
+    platform: "linux",
+    now: () => 1000,
+  });
+  manager._getLinuxAtspiTarget = async () => {
+    const tTarget = { kind: "atspi-pid", id: "777" };
+    manager._targetTitles.set(tTarget, liveTitle);
+    return tTarget;
+  };
+
+  await manager.captureTarget();
+  const cap = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(cap.status, "editable");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap.sessionId, "Answer"), {
+    success: true,
+  });
+  assert.equal(validatePassed, true);
+
+  await manager.captureTarget();
+  const cap2 = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  liveTitle = "fileB.ts - Visual Studio Code";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
 test("the editable probe only runs when the capture requests it", async () => {
   const { manager } = makeHarness({ selections: [{ state: "none", editable: true }] });
   manager._isTerminalPid = async () => {

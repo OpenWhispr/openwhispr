@@ -164,7 +164,7 @@ class SelectionManager {
 
   async _probeTarget() {
     if (this.platform === "win32") {
-      const binary = this.clipboardManager.resolveWindowsFastPasteBinary();
+      const binary = this.clipboardManager.resolveWindowsFastPasteBinary?.();
       if (!binary) return null;
       const result = await runSpawn(binary, ["--detect-only"], { timeout: 700 });
       const match = result.stdout.match(/TARGET\s+(\S+)/);
@@ -386,7 +386,7 @@ class SelectionManager {
       });
       const windowTitle =
         session.assistant && current.status === "selected"
-          ? await this._targetWindowTitle(current.target || session.target)
+          ? await this._targetWindowTitle(current.target || session.target, { fresh: true })
           : undefined;
       const inTerminal =
         current.status === "selected" && (await this._isTerminalTarget(current.target));
@@ -468,7 +468,7 @@ class SelectionManager {
       const current = await this._readCurrentSelection(session.target, { probeEditable: true });
       const windowTitle =
         current.status === "editable"
-          ? await this._targetWindowTitle(current.target || session.target)
+          ? await this._targetWindowTitle(current.target || session.target, { fresh: true })
           : undefined;
       if (this.sessions.get(sessionId) !== session || session.delivering) {
         return this._declineAssistantPaste("cancelled");
@@ -558,7 +558,7 @@ class SelectionManager {
 
   // Normalized window title across macOS, Windows, and Linux to catch tab
   // switches inside reused-editor windows (e.g. VS Code) while ignoring unread badges.
-  async _targetWindowTitle(target) {
+  async _targetWindowTitle(target, { fresh = false } = {}) {
     if (!target) return undefined;
     if (target.kind === "mac-pid") {
       return normalizeWindowTitle(
@@ -568,7 +568,19 @@ class SelectionManager {
     const cached = this._targetTitles.get(target);
     if (cached !== undefined) return normalizeWindowTitle(cached);
     const live = await this._readWindowTitle(target);
-    return live ? normalizeWindowTitle(live) : undefined;
+    if (live) return normalizeWindowTitle(live);
+    if (
+      fresh &&
+      (target.kind === "win-hwnd" ||
+        target.kind === "atspi-pid" ||
+        target.kind === "hyprland-window")
+    ) {
+      const probed = await this._probeTarget();
+      if (!probed) return undefined;
+      if (!this._sameTarget(probed, target)) return null;
+      return normalizeWindowTitle(this._targetTitles.get(probed));
+    }
+    return undefined;
   }
 
   // One line per refusal: the renderer keeps the answer in the window either
@@ -696,6 +708,15 @@ class SelectionManager {
       capture.target && expectedTarget
         ? { ...expectedTarget, ...capture.target }
         : capture.target || expectedTarget;
+    if (
+      target &&
+      expectedTarget &&
+      expectedTarget === this.lastTarget &&
+      this._sameTarget(expectedTarget, target)
+    ) {
+      const title = this._targetTitles.get(expectedTarget);
+      if (title !== undefined) this._targetTitles.set(target, title);
+    }
     if (capture.status === "selected") return { ...capture, target };
     return this._markEditableCaret(capture, target, probeEditable);
   }
@@ -911,6 +932,10 @@ class SelectionManager {
     const target = { kind: "atspi-pid", id: pid };
     if (expectedTarget && !this._sameTarget(target, expectedTarget)) {
       return { status: "target_changed" };
+    }
+    if (expectedTarget && expectedTarget === this.lastTarget) {
+      const title = this._targetTitles.get(expectedTarget);
+      if (title !== undefined) this._targetTitles.set(target, title);
     }
     if (none) return { status: "none", target };
 

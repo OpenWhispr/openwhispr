@@ -6386,10 +6386,17 @@ class IPCHandlers {
         if (process.platform === "darwin") {
           panel.blur();
         } else if (typeof agentWindow?._setKeyboardFocus === "function") {
-          agentWindow._setKeyboardFocus(false);
+          agentWindow._setKeyboardFocus(false, { force: true });
         } else {
           panel.blur();
-          if (process.platform === "linux") this.windowManager?.returnLinuxKeyboardFocus?.();
+          if (
+            process.platform === "linux" &&
+            typeof panel.hide === "function" &&
+            typeof panel.showInactive === "function"
+          ) {
+            panel.hide();
+            panel.showInactive();
+          }
         }
         if (waitForBlur) await waitForBlur;
         if (process.platform !== "darwin" && event.sender?.isFocused?.()) {

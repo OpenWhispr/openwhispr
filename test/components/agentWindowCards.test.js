@@ -4097,17 +4097,18 @@ test("removing an external selection context chip releases its captured session"
     cancelSelectionEdit: async (id) => released.push(id),
   });
   await React.act(async () => view.main.handlers.hotkey({ external: true }));
-  await React.act(async () =>
-    globalThis.__voice.callbacks.onTranscript("How do I explain this?", "submit")
-  );
-  // Capture again so the chip is visible in the composer before dismissing it.
-  await React.act(async () => view.main.handlers.hotkey({ external: true }));
   await view.settle();
+  // Switch to the typing composer while the captured external selection is still active.
+  const typeBtn = view.button("Type");
+  assert.ok(typeBtn, "Type button must be visible on the pill");
+  await React.act(async () => typeBtn.click());
+  await view.settle();
+  released.length = 0;
+
   const removeBtn = Array.from(view.host.querySelectorAll("button")).find((btn) =>
     /remove|clear|dismiss/i.test(btn.getAttribute("aria-label") || btn.title || "")
   );
-  if (removeBtn) {
-    await React.act(async () => removeBtn.click());
-    assert.ok(released.includes("ext-sel-1"));
-  }
+  assert.ok(removeBtn, "SelectedContextBlock remove button must be mounted in typing layout");
+  await React.act(async () => removeBtn.click());
+  assert.deepEqual(released, ["ext-sel-1"]);
 });

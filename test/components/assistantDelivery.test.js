@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   assistantIntent,
+  isHandoffFollowUpCancelled,
   requestedAppHandoff,
 } = require("../../src/components/agent/assistantDelivery.ts");
 
@@ -114,6 +115,8 @@ test("review regressions: false-positive auto-inserts, embedded questions, comma
     ],
     panel: [
       "Put together an agenda for the meeting here",
+      "Put this in Slack or wait for me",
+      "Insert a note in Notion if it makes sense",
       "Is Paris the capital of France?",
       "Are there open PRs?",
       "Does Codex support cloud chats?",
@@ -136,6 +139,20 @@ test("review regressions: false-positive auto-inserts, embedded questions, comma
       "Write a Python script that reads files here",
       "Write a sentence using the word here",
       "Write a poem for someone living here",
+      "Write a reply in Slack or show me first",
+      "Draft a reply in Slack or show me first",
+      "Write a reply, don't paste it in Slack.",
+      "Write a reply in the message field, don't paste it.",
+      "Draft an email, don't put it in Mail.",
+      "Write a tutorial about Python in Editor",
+      "Write a poem in Notes",
+      "Write a poem about autumn in Notes",
+      "Write an article on terminal illness",
+      "Write an essay on safari animals",
+      "Write a post on linear algebra",
+      "Write a tutorial on browser caching",
+      'Write a reply saying "I am in Slack"',
+      "Write a reply saying it is in my mail",
       "Schreib eine E-Mail an das Team",
       "Rédige un e-mail pour mon équipe",
       "Escribe un correo a mi equipo",
@@ -189,12 +206,31 @@ test("review regressions: app handoff prepositions, aliases, locales, and prefix
     ["Send this to AI Studio", "Gemini", ["Terminal"]],
     ["Send this to Claude CLI", "Claude Code", ["Claude", "Terminal"]],
     ["Send this to Claude Code", "Claude Code", ["Claude", "Terminal"]],
+    ["Send this to Claude Code please", "Claude Code", ["Claude", "Terminal"]],
+    ["Ask Claude Code about this error", "Claude Code", ["Claude", "Terminal"]],
+    ["Send this to Codex to run tests", "Codex", ["Terminal"]],
+    ["Send this to Claude with a screenshot", "Claude", ["Terminal"]],
+    ["Send this to Codex in English", "Codex", ["Terminal"]],
+    ["Send this to Claude in a new window", "Claude", ["Terminal"]],
+    ["Send this to Claude in a new chat please", "Claude", ["Terminal"]],
     ["Send this to VS Code", "Visual Studio Code", ["Terminal"]],
     ["Send this to the last app", "previous", ["Terminal"]],
     ["Send a message to Claude in Slack", "Slack", ["Claude", "Terminal"]],
     ["Envía esto a Codex", "Codex", ["Terminal"]],
+    ["Envíalo a Codex", "Codex", ["Terminal"]],
+    ["Comparte esto con Claude", "Claude", ["Terminal"]],
     ["Envoie ça à Claude", "Claude", ["Terminal"]],
+    ["Envoie-le à Claude", "Claude", ["Terminal"]],
+    ["Partage ça avec Claude", "Claude", ["Terminal"]],
     ["Schick das an Cursor", "Cursor", ["Terminal"]],
+    ["Teile das mit Cursor", "Cursor", ["Terminal"]],
+    ["Envie isso para o Claude", "Claude", ["Terminal"]],
+    ["Поделись этим с Claude", "Claude", ["Terminal"]],
+    ["ارسل هذا الى Claude", "Claude", ["Terminal"]],
+    ["これをCodexに送って", "Codex", ["Terminal"]],
+    ["Codexに送信して", "Codex", ["Terminal"]],
+    ["把这个发给Codex", "Codex", ["Terminal"]],
+    ["发送这个给Codex", "Codex", ["Terminal"]],
   ];
   for (const [text, allowed, disallowed] of cases) {
     const allows = requestedAppHandoff(text);
@@ -203,5 +239,44 @@ test("review regressions: app handoff prepositions, aliases, locales, and prefix
     for (const target of disallowed) {
       assert.equal(allows(target), false, `${text} must not allow ${target}`);
     }
+  }
+});
+
+test("CJK how-to questions with handoff verbs and unpunctuated non-ASCII thanks stay in panel", () => {
+  for (const question of [
+    "怎么把这个发给Codex？",
+    "如何把这个分享给Claude？",
+    "どうすればこれをCodexに送っていいですか？",
+    "谢谢",
+    "ありがとう",
+    "Спасибо",
+    "شكرا",
+    "Qué es esto",
+  ]) {
+    assert.equal(requestedAppHandoff(question), undefined, `${question} must not create a handoff`);
+    assert.equal(assistantIntent(question), "panel", `${question} should stay in panel`);
+  }
+});
+
+test("ask_user handoff confirmations with handoff verbs are not treated as cancellations", () => {
+  for (const confirm of [
+    "Send text only",
+    "Send the screenshot",
+    "Send it",
+    "Please send the screenshot",
+    "Send both",
+    "Share the screenshot",
+    "Send it with the screenshot",
+  ]) {
+    assert.equal(
+      isHandoffFollowUpCancelled(confirm),
+      false,
+      `${confirm} must not cancel a pending ask_user handoff`
+    );
+    assert.equal(
+      requestedAppHandoff(confirm),
+      undefined,
+      `${confirm} should inherit the prior ask_user target instead of binding a fake destination`
+    );
   }
 });

@@ -517,8 +517,8 @@ test("manual Insert on Linux and Windows delegates focus release to agentWindow.
             isFocused: () => focused,
             blur: () => calls.push("raw-blur"),
           },
-          _setKeyboardFocus: (val) => {
-            calls.push(["setKeyboardFocus", val]);
+          _setKeyboardFocus: (val, opts) => {
+            calls.push(["setKeyboardFocus", val, Boolean(opts?.force)]);
             focused = val;
           },
         },
@@ -532,10 +532,39 @@ test("manual Insert on Linux and Windows delegates focus release to agentWindow.
       const result = await handlers.get("paste-at-captured-target")(event, "s1", "Hi", {
         manual: true,
       });
-      assert.deepEqual(calls, [["setKeyboardFocus", false]], platform);
+      assert.deepEqual(calls, [["setKeyboardFocus", false, true]], platform);
       assert.deepEqual(result, { success: true }, platform);
     }
   } finally {
     Object.defineProperty(process, "platform", original);
+  }
+});
+
+test("AgentWindowManager._setKeyboardFocus(false, { force: true }) releases focus even when keyboardFocus is false on win32 and linux", () => {
+  const { AgentWindowManager } = require("../../src/helpers/agentWindowManager");
+  for (const platform of ["win32", "linux"]) {
+    const actions = [];
+    const manager = new AgentWindowManager({}, { platform });
+    manager.keyboardFocus = false;
+    manager.window = {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isFocused: () => true,
+      blur: () => actions.push("blur"),
+      setFocusable: (v) => actions.push(["setFocusable", v]),
+      hide: () => actions.push("hide"),
+      showInactive: () => actions.push("showInactive"),
+    };
+    // Without force, an already-untracked keyboardFocus state stays a no-op.
+    manager._setKeyboardFocus(false);
+    assert.deepEqual(actions, [], `${platform} non-forced release must be a no-op`);
+
+    // With force (manual Insert), OS focus is still released back to the target app.
+    manager._setKeyboardFocus(false, { force: true });
+    if (platform === "win32") {
+      assert.deepEqual(actions, ["blur", ["setFocusable", false]]);
+    } else {
+      assert.deepEqual(actions, [["setFocusable", false], "hide", "showInactive"]);
+    }
   }
 });

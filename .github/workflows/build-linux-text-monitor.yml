@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag (e.g., 1.0.0)'
+        description: 'Version tag (e.g., 1.2.0)'
         required: false
-        default: '1.1.0'
+        default: '1.2.0'
         type: string
 
 permissions:

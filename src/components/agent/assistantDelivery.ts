@@ -12,14 +12,14 @@ const EDIT_COMMAND =
 const STYLE_COMMAND =
   /^make (?:this|it|that|the (?:selection|selected text)) (?:sound )?(?:more |less )?(?:formal|casual|professional|concise|polite|friendly|clear|shorter|longer|clearer|friendlier|warmer|punchier|simpler|brief|briefer|direct|stronger|softer|natural|uppercase|lowercase|title case|bulleted|a list)\b/;
 const LOCALIZED_EDIT_COMMAND =
-  /^(?:corrige|reescribe|reformula|resume|traduce|hazlo|hazla|haz esto|mejora|acorta|simplifica|corrigez|reformulez?|réécris|réécrivez|résumez?|traduisez?|traduis|rends[- ](?:le|la|ça)|korrigiere?|schreib(?:e)? (?:das|dies|es) um|formuliere? (?:das|dies|es) um|übersetze?|fasse? (?:das|dies|es) zusammen|mach(?:e)? (?:das|dies|es) |correggi|riscrivi|riformula|riassumi|traduci|corrija|reescreva|reformule|resuma|traduza|исправь|перепиши|переведи|сократи|виправ|перепиши|переклади|скороти|修正して|書き直して|翻訳して|要約して|修改|重写|改写|翻译|總結|总结|翻譯|صحح|أعد صياغة|ترجم|لخص)\b/u;
+  /^(?:(?:corrige|reescribe|reformula|resume|traduce|hazlo|hazla|haz esto|mejora|acorta|simplifica|corrigez|reformulez?|réécris|réécrivez|résumez?|traduisez?|traduis|rends[- ](?:le|la|ça)|korrigiere?|schreib(?:e)? (?:das|dies|es) um|formuliere? (?:das|dies|es) um|übersetze?|fasse? (?:das|dies|es) zusammen|mach(?:e)? (?:das|dies|es)|correggi|riscrivi|riformula|riassumi|traduci|corrija|reescreva|reformule|resuma|traduza|исправь|перепиши|переведи|сократи|виправ|переклади|скороти|صحح|أعد صياغة|ترجم|لخص)(?!\p{L})|修正して|書き直して|翻訳して|要約して|修改|重写|改写|翻译|總結|总结|翻譯)/u;
 
 const DESTINATION =
   /(?:^| )(?:here|at (?:the |my |this )?(?:cursor|caret|insertion point)|(?:in|into) (?:this|the (?:current|focused|active)) (?:field|text box|box|document|input|composer|editor|email|message|note|chat))$/;
 const EXTERNAL_TARGET_CLAUSE =
-  /\b(?:in|into|on) (?:(?:a|the|my) )?(?:(?:search|subject|body|address|message|chat|comment|title|name|input) (?:field|box|bar|area)|textedit|slack|notion|chrome|google chrome|safari|notes|apple notes|cursor|codex|claude(?: code)?|chatgpt|gemini|terminal|iterm2?|ghostty|warp|vscode|vs code|visual studio code|editor|browser|finder|mail|outlook|messages|discord|teams|linear|window|app)\b/;
+  /\b(?:(?:in|into) (?:(?:a|the|my) )?(?:(?:search|subject|body|address|message|chat|comment|title|name|input) (?:field|box|bar|area)|textedit|slack|notion|chrome|google chrome|safari|notes|apple notes|cursor|codex|claude(?: code)?|chatgpt|gemini|terminal|iterm2?|ghostty|warp|vscode|vs code|visual studio code|editor|browser|finder|mail|outlook|messages|discord|teams|linear|window|app)|on (?:the )?(?:(?:search|address|message|input) (?:field|box|bar)|screen))\b/;
 const NON_PLACEMENT_WRITE_CONTEXT =
-  /\b(?:about|saying|asking|explaining|how|why|what|where|whether|that|which|who|using|living|working|happening|happened|the word|script|code|function|program|poem|story|essay|tutorial|article)\b/;
+  /\b(?:about|saying|asking|explaining|how|why|what|where|whether|that|which|who|using|living|working|happening|happened|the word|script|code|function|program|poem|story|essay|tutorial|article|post)\b/;
 const PHRASAL_PUT = /^(?:together|off|up|down|out|on|away|back|forth|forward)\b/;
 
 const DIRECT_ACTION_LEAD =
@@ -36,23 +36,38 @@ const ENGLISH_INFO_LEAD =
 const ENGLISH_AUX_QUESTION =
   /^(?:is|are|was|were|do|does|did|has|have (?:i|we|you|they)|had|will|can|could|would|may|am|should)\b/;
 const LOCALIZED_QUESTION_LEAD =
-  /^(?:cómo|como|qué|que|dónde|donde|cuándo|cuando|por qué|por que|quién|quien|cuál|cual|explica|dime|gracias|comment|quoi|qu['’]est-ce|où|ou|quand|pourquoi|qui|quel(?:le)?s?|explique|dis[- ]moi|merci|wie|was|wo|wann|warum|wer|welche[rsmn]?|erklär(?:e|en)?|danke|cosa|che cosa|dove|perché|perche|chi|quale|spiega|grazie|o que|onde|explique|obrigad[oa]|как|что|где|когда|почему|кто|какой|объясни|спасибо|як|що|де|коли|чому|хто|дякую|怎么|怎麼|如何|什么|什麼|为什么|為什麼|哪里|哪裡|谢谢|謝謝|どう|何|なぜ|どこ|ありがとう|كيف|ماذا|أين|متى|لماذا|شكرا|شكراً)\b/u;
+  /^(?:(?:cómo|como|qué|que|dónde|donde|cuándo|cuando|por qué|por que|quién|quien|cuál|cual|explica|dime|gracias|comment|quoi|qu['’]est-ce|où|ou|quand|pourquoi|qui|quel(?:le)?s?|explique|dis[- ]moi|merci|wie|was|wo|wann|warum|wer|welche[rsmn]?|erklär(?:e|en)?|danke|cosa|che cosa|dove|perché|perche|chi|quale|spiega|grazie|o que|onde|obrigad[oa]|как|что|где|когда|почему|кто|какой|объясни|спасибо|як|що|де|коли|чому|хто|дякую|كيف|ماذا|أين|متى|لماذا|شكرا|شكراً)(?!\p{L})|怎么|怎麼|如何|什么|什麼|为什么|為什麼|哪里|哪裡|谢谢|謝謝|どう|何|なぜ|どこ|ありがとう)/u;
 const LOCALIZED_DRAFT_LEAD =
-  /^(?:escribe|redacta|borrador|rédigez?|écris|écrivez|schreib(?:e|en)?|verfasse?|scrivi|escreva|напиши|составь|напиши|書いて|下書き|写一|寫一|اكتب)\b/u;
+  /^(?:(?:escribe|redacta|borrador|rédigez?|écris|écrivez|schreib(?:e|en)?|verfasse?|scrivi|escreva|напиши|составь|اكتب)(?!\p{L})|書いて|下書き|写一|寫一)/u;
+
+const GUIDE_GUIDANCE_REQUEST =
+  /^(?:how (?:do|can|could|should|would) (?:i|we)|show me how|walk me through|where (?:is|are|do i find)|help me find|which (?:button|menu|tab|icon|option|setting)|what button|give me instructions|in \S+ how (?:do|can|could|should|would) (?:i|we)|(?:can|could) i (?:start|create|open|find|change|enable|disable|switch|toggle)|¿?cómo |comment |wie |come |como |как |як |怎么|怎麼|どう|كيف )/u;
+
+const HANDOFF_FOLLOWUP_CANCEL =
+  /^(?:no|nope|nah|cancel|stop|never|forget|skip|abort|don['’]t|do not|wait|just answer|keep it|stay here)\b|\b(?:don['’]t|do not|never) (?:send|share|forward|pass|hand off)\b/;
+const UNRELATED_ACTION_LEAD =
+  /^(?:open|launch|click|double[- ]click|right[- ]click|tap|scroll|press|switch to|focus|close|quit|minimize|maximize|search|find|run|type|paste|insert|write|draft|compose|rewrite|edit)\b/;
 
 const PLACEMENT_AMBIGUOUS =
   /\b(?:if|maybe|perhaps|whether|instead|unless|not|never|don['’]t|do not|without|or)\b|[.!?] |\b(?:and|then) (?:send|submit|post|publish|press)\b/;
 const EDIT_AMBIGUOUS =
   /^(?:maybe|perhaps|if)\b|\b(?:maybe|perhaps|whether)\b|\b(?:don['’]t|do not|never) (?:edit|replace|rewrite|change|paste|insert)\b|\bor (?:show|keep|leave|just)\b|\b(?:and|then) (?:send|submit|post|publish|press)\b/;
+const EXTERNAL_REFUSAL_OR_HEDGE =
+  /\b(?:maybe|perhaps|whether|if|or (?:show|wait|keep|leave|just)|(?:don['’]t|do not|never) (?:paste|put|insert|write|type|send))\b/;
 
 const HANDOFF_VERBS =
-  "(?:send|share|forward|pass|hand off|copy|envía|envia|manda|comparte|envoie|envoies|partage|schick(?:e|en)?|sende(?:n)?|teile(?:n)?|invia|condividi|envie|compartilhe|отправь|перешли|поделись|надішли|送っ|送信|发送|發送|أرسل|شارك)";
-const HANDOFF_PREPOSITIONS = "(?:to|with|into|in|a|à|an|в|на|に|へ|给|給|إلى)";
+  "(?:send|share|forward|pass|hand off|copy|envía(?:lo|la|me|nos)?|envia(?:lo|la|me|nos)?|manda(?:lo|la)?|comparte|envoie(?:-le|-la|-les)?|envoies|partage|schick(?:e|en)?|sende(?:n)?|teile(?:n)?|invia|condividi|envie|compartilhe|отправь|перешли|поделись|надішли|أرسل|ارسل|شارك)";
+const HANDOFF_PREPOSITIONS =
+  "(?:to|with|into|in|a|al|con|à|au|avec|an|mit|para|com|в|на|с|до|إلى|الى)";
 const HANDOFF_ASK_VERBS = "(?:ask|tell|message|prompt)";
 const HANDOFF_FILLER_PREFIX =
-  /^(?:(?:a )?(?:new )?(?:chat|conversation|thread|tab|window) (?:in|with) |(?:a )?new |(?:the|my|this|el|la|le|der|die|das|den|dem) )+/u;
+  /^(?:(?:a )?(?:new )?(?:chat|conversation|thread|tab|window) (?:in|with) |(?:a )?new |(?:the|my|this|el|la|le|l'|der|die|das|den|dem|o|os|as) )+/u;
 const HANDOFF_TRAILING_CLAUSE =
-  /(?: (?:window|app|chat|conversation|thread|tab)| (?:to|and|asking|for|with|in|que|pour|um) .+)$/u;
+  /(?: (?:window|app|chat|conversation|thread|tab)| (?:to|and|asking|for|with|in|about|que|pour|um) .+)$/u;
+const HANDOFF_NON_DEST_PREPOSITION_TAIL =
+  /^(?:(?:a|the|this|my) (?:screenshot|image|capture|photo|picture|file|attachment)|english|spanish|french|german|italian|portuguese|japanese|chinese|arabic|russian|ukrainian)\b/;
+const HANDOFF_TRAILING_INFINITIVE =
+  /^(?:summarize|review|explain|fix|check|help|answer|write|draft|debug|refactor|analyze|analyse|inspect|read|translate|run|test|build|look|implement|create|make|find|solve|update)\b/;
 
 // Mirrors resolveTargetForAppQuery aliases in src/helpers/annotateTargets.js so
 // STT variants and canonical target labels stay aligned across both boundaries.
@@ -115,6 +130,20 @@ function stripQuotedOrColonPayload(request: string): string {
   return request.replace(/"[^"]*"|“[^”]*”|'[^']*'/g, '""');
 }
 
+function extractCjkHandoffDestination(request: string): string | null {
+  // Japanese SOV: "これをCodexに送って", "Codexに送信して"
+  const ja = request.match(
+    /(?:これを|それを|あれを|スクリーンショットを)?\s*([a-z0-9][a-z0-9 ._-]*?)\s*[にへ]\s*(?:送っ|送信|共有)/u
+  );
+  if (ja) return ja[1].trim();
+  // Chinese: "把这个发给Codex", "发送这个给Codex", "把截图分享给Claude"
+  const zh = request.match(
+    /(?:发送|發送|发|發|分享|转发|轉發).*?(?:给|給)\s*([a-z0-9][a-z0-9 ._-]*)/u
+  );
+  if (zh) return zh[1].trim();
+  return null;
+}
+
 function extractHandoffDestination(request: string): string | null {
   if (/^(?:maybe|perhaps|don['’]t|do not|never|if|should)\b/.test(request)) return null;
   if (
@@ -124,6 +153,9 @@ function extractHandoffDestination(request: string): string | null {
   ) {
     return null;
   }
+
+  const cjk = extractCjkHandoffDestination(request);
+  if (cjk) return cjk;
 
   // "Open a new chat in Codex and send this"
   const openAndSend = request.match(
@@ -139,33 +171,33 @@ function extractHandoffDestination(request: string): string | null {
 
   // Direct or compound "... and send/share/copy ... to/with <destination>"
   const handoffClause =
-    request.match(new RegExp(`(?:^|\\band )(${HANDOFF_VERBS} .+)$`, "u"))?.[1] ?? null;
+    request.match(new RegExp(`(?:^|\\band )(${HANDOFF_VERBS}(?:\\s+.+))$`, "u"))?.[1] ?? null;
   if (handoffClause) {
-    // Strip trailing "in/into a new chat|conversation|thread|tab" qualifier so
-    // "Send this prompt to Codex in a new chat" resolves to "Codex", while
-    // keeping "Send this to a new chat in Codex" intact.
-    const clause = handoffClause.replace(
-      / (?:in|into) a new (?:chat|conversation|thread|tab)$/,
-      ""
-    );
+    // Strip trailing politeness and "in/into a new chat|conversation|thread|tab|window"
+    // so "Send this prompt to Codex in a new chat please" resolves to "Codex",
+    // while keeping "Send this to a new chat in Codex" intact.
+    const clause = handoffClause
+      .replace(TRAILING_PLEASE, "")
+      .replace(/ (?:in|into) a new (?:chat|conversation|thread|tab|window)$/, "");
     const prepositionPattern = new RegExp(`(?:^|\\s)${HANDOFF_PREPOSITIONS}\\s+`, "gu");
     const matches = [...clause.matchAll(prepositionPattern)];
     if (matches.length > 0) {
-      // Pick the last destination preposition so "Send a prompt to fix this bug to Cursor"
-      // or "Send this screenshot with my notes to Claude" or "Send a message to Claude in Slack"
-      // resolves to the actual destination app rather than an earlier clause.
-      const last = matches[matches.length - 1];
-      const tail = clause.slice((last.index ?? 0) + last[0].length).trim();
-      // Ignore infinitive clauses like "... to summarize this" by falling back to the
-      // previous preposition when the last preposition introduces a verb phrase.
-      const isTrailingInfinitive =
-        matches.length > 1 &&
-        last[0].trim() === "to" &&
-        /^(?:summarize|review|explain|fix|check|help|answer|write|draft|debug|refactor|analyze|analyse|inspect|read|translate)\b/.test(
-          tail
+      const isNonDestinationMatch = (match: RegExpMatchArray): boolean => {
+        const prep = match[0].trim();
+        const tail = clause.slice((match.index ?? 0) + match[0].length).trim();
+        return (
+          (prep === "to" && HANDOFF_TRAILING_INFINITIVE.test(tail)) ||
+          ((prep === "with" || prep === "in") && HANDOFF_NON_DEST_PREPOSITION_TAIL.test(tail))
         );
-      const chosen = isTrailingInfinitive ? matches[matches.length - 2] : last;
-      return clause.slice((chosen.index ?? 0) + chosen[0].length).trim();
+      };
+      let chosenIndex = matches.length - 1;
+      while (chosenIndex >= 0 && isNonDestinationMatch(matches[chosenIndex])) {
+        chosenIndex -= 1;
+      }
+      if (chosenIndex >= 0) {
+        const chosen = matches[chosenIndex];
+        return clause.slice((chosen.index ?? 0) + chosen[0].length).trim();
+      }
     }
   }
 
@@ -176,14 +208,19 @@ function extractHandoffDestination(request: string): string | null {
 }
 
 function cleanHandoffCandidate(rawDestination: string): string {
-  let candidate = rawDestination.trim().replace(HANDOFF_FILLER_PREFIX, "");
+  let candidate = rawDestination
+    .trim()
+    .replace(TRAILING_PLEASE, "")
+    .replace(HANDOFF_FILLER_PREFIX, "");
   // Strip trailing app/clause qualifiers ("Cursor window", "Codex to summarize this",
   // "Claude how do I fix this", "Codex in a new chat"), while keeping canonical
   // multi-word aliases like "last app" / "previous app" intact.
   candidate = candidate
-    .replace(/ (?:in|into) a new (?:chat|conversation|thread|tab).*$/, "")
-    .replace(/ how (?:do|can|could|should|would) (?:i|we)\b.*$/, "");
-  if (TARGET_CANONICAL.has(words(candidate))) return candidate.trim();
+    .replace(/ (?:in|into) a new (?:chat|conversation|thread|tab|window).*$/, "")
+    .replace(/ how (?:do|can|could|should|would) (?:i|we)\b.*$/, "")
+    .replace(/ (?:please|now)$/, "")
+    .trim();
+  if (TARGET_CANONICAL.has(words(candidate))) return candidate;
   return candidate
     .replace(HANDOFF_TRAILING_CLAUSE, "")
     .replace(/ (?:window|app|chat|conversation|thread|tab)$/, "")
@@ -209,10 +246,15 @@ export function requestedAppHandoff(transcript: string): ((target: string) => bo
     if (namedCanonical === targetCanonical) return true;
     const targetCompact = targetWords.replace(/\s+/g, "");
     if (namedCompact === targetCompact) return true;
-    // Allow trailing prose after an explicit app name ("Codex please" / "Codex now")
-    // while preventing "Claude Code" from matching bare "Claude".
+    // Prevent "Claude Code" (including with trailing words like "Claude Code please")
+    // from matching bare "Claude".
+    if (
+      (namedWords === "claude code" || namedWords.startsWith("claude code ")) &&
+      targetWords === "claude"
+    ) {
+      return false;
+    }
     if (namedCanonical !== namedWords && targetCanonical !== namedCanonical) return false;
-    if (namedWords === "claude code" && targetWords === "claude") return false;
     return namedWords.startsWith(targetWords + " ");
   };
 }
@@ -220,7 +262,27 @@ export function requestedAppHandoff(transcript: string): ((target: string) => bo
 /** True when the user asked to type literal text without naming an external app. */
 export function isLiteralTypingRequest(transcript: string): boolean {
   const { request } = normalizeBase(transcript);
-  return /^type /.test(request) && !EXTERNAL_TARGET_CLAUSE.test(request);
+  const frame = stripQuotedOrColonPayload(request);
+  return /^type /.test(request) && !EXTERNAL_TARGET_CLAUSE.test(frame);
+}
+
+/**
+ * True for UI / how-to / where-is guidance questions that benefit from Guide
+ * mode's read-only observation and visual annotations (never factual Q&A like
+ * weather, gratitude, drafts, or caret insertions).
+ */
+export function isGuideGuidanceRequest(transcript: string): boolean {
+  const { request } = normalizeBase(transcript);
+  return GUIDE_GUIDANCE_REQUEST.test(request);
+}
+
+/**
+ * True when a user reply to an `ask_user` prompt cancels, declines, or switches
+ * to an unrelated command rather than confirming a prior app handoff.
+ */
+export function isHandoffFollowUpCancelled(transcript: string): boolean {
+  const { request } = normalizeBase(transcript);
+  return HANDOFF_FOLLOWUP_CANCEL.test(request) || UNRELATED_ACTION_LEAD.test(request);
 }
 
 // Only a direct instruction in the transcript can authorize a write. In
@@ -242,6 +304,7 @@ export function assistantIntent(transcript: string): AssistantIntent {
 
   if (
     !startsWithDirectAction &&
+    !directHandoff &&
     (ENGLISH_QUESTION_LEAD.test(request) ||
       ENGLISH_INFO_LEAD.test(request) ||
       LOCALIZED_QUESTION_LEAD.test(request) ||
@@ -278,13 +341,21 @@ export function assistantIntent(transcript: string): AssistantIntent {
   }
 
   // Direct commands targeting a named external app/UI field ("Write hello in TextEdit",
-  // "Paste this in Slack", "Draft a message in Slack") belong to desktop control.
+  // "Paste this in Slack", 'Type "Blue" into the Subject field in Editor. Do not submit it.')
+  // belong to desktop control — unless refused/hedged or ordinary draft prose.
+  const externalLead = request.match(/^(write|draft|compose|insert|paste|put|type)\b/);
   if (
-    EXTERNAL_TARGET_CLAUSE.test(request) &&
-    /^(?:write|draft|compose|insert|paste|put|type)\b/.test(request) &&
-    !DESTINATION.test(request.replace(TRAILING_PLEASE, "")) &&
-    !/^(?:maybe|perhaps|don['’]t|do not|never)\b/.test(request)
+    externalLead &&
+    EXTERNAL_TARGET_CLAUSE.test(frame) &&
+    !DESTINATION.test(frame.replace(TRAILING_PLEASE, ""))
   ) {
+    const verb = externalLead[1];
+    const isProseDraft =
+      (verb === "write" || verb === "draft" || verb === "compose") &&
+      NON_PLACEMENT_WRITE_CONTEXT.test(frame);
+    if (isProseDraft || EXTERNAL_REFUSAL_OR_HEDGE.test(frame)) {
+      return fallback;
+    }
     return "other";
   }
 

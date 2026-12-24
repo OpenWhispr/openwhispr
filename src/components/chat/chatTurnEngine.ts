@@ -116,7 +116,12 @@ import {
   OPEN_DESKTOP_TARGET_TOOL,
 } from "../../services/tools/openDesktopTargetTool";
 import { getCachedPlatform } from "../../utils/platform";
-import { assistantIntent, requestedAppHandoff } from "../agent/assistantDelivery";
+import {
+  assistantIntent,
+  isGuideGuidanceRequest,
+  isHandoffFollowUpCancelled,
+  requestedAppHandoff,
+} from "../agent/assistantDelivery";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import {
   directVoiceNoteQuery,
@@ -657,6 +662,13 @@ export function createChatTurnEngine(
     cancel({ explicit: true });
     const speech = options?.voice?.speech;
     let speechOutcome: TurnSpeechOutcome = "stopped";
+    let completedDelivered = false;
+    const settleIfUndelivered = () => {
+      if (!completedDelivered) {
+        completedDelivered = true;
+        options?.onSettled?.();
+      }
+    };
     const turnOptions = getOptions();
     const desktopMode = useDesktopModeStore.getState();
     const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
@@ -672,6 +684,7 @@ export function createChatTurnEngine(
         : undefined;
     if (claim === false) {
       if (ownerCurrent()) options?.onReplaceFailed?.();
+      settleIfUndelivered();
       speech?.onEnd("refused");
       return;
     }
@@ -685,6 +698,7 @@ export function createChatTurnEngine(
     ) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
+      settleIfUndelivered();
       speech?.onEnd("stopped");
       return;
     }
@@ -694,6 +708,7 @@ export function createChatTurnEngine(
         const latest = claim.messages.at(-1);
         if (latest?.dbId !== options.replaceMessage.dbId || latest?.role !== "assistant") {
           options.onReplaceFailed?.();
+          settleIfUndelivered();
           speech?.onEnd("refused");
           await claim.release();
           return;
@@ -831,6 +846,7 @@ export function createChatTurnEngine(
       if (!cancelled() && speechOutcome === "stopped") speechOutcome = "error";
       throw error;
     } finally {
+      settleIfUndelivered();
       speech?.onEnd(speechOutcome);
       offScreenChange?.();
       offRouteChange();
@@ -1074,7 +1090,9 @@ export function createChatTurnEngine(
       const allowDesktopActions = desktopAvailable && allowAppActions;
       const directHandoff = allowAppActions ? requestedAppHandoff(userText) : undefined;
       const priorAskUserHandoff = (() => {
-        if (!allowAppActions || directHandoff) return undefined;
+        if (!allowAppActions || directHandoff || isHandoffFollowUpCancelled(userText)) {
+          return undefined;
+        }
         let idx = allMessages.length - 1;
         if (idx >= 0 && allMessages[idx]?.role === "user") idx -= 1;
         const prevAssistant = idx >= 0 ? allMessages[idx] : undefined;
@@ -1118,7 +1136,8 @@ export function createChatTurnEngine(
         desktopControlModeActive &&
         desktopMode.mode === "guide" &&
         !options?.plainTextResponse &&
-        !options?.suppressDesktopActions;
+        !options?.suppressDesktopActions &&
+        isGuideGuidanceRequest(userText);
       const desktopControlActive =
         desktopControlModeActive && (allowAppActions || allowGuideAnnotations);
       const localControl =
@@ -2178,7 +2197,6 @@ export function createChatTurnEngine(
             })
         : undefined;
 
-      let completedDelivered = false;
       try {
         // Saved before it streams, so the conversation shows a turn in progress.
         if (!replaced) await checkpoint();
@@ -2685,9 +2703,6 @@ export function createChatTurnEngine(
         }
       }
 
-      if (!completedDelivered) {
-        options?.onSettled?.();
-      }
       setAgentState("idle");
       completeToolActivity();
     }

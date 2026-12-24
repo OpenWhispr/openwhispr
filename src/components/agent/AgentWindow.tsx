@@ -809,7 +809,6 @@ export default function AgentWindow() {
               return;
             }
             started = true;
-            delivery.showPendingAnswer = undefined;
             if (!automatic) {
               setInsertAction((prev) =>
                 prev?.assistantId === assistantId ? { ...prev, inserting: true } : prev
@@ -828,6 +827,7 @@ export default function AgentWindow() {
                   : api?.pasteAtCapturedTarget?.(sessionId, text, { manual: true })
             )?.catch(() => null);
             if (!current()) return;
+            delivery.showPendingAnswer = undefined;
             caretDeliveryRef.current = null;
             if (!result?.success) {
               releaseCapture(sessionId);
