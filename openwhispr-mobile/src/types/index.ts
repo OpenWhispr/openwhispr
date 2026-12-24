@@ -52,6 +52,8 @@ export interface UserConfig {
   // One-time Home nudge toward the hardware-keyboard dictation shortcut, shown
   // the first time a hardware keyboard is attached.
   hardwareKeyboardNudgeDismissedAt?: string;
+  // One-time Home nudge asking active users to star the open-source repo on GitHub.
+  githubStarNudgeDismissedAt?: string;
   wrapped2026BannerDismissedAt?: string;
   keyboardTone?: KeyboardTone;
   // User-created keyboard style rules (custom instructions, preset tones, raw mode, overrides).

@@ -2,6 +2,7 @@ import React from 'react';
 import { render } from '@testing-library/react-native';
 
 const mockReplace = jest.fn();
+let mockParams: { returnTo?: string; superwallPlacement?: string } = {};
 let mockAuthScreenProps: { hideGuestContinue?: boolean } = {};
 type MockAuthState = { user: { id: string; isAnonymous: boolean } | null; isGuest: boolean };
 let mockAuthState: MockAuthState = { user: null, isGuest: false };
@@ -12,7 +13,7 @@ jest.mock('expo-router', () => ({
     back: jest.fn(),
     canGoBack: () => false,
   },
-  useLocalSearchParams: () => ({}),
+  useLocalSearchParams: () => mockParams,
 }));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: (selector: (state: MockAuthState) => unknown) => selector(mockAuthState),
@@ -29,6 +30,7 @@ import AuthRoute from '../auth';
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockParams = {};
   mockAuthScreenProps = {};
 });
 
@@ -51,5 +53,14 @@ describe('/auth route', () => {
     render(<AuthRoute />);
 
     expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(record)');
+  });
+
+  it('redirects a signed-in user back to Get Help when returnTo is help', () => {
+    mockParams = { returnTo: 'help' };
+    mockAuthState = { user: { id: 'real-user', isAnonymous: false }, isGuest: false };
+
+    render(<AuthRoute />);
+
+    expect(mockReplace).toHaveBeenCalledWith('/(account)/help');
   });
 });

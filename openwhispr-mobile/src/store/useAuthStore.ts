@@ -46,6 +46,7 @@ interface AuthStore {
   error: string | null;
 
   initialize: () => Promise<void>;
+  refreshSession: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, name?: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
@@ -83,6 +84,20 @@ export const useAuthStore = create<AuthStore>((set) => ({
       }
     } catch {
       set({ isInitialized: true, isLoading: false });
+    }
+  },
+
+  refreshSession: async () => {
+    const currentUserId = useAuthStore.getState().user?.id;
+    if (!currentUserId) return;
+    try {
+      const freshUser = await getSession();
+      if (!freshUser || useAuthStore.getState().user?.id !== currentUserId) return;
+      const sessionCookie = await getStoredSession();
+      if (useAuthStore.getState().user?.id !== currentUserId) return;
+      set({ user: freshUser, ...(sessionCookie ? { sessionCookie } : {}) });
+    } catch {
+      // Keep the current session state when the refresh fails transiently.
     }
   },
 

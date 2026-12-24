@@ -22,9 +22,10 @@ export async function openExternal(url: string, fallbackMessage?: string): Promi
   return false;
 }
 
-export function openMail(email: string, subject: string): Promise<boolean> {
-  const encoded = encodeURIComponent(subject);
-  const url = `mailto:${email}?subject=${encoded}`;
+export function openMail(email: string, subject: string, body?: string): Promise<boolean> {
+  const encodedSubject = encodeURIComponent(subject);
+  const bodyParam = body ? `&body=${encodeURIComponent(body)}` : '';
+  const url = `mailto:${email}?subject=${encodedSubject}${bodyParam}`;
   const fallback =
     Platform.OS === 'ios'
       ? `No email account is configured. Email us at ${email}.`

@@ -20,6 +20,7 @@ import type { UsageInfo } from '@/data/remote/usageApi';
 import { createStripeBillingPortalSession } from '@/data/remote/billingApi';
 import { ApiError } from '@/lib/apiClient';
 import { openExternal, openMail } from '@/lib/openExternal';
+import { SUPPORT_EMAIL } from '@/lib/support';
 import { getAppStorefrontCountryCode, showAppStoreManageSubscriptions } from '@/lib/revenuecat';
 import { confirmAccountDeletion, confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
@@ -37,7 +38,6 @@ import { LaptopWaveIcon } from '@/components/features/desktopLink/LaptopWaveIcon
 
 const SHOW_GOOGLE_CALENDAR_INTEGRATION = Platform.OS === 'ios';
 const APP_STORE_SUBSCRIPTIONS_URL = 'itms-apps://apps.apple.com/account/subscriptions';
-const SUPPORT_EMAIL = 'support@openwhispr.com';
 const SUPPORT_SUBJECT = 'OpenWhispr Billing Support';
 const US_APP_STORE_COUNTRY_CODE = 'USA';
 const WEB_SUBSCRIPTION_SUPPORT_COPY =
@@ -434,19 +434,11 @@ export default function AccountScreen() {
         <SettingsSection title="Support">
           <SettingsRow
             iconStyle="line"
-            icon="envelope"
-            mdIcon="Mail"
-            title="Send Feedback"
-            onPress={() => openMail(SUPPORT_EMAIL, 'OpenWhispr Mobile Feedback')}
-            showChevron={false}
-          />
-          <SettingsRow
-            iconStyle="line"
-            icon="exclamationmark.triangle"
-            mdIcon="AlertTriangle"
-            title="Report a Bug"
-            onPress={() => openMail(SUPPORT_EMAIL, 'OpenWhispr Mobile Bug Report')}
-            showChevron={false}
+            icon="questionmark.circle"
+            mdIcon="HelpCircle"
+            title="Get Help"
+            description="Report a problem, suggest an idea, or find an answer."
+            onPress={() => router.push('/(account)/help')}
           />
         </SettingsSection>
 
