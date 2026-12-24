@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { setDesktopControlMode, useDesktopModeStore } from "../../stores/desktopModeStore";
 import { subscribeInferenceRouteChange } from "../../stores/enterpriseIdentityStore";
@@ -10,7 +11,7 @@ import { prewarmDesktopControl } from "../chat/prewarmDesktopControl";
 export function useDesktopModeSelection(busy: boolean, model?: string, disableThinking?: boolean) {
   const session = useRef<{ mode: DesktopControlMode; controller: AbortController } | null>(null);
   useEffect(() => {
-    if (!model) return;
+    if (!isDesktopControlReleaseEnabled() || !model) return;
     const cancel = () => {
       session.current?.controller.abort();
       session.current = null;
@@ -38,6 +39,7 @@ export function useDesktopModeSelection(busy: boolean, model?: string, disableTh
   }, [model, disableThinking]);
 
   return (mode: DesktopControlMode, app?: string | null) => {
+    if (!isDesktopControlReleaseEnabled()) return;
     const confirmed = setDesktopControlMode(mode, app);
     const desktop = window.electronAPI?.desktopAgent;
     if (

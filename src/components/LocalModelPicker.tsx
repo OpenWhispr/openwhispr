@@ -11,6 +11,7 @@ import { useComputerProfileResult } from "../hooks/useComputerProfile";
 import { getCachedPlatform } from "../utils/platform";
 import { WindowsControlWarning } from "./WindowsControlWarning";
 import { ControlCalibration, type ControlSample } from "./ControlCalibration";
+import { isDesktopControlReleaseEnabled } from "../config/desktopControlRelease";
 import { classifyMachine } from "../config/localSetup";
 import localSetup from "../models/localSetupTable.json" with { type: "json" };
 import { localToolSupport } from "../models/localToolSupport";
@@ -461,6 +462,7 @@ export default function LocalModelPicker({
   const currentProvider = providers.find((p) => p.id === displayedProviderId);
   const models = currentProvider?.models || [];
   const showControl =
+    isDesktopControlReleaseEnabled() &&
     modelType === "llm" &&
     (selectionScope === "dictationAgent" || selectionScope === "chatIntelligence") &&
     isDesktopControlAllowed(policy);

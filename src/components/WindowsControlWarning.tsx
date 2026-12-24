@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "./icons";
+import { isDesktopControlReleaseEnabled } from "../config/desktopControlRelease";
 import { usePolicySnapshot } from "../hooks/usePolicy";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { getLocalModel } from "../models/ModelRegistry";
@@ -20,6 +21,7 @@ export function WindowsControlWarning({
   compact?: boolean;
 }) {
   const { t } = useTranslation();
+  if (!isDesktopControlReleaseEnabled()) return null;
   return (
     <div
       role="note"
@@ -48,6 +50,7 @@ export function ScreenContextControlWarning() {
   useRegistryVersion();
   const enabled = useSettingsStore((state) => {
     if (
+      !isDesktopControlReleaseEnabled() ||
       getCachedPlatform() !== "win32" ||
       !state.useDictationAgent ||
       !isDesktopControlAllowed(policy)

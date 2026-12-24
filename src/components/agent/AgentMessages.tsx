@@ -35,6 +35,7 @@ import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { readSkillCardRecord } from "../chat/skillCardRecord";
 import { isSavingNote, readNoteCardRecord, wroteNoteOrFolder } from "../chat/noteCardRecord";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import { openProviderSettings } from "../../utils/describeProviderError";
 import { getSelectionInside } from "../../utils/assistantSelection";
 import { AgentProgressRow } from "./AgentProgressRow";
@@ -231,8 +232,9 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
           onClick={() => openProviderSettings(message.error!.settingsTarget!)}
           className="self-start rounded-sm text-xs font-medium text-brand-solid hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
         >
-          {message.error.settingsTarget === "dictationAgent" ||
-          message.error.settingsTarget === "agentMode"
+          {isDesktopControlReleaseEnabled() &&
+          (message.error.settingsTarget === "dictationAgent" ||
+            message.error.settingsTarget === "agentMode")
             ? t("agentWindow.desktopModes.viewRecommendedModels")
             : t("providerErrors.openSettings")}
         </button>

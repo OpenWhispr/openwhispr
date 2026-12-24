@@ -134,10 +134,26 @@ const MOCKS = {
   "/notes/AssistantNoteUndoListener": `export default function Listener() { return null; }`,
 };
 
-async function mountWindow(t, { platform } = {}) {
+async function mountWindow(
+  t,
+  { platform, desktopControlEnabled = false, desktopAgent } = {}
+) {
   globalThis.__selectionEdits = { calls: [], result: null };
   let root = null;
-  t.after(() => root && React.act(async () => root.unmount()));
+  let release = null;
+  let desktopModeStore = null;
+  // node:test runs t.after hooks in FIFO order: unmount before resetting gate/store state
+  // and before installHappyDom(t) closes happyWindow.
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    release?.setDesktopControlReleaseOverrideForTests(null);
+    desktopModeStore?.setState({
+      mode: "assist",
+      scopedApp: null,
+      hydrated: false,
+      modeRevision: 0,
+    });
+  });
   // Ends the turn's waits (and their timers) while the DOM still exists. The
   // end of a turn withdraws only a card waiting on the user, so a card a test
   // left sending waits again first, as a Send that didn't go out leaves it.
@@ -179,6 +195,7 @@ async function mountWindow(t, { platform } = {}) {
     onCancelHotkeyPressed: on("cancel"),
     connectorCancel: async () => ({ cancelled: true }),
     ...(platform ? { getPlatform: () => platform } : {}),
+    ...(desktopAgent ? { desktopAgent } : {}),
   };
   // Frames as plain timers: the window fades through two of them around each resize.
   globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
@@ -187,6 +204,13 @@ async function mountWindow(t, { platform } = {}) {
     cachePrefix: "openwhispr-agent-window-cards-",
     mockModules: MOCKS,
   });
+  if (desktopControlEnabled) {
+    release = await vite.ssrLoadModule("/config/desktopControlRelease.js");
+    release.setDesktopControlReleaseOverrideForTests(true);
+  }
+  ({ useDesktopModeStore: desktopModeStore } = await vite.ssrLoadModule(
+    "/stores/desktopModeStore.ts"
+  ));
   const interactions = await vite.ssrLoadModule("/stores/agentInteractionStore.ts");
   const approvals = await vite.ssrLoadModule("/stores/connectorApprovalStore.ts");
   approvalStore = approvals.useConnectorApprovalStore;
@@ -2158,7 +2182,7 @@ async function callTurn(view, text, turn = {}) {
 
 for (const dismiss of [true, false]) {
   test(`a delayed instant action cannot fall through to chat after ${dismiss ? "dismissal" : "abort"}`, async (t) => {
-    const view = await mountWindow(t);
+    const view = await mountWindow(t, { desktopControlEnabled: true });
     const instant = defer();
     const requests = [];
     view.happyWindow.electronAPI.desktopAgent = {
@@ -2191,7 +2215,7 @@ for (const dismiss of [true, false]) {
 }
 
 test("partially inserted text warns the user and never retries through chat", async (t) => {
-  const view = await mountWindow(t);
+  const view = await mountWindow(t, { desktopControlEnabled: true });
   view.happyWindow.electronAPI.desktopAgent = {
     evaluateInstant: async () => ({
       matched: true,
@@ -2211,7 +2235,7 @@ test("partially inserted text warns the user and never retries through chat", as
 });
 
 test("dropping a voice reply aborts an active instant action and never resends it", async (t) => {
-  const view = await mountWindow(t);
+  const view = await mountWindow(t, { desktopControlEnabled: true });
   const instant = defer();
   const aborts = [];
   view.happyWindow.electronAPI.desktopAgent = {
@@ -2234,7 +2258,7 @@ test("dropping a voice reply aborts an active instant action and never resends i
 });
 
 test("desktop preview from a take or a call reports no changes and records no writes", async (t) => {
-  const view = await mountWindow(t);
+  const view = await mountWindow(t, { desktopControlEnabled: true });
   const { useDesktopModeStore } = await view.vite.ssrLoadModule("/stores/desktopModeStore.ts");
   await React.act(async () => useDesktopModeStore.setState({ mode: "preview", hydrated: true }));
   const requests = [];
@@ -2288,7 +2312,7 @@ test("desktop preview from a take or a call reports no changes and records no wr
 });
 
 test("Gemini Live needs per-call consent, selected BYOK, sharing and policy, and stops when revoked", async (t) => {
-  const view = await mountWindow(t);
+  const view = await mountWindow(t, { desktopControlEnabled: true });
   const { useDesktopModeStore } = await view.vite.ssrLoadModule("/stores/desktopModeStore.ts");
   const { usePolicyStore } = await view.vite.ssrLoadModule("/stores/policyStore.ts");
   const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
@@ -2377,6 +2401,162 @@ test("Gemini Live needs per-call consent, selected BYOK, sharing and policy, and
     globalThis.__call.startOptions,
     undefined,
     "ordinary calls never reuse live consent"
+  );
+});
+
+test("release gate hides mode selector and Gemini Live in AgentWindow and emits zero desktop-agent IPC across lifecycle, calls, barge-in, and close", async (t) => {
+  const desktopIpcCalls = [];
+  const record = (name, result = { ok: true }) => async (...args) => {
+    desktopIpcCalls.push({ name, args });
+    return result;
+  };
+  const recordListener = (name) => () => {
+    desktopIpcCalls.push({ name, args: [] });
+    return () => {};
+  };
+  const view = await mountWindow(t, {
+    desktopAgent: {
+      getMode: record("getMode", { mode: "control", scopedApp: "Notes", modeRevision: 1 }),
+      setMode: record("setMode", { ok: true, mode: "assist", scopedApp: null, modeRevision: 2 }),
+      setWindowActive: record("setWindowActive"),
+      evaluateInstant: record("evaluateInstant", {
+        matched: true,
+        executed: true,
+        action: { kind: "open", target: "Calculator" },
+      }),
+      startLiveSession: record("startLiveSession"),
+      abortExecution: record("abortExecution"),
+      clearGuide: record("clearGuide"),
+      reportEscape: record("reportEscape", { triggered: false, stopped: false }),
+      resetKillswitch: record("resetKillswitch", { stopped: false }),
+      onEmergencyStop: recordListener("onEmergencyStop"),
+      onHumanTakeover: recordListener("onHumanTakeover"),
+      onApprovalRequested: recordListener("onApprovalRequested"),
+      onApprovalResolved: recordListener("onApprovalResolved"),
+      onModeChanged: recordListener("onModeChanged"),
+    },
+  });
+  const { useDesktopModeStore } = await view.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const { usePolicyStore } = await view.vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useSettingsStore } = await view.vite.ssrLoadModule("/stores/settingsStore.ts");
+
+  // Satisfy every prerequisite for liveEligible except the release gate so hiding Gemini Live
+  // cannot pass as a false positive from unhydrated/assist mode state.
+  await React.act(async () => {
+    useDesktopModeStore.setState({ mode: "control", hydrated: true });
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
+    useSettingsStore.setState({
+      useDictationAgent: true,
+      dictationAgentMode: "providers",
+      dictationAgentProvider: "gemini",
+      dictationAgentModel: "gemini-2.5-flash",
+      voiceAgentScreenContext: true,
+      geminiApiKey: "test-only-key",
+    });
+    view.main.handlers.open({ layout: "modal" });
+  });
+  await view.settle();
+
+  assert.equal(view.host.querySelector("[data-desktop-mode-trigger]"), null);
+  assert.equal(view.button("Gemini Live"), undefined);
+  assert.deepEqual(desktopIpcCalls, [], "mount and open must emit zero desktopAgent IPC");
+
+  // Spoken command goes straight to ordinary chat without calling evaluateInstant or resetKillswitch.
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await view.settle();
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Open Calculator", "submit")
+  );
+  await view.settle();
+  assert.deepEqual(globalThis.__chat.sent, ["Open Calculator"]);
+
+  // Ordinary voice call starts with undefined options (not Gemini Live) and sends a non-stop turn.
+  const normalEnded = await callTurn(view, "Summarize my notes");
+  assert.equal(globalThis.__call.starts, 1);
+  assert.equal(globalThis.__call.startOptions, undefined);
+  assert.deepEqual(globalThis.__chat.sent, ["Open Calculator", "Summarize my notes"]);
+  assert.deepEqual(normalEnded, []);
+
+  // Barge-in (onReplyDropped) during an active reply cancels locally without desktopAgent.abortExecution IPC.
+  await view.chat({
+    busy: true,
+    messages: [
+      { id: "u1", role: "user", content: "Summarize my notes", isStreaming: false },
+      reply([], "Working on it..."),
+    ],
+  });
+  const cancelsBeforeDrop = globalThis.__chat.cancels;
+  await React.act(async () => globalThis.__call.options.onReplyDropped("barge_in"));
+  assert.equal(
+    globalThis.__chat.cancels,
+    cancelsBeforeDrop + 1,
+    "barge-in must still cancel the active turn"
+  );
+
+  // Active spoken "Stop" during an in-flight reply cancels locally and never sends "Stop" to chat
+  // or calls evaluateInstant. (Because the mock cancel() does not clear state.busy before settled(),
+  // sendSpokenTurn calls cancelTurn() on interrupts and again inside isVoiceStopCommand.)
+  const cancelsBeforeStop = globalThis.__chat.cancels;
+  const stopEnded = [];
+  await React.act(async () => globalThis.__call.options.onSpeechStart());
+  await React.act(async () =>
+    globalThis.__call.options.onUserTurn({
+      text: "Stop",
+      speech: { onEnd: (outcome) => stopEnded.push(outcome) },
+      replyLanguage: null,
+      dryRunWrites: false,
+      joinedRequest: null,
+      isCurrent: () => true,
+      heard: Promise.resolve(true),
+    })
+  );
+  assert.deepEqual(stopEnded, ["stopped"]);
+  assert.equal(
+    globalThis.__chat.cancels,
+    cancelsBeforeStop + 2,
+    "active spoken Stop must cancel the active turn"
+  );
+  assert.deepEqual(
+    globalThis.__chat.sent,
+    ["Open Calculator", "Summarize my notes"],
+    "spoken Stop must be intercepted locally and not forwarded to chat"
+  );
+
+  // Idle spoken "Stop" is also intercepted locally without forwarding to chat or calling evaluateInstant.
+  await view.chat({ busy: false, messages: [] });
+  const cancelsBeforeIdleStop = globalThis.__chat.cancels;
+  const idleStopEnded = [];
+  await React.act(async () =>
+    globalThis.__call.options.onUserTurn({
+      text: "Stop",
+      speech: { onEnd: (outcome) => idleStopEnded.push(outcome) },
+      replyLanguage: null,
+      dryRunWrites: false,
+      joinedRequest: null,
+      isCurrent: () => true,
+      heard: Promise.resolve(true),
+    })
+  );
+  assert.deepEqual(idleStopEnded, ["stopped"]);
+  assert.equal(globalThis.__chat.cancels, cancelsBeforeIdleStop);
+  assert.deepEqual(globalThis.__chat.sent, ["Open Calculator", "Summarize my notes"]);
+
+  // Escape, close, and dismiss must not emit reportEscape, clearGuide, or abortExecution IPC.
+  await React.act(async () => view.main.handlers.cancel());
+  await view.settle();
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  const closeButton = view.button("Close");
+  assert.ok(closeButton, "Close button is rendered in modal layout");
+  await React.act(async () => closeButton.click());
+  await view.settle();
+  await React.act(async () => view.main.handlers.dismiss());
+  await view.settle();
+
+  assert.deepEqual(
+    desktopIpcCalls,
+    [],
+    "zero desktopAgent IPC calls across mount, spoken command, ordinary call, active Stop, barge-in, Escape, close, and dismiss"
   );
 });
 

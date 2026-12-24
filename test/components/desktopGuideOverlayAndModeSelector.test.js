@@ -189,10 +189,14 @@ async function setupSelectorWindow(t) {
   happyWindow.document.body.appendChild(host);
   root = createRoot(host);
   const vite = await createRendererServer(t);
+  const release = await vite.ssrLoadModule("/config/desktopControlRelease.js");
+  release.setDesktopControlReleaseOverrideForTests(true);
+  t.after(() => release.setDesktopControlReleaseOverrideForTests(null));
   await vite.ssrLoadModule("/i18n.ts");
   const platformMod = await vite.ssrLoadModule("/utils/platform.ts");
   platformMod.resetPlatformCache?.();
   modeStoreMod = await vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  modeStoreMod.useDesktopModeStore.setState({ mode: "control", scopedApp: null, hydrated: false });
   const selectorMod = await vite.ssrLoadModule("/components/agent/DesktopModeSelector.tsx");
   return { act, root, host, happyWindow, vite, modeStoreMod, selectorMod };
 }

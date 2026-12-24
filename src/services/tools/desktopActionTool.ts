@@ -1,3 +1,4 @@
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import { detectConnectorFirstRoute } from "../../helpers/desktop/connectorRoute.js";
 import i18n from "../../i18n";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
@@ -425,6 +426,13 @@ export function createDesktopActionTool({
     readOnly: false,
     promptInstruction: modeInstruction(mode, isMac, connectedIds, calendarConnected),
     async execute(args, context): Promise<ToolResult> {
+      if (!isDesktopControlReleaseEnabled()) {
+        return {
+          success: false,
+          data: { reason: "feature_disabled" },
+          displayText: "Desktop control is unavailable.",
+        };
+      }
       if (!isAllowed()) {
         return {
           success: false,

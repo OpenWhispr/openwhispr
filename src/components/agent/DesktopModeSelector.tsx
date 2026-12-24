@@ -27,6 +27,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import type { DesktopControlMode, DesktopSavedRoutine } from "../../types/desktopAgent";
 import {
   DESKTOP_CONTROL_MODES,
@@ -85,13 +86,7 @@ interface RunningAppOption {
  * mode to a specific running app, and grant macOS Accessibility / Screen Recording
  * permissions in one click when needed.
  */
-export function DesktopModeSelector({
-  canPrewarm = false,
-  busy = false,
-  onRoutineNotice,
-  imageSupport,
-  hasScreenContext = false,
-}: {
+interface DesktopModeSelectorProps {
   canPrewarm?: boolean;
   busy?: boolean;
   imageSupport: (provider: string | undefined) => boolean;
@@ -104,7 +99,20 @@ export function DesktopModeSelector({
       | "agentWindow.desktopRoutineModeChanged"
       | "agentWindow.desktopPausedForUser"
   ) => void;
-}): ReactElement {
+}
+
+export function DesktopModeSelector(props: DesktopModeSelectorProps): ReactElement | null {
+  if (!isDesktopControlReleaseEnabled()) return null;
+  return <DesktopModeSelectorInner {...props} />;
+}
+
+function DesktopModeSelectorInner({
+  canPrewarm = false,
+  busy = false,
+  onRoutineNotice,
+  imageSupport,
+  hasScreenContext = false,
+}: DesktopModeSelectorProps): ReactElement {
   const { t } = useTranslation();
   const policy = usePolicySnapshot();
   useRegistryVersion();

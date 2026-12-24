@@ -1,6 +1,13 @@
 const test = require("node:test");
+const { before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const EventEmitter = require("node:events");
+const {
+  setDesktopControlReleaseOverrideForTests,
+} = require("../../src/config/desktopControlRelease");
+
+before(() => setDesktopControlReleaseOverrideForTests(true));
+after(() => setDesktopControlReleaseOverrideForTests(null));
 
 const {
   KillswitchMonitor,
