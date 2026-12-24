@@ -59,6 +59,10 @@ cd android
 
 The native insertion fixture is `scripts/android-smoke/run.py`. It installs only its own disposable test package and writes into two harmless unsent fields. Instrumentation restarts the target app; turn the OpenWhispr accessibility service off in Settings first, start the script, then enable it normally during the 60-second wait. Do not run UIAutomator dumps while that test is active: UIAutomator can suppress the service being tested. It checks cursor/selection preservation, empty hints, changed focus/text and password exclusion. Remove only `com.openwhispr.androidtest` after testing. The script never grants permissions through the shell.
 
+For a second display on Android 11 or later, use a debug build and set `TEST_DISPLAY_ID` to the logical ID from `adb shell dumpsys display`. For example, `TEST_DISPLAY_ID=4 python3 scripts/android-smoke/run.py` exercises the fixture on display 4 and checks that a pending insertion is rejected after the editor moves to the default display. Use a display exposed to accessibility, such as a connected monitor or an Android Emulator secondary display. The developer option “Simulate secondary displays” can create overlays that accessibility cannot see.
+
+With the bubble enabled, also check that the bubble and its hold menu follow the focused editor with the software keyboard hidden, stay off password fields, and return to the phone after disconnecting the monitor.
+
 Private competitor analysis, audio, screenshots and logs are intentionally outside this public repository. Remaining account, provider and physical-device gaps are recorded in the acceptance matrix.
 
 ### Private HTTP providers

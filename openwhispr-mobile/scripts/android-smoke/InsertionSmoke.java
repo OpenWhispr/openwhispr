@@ -1,11 +1,15 @@
 package com.openwhispr.androidtest;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.ActivityOptions;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.lang.reflect.Proxy;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -16,11 +20,19 @@ public class InsertionSmoke extends Instrumentation {
   private Object service;
   private Class<?> callbackType;
   private UiAutomation ui;
-  @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+  private int display;
+  @Override public void onCreate(Bundle arguments) {
+    super.onCreate(arguments);
+    display = Integer.parseInt(arguments.getString("display", "0"));
+    start();
+  }
   @Override public void onStart() {
     Bundle report = new Bundle();
     try {
       ui = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+      AccessibilityServiceInfo info = ui.getServiceInfo();
+      info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+      ui.setServiceInfo(info);
       ClassLoader loader = getTargetContext().getClassLoader();
       Class<?> type = loader.loadClass("com.openwhispr.dictation.InsertionService");
       Object companion = type.getField("Companion").get(null);
@@ -53,12 +65,13 @@ public class InsertionSmoke extends Instrumentation {
       check(text().equals("Hello."), "Placeholder became message content");
       passed("placeholder is not copied into an empty field");
 
-      field("Original", 8, 8, false);
-      capture();
+      // A plain caret follows edits in the same field. A captured selection must stay unchanged.
+      field("Original", 0, 8, false);
+      check(capture().equals("Original"), "Could not capture the original selection");
       field("Changed by user", 15, 15, false);
       check(!insert("stale result"), "Changed text accepted stale result");
       check(text().equals("Changed by user"), "Changed text was overwritten");
-      passed("changed text is left alone");
+      passed("changed selection is left alone");
 
       field("Original", 8, 8, false);
       capture();
@@ -70,7 +83,19 @@ public class InsertionSmoke extends Instrumentation {
       check(capture().equals(""), "Password field exposed a selection");
       check(!insert("must not appear"), "Password field accepted insertion");
       passed("password field is excluded");
-      report.putString("stream", "PASS: 6 real cross-process insertion checks\n");
+      if (display != Display.DEFAULT_DISPLAY) {
+        field("Original", 0, 8, false);
+        check(capture().equals("Original"), "No selection on the secondary display");
+        display = Display.DEFAULT_DISPLAY;
+        // Moving an activity between displays can recreate it with its original intent.
+        launch(new Intent());
+        field("Original", 0, 8, false);
+        check(text().equals("Original"), "Expected the same contents on the default display");
+        check(!insert("wrong screen"), "Changing displays accepted a stale result");
+        check(text().equals("Original"), "Text on the other display changed");
+        passed("moving the editor to another display rejects stale insertion");
+      }
+      report.putString("stream", "PASS: insertion checks complete\n");
       finish(0, report);
     } catch (Throwable error) {
       report.putString("stream", "FAIL: " + error + "\n");
@@ -83,8 +108,25 @@ public class InsertionSmoke extends Instrumentation {
   private void launch(Intent intent) {
     intent.setClassName("com.openwhispr.androidtest", "com.openwhispr.androidtest.FixtureActivity");
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-    getContext().startActivity(intent);
+    getContext().startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(display).toBundle());
     SystemClock.sleep(650);
+    if (android.os.Build.VERSION.SDK_INT < 30) return;
+    for (int i = 0; i < 20; i++) {
+      AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+      if (root != null) {
+        try {
+          AccessibilityWindowInfo window = root.getWindow();
+          if (window != null) {
+            try {
+              if (window.getDisplayId() == display &&
+                  "com.openwhispr.androidtest".equals(root.getPackageName())) return;
+            } finally { window.recycle(); }
+          }
+        } finally { root.recycle(); }
+      }
+      SystemClock.sleep(100);
+    }
+    throw new AssertionError("Fixture did not focus display " + display);
   }
   private String capture() throws Exception {
     AtomicReference<String> result = new AtomicReference<>();
@@ -105,7 +147,10 @@ public class InsertionSmoke extends Instrumentation {
       return null;
     });
     runOnMainSync(() -> {
-      try { service.getClass().getMethod("insert", String.class, callbackType).invoke(service, value, callback); }
+      try {
+        service.getClass().getMethod("insert", String.class, boolean.class, String.class, callbackType)
+          .invoke(service, value, false, null, callback);
+      }
       catch (Throwable failure) { error.set(failure); done.countDown(); }
     });
     check(done.await(3, TimeUnit.SECONDS), "Insertion callback timed out");

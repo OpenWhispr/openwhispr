@@ -37,8 +37,9 @@ with tempfile.TemporaryDirectory(prefix='openwhispr-insertion-') as temporary:
     run(build_tools / 'apksigner', 'sign', '--ks', mobile / 'android/app/debug.keystore',
         '--ks-key-alias', 'androiddebugkey', '--ks-pass', 'pass:android', '--key-pass', 'pass:android', aligned)
     run(*adb, 'install', '--no-incremental', '-r', aligned)
-    result = subprocess.run([*adb, 'shell', 'am', 'instrument', '-w',
+    display = int(os.environ.get('TEST_DISPLAY_ID', '0'))
+    result = subprocess.run([*adb, 'shell', 'am', 'instrument', '-w', '-e', 'display', str(display),
         'com.openwhispr.androidtest/.InsertionSmoke'], text=True, capture_output=True, check=True)
     print(result.stdout)
-    if 'PASS: 6 real cross-process insertion checks' not in result.stdout:
+    if 'PASS: insertion checks complete' not in result.stdout:
         raise SystemExit(1)

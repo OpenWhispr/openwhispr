@@ -16,6 +16,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
 import android.os.*
 import android.provider.Settings
 import android.util.Base64
@@ -58,14 +59,18 @@ class DictationService : Service() {
     }
   }
   private val handler = Handler(Looper.getMainLooper())
+  private val displays by lazy { getSystemService(Context.DISPLAY_SERVICE) as DisplayManager }
+  private var displayId = Display.DEFAULT_DISPLAY
+  private var editorDisplay = Display.DEFAULT_DISPLAY
+  private var windowContext: Context = this
   private lateinit var windows: WindowManager
   /** Adds, moves and removes every overlay window, so they can change layer together. */
   private lateinit var overlays: OverlayWindows
   private val preferences by lazy { getSharedPreferences(PREFERENCES, MODE_PRIVATE) }
   private val font by lazy { runCatching { resources.getFont(R.font.ow_space_grotesk_medium) }.getOrDefault(Typeface.DEFAULT) }
   private val regular by lazy { runCatching { resources.getFont(R.font.ow_space_grotesk_regular) }.getOrDefault(Typeface.DEFAULT) }
-  private val tab by lazy { StatusTab(this, overlays, font) }
-  private val toast by lazy { BottomToast(this, overlays, font) }
+  private lateinit var tab: StatusTab
+  private lateinit var toast: BottomToast
 
   private var root: BubbleRoot? = null
   /** Dictionary's C11: "Learned “Synty”" · Undo, sliding out from behind the bubble. */
@@ -159,8 +164,8 @@ class DictationService : Service() {
     BubbleColors.read(resources.configuration)
     shownConfig = Configuration(resources.configuration)
     application.registerActivityLifecycleCallbacks(screens)
-    windows = getSystemService(WINDOW_SERVICE) as WindowManager
-    overlays = OverlayWindows(windows)
+    bindWindows(this, Display.DEFAULT_DISPLAY)
+    displays.registerDisplayListener(displayChanges, handler)
     ContextCompat.registerReceiver(this, screenChanges, IntentFilter().apply {
       addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
     }, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -236,12 +241,23 @@ class DictationService : Service() {
   // Visibility -------------------------------------------------------------------------------
 
   /** Called by the accessibility service when a text box gains or loses focus, or the keyboard moves. */
-  fun onTyping(value: Boolean, top: Int?, field: Int? = null, search: Boolean = false, system: Boolean = false) {
+  fun onTyping(value: Boolean, keyboard: Rect?, field: Int? = null, search: Boolean = false, system: Boolean = false,
+               display: Int = Display.DEFAULT_DISPLAY) {
+    val nextDisplay = if (value) display else Display.DEFAULT_DISPLAY
+    val displayChanged = nextDisplay != editorDisplay
+    val top = when {
+      keyboard == null -> null
+      display == Display.DEFAULT_DISPLAY -> keyboard.top
+      else -> displays.getDisplay(display)?.let { external ->
+        val context = if (displayId == display) windowContext else createDisplayContext(external)
+        BubblePolicy.keyboardTop(keyboard.top, keyboard.bottom, context.resources.displayMetrics.heightPixels)
+      }
+    }
     // Focusing a field (another one, or one after none) wakes a shrunk bubble; typing in it doesn't.
-    val focused = value && (!typing || field != focusedField)
+    val focused = value && (!typing || field != focusedField || displayChanged)
     // Back closes the keyboard (or leaves the field): the menu closes with it. The menu's window
     // never takes focus, so this is how Back reaches it.
-    val changed = value != typing || top != keyboardTop || field != focusedField
+    val changed = value != typing || top != keyboardTop || field != focusedField || displayChanged
     val sinceSwitch = themeSwitchedAt?.let { SystemClock.uptimeMillis() - it }
     // The keyboard restarting after a light/dark switch reports itself gone for a moment: with the
     // menu open (a finger may be on it), wait out the settle time and look again before acting.
@@ -252,7 +268,7 @@ class DictationService : Service() {
       return
     }
     // A light/dark switch redraws the keyboard and the app below; the menu (and the finger on it) stays.
-    val keepMenu = menu != null && changed &&
+    val keepMenu = menu != null && changed && !displayChanged &&
       !BubbleMenuPolicy.keyboardClosesMenu(typing, value, top != keyboardTop, field != focusedField, sinceSwitch)
     if (menu != null && changed) DebugLog.logcat(
       "OpenWhisprBubble",
@@ -263,8 +279,9 @@ class DictationService : Service() {
     if (menu != null && changed && !keepMenu) closeMenu()
     typing = value; keyboardTop = top; focusedField = if (value) field else null; searchField = value && search
     systemField = value && system
+    editorDisplay = nextDisplay
     // The menu kept open stays where the finger is; closing it places the bubble again.
-    if ((state == BubbleState.READY || keyTakeResting) && !dragging && !keepMenu) place()
+    if (displayId == editorDisplay && (state == BubbleState.READY || keyTakeResting) && !dragging && !keepMenu) place()
     if (focused) wake() else updateShrink()
     updateVisibility()
     face?.warning = InsertionService.instance == null
@@ -321,7 +338,9 @@ class DictationService : Service() {
       if (unseen) { unseen = false; face?.unseen = false }
       tab.hide(false)
     }
-    val visible = BubblePolicy.visible(appVisible, practiceVisible, InsertionService.instance != null, typing, hidden, busy)
+    syncDisplay()
+    val visible = BubblePolicy.visible(appVisible, practiceVisible, InsertionService.instance != null,
+      typing && displayId == editorDisplay, hidden, busy)
     if (visible != shownLogged) {
       shownLogged = visible
       DebugLog.event('I', "bubble", "visible", "visible" to visible, "keyboard" to typing, "background" to !appVisible,
@@ -347,6 +366,63 @@ class DictationService : Service() {
     if (!visible) { closeMenu(); if (tab.showing) tab.hide(false); learnedTab?.hide(false) }
     root?.visibility = if (visible) View.VISIBLE else View.GONE
   }
+  private fun bindWindows(context: Context, id: Int) {
+    windowContext = context
+    displayId = id
+    windows = context.getSystemService(WINDOW_SERVICE) as WindowManager
+    overlays = OverlayWindows(windows)
+    tab = StatusTab(context, overlays, font).also { it.opacity = BubblePolicy.tabAlpha(appearance.alpha) }
+    toast = BottomToast(context, overlays, font)
+  }
+
+  /** Rebuild the group with the destination's density and window token, including views added
+   * later (the menu and status tab). Keep the recording and its controls on their original display. */
+  private fun syncDisplay() {
+    if (root == null || displayId == editorDisplay || Build.VERSION.SDK_INT < 30) return
+    val busy = (state != BubbleState.READY || stopping) && !keyTakeResting
+    val next = BubblePolicy.overlayDisplay(displayId, editorDisplay, busy, touched || dragging)
+    if (next == displayId) return
+    val destination = if (next == Display.DEFAULT_DISPLAY) this else runCatching {
+      val display = displays.getDisplay(next) ?: return
+      createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+    }.getOrNull() ?: return
+    removeWindows()
+    bindWindows(destination, next)
+    try {
+      createWindow()
+    } catch (failure: RuntimeException) {
+      // A display can be removed or refuse overlays between the lookup and any of the adds.
+      if (next == Display.DEFAULT_DISPLAY || (failure !is WindowManager.InvalidDisplayException &&
+          failure !is WindowManager.BadTokenException && failure !is SecurityException)) throw failure
+      removeWindows()
+      editorDisplay = Display.DEFAULT_DISPLAY
+      typing = false
+      bindWindows(this, Display.DEFAULT_DISPLAY)
+      createWindow()
+    }
+  }
+
+  private val displayChanges = object : DisplayManager.DisplayListener {
+    override fun onDisplayAdded(id: Int) = Unit
+    override fun onDisplayChanged(id: Int) {
+      if (id == displayId && id != Display.DEFAULT_DISPLAY) handler.post(recheckKeyboard)
+    }
+    override fun onDisplayRemoved(id: Int) {
+      if (id != displayId && id != editorDisplay) return
+      editorDisplay = Display.DEFAULT_DISPLAY
+      if (id == displayId) {
+        // A disconnected display must never strand a live microphone or accept a stale paste.
+        InsertionService.instance?.clearTarget()
+        touched = false; endDrag()
+        if (state == BubbleState.LISTENING) finish(true)
+        if (state == BubbleState.PROCESSING) { deliver("onCancel"); setState(BubbleState.READY) }
+        if (offering(state)) dismiss()
+      }
+      onTyping(false, null)
+      handler.post(recheckKeyboard)
+    }
+  }
+
   /**
    * Puts the bubble's windows above the notification shade while a Reply box in the shade has focus,
    * and back in the app layer afterwards (BubblePolicy.overlayLayer).
@@ -355,7 +431,8 @@ class DictationService : Service() {
     val busy = (state != BubbleState.READY || stopping) && !keyTakeResting
     val accessibility = InsertionService.instance
     val locked = !power.isInteractive || keyguard.isKeyguardLocked
-    val next = BubblePolicy.overlayLayer(overlays.layer, accessibility != null, locked, typing && systemField, busy, touched || dragging)
+    val next = BubblePolicy.overlayLayer(overlays.layer, accessibility != null, locked,
+      displayId == Display.DEFAULT_DISPLAY && typing && systemField, busy, touched || dragging)
     if (next != overlays.layer) overlays.moveTo(next, accessibility?.overlayWindows)
   }
   private val layerCheck = Runnable { syncLayer() }
@@ -431,7 +508,7 @@ class DictationService : Service() {
 
   // Layout -----------------------------------------------------------------------------------
 
-  private fun dp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics)
+  private fun dp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, windowContext.resources.displayMetrics)
   private fun px(value: Float) = (dp(value) * scale).toInt()
   private val shadowRoom get() = dp(14f).toInt()
   private val edge get() = dp(12f).toInt()
@@ -444,7 +521,8 @@ class DictationService : Service() {
     else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
 
   private fun createWindow() {
-    val view = BubbleRoot(this).apply {
+    val view = BubbleRoot(windowContext).apply {
+      visibility = View.GONE
       setPadding(shadowRoom, shadowRoom, shadowRoom, shadowRoom); clipToPadding = false; clipChildren = false
       startsGesture = { event -> canStartGesture() || startsOnCancel(event) }
       gesture = ::onGesture
@@ -458,13 +536,15 @@ class DictationService : Service() {
       PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }.withoutMoveAnimation()
     createTarget()
     // Added before the bubble, so the tab slides out from underneath it.
-    learnedTab = LearnedTab(this, overlays, font,
+    learnedTab = LearnedTab(windowContext, overlays, font,
       onUndo = { words -> emit?.invoke("onLearnedUndo", mapOf("words" to words)) },
       onRedo = { words -> emit?.invoke("onLearnedRedo", mapOf("words" to words)) },
       onOpen = ::openDictionary).also { it.create() }
     root = view; layout = params
     render()
     overlays.addView(view, params)
+    face?.unseen = unseen
+    face?.warning = InsertionService.instance == null
   }
 
   /**
@@ -474,18 +554,18 @@ class DictationService : Service() {
    */
   private fun render() {
     val view = root ?: return
-    val bubble = face ?: BubbleFace(this).apply {
+    val bubble = face ?: BubbleFace(windowContext).apply {
       elevation = dp(8f)
       setOnClickListener { if (state == BubbleState.LISTENING) finish(false) }
     }.also { face = it }
-    val cancel = cancelButton ?: GlyphButton(this, GlyphButton.Glyph.CLOSE, { BubbleColors.surface }, { BubbleColors.ink }).apply {
+    val cancel = cancelButton ?: GlyphButton(windowContext, GlyphButton.Glyph.CLOSE, { BubbleColors.surface }, { BubbleColors.ink }).apply {
       contentDescription = getString(R.string.ow_bubble_cancel); elevation = dp(4f)
       setOnClickListener { finish(true) }
     }.also { cancelButton = it }
     if (builtForRight != dockRight || column == null) {
       view.removeAllViews()
       (bubble.parent as? ViewGroup)?.removeView(bubble); (cancel.parent as? ViewGroup)?.removeView(cancel)
-      val row = LinearLayout(this).apply {
+      val row = LinearLayout(windowContext).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false
       }
       // The ✕ sits on the side facing the middle of the screen.
@@ -496,7 +576,7 @@ class DictationService : Service() {
       } else {
         row.addView(bubble, LinearLayout.LayoutParams(shown, shown)); row.addView(cancel, cancelParams.apply { marginStart = px(10f) })
       }
-      column = LinearLayout(this).apply {
+      column = LinearLayout(windowContext).apply {
         orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
         gravity = if (dockRight) Gravity.END else Gravity.START
         addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -777,7 +857,7 @@ class DictationService : Service() {
       MotionEvent.ACTION_UP -> {
         handler.removeCallbacks(holdForMenu); touched = false
         // A layer change waits for the finger to lift; this runs after the touch is handled.
-        checkLayer()
+        if (editorDisplay != displayId) handler.post { updateVisibility() } else checkLayer()
         if (open != null) {
           val row = open.rowAtScreen(event.rawX, event.rawY)
           when {
@@ -800,7 +880,7 @@ class DictationService : Service() {
       }
       MotionEvent.ACTION_CANCEL -> {
         handler.removeCallbacks(holdForMenu); touched = false
-        checkLayer()
+        if (editorDisplay != displayId) handler.post { updateVisibility() } else checkLayer()
         open?.highlighted = null
         bubble.holdRing(false); release(bubble)
         if (moved) { endDrag(); place() }
@@ -855,7 +935,7 @@ class DictationService : Service() {
       } },
       blockedReason = getString(if (block == AssistantBlock.SIGN_IN) R.string.ow_menu_sign_in_to_use else R.string.ow_menu_unavailable),
     )
-    val view = HoldMenuView(this, regular, font, BubbleMenuPolicy.rows(assistantOn, selected, block != null), copy, BubbleMenuPolicy.menuScale(scale))
+    val view = HoldMenuView(windowContext, regular, font, BubbleMenuPolicy.rows(assistantOn, selected, block != null), copy, BubbleMenuPolicy.menuScale(scale))
     view.onPick = { pick(it) }
     menu = view
     holder.addView(view, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
@@ -931,8 +1011,8 @@ class DictationService : Service() {
   }
   /** Added before the bubble's window so a dragged bubble stays drawn above it. */
   private fun createTarget() {
-    val circle = HideTargetView(this)
-    val caption = TextView(this).apply {
+    val circle = HideTargetView(windowContext)
+    val caption = TextView(windowContext).apply {
       setText(R.string.ow_bubble_hide_target); typeface = font
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); gravity = Gravity.CENTER
       val pad = dp(10f).toInt(); setPadding(pad, dp(4f).toInt(), pad, dp(4f).toInt())
@@ -942,9 +1022,9 @@ class DictationService : Service() {
       }
       elevation = dp(2f)
     }
-    val holder = FrameLayout(this).apply {
+    val holder = FrameLayout(windowContext).apply {
       clipChildren = false; visibility = View.GONE
-      val column = LinearLayout(this@DictationService).apply {
+      val column = LinearLayout(windowContext).apply {
         // The circle grows under the bubble, into this padding, so the padding must not clip it.
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false
         val pad = dp(12f).toInt(); setPadding(0, pad, 0, pad)
@@ -1153,12 +1233,19 @@ class DictationService : Service() {
     setState(BubbleState.READY)
     handler.removeCallbacks(settleDone); handler.postDelayed(settleDone, 400)
   }
-  override fun onDestroy() {
-    handler.removeCallbacksAndMessages(null); snap?.cancel(); shrinking?.cancel(); pcm?.end(false); pcm = null; recorder?.close(); recorder = null
+  private fun removeWindows() {
+    handler.removeCallbacks(holdForMenu)
+    snap?.cancel(); snap = null; shrinking?.cancel(); shrinking = null; hint = null
     tab.hide(false); toast.hide(false)
     target?.let { runCatching { overlays.removeView(it) } }; target = null; targetCircle = null
     learnedTab?.destroy(); learnedTab = null
     root?.let { runCatching { overlays.removeView(it) } }; root = null; face = null; menu = null; column = null; cancelButton = null
+    layout = null; targetLayout = null
+  }
+  override fun onDestroy() {
+    displays.unregisterDisplayListener(displayChanges)
+    handler.removeCallbacksAndMessages(null); pcm?.end(false); pcm = null; recorder?.close(); recorder = null
+    removeWindows()
     InsertionService.instance?.clearTarget(); deliver("onCancel")
     DebugLog.event('I', "bubble", "service.destroyed", "state" to state)
     application.unregisterActivityLifecycleCallbacks(screens); runCatching { unregisterReceiver(screenChanges) }; HeadlessPipeline.stop(this)

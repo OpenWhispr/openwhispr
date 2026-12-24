@@ -138,6 +138,19 @@ object BubblePolicy {
   /** Only a focused, editable field that isn't a password can take dictation. */
   fun canDictate(editable: Boolean, password: Boolean) = editable && !password
 
+  /** Desktop editors and hardware keyboards can accept input without a visible soft keyboard.
+   * On a touch-only phone, Back should still dismiss the bubble with the keyboard. */
+  fun checkEditor(secondary: Boolean, hardwareKeyboard: Boolean, imeVisible: Boolean) =
+    secondary || hardwareKeyboard || imeVisible
+
+  /** A floating keyboard or a narrow IME toolbar in desktop mode isn't the screen's lower edge. */
+  fun keyboardTop(top: Int, bottom: Int, screenHeight: Int): Int? =
+    top.takeIf { it > 0 && it < screenHeight && bottom >= screenHeight }
+
+  /** Never move Stop away from a recording or a window out from under a finger. */
+  fun overlayDisplay(current: Int, focused: Int, busy: Boolean, touching: Boolean): Int =
+    if (busy || touching) current else focused
+
   private const val INPUT_CLASS_MASK = 0x0000000f
   private const val INPUT_VARIATION_MASK = 0x00000ff0
   private const val INPUT_CLASS_TEXT = 0x00000001
