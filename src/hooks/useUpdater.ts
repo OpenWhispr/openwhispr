@@ -279,18 +279,26 @@ export function useUpdater() {
 
     if (globalState.isInstalling) return;
     updateGlobalState({ isInstalling: true, installStalled: false });
-    // One deadline serves every updater consumer, independent of locale/UI lifetime.
-    const timer = setTimeout(() => {
-      updateGlobalState({ isInstalling: false, installStalled: true });
-    }, 10000);
-    installTimeout = timer;
     try {
       const result = await window.electronAPI.installUpdate();
-      if (!result.success && result.code) {
-        throw Object.assign(new Error(result.message), { code: result.code });
+      if (result.cancelled) {
+        updateGlobalState({ isInstalling: false });
+        return;
       }
+      if (!result.success) {
+        throw Object.assign(new Error(result.message || "Failed to install update"), {
+          ...(result.code ? { code: result.code } : {}),
+        });
+      }
+      // A policy block meanwhile ended this install.
+      if (!globalState.isInstalling) return;
+      // Timed only now: main first saves the app's work, and may wait for the user's answer.
+      // One deadline serves every updater consumer, independent of locale/UI lifetime.
+      installTimeout = setTimeout(() => {
+        updateGlobalState({ isInstalling: false, installStalled: true });
+      }, 10000);
     } catch (error) {
-      if (installTimeout === timer) updateGlobalState({ isInstalling: false });
+      updateGlobalState({ isInstalling: false });
       throw error;
     }
   }, [state.status.updateDownloaded]);

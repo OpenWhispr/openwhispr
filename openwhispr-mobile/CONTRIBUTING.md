@@ -132,6 +132,10 @@ Use the GitHub issue templates. For security issues, follow [SECURITY.md](./SECU
 
 Mobile owns its provider code: the catalog is `src/config/providerCatalog.json`, routing is `src/lib/mobileProviders.ts`, and endpoint rules are `src/lib/providerEndpoints.ts`. The catalog is a trimmed copy of the desktop registry's OpenAI and Groq entries; update it by hand when those models change. Copy desktop's `"legacy": true` flags too: the model picker lists a legacy model only while it is the selection. When a provider shuts a model down, remove it and add it to `src/lib/retiredModels.ts`, which moves saved selections to its replacement.
 
+The notes prompts are copies too. `src/lib/notes/generateNotesPrompt.ts` carries desktop's nothing-to-summarize rule and marker (`NOTHING_TO_SUMMARIZE`, `isNothingToSummarizeReply`) and its owner-and-deadline rule from `src/helpers/builtinActions.js` and `src/stores/actionProcessingStore.ts`; update them by hand when desktop's change.
+
+So is the speaker-turn split. `src/lib/diarization/sentenceBoundaries.ts` copies desktop's `src/helpers/sentenceBoundaries.js`, and `src/lib/diarization/turnSplit.ts` ports `src/helpers/diarizationTurnSplit.js` without the provider sentence times mobile never receives; mobile splits turns of 8 to 30 s. Update them by hand when desktop's change.
+
 From `openwhispr-mobile`, run:
 
 ```bash

@@ -417,3 +417,206 @@ test("raw paste still hands focus back on Linux and Windows", async () => {
     Object.defineProperty(process, "platform", original);
   }
 });
+
+test("only an explicit Insert gives up panel focus, then validates the original session", async () => {
+  const actions = [];
+  const sender = { mainFrame: {} };
+  const event = { sender, senderFrame: sender.mainFrame };
+  target.windowManager = {
+    agentWindow: {
+      window: {
+        webContents: sender,
+        isDestroyed: () => false,
+        isFocused: () => true,
+        blur: () => actions.push("blur"),
+      },
+    },
+  };
+  target.selectionManager = {
+    captureSelectedText: async (options) => {
+      actions.push(options);
+      return { status: "editable", sessionId: "original" };
+    },
+    pasteAtCapturedTarget: async (id, text, { webContents }) => {
+      assert.equal(webContents, sender);
+      actions.push([id, text]);
+      return { success: false, code: "target_changed" };
+    },
+  };
+  const capture = await handlers.get("capture-selected-text")(event, { probeEditable: true });
+  const paste = handlers.get("paste-at-captured-target");
+  await paste(event, capture.sessionId, "Automatic");
+  const result = await paste(event, capture.sessionId, "Manual", { manual: true });
+  assert.deepEqual(result, { success: false, code: "target_changed" });
+  assert.deepEqual(actions, [
+    { assistant: true, probeEditable: true },
+    ["original", "Automatic"],
+    "blur",
+    ["original", "Manual"],
+  ]);
+});
+
+test("manual Insert waits for async panel blur before selectionManager checks webContents.isFocused()", async () => {
+  const { EventEmitter } = require("events");
+  const panel = new EventEmitter();
+  let focused = true;
+  const sender = {
+    mainFrame: {},
+    isDestroyed: () => false,
+    isFocused: () => focused,
+  };
+  const event = { sender, senderFrame: sender.mainFrame };
+  Object.assign(panel, {
+    webContents: sender,
+    isDestroyed: () => false,
+    isFocused: () => focused,
+    blur: () => {
+      setTimeout(() => {
+        focused = false;
+        panel.emit("blur");
+      }, 10);
+    },
+  });
+  let focusedAtPaste = null;
+  target.windowManager = { agentWindow: { window: panel } };
+  target.selectionManager = {
+    hasCaretSession: (id) => id === "valid-session",
+    pasteAtCapturedTarget: async (_id, _text, { webContents }) => {
+      focusedAtPaste = webContents.isFocused();
+      return { success: !focusedAtPaste };
+    },
+  };
+  const paste = handlers.get("paste-at-captured-target");
+  // Expired session must not blur the panel.
+  await paste(event, "expired-session", "Manual", { manual: true });
+  assert.equal(focused, true);
+
+  const result = await paste(event, "valid-session", "Manual", { manual: true });
+  assert.equal(focusedAtPaste, false);
+  assert.deepEqual(result, { success: true });
+});
+
+test("manual Insert on Linux and Windows delegates focus release to agentWindow._setKeyboardFocus(false)", async () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    for (const platform of ["linux", "win32"]) {
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+      const calls = [];
+      let focused = true;
+      const sender = {
+        mainFrame: {},
+        isDestroyed: () => false,
+        isFocused: () => focused,
+      };
+      const event = { sender, senderFrame: sender.mainFrame };
+      target.windowManager = {
+        agentWindow: {
+          window: {
+            webContents: sender,
+            isDestroyed: () => false,
+            isFocused: () => focused,
+            blur: () => calls.push("raw-blur"),
+          },
+          _setKeyboardFocus: (val, opts) => {
+            calls.push(["setKeyboardFocus", val, Boolean(opts?.force)]);
+            focused = val;
+          },
+        },
+      };
+      target.selectionManager = {
+        hasCaretSession: () => true,
+        pasteAtCapturedTarget: async (_id, _text, { webContents }) => ({
+          success: !webContents.isFocused(),
+        }),
+      };
+      const result = await handlers.get("paste-at-captured-target")(event, "s1", "Hi", {
+        manual: true,
+      });
+      assert.deepEqual(calls, [["setKeyboardFocus", false, true]], platform);
+      assert.deepEqual(result, { success: true }, platform);
+    }
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+});
+
+test("AgentWindowManager._setKeyboardFocus(false, { force: true }) releases focus even when keyboardFocus is false on win32 and linux", () => {
+  const { AgentWindowManager } = require("../../src/helpers/agentWindowManager");
+  for (const platform of ["win32", "linux"]) {
+    const actions = [];
+    const manager = new AgentWindowManager({}, { platform });
+    manager.keyboardFocus = false;
+    manager.window = {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isFocused: () => true,
+      blur: () => actions.push("blur"),
+      setFocusable: (v) => actions.push(["setFocusable", v]),
+      hide: () => actions.push("hide"),
+      showInactive: () => actions.push("showInactive"),
+    };
+    // Without force, an already-untracked keyboardFocus state stays a no-op.
+    manager._setKeyboardFocus(false);
+    assert.deepEqual(actions, [], `${platform} non-forced release must be a no-op`);
+
+    // With force (manual Insert), OS focus is still released back to the target app.
+    manager._setKeyboardFocus(false, { force: true });
+    if (platform === "win32") {
+      assert.deepEqual(actions, ["blur", ["setFocusable", false]]);
+    } else {
+      assert.deepEqual(actions, [["setFocusable", false], "hide", "showInactive"]);
+    }
+  }
+});
+
+test("manual Insert polls webContents.isFocused() until focus drops on darwin and linux without waiting for a blur event", async () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    for (const platform of ["darwin", "linux"]) {
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+      let focused = true;
+      const sender = {
+        mainFrame: {},
+        isDestroyed: () => false,
+        isFocused: () => focused,
+      };
+      const event = { sender, senderFrame: sender.mainFrame };
+      const dropFocusLater = () => {
+        setTimeout(() => {
+          focused = false;
+        }, 35);
+      };
+      target.windowManager = {
+        agentWindow: {
+          window: {
+            webContents: sender,
+            isDestroyed: () => false,
+            isFocused: () => focused,
+            blur: dropFocusLater,
+          },
+          _setKeyboardFocus: dropFocusLater,
+        },
+      };
+      let focusedAtPaste = null;
+      target.selectionManager = {
+        hasCaretSession: () => true,
+        pasteAtCapturedTarget: async (_id, _text, { webContents }) => {
+          focusedAtPaste = webContents.isFocused();
+          return { success: !focusedAtPaste };
+        },
+      };
+
+      const start = Date.now();
+      const result = await handlers.get("paste-at-captured-target")(event, "s-poll", "Hi", {
+        manual: true,
+      });
+      const elapsed = Date.now() - start;
+
+      assert.equal(focusedAtPaste, false, `${platform} must wait for webContents focus to settle`);
+      assert.deepEqual(result, { success: true }, platform);
+      assert.ok(elapsed < 220, `${platform} must exit polling promptly once unfocused (${elapsed}ms)`);
+    }
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+});

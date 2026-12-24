@@ -93,3 +93,45 @@ test('an explicit hasMore=false on a full page stops without an extra request', 
 
   expect(mockFetchNotes).toHaveBeenCalledTimes(1);
 });
+
+test('a first sync cut short on a later page resumes from the last page it applied', async () => {
+  mockRepo.getSyncState.mockReturnValue(null);
+  const fullPage = Array.from({ length: 200 }, (_, i) => makeNote(i, '2026-07-02T00:00:00.000Z'));
+  mockFetchNotes
+    .mockResolvedValueOnce({ notes: fullPage })
+    .mockRejectedValueOnce(new Error('connection lost'));
+
+  await expect(pullNotes()).rejects.toThrow('connection lost');
+
+  expect(mockRepo.applyRemoteNote).toHaveBeenCalledTimes(200);
+  expect(mockRepo.setSyncState).toHaveBeenLastCalledWith(
+    'notes.last_sync_at',
+    '2026-07-02T00:00:00.000Z',
+  );
+});
+
+test('a pull the account changed under saves no cursor for the page it fetched', async () => {
+  mockRepo.getSyncState.mockReturnValue(null);
+  mockFetchNotes.mockResolvedValue({ notes: [makeNote(0, '2026-07-02T00:00:00.000Z')] });
+  const checkpoint = jest
+    .fn()
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {})
+    .mockImplementation(() => {
+      throw new Error('cancelled');
+    });
+
+  await expect(pullNotes(checkpoint)).rejects.toThrow('cancelled');
+
+  expect(mockRepo.applyRemoteNote).not.toHaveBeenCalled();
+  expect(mockRepo.setSyncState).not.toHaveBeenCalled();
+});
+
+test('a page with nothing in it leaves the cursor alone', async () => {
+  mockRepo.getSyncState.mockReturnValue(null);
+  mockFetchNotes.mockResolvedValue({ notes: [] });
+
+  await pullNotes();
+
+  expect(mockRepo.setSyncState).not.toHaveBeenCalled();
+});

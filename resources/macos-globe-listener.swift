@@ -327,12 +327,24 @@ guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, h
     exit(1)
 }
 
+let injectedEventTag: Int64 = 0x4F574650
+let escapeKeyCode: UInt16 = 53
+
 // Detect another key pressed while Fn is held (e.g. Fn+Arrow → Home) so the
-// JS side can cancel an in-progress bare-Fn push-to-talk instead of transcribing noise.
-let keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { _ in
+// JS side can cancel an in-progress bare-Fn push-to-talk instead of transcribing noise,
+// and forward physical non-repeat Escape presses for the double-Escape killswitch.
+let keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+    guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != injectedEventTag else {
+        return
+    }
     if fnIsDown && !fnInterrupted {
         fnInterrupted = true
         emit("FN_INTERRUPTED")
+    }
+    if event.keyCode == escapeKeyCode &&
+       !event.isARepeat &&
+       event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+        emit("ESCAPE_DOWN")
     }
 }
 

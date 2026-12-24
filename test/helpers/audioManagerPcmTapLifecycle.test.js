@@ -130,7 +130,7 @@ const offlineLocal = {
 };
 
 test("only offline local engines get a tap", async (t) => {
-  const { setSettings, createManager } = await loadWithSettings(t, offlineLocal);
+  const { setSettings, createManager, window } = await loadWithSettings(t, offlineLocal);
   const manager = createManager({ getWorkletBlobUrl: () => "blob:worklet" });
   const taps = (settings) => {
     setSettings(settings);
@@ -140,7 +140,10 @@ test("only offline local engines get a tap", async (t) => {
   };
 
   assert.equal(taps({ useLocalWhisper: true, localTranscriptionProvider: "whisper" }), true);
-  assert.equal(taps(offlineLocal), true);
+  for (const platform of ["darwin", "win32", "linux"]) {
+    window.electronAPI.getPlatform = () => platform;
+    assert.equal(taps(offlineLocal), true, `offline Parakeet on ${platform}`);
+  }
   assert.equal(taps({ useLocalWhisper: true, localTranscriptionProvider: "cohere" }), true);
   assert.equal(
     taps({
@@ -375,3 +378,43 @@ test("batch dictation keeps its managed route across a delayed transcript", asyn
   assert.equal(saved[0][2].status, "failed");
   assert.equal(saved[0][2].errorCode, "WORKSPACE_CHANGED");
 });
+
+for (const outcome of ["loads", "fails"]) {
+  test(`a preview worklet that ${outcome} after cleanup cannot restart capture`, async (t) => {
+    const { AudioManager, window } = await loadWithSettings(t, {
+      ...offlineLocal,
+      showTranscriptionPreview: true,
+    });
+    const loading = deferred();
+    const moduleReady = deferred();
+    globalThis.AudioContext = class extends globalThis.AudioContext {
+      constructor() {
+        super();
+        this.audioWorklet.addModule = () => {
+          loading.resolve();
+          return moduleReady.promise;
+        };
+      }
+    };
+    const manager = new AudioManager();
+    t.after(() => manager.teardownSpeechGate());
+    manager._startPcmTap = () => null;
+    manager.getAudioConstraints = async () => ({ audio: true });
+    manager.createBatchRecorder = (stream) => {
+      manager.mediaRecorder = { state: "recording", stream, stop() {} };
+    };
+    const preview = t.mock.fn();
+    window.electronAPI.startDictationPreview = preview;
+    const recovery = t.mock.method(manager, "beginMicRecovery", async () => {});
+
+    const starting = manager.startRecording();
+    await loading.promise;
+    manager.cleanup();
+    if (outcome === "loads") moduleReady.resolve();
+    else moduleReady.reject(new Error("context closed"));
+
+    assert.equal(await starting, false);
+    assert.equal(preview.mock.callCount(), 0);
+    assert.equal(recovery.mock.callCount(), 0);
+  });
+}

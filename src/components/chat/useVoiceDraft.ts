@@ -216,6 +216,10 @@ export function useVoiceDraft({
   }, [allowStreaming, isSignedIn, useLocalWhisper, cloudTranscriptionMode]);
 
   useEffect(() => {
+    if (status === "idle") {
+      setElapsed(0);
+      return;
+    }
     if (status !== "recording") return;
     setElapsed(0);
     const id = setInterval(() => setElapsed((s) => s + 1), 1000);
@@ -357,6 +361,7 @@ export function useVoiceDraft({
         return false;
       }
       const context = new AudioContext();
+      contextRef.current = context;
       const source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
       analyser.fftSize = 2048;
@@ -387,7 +392,6 @@ export function useVoiceDraft({
         recorderRef.current = recorder;
       }
 
-      contextRef.current = context;
       analyserRef.current = analyser;
       setStatus("recording");
       // Ready main's view of the hosted pilot before this take uploads.
@@ -397,9 +401,11 @@ export function useVoiceDraft({
       activeStreamRef.current?.abort();
       activeStreamRef.current = null;
       teardownCapture();
-      (onMicErrorRef.current ?? onErrorRef.current)(
-        error instanceof Error ? error.message : String(error)
-      );
+      if (!opening.abandoned) {
+        (onMicErrorRef.current ?? onErrorRef.current)(
+          error instanceof Error ? error.message : String(error)
+        );
+      }
       return false;
     } finally {
       openingRef.current = null;
@@ -415,8 +421,11 @@ export function useVoiceDraft({
   const stop = useCallback(() => {
     if (openingRef.current) openingRef.current.abandoned = true;
     if (recorderRef.current) {
-      recorderRef.current.stop();
+      if (recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
     } else if (streamOnlyActiveRef.current) {
+      streamOnlyActiveRef.current = false;
       void finishRecording();
     }
   }, [finishRecording]);

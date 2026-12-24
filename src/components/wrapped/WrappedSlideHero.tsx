@@ -1,9 +1,15 @@
-import { type CSSProperties, type MouseEvent, useCallback, useMemo, useRef } from "react";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import logo from "../../assets/logo.svg";
 import { Check, Copy, Download, Loader2, Lock } from "../icons";
 import { cn } from "../lib/utils";
-import { blurBehindOverlays } from "../ui/overlayBlur";
 import {
   FAKE_TWIN_KEYS,
   FAKE_WORD_KEYS,
@@ -87,31 +93,67 @@ export default function WrappedSlideHero({
 }: WrappedSlideHeroProps) {
   const { t } = useTranslation();
   const shareCardRef = useRef<HTMLDivElement | null>(null);
+  const shareCardGlareRef = useRef<HTMLDivElement | null>(null);
+  const tiltFrameRef = useRef<number | null>(null);
+  const pendingTiltRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const palette = slide.palette;
   const cardSurfaceStyle = getCardSurfaceStyle(palette);
   const peakTicks = useMemo(() => formatPeakHourTicks(locale), [locale]);
 
-  const handleShareCardTilt = useCallback((event: MouseEvent<HTMLDivElement>) => {
-    const el = shareCardRef.current;
-    if (!el || prefersReducedMotion()) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    const px = (event.clientX - rect.left) / rect.width;
-    const py = (event.clientY - rect.top) / rect.height;
-    el.style.setProperty("--wrapped-rx", `${(0.5 - py) * 14}deg`);
-    el.style.setProperty("--wrapped-ry", `${(px - 0.5) * 16}deg`);
-    el.style.setProperty("--wrapped-gx", `${px * 100}%`);
-    el.style.setProperty("--wrapped-gy", `${py * 100}%`);
+  const cancelTiltFrame = useCallback(() => {
+    pendingTiltRef.current = null;
+    if (tiltFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(tiltFrameRef.current);
+      tiltFrameRef.current = null;
+    }
   }, []);
 
-  const resetShareCardTilt = useCallback(() => {
+  useEffect(() => cancelTiltFrame, [cancelTiltFrame]);
+
+  const flushShareCardTilt = useCallback(() => {
+    tiltFrameRef.current = null;
+    const pending = pendingTiltRef.current;
+    pendingTiltRef.current = null;
     const el = shareCardRef.current;
-    if (!el) return;
-    el.style.setProperty("--wrapped-rx", "0deg");
-    el.style.setProperty("--wrapped-ry", "0deg");
-    el.style.setProperty("--wrapped-gx", "50%");
-    el.style.setProperty("--wrapped-gy", "50%");
+    if (!pending || !el || prefersReducedMotion()) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const px = (pending.clientX - rect.left) / rect.width;
+    const py = (pending.clientY - rect.top) / rect.height;
+    const rx = (0.5 - py) * 14;
+    const ry = (px - 0.5) * 16;
+    el.style.transform = `perspective(850px) rotateX(${rx}deg) rotateY(${ry}deg)`;
+    if (shareCardGlareRef.current) {
+      shareCardGlareRef.current.style.setProperty("--wrapped-gx", `${px * 100}%`);
+      shareCardGlareRef.current.style.setProperty("--wrapped-gy", `${py * 100}%`);
+    }
   }, []);
+
+  const handleShareCardTilt = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (!shareCardRef.current) return;
+      pendingTiltRef.current = { clientX: event.clientX, clientY: event.clientY };
+      if (typeof requestAnimationFrame !== "function") {
+        flushShareCardTilt();
+        return;
+      }
+      if (tiltFrameRef.current === null) {
+        tiltFrameRef.current = requestAnimationFrame(flushShareCardTilt);
+      }
+    },
+    [flushShareCardTilt]
+  );
+
+  const resetShareCardTilt = useCallback(() => {
+    cancelTiltFrame();
+    if (shareCardRef.current) {
+      shareCardRef.current.style.transform = "perspective(850px) rotateX(0deg) rotateY(0deg)";
+    }
+    if (shareCardGlareRef.current) {
+      shareCardGlareRef.current.style.setProperty("--wrapped-gx", "50%");
+      shareCardGlareRef.current.style.setProperty("--wrapped-gy", "50%");
+    }
+  }, [cancelTiltFrame]);
 
   const renderAnswerBlock = (centered = false) => (
     <div className={cn("relative space-y-2", centered && "text-center")}>
@@ -151,8 +193,10 @@ export default function WrappedSlideHero({
               style={{ borderColor: "#58A7FE" }}
             />
             <div
-              className="wrapped-orb-a absolute inset-4 opacity-35 blur-md"
-              style={{ background: palette.accent }}
+              className="wrapped-orb-a absolute inset-1 opacity-40"
+              style={{
+                background: `radial-gradient(circle closest-side, ${palette.accent} 0%, transparent 100%)`,
+              }}
             />
             <div className="wrapped-anim-float relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-[20px] shadow-xl ring-1 ring-white/25">
               <img src={logo} alt="" className="h-20 w-20" draggable={false} />
@@ -271,15 +315,15 @@ export default function WrappedSlideHero({
         <div className="flex flex-col items-center gap-5 text-center">
           <div className="relative flex h-36 w-36 items-center justify-center">
             <div
-              className="wrapped-orb-a absolute -inset-4 opacity-60 blur-xl"
+              className="wrapped-orb-a absolute -top-5 -start-5 h-36 w-36 opacity-60"
               style={{
-                background: `radial-gradient(circle at 30% 30%, ${palette.accent}, #6C50E9 58%, transparent 78%)`,
+                background: `radial-gradient(circle closest-side, ${palette.accent} 0%, #6C50E9 56%, transparent 100%)`,
               }}
             />
             <div
-              className="wrapped-orb-b absolute -inset-2 opacity-45 blur-lg"
+              className="wrapped-orb-b absolute -bottom-4 -end-4 h-32 w-32 opacity-45"
               style={{
-                background: "radial-gradient(circle at 75% 70%, #58A7FE, transparent 68%)",
+                background: "radial-gradient(circle closest-side, #58A7FE 0%, transparent 100%)",
               }}
             />
             <div className="pointer-events-none absolute inset-1 rounded-full border border-white/15" />
@@ -293,13 +337,8 @@ export default function WrappedSlideHero({
               className="wrapped-orbit-dot-slow pointer-events-none absolute h-2 w-2 rounded-full bg-[#58A7FE] shadow-lg"
             />
             <div
-              className={cn(
-                "wrapped-ghost-bob relative flex h-26 w-26 flex-col items-center justify-center rounded-full border border-white/25 px-2",
-                blurBehindOverlays && "backdrop-blur-md"
-              )}
-              style={{
-                background: blurBehindOverlays ? "rgba(15, 18, 28, 0.65)" : "rgba(15, 18, 28, 0.9)",
-              }}
+              className="wrapped-ghost-bob relative flex h-26 w-26 flex-col items-center justify-center rounded-full border border-white/25 px-2"
+              style={{ background: "rgba(15, 18, 28, 0.88)" }}
             >
               <svg
                 width="36"
@@ -500,6 +539,7 @@ export default function WrappedSlideHero({
             style={cardSurfaceStyle}
           >
             <div
+              ref={shareCardGlareRef}
               aria-hidden="true"
               className="wrapped-card-glare pointer-events-none absolute inset-0 opacity-25 transition-opacity"
             />

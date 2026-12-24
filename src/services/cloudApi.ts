@@ -11,6 +11,8 @@ interface CloudApiResponse<T = unknown> {
   data?: T;
   error?: string;
   code?: string;
+  messageKey?: string;
+  messageParams?: Record<string, string>;
   status?: number;
   serverDate?: string;
   requestSent?: boolean;
@@ -85,10 +87,12 @@ async function cloudRequest<T = unknown>(
       }
     }
     throw new CloudApiError(
-      // Main's own wording is for logs; this one reaches error toasts.
+      // Main's own wording is for logs; these reach error toasts.
       result?.code === "AUTH_CONTEXT_UNVALIDATED"
         ? i18n.t("auth.unconfirmedSession")
-        : (result?.error ?? "Cloud API request failed"),
+        : result?.messageKey
+          ? i18n.t(result.messageKey, result.messageParams)
+          : (result?.error ?? "Cloud API request failed"),
       result?.status ?? 0,
       result?.code,
       result?.details,

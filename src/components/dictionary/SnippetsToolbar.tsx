@@ -41,7 +41,7 @@ export function SnippetsToolbar({
         className={cn(
           "relative flex h-7 shrink-0 items-center rounded-md border transition-[width,border-color,background-color] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           searchOpen
-            ? "w-36 border-default/70 bg-surface-primary focus-within:border-brand-solid focus-within:ring-2 focus-within:ring-brand-solid/10 dark:bg-surface-secondary @[640px]/dictionary:w-44"
+            ? "w-36 border-default/70 bg-surface-primary focus-within:border-brand-solid focus-within:ring-2 focus-within:ring-brand-solid/10 dark:bg-surface-secondary @[640px]/snippets:w-44"
             : "w-7 border-transparent"
         )}
       >

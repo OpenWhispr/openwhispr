@@ -72,6 +72,7 @@ function makeManager() {
   const hotkeyEvents = [];
   manager.hotkeyManager = {
     isInListeningMode: () => false,
+    getSlotHotkeys: () => [],
     logHotkeyEvent: (...args) => hotkeyEvents.push(args),
   };
   // Before mainWindow is attached, so its own teardown sends stay out of `sent`.

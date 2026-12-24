@@ -39,18 +39,21 @@ try {
 function setup(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-note-files-db-"));
   const basePath = path.join(userDataDir, "notes");
-  t.after(() => fs.rmSync(userDataDir, { recursive: true, force: true }));
   let db;
+  let noteFiles;
+  t.after(() => {
+    noteFiles?.disable();
+    db?.db.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  });
   try {
     db = new DatabaseManager();
   } catch (error) {
     t.skip(`better-sqlite3 isn't built for this runtime: ${error.message}`);
     return null;
   }
-  t.after(() => db.db.close());
   db.setActiveAccountId("account-a");
-  const noteFiles = createNoteFilesSync({ getDatabase: () => db, getSpeakerMappings: () => ({}) });
-  t.after(() => noteFiles.disable());
+  noteFiles = createNoteFilesSync({ getDatabase: () => db, getSpeakerMappings: () => ({}) });
   return { db, noteFiles, basePath };
 }
 

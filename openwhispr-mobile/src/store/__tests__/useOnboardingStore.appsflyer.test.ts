@@ -6,8 +6,8 @@ jest.mock('@/store/useConfigStore', () => ({
 }));
 
 jest.mock('@/utils/onboarding', () => ({
-  FIRST_ONBOARDING_STEP: 'get-started',
-  ONBOARDING_VERSION: 3,
+  FIRST_ONBOARDING_STEP: 'welcome',
+  ONBOARDING_VERSION: 4,
   OnboardingService: {
     isOnboardingComplete: jest.fn(),
     getProgress: jest.fn(),
@@ -42,7 +42,11 @@ beforeEach(() => {
   useOnboardingStore.setState({
     hydrated: true,
     finished: false,
-    currentStep: 'tone',
+    currentStep: 'voice-agent',
+    selectedMode: 'cloud',
+    paywallHandled: false,
+    returningUser: false,
+    keyboardSkipped: false,
     tutorialCompleted: false,
     keyboardInstalled: true,
     permissionsGranted: {
@@ -53,26 +57,26 @@ beforeEach(() => {
 });
 
 describe('useOnboardingStore AppsFlyer events', () => {
-  it('logs tutorial completion when leaving the tone preview with the setup state', async () => {
-    await useOnboardingStore.getState().goNext('tone');
+  it('logs tutorial completion when leaving the voice assistant step with the setup state', async () => {
+    await useOnboardingStore.getState().goNext('voice-agent');
 
-    expect(useOnboardingStore.getState().currentStep).toBe('privacy-mode');
+    expect(useOnboardingStore.getState().currentStep).toBe('language');
     expect(mockLogTutorialCompletion).toHaveBeenCalledWith({
       keyboardInstalled: true,
       microphonePermissionGranted: false,
     });
   });
 
-  it('logs it once, not again on the duplicate callbacks', async () => {
-    await useOnboardingStore.getState().goNext('tone');
-    await useOnboardingStore.getState().goNext('tone');
+  it('logs it once, not again on duplicate callbacks', async () => {
+    await useOnboardingStore.getState().goNext('voice-agent');
+    await useOnboardingStore.getState().goNext('voice-agent');
 
-    expect(useOnboardingStore.getState().currentStep).toBe('privacy-mode');
+    expect(useOnboardingStore.getState().currentStep).toBe('language');
     expect(mockLogTutorialCompletion).toHaveBeenCalledTimes(1);
   });
 
-  it('does not log completion when onboarding is persisted', async () => {
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+  it('does not log completion when onboarding is persisted at the terminal step', async () => {
+    useOnboardingStore.setState({ currentStep: 'paywall' });
     await useOnboardingStore.getState().finish();
 
     expect(mockCompleteOnboarding).toHaveBeenCalledTimes(1);
@@ -81,9 +85,9 @@ describe('useOnboardingStore AppsFlyer events', () => {
   });
 
   it('does not persist completion again once onboarding is finished', async () => {
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'paywall' });
     await useOnboardingStore.getState().finish();
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'paywall' });
     await useOnboardingStore.getState().finish();
 
     expect(mockCompleteOnboarding).toHaveBeenCalledTimes(1);
@@ -93,7 +97,7 @@ describe('useOnboardingStore AppsFlyer events', () => {
     const deferredPersistence = createDeferredPromise();
     mockCompleteOnboarding.mockReturnValueOnce(deferredPersistence.promise);
 
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'paywall' });
     const firstCompletion = useOnboardingStore.getState().finish();
     const secondCompletion = useOnboardingStore.getState().finish();
 
@@ -108,7 +112,7 @@ describe('useOnboardingStore AppsFlyer events', () => {
   it('does not log a failed completion and allows a later retry', async () => {
     mockCompleteOnboarding.mockRejectedValueOnce(new Error('secure storage unavailable'));
 
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'paywall' });
     await expect(useOnboardingStore.getState().finish()).rejects.toThrow(
       'secure storage unavailable',
     );
@@ -117,7 +121,7 @@ describe('useOnboardingStore AppsFlyer events', () => {
 
     mockCompleteOnboarding.mockResolvedValueOnce(undefined);
 
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'paywall' });
     await useOnboardingStore.getState().finish();
 
     expect(mockCompleteOnboarding).toHaveBeenCalledTimes(2);

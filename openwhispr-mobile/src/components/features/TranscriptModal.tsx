@@ -7,7 +7,13 @@ import { Transcript } from '@/types';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { formatRelativeTime, safeHaptics } from '@/lib/utils';
+
+const TRANSCRIPT_TABS = [
+  { value: 'cleaned' as const, label: 'Cleaned' },
+  { value: 'original' as const, label: 'Original' },
+];
 
 interface TranscriptModalProps {
   transcript: Transcript | null;
@@ -63,11 +69,7 @@ export function TranscriptModal({
       onDismiss={onDismiss}
     >
       {transcript ? (
-        <SafeAreaView
-          edges={['left', 'right']}
-          className="flex-1"
-          style={{ backgroundColor: 'transparent' }}
-        >
+        <SafeAreaView edges={['left', 'right', 'bottom']} className="flex-1 bg-systemBackground">
           <View className="flex-row items-center justify-between px-6 pt-12 pb-3">
             <View className="flex-row items-center flex-1">
               <Text className="text-sm text-secondaryLabel">
@@ -93,36 +95,13 @@ export function TranscriptModal({
           ) : null}
 
           {hasOriginalComparison && (
-            <View className="mx-6 mb-2 flex-row bg-tertiarySystemFill rounded-lg p-0.5">
-              <Pressable
-                onPress={() => setActiveTab('cleaned')}
-                className={`flex-1 py-2 rounded-md items-center active:opacity-70 ${
-                  activeTab === 'cleaned' ? 'bg-systemBackground' : ''
-                }`}
-              >
-                <Text
-                  className={`text-sm font-medium ${
-                    activeTab === 'cleaned' ? 'text-label' : 'text-secondaryLabel'
-                  }`}
-                >
-                  Cleaned
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setActiveTab('original')}
-                className={`flex-1 py-2 rounded-md items-center active:opacity-70 ${
-                  activeTab === 'original' ? 'bg-systemBackground' : ''
-                }`}
-              >
-                <Text
-                  className={`text-sm font-medium ${
-                    activeTab === 'original' ? 'text-label' : 'text-secondaryLabel'
-                  }`}
-                >
-                  Original
-                </Text>
-              </Pressable>
-            </View>
+            <SegmentedControl
+              options={TRANSCRIPT_TABS}
+              value={activeTab}
+              onChange={setActiveTab}
+              size="sm"
+              className="mx-6 mb-2"
+            />
           )}
 
           <ScrollView
@@ -133,14 +112,14 @@ export function TranscriptModal({
             <Text className="text-lg text-label leading-7 pb-8">{displayText}</Text>
           </ScrollView>
 
-          <View className="px-4 py-4 border-t border-separator flex-row gap-2">
+          <View className="flex-row gap-2 border-t border-border-default px-4 py-4">
             <Pressable
               onPress={copyToClipboard}
               accessibilityRole="button"
               style={{ borderCurve: 'continuous' }}
-              className="relative flex-1 flex-row items-center justify-center py-3 px-2 bg-link rounded-lg active:opacity-90"
+              className="relative flex-1 flex-row items-center justify-center rounded-full bg-brand px-2 py-3 active:opacity-90"
             >
-              <GradientGlassSurface radius={8} />
+              <GradientGlassSurface />
               <SystemIcon name="doc.on.doc" mdName="Copy" size={16} color="#FFFFFF" />
               <Text
                 className="ml-1.5 text-sm font-semibold text-white"
@@ -157,7 +136,7 @@ export function TranscriptModal({
                 onPress={() => onSaveAsNote(displayText)}
                 accessibilityRole="button"
                 style={{ borderCurve: 'continuous' }}
-                className="flex-1 flex-row items-center justify-center py-3 px-2 bg-tertiarySystemFill rounded-lg active:opacity-70"
+                className="flex-1 flex-row items-center justify-center rounded-full border border-border-default bg-surface-primary px-2 py-3 active:opacity-70"
               >
                 <SystemIcon name="note.text.badge.plus" mdName="FilePlus" size={16} color="label" />
                 <Text
@@ -174,7 +153,7 @@ export function TranscriptModal({
               onPress={shareTranscript}
               accessibilityRole="button"
               style={{ borderCurve: 'continuous' }}
-              className="flex-1 flex-row items-center justify-center py-3 px-2 bg-tertiarySystemFill rounded-lg active:opacity-70"
+              className="flex-1 flex-row items-center justify-center rounded-full border border-border-default bg-surface-primary px-2 py-3 active:opacity-70"
             >
               <SystemIcon name="square.and.arrow.up" mdName="Share2" size={16} color="label" />
               <Text

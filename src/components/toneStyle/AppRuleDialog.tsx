@@ -29,6 +29,7 @@ import {
   ALL_DICTATION_TONES,
   MAX_CUSTOM_STYLE_LENGTH,
   POPULAR_RULE_WEBSITES,
+  rankInstalledRuleApps,
   ruleTargetKey,
   type AppDictationRule,
   type AppRuleMatch,
@@ -302,7 +303,9 @@ export default function AppRuleDialog({
   );
 
   const filteredInstalledApps = useMemo(() => {
-    if (!normalizedQuery) return installedApps.slice(0, MAX_DEFAULT_ITEMS_PER_SECTION);
+    if (!normalizedQuery) {
+      return rankInstalledRuleApps(installedApps).slice(0, MAX_DEFAULT_ITEMS_PER_SECTION);
+    }
     return installedApps
       .filter((app) =>
         [app.name, app.appId].some((value) => value?.toLowerCase().includes(normalizedQuery))

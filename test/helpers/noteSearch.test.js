@@ -115,6 +115,17 @@ test("DatabaseManager.searchNotes matches Unicode and ASCII prefixes with SQLite
   }
 });
 
+test("title search scopes every prefix to the title and preserves the workspace filter", (t) => {
+  const { manager, sqlite } = createSearchDatabase();
+  t.after(() => sqlite.close());
+  const search = (query, spaces = [1]) => manager.searchNotes(query, 5, null, null, spaces, true);
+  assert.equal(manager.searchNotes("hello ordinary", 5).length, 1);
+  assert.deepEqual(search("hello ordinary"), []);
+  assert.equal(search("caf rés")[0]?.title, "café résumé");
+  assert.deepEqual(search("hello", []), []);
+  assert.deepEqual(search("hello", [2]), []);
+});
+
 test("DatabaseManager.searchNotes returns no rows for empty normalized queries", (t) => {
   const { manager, sqlite } = createSearchDatabase();
   t.after(() => sqlite.close());

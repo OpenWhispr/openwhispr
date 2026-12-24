@@ -1,44 +1,163 @@
 import { useOnboardingStep } from '@/hooks/useOnboardingStep';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { View } from 'react-native';
-import AuthScreen from '@/screens/AuthScreen';
+import {
+  ActivityIndicator,
+  Linking,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
+import { Button } from '@/components/ui/Button';
+import { GoogleMark } from '@/components/ui/GoogleMark';
+import { MicrosoftMark } from '@/components/ui/MicrosoftMark';
+import { SystemIcon } from '@/components/ui/SystemIcon';
+import { Text } from '@/components/ui/Text';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { AppFont } from '@/lib/fonts';
+import { checkUserExists } from '@/lib/authClient';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
+import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useOnboardingStore } from '@/store/useOnboardingStore';
+
+type EmailAuthMode = null | 'signin' | 'signup';
+
+const TERMS_URL = 'https://openwhispr.com/terms';
+const PRIVACY_URL = 'https://openwhispr.com/privacy';
 
 // Account creation runs on an anonymous session, so "signed in" here has to
 // mean a *real* account — otherwise the step would end the moment it mounted.
 export function CreateAccountStep(): ReactElement {
-  const { goNext } = useOnboardingStep('create-account');
+  const { goNext, goBack, progress } = useOnboardingStep('create-account');
+  const { isDark, palette } = useThemePalette();
+  const selectedMode = useOnboardingStore((s) => s.selectedMode);
   const user = useAuthStore((s) => s.user);
   const isGuest = useAuthStore((s) => s.isGuest);
-  const hasContinuedRef = useRef(false);
-  const [advanceError, setAdvanceError] = useState<string | null>(null);
+  const isLoading = useAuthStore((s) => s.isLoading);
+  const loadingProvider = useAuthStore((s) => s.loadingProvider);
+  const authError = useAuthStore((s) => s.error);
+  const clearError = useAuthStore((s) => s.clearError);
+  const signIn = useAuthStore((s) => s.signIn);
+  const signUp = useAuthStore((s) => s.signUp);
+  const signInWithApple = useAuthStore((s) => s.signInWithApple);
+  const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
+  const signInWithMicrosoft = useAuthStore((s) => s.signInWithMicrosoft);
+  const continueAsGuest = useAuthStore((s) => s.continueAsGuest);
 
-  // The auth change that ends this step can re-render before the next step
-  // mounts, so goNext() would otherwise fire more than once.
-  // A retry keeps its error screen up until it succeeds, which unmounts this step.
+  const hasContinuedRef = useRef(false);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [advanceError, setAdvanceError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [isAppleAvailable, setIsAppleAvailable] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [emailMode, setEmailMode] = useState<EmailAuthMode>(null);
+  const [isCheckingEmail, setIsCheckingEmail] = useState(false);
+  const passwordRef = useRef<TextInputInstance>(null);
+  const nameRef = useRef<TextInputInstance>(null);
+
+  // Guests who switched to Cloud during Local download still need a chance to sign in here.
+  const shouldAutoAdvance = Boolean(
+    (user && !user.isAnonymous) || (isGuest && selectedMode !== 'cloud'),
+  );
+
+  // Clear any stale auth error left over from an earlier modal attempt (e.g. Welcome Sign In).
+  useEffect(() => {
+    clearError();
+    return () => {
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    };
+  }, [clearError]);
+
+  useEffect(() => {
+    if (shouldAutoAdvance) return;
+    let active = true;
+    AppleAuthentication.isAvailableAsync()
+      .then((available) => {
+        if (active) setIsAppleAvailable(available);
+      })
+      .catch(() => {
+        if (active) setIsAppleAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldAutoAdvance]);
+
   const continueOnce = useCallback(async (): Promise<void> => {
     if (hasContinuedRef.current) return;
     hasContinuedRef.current = true;
     try {
       await goNext();
     } catch (error) {
-      // A failed keychain write must not latch this shut. The sign-in that ended
-      // the step won't happen again, so the user needs a retry of their own.
       hasContinuedRef.current = false;
       setAdvanceError(describeOnboardingError(error, 'Could not save your progress. Try again.'));
     }
   }, [goNext]);
 
   useEffect(() => {
-    // isGuest covers installs that never got an anonymous session.
-    if ((user && !user.isAnonymous) || isGuest) continueOnce();
-  }, [continueOnce, isGuest, user]);
+    if (shouldAutoAdvance) void continueOnce();
+  }, [continueOnce, shouldAutoAdvance]);
+
+  // Keep an anonymous session alive across the skip; when no session exists, enter guest mode
+  // and advance (Cloud mode doesn't auto-advance on isGuest, so continueOnce handles both modes).
+  const handleSkip = useCallback(async () => {
+    if (isLoading || isCheckingEmail) return;
+    safeHaptics('light');
+    if (user || isGuest) {
+      await continueOnce();
+      return;
+    }
+    await continueAsGuest();
+    await continueOnce();
+  }, [continueAsGuest, continueOnce, isCheckingEmail, isGuest, isLoading, user]);
+
+  const handleEmailContinue = useCallback(async () => {
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    if (!trimmed.includes('@') || !trimmed.includes('.')) {
+      setValidationError('Enter a valid email address.');
+      return;
+    }
+    safeHaptics('light');
+    setValidationError(null);
+    setIsCheckingEmail(true);
+    clearError();
+    try {
+      const mode = await checkUserExists(trimmed);
+      setEmailMode(mode);
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = setTimeout(() => {
+        if (mode === 'signup') nameRef.current?.focus();
+        else passwordRef.current?.focus();
+      }, 100);
+    } catch (cause) {
+      setValidationError(describeOnboardingError(cause, 'Could not check your email. Try again.'));
+    } finally {
+      setIsCheckingEmail(false);
+    }
+  }, [clearError, email]);
+
+  const handleEmailSubmit = useCallback(async () => {
+    if (!password || isLoading) return;
+    safeHaptics('medium');
+    setValidationError(null);
+    if (emailMode === 'signin') {
+      await signIn(email.trim(), password);
+    } else if (emailMode === 'signup') {
+      await signUp(email.trim(), password, name.trim() || undefined);
+    }
+  }, [email, emailMode, isLoading, name, password, signIn, signUp]);
 
   if (advanceError) {
     return (
       <OnboardingShell
+        progress={progress}
         title="Almost there"
         subtitle={advanceError}
         ctaLabel="Retry"
@@ -49,9 +168,263 @@ export function CreateAccountStep(): ReactElement {
     );
   }
 
-  // The override exists to keep an anonymous session alive across the skip.
-  // With no session there is nothing to keep, and advancing would only
-  // re-render the same sign-in screen underneath; AuthScreen's default guest
-  // action sets guest mode, which the effect above then finishes on.
-  return <AuthScreen onGuestContinue={user ? continueOnce : undefined} />;
+  // Keep the background quiet while auto-advancing for already-signed-in users to prevent a flash.
+  if (shouldAutoAdvance) {
+    return <View className="flex-1 bg-systemBackground" />;
+  }
+
+  const appleFg = isDark ? '#000000' : '#FFFFFF';
+  const shownError = validationError ?? authError;
+
+  const legalFooter = (
+    <Text className="mt-3 text-center text-[12px] leading-[17px] text-tertiaryLabel">
+      By continuing, you agree to our{' '}
+      <Text
+        accessibilityRole="link"
+        onPress={() => void Linking.openURL(TERMS_URL)}
+        className="text-primary underline"
+      >
+        Terms of Service
+      </Text>{' '}
+      and{' '}
+      <Text
+        accessibilityRole="link"
+        onPress={() => void Linking.openURL(PRIVACY_URL)}
+        className="text-primary underline"
+      >
+        Privacy Policy
+      </Text>
+      .
+    </Text>
+  );
+
+  return (
+    <OnboardingShell
+      progress={progress}
+      onBack={
+        emailMode
+          ? () => {
+              setEmailMode(null);
+              setPassword('');
+              setName('');
+              setValidationError(null);
+              clearError();
+            }
+          : goBack
+      }
+      onSkip={handleSkip}
+      title={
+        emailMode === 'signin'
+          ? 'Welcome back.'
+          : emailMode === 'signup'
+            ? 'Create your account.'
+            : 'Save your setup & sync.'
+      }
+      titleAccent={emailMode ? undefined : 'sync'}
+      subtitle={
+        emailMode
+          ? email.trim()
+          : 'Keep your dictionary, notes, and voice assistant synced across your devices.'
+      }
+      footerNote={legalFooter}
+    >
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerClassName="flex-grow justify-center gap-3 pb-4"
+      >
+        {!emailMode ? (
+          <>
+            {isAppleAvailable ? (
+              <Pressable
+                onPress={() => {
+                  if (isLoading || isCheckingEmail) return;
+                  safeHaptics('light');
+                  void signInWithApple();
+                }}
+                disabled={isLoading || isCheckingEmail}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Apple"
+                className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full bg-label active:opacity-80"
+                style={isLoading || isCheckingEmail ? { opacity: 0.5 } : undefined}
+              >
+                {loadingProvider === 'apple' ? (
+                  <ActivityIndicator size="small" color={appleFg} />
+                ) : (
+                  <>
+                    <SystemIcon name="apple.logo" mdName="Apple" size={18} color={appleFg} />
+                    <Text className="text-[16px] font-semibold" style={{ color: appleFg }}>
+                      Continue with Apple
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={() => {
+                if (isLoading || isCheckingEmail) return;
+                safeHaptics('light');
+                void signInWithGoogle();
+              }}
+              disabled={isLoading || isCheckingEmail}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
+              style={isLoading || isCheckingEmail ? { opacity: 0.5 } : undefined}
+            >
+              {loadingProvider === 'google' ? (
+                <ActivityIndicator size="small" color={palette.textPrimary} />
+              ) : (
+                <>
+                  <GoogleMark size={18} />
+                  <Text className="text-[16px] font-semibold text-label">Continue with Google</Text>
+                </>
+              )}
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                if (isLoading || isCheckingEmail) return;
+                safeHaptics('light');
+                void signInWithMicrosoft();
+              }}
+              disabled={isLoading || isCheckingEmail}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Microsoft"
+              className="h-[52px] flex-row items-center justify-center gap-2.5 rounded-full border border-separator bg-secondarySystemGroupedBackground active:opacity-80"
+              style={isLoading || isCheckingEmail ? { opacity: 0.5 } : undefined}
+            >
+              {loadingProvider === 'microsoft' ? (
+                <ActivityIndicator size="small" color={palette.textPrimary} />
+              ) : (
+                <>
+                  <MicrosoftMark size={18} />
+                  <Text className="text-[16px] font-semibold text-label">
+                    Continue with Microsoft
+                  </Text>
+                </>
+              )}
+            </Pressable>
+
+            <View className="flex-row items-center gap-3 py-1">
+              <View className="h-px flex-1 bg-separator" />
+              <Text className="text-[11px] font-semibold uppercase tracking-wider text-tertiaryLabel">
+                or
+              </Text>
+              <View className="h-px flex-1 bg-separator" />
+            </View>
+
+            <View className="flex-row gap-2">
+              <TextInput
+                value={email}
+                onChangeText={(text) => {
+                  setEmail(text);
+                  if (validationError) setValidationError(null);
+                  if (authError) clearError();
+                }}
+                placeholder="Email address"
+                placeholderTextColor={palette.textTertiary}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                returnKeyType="next"
+                onSubmitEditing={() => void handleEmailContinue()}
+                accessibilityLabel="Email address"
+                className="h-12 flex-1 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
+                style={{ fontFamily: AppFont.regular }}
+              />
+              <Pressable
+                onPress={() => void handleEmailContinue()}
+                disabled={!email.trim() || isCheckingEmail || isLoading}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with email"
+                className="h-12 items-center justify-center rounded-xl bg-primary/10 px-4 active:opacity-75"
+                style={
+                  !email.trim() || isCheckingEmail || isLoading ? { opacity: 0.45 } : undefined
+                }
+              >
+                {isCheckingEmail ? (
+                  <ActivityIndicator size="small" color={palette.brandSolid} />
+                ) : (
+                  <Text className="text-[15px] font-semibold text-primary">Next</Text>
+                )}
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            {emailMode === 'signup' ? (
+              <TextInput
+                ref={nameRef}
+                value={name}
+                onChangeText={setName}
+                placeholder="Full name (optional)"
+                placeholderTextColor={palette.textTertiary}
+                autoCapitalize="words"
+                autoCorrect={false}
+                autoComplete="name"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordRef.current?.focus()}
+                accessibilityLabel="Full name"
+                className="h-12 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
+                style={{ fontFamily: AppFont.regular }}
+              />
+            ) : null}
+            <TextInput
+              ref={passwordRef}
+              value={password}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (authError) clearError();
+              }}
+              placeholder={emailMode === 'signup' ? 'Create password (8+ chars)' : 'Password'}
+              placeholderTextColor={palette.textTertiary}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleEmailSubmit()}
+              accessibilityLabel="Password"
+              className="h-12 rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 text-[15px] text-label"
+              style={{ fontFamily: AppFont.regular }}
+            />
+            <Button
+              onPress={() => void handleEmailSubmit()}
+              disabled={!password || isLoading}
+              loading={isLoading}
+              size="lg"
+            >
+              {emailMode === 'signin' ? 'Sign In' : 'Create Account'}
+            </Button>
+            <Pressable
+              onPress={() => {
+                setEmailMode((prev) => (prev === 'signin' ? 'signup' : 'signin'));
+                setPassword('');
+                setValidationError(null);
+                clearError();
+              }}
+              accessibilityRole="button"
+              className="items-center py-2"
+            >
+              <Text className="text-[14px] font-medium text-secondaryLabel">
+                {emailMode === 'signin'
+                  ? "Don't have an account? Sign up"
+                  : 'Already have an account? Sign in'}
+              </Text>
+            </Pressable>
+          </>
+        )}
+
+        {shownError ? (
+          <Text accessibilityRole="alert" className="text-[14px] text-systemRed">
+            {shownError}
+          </Text>
+        ) : null}
+      </ScrollView>
+    </OnboardingShell>
+  );
 }

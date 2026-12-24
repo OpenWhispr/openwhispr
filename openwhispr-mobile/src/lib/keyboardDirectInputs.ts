@@ -22,10 +22,12 @@ import { isTranslationApplicable } from '@/lib/keyboardTranslation';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { cloudDictationPrompt } from '@/lib/transcriptionPromptCap';
 import type { KeyboardDirectInputs } from '@/lib/keyboardDirectSync';
+import { dictationAgentUsesNotes } from '@/services/agent/composerContext';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt, useCustomPromptsStore } from '@/store/useCustomPromptsStore';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
+import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
@@ -76,6 +78,8 @@ function assistantInputs(
     onCloud,
     dictionary: { personal: words.personal, shared: words.shared },
     language: languages?.length === 1 ? languages[0] : null,
+    // Where the app's own requests may read the calendar, the keyboard's may too.
+    usesCalendar: onCloud && dictationAgentUsesNotes(config, activeMode, user),
   };
 }
 
@@ -107,6 +111,13 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     cleanupAgentName: isIos
       ? getDictationAgentName(config ?? { defaultMode: activeMode })
       : undefined,
+    hasCustomStyleRules:
+      isIos &&
+      Boolean(
+        config?.keyboardStyleRules?.some(
+          (rule) => rule.enabled && rule.style.mode === 'custom' && rule.style.instruction.trim(),
+        ),
+      ),
     supportsAppleCleanup: isIos && AppGroupStorage.supportsKeyboardAppleCleanup,
     appleIntelligenceEnabled: isIos && isAppleLocalIntelligenceEnabled(config),
     // The app reads no workspace policy before it uploads a keyboard dictation; the server
@@ -155,8 +166,11 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
     useSharedDictionaryStore.subscribe(listener),
     useCustomPromptsStore.subscribe(listener),
     useUsageStore.subscribe(listener),
+    useGoogleCalendarStore.subscribe(listener),
   ];
   const appState = AppState.addEventListener('change', (state) => {
+    // Leaving the app is the last chance to leave the keyboard a current calendar.
+    if (state === 'background') listener();
     if (state !== 'active') return;
     listener();
     refreshLocalEngine();

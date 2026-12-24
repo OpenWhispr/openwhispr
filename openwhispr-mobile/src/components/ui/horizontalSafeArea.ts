@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useWindowDimensions, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import { APP_BACKGROUND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { readableInset } from '@/components/ui/readableColumn';
 
 type SideInsets = Pick<EdgeInsets, 'left' | 'right'>;
@@ -13,13 +14,17 @@ type SideInsets = Pick<EdgeInsets, 'left' | 'right'>;
  * so native headers keep their own layout; the strip it leaves shows the same page background
  * every screen uses.
  */
-export function horizontalSafeAreaStyle({ left, right }: SideInsets): ViewStyle {
-  return { paddingLeft: left, paddingRight: right, backgroundColor: APP_BACKGROUND };
+export function horizontalSafeAreaStyle(
+  { left, right }: SideInsets,
+  backgroundColor: string = APP_BACKGROUND,
+): ViewStyle {
+  return { paddingLeft: left, paddingRight: right, backgroundColor };
 }
 
 export function useHorizontalSafeAreaStyle(): ViewStyle {
   const { left, right } = useSafeAreaInsets();
-  return useMemo(() => horizontalSafeAreaStyle({ left, right }), [left, right]);
+  const { canvas } = useThemePalette();
+  return useMemo(() => horizontalSafeAreaStyle({ left, right }, canvas), [left, right, canvas]);
 }
 
 /**

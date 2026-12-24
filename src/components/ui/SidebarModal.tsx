@@ -68,6 +68,11 @@ export default function SidebarModal<T extends string>({
   const [isCompact, setIsCompact] = React.useState(false);
   const layoutValue = React.useMemo(() => ({ isCompact }), [isCompact]);
   const observerRef = React.useRef<ResizeObserver | null>(null);
+  const contentScrollRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useLayoutEffect(() => {
+    if (contentScrollRef.current) contentScrollRef.current.scrollTop = 0;
+  }, [activeSection]);
 
   const attachContent = React.useCallback(
     (node: HTMLDivElement | null) => {
@@ -304,7 +309,7 @@ export default function SidebarModal<T extends string>({
               </div>
 
               {/* Main Content */}
-              <div className="flex-1 overflow-y-auto bg-surface-primary">
+              <div ref={contentScrollRef} className="flex-1 overflow-y-auto bg-surface-primary">
                 <SettingsLayoutProvider value={layoutValue}>
                   {/* The close button (and compact notice badge) float over this column's top corner
                       (top-4, 26px tall); pt-[22px] centres a text-xs heading (line-height 1.15) on that row. */}

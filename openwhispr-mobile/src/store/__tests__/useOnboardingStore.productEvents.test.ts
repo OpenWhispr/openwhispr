@@ -6,8 +6,8 @@ jest.mock('@/store/useConfigStore', () => ({
 }));
 
 jest.mock('@/utils/onboarding', () => ({
-  FIRST_ONBOARDING_STEP: 'get-started',
-  ONBOARDING_VERSION: 3,
+  FIRST_ONBOARDING_STEP: 'welcome',
+  ONBOARDING_VERSION: 4,
   OnboardingService: {
     isOnboardingComplete: jest.fn(),
     getProgress: jest.fn(),
@@ -33,8 +33,11 @@ beforeEach(() => {
   useOnboardingStore.setState({
     hydrated: true,
     finished: false,
-    currentStep: 'tone',
+    currentStep: 'voice-agent',
     selectedMode: 'private',
+    paywallHandled: false,
+    returningUser: false,
+    keyboardSkipped: false,
     tutorialCompleted: false,
     replaying: false,
   });
@@ -42,31 +45,31 @@ beforeEach(() => {
 
 describe('useOnboardingStore onboarding milestone', () => {
   it('records the completion once it is persisted, with its mode and flow', async () => {
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'tracking-permission', selectedMode: 'private' });
     await useOnboardingStore.getState().finish();
 
     expect(mockCompleteOnboarding).toHaveBeenCalledTimes(1);
     expect(mockRecordOnboardingCompleted).toHaveBeenCalledWith({
       mode: 'private',
       replay: false,
-      flowVersion: 'mobile-onboarding-3',
+      flowVersion: 'mobile-onboarding-4',
     });
   });
 
   it('records nothing when persisting the completion fails', async () => {
     mockCompleteOnboarding.mockRejectedValue(new Error('SecureStore unavailable'));
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'tracking-permission', selectedMode: 'private' });
     await expect(useOnboardingStore.getState().finish()).rejects.toThrow();
 
     expect(mockRecordOnboardingCompleted).not.toHaveBeenCalled();
   });
 
-  it('a tutorial step, a duplicate finish or a finish before graduation records nothing more', async () => {
-    await useOnboardingStore.getState().goNext('tone');
+  it('a tutorial step, a duplicate finish or a finish before the terminal step records nothing more', async () => {
+    await useOnboardingStore.getState().goNext('voice-agent');
     await useOnboardingStore.getState().finish();
     expect(mockRecordOnboardingCompleted).not.toHaveBeenCalled();
 
-    useOnboardingStore.setState({ currentStep: 'graduation' });
+    useOnboardingStore.setState({ currentStep: 'tracking-permission', selectedMode: 'private' });
     await Promise.all([
       useOnboardingStore.getState().finish(),
       useOnboardingStore.getState().finish(),
@@ -77,7 +80,7 @@ describe('useOnboardingStore onboarding milestone', () => {
 
   it('a completion after Reset is a replay', async () => {
     await useOnboardingStore.getState().reset();
-    useOnboardingStore.setState({ currentStep: 'graduation', selectedMode: 'providers' });
+    useOnboardingStore.setState({ currentStep: 'paywall', selectedMode: 'providers' });
     await useOnboardingStore.getState().finish();
 
     expect(mockRecordOnboardingCompleted).toHaveBeenCalledWith(

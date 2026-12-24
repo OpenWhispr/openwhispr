@@ -7,7 +7,6 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
-// The drag rule is covered by useSheetDragToDismiss's own test; the sheet only needs to render.
 jest.mock('react-native-gesture-handler', () => {
   const { View } = require('react-native');
   return {
@@ -29,8 +28,10 @@ jest.mock('react-native-reanimated', () => ({
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 
-const renderSheet = (onClose = jest.fn()) =>
-  render(<KeyboardSwitchHelpSheet visible onClose={onClose} onDismissed={jest.fn()} />);
+const renderSheet = (onClose = jest.fn(), onSkip?: () => void) =>
+  render(
+    <KeyboardSwitchHelpSheet visible onClose={onClose} onDismissed={jest.fn()} onSkip={onSkip} />,
+  );
 
 beforeEach(() => jest.restoreAllMocks());
 
@@ -40,6 +41,7 @@ it('lists the fixes for the common ways switching gets stuck', () => {
   expect(screen.getByText(/Turn on OpenWhispr in Settings → Keyboards/)).toBeTruthy();
   expect(screen.getByText(/It’s below the letters, bottom left/)).toBeTruthy();
   expect(screen.getByText(/Turn on Allow Full Access in Settings → Keyboards\./)).toBeTruthy();
+  expect(screen.getByText(/Using a hardware keyboard/)).toBeTruthy();
 });
 
 it('opens OpenWhispr’s page in iOS Settings', () => {
@@ -49,12 +51,13 @@ it('opens OpenWhispr’s page in iOS Settings', () => {
   expect(openSettings).toHaveBeenCalledTimes(1);
 });
 
-// The app can't be used without the keyboard, and debugging it after onboarding is much harder,
-// so help never offers a way past the step.
-it('offers no way past the step', () => {
-  renderSheet();
-  expect(screen.queryByText(/Continue/)).toBeNull();
-  expect(screen.queryByText(/later/i)).toBeNull();
+it('offers a skip escape hatch when onSkip is provided', () => {
+  const onClose = jest.fn();
+  const onSkip = jest.fn();
+  renderSheet(onClose, onSkip);
+  fireEvent.press(screen.getByText('Skip for now'));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onSkip).toHaveBeenCalledTimes(1);
 });
 
 it('closes', () => {

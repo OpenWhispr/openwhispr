@@ -1,8 +1,9 @@
-import { Alert, ActivityIndicator, Pressable, useColorScheme } from 'react-native';
+import { Alert, ActivityIndicator, Pressable } from 'react-native';
 import { MenuView, type MenuAction } from '@react-native-menu/menu';
 import * as Sentry from '@sentry/react-native';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassCapsule } from '@/components/ui/GlassIconButton';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { useNotesStore } from '@/store/useNotesStore';
 import { safeHaptics } from '@/lib/utils';
 import { BRAND } from '@/config/colors';
@@ -51,8 +52,8 @@ export function NoteActionsMenu({
   const isPrivate = useNotesStore((s) => s.notes.find((n) => n.id === noteId)?.isPrivate === 1);
   const setNotePrivacy = useNotesStore((s) => s.setNotePrivacy);
 
-  const scheme = useColorScheme();
-  const iconColor = scheme === 'dark' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.85)';
+  const { palette, isDark } = useThemePalette();
+  const iconColor = isDark ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.85)';
 
   const disabled = isRecording || processing;
 
@@ -121,8 +122,8 @@ export function NoteActionsMenu({
             title: 'Delete',
             image: 'trash',
             // Hex literal — @react-native-menu/menu's processColor can't serialize
-            // PlatformColor/iosColor; passing one collapses to imageColor=0 (transparent).
-            imageColor: '#FF3B30',
+            // PlatformColor; pass the resolved desktop red token string instead.
+            imageColor: palette.redSolid,
             attributes: { destructive: true },
           },
         ]

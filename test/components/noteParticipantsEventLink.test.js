@@ -28,7 +28,13 @@ const MOCKS = {
   "/stores/noteStore": `export const markNoteEdited = (id) => globalThis.__participantEdits.push(id);`,
   "/stores/settingsStore": `
     export function useSettingsStore(selector) {
-      return selector({ gcalConnected: true, mcalConnected: false, appleCalendarConnected: false });
+      return selector({
+        gcalConnected: true,
+        gcalAccounts: [{ email: "dana@x.com" }],
+        mcalConnected: false,
+        mcalAccounts: [],
+        appleCalendarConnected: false,
+      });
     }
   `,
   "/stores/meetingRecordingStore": `

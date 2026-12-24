@@ -244,3 +244,26 @@ test("sweep is a no-op on missing or empty overrides", async () => {
     false
   );
 });
+
+test("desktop and mobile keep the same retired default prompt hash set", async () => {
+  const { RETIRED_DEFAULT_PROMPT_HASHES } = await load();
+  const mobileSource = fs.readFileSync(
+    path.join(
+      __dirname,
+      "..",
+      "..",
+      "openwhispr-mobile",
+      "src",
+      "config",
+      "prompts",
+      "retiredPrompts.ts"
+    ),
+    "utf8"
+  );
+  const setBlock = mobileSource.match(
+    /RETIRED_DEFAULT_PROMPT_HASHES[^=]*=\s*new Set\(\[([\s\S]*?)\]\)/
+  );
+  assert.ok(setBlock, "expected mobile RETIRED_DEFAULT_PROMPT_HASHES set");
+  const mobileHashes = new Set([...setBlock[1].matchAll(/'([0-9a-f]{64})'/g)].map((m) => m[1]));
+  assert.deepEqual(mobileHashes, RETIRED_DEFAULT_PROMPT_HASHES);
+});

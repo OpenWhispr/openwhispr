@@ -116,8 +116,8 @@ export function DictionaryToolbar({
   };
 
   return (
-    <div className="flex min-w-0 items-center justify-end gap-1">
-      {listPicker}
+    <div className="flex w-full min-w-0 items-center justify-end gap-1">
+      {listPicker && <div className="me-auto min-w-0">{listPicker}</div>}
       <div
         className={cn(
           "relative flex h-7 shrink-0 items-center rounded-md border transition-[width,border-color,background-color] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",

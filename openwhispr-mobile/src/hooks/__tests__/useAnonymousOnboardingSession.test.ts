@@ -31,7 +31,7 @@ let mockHasRealAccountHistory = false;
 jest.mock('@/sync/syncIdentity', () => ({
   hasRealAccountHistory: () => mockHasRealAccountHistory,
 }));
-jest.mock('@/utils/onboarding', () => ({ FIRST_ONBOARDING_STEP: 'get-started' }));
+jest.mock('@/utils/onboarding', () => ({ FIRST_ONBOARDING_STEP: 'welcome' }));
 
 import { useAnonymousOnboardingSession } from '../useAnonymousOnboardingSession';
 
@@ -47,7 +47,7 @@ beforeEach(() => {
     user: null,
     ensureAnonymousSession: mockEnsureAnonymousSession,
   };
-  mockOnboardingState = { hydrated: true, finished: false, currentStep: 'welcome' };
+  mockOnboardingState = { hydrated: true, finished: false, currentStep: 'microphone' };
   mockHasRealAccountHistory = false;
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
     appStateHandlers.push(handler as AppStateHandler);
@@ -96,8 +96,8 @@ describe('useAnonymousOnboardingSession', () => {
   // Nothing before the dictation demo needs a server session, and a row minted
   // behind the splash would outlive someone who opens the app once and deletes
   // it. Wait until the user has actually started.
-  it('holds off while the user is still on the Get Started screen', () => {
-    mockOnboardingState = { hydrated: true, finished: false, currentStep: 'get-started' };
+  it('holds off while the user is still on the Welcome screen', () => {
+    mockOnboardingState = { hydrated: true, finished: false, currentStep: 'welcome' };
 
     renderHook(() => useAnonymousOnboardingSession());
     foreground();

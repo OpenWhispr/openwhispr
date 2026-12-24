@@ -64,6 +64,28 @@ describe('ReasoningService.chat', () => {
     ).resolves.toMatchObject({ text: '' });
   });
 
+  it('never saves the meeting as its own notes when Cloud returns no text', async () => {
+    jest.mocked(getInferenceSelection).mockReturnValue({ mode: 'openwhispr' });
+    jest.mocked(api.post).mockResolvedValue({ text: '', model: 'cloud' });
+
+    await expect(
+      ReasoningService.processText({
+        inferenceScope: 'notes',
+        systemPrompt: 's',
+        text: 'Meeting transcript: private plans',
+      }),
+    ).resolves.toMatchObject({ text: '' });
+  });
+
+  it('keeps the dictated text when Cloud returns no cleanup', async () => {
+    jest.mocked(getInferenceSelection).mockReturnValue({ mode: 'openwhispr' });
+    jest.mocked(api.post).mockResolvedValue({ text: '', model: 'cloud' });
+
+    await expect(
+      ReasoningService.processText({ systemPrompt: 's', text: 'send the report' }),
+    ).resolves.toMatchObject({ text: 'send the report' });
+  });
+
   it('routes chat through processText for providers and local', async () => {
     jest.mocked(getInferenceSelection).mockReturnValue(route);
     await expect(

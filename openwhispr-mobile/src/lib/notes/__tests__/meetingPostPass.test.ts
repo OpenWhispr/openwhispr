@@ -359,6 +359,34 @@ describe('mergeTranscript', () => {
     ]);
   });
 
+  // The key a merged piece is found by is its window, so the speaker pass must leave it whole.
+  it('does not duplicate a long backfilled piece two speakers share after a speaker pass', () => {
+    const piece = {
+      ...seg('We should ship Friday. Is QA done? Not yet. Then Monday it is.', 10_000, 0),
+      endMs: 30_000,
+    };
+    const turns = [
+      { speakerLabel: 'SPEAKER_00', startMs: 10_000, endMs: 20_000 },
+      { speakerLabel: 'SPEAKER_01', startMs: 20_000, endMs: 30_000 },
+    ];
+    const labelled = assignSpeakersToSegments(
+      mergeTranscript([seg('Live.', 0, 0)], [piece]),
+      turns,
+    );
+    expect(labelled.map((s) => [s.text, s.startMs, s.endMs])).toEqual([
+      ['Live.', 0, labelled[0].endMs],
+      [piece.text, 10_000, 30_000],
+    ]);
+
+    const merged = mergeTranscript(labelled, [{ ...piece }]);
+    expect(merged.map((s) => s.text)).toEqual(['Live.', piece.text]);
+    // A second speaker pass leaves it as it is.
+    expect(assignSpeakersToSegments(merged, turns).map((s) => s.text)).toEqual([
+      'Live.',
+      piece.text,
+    ]);
+  });
+
   it('never alters a live segment', () => {
     const live = [{ ...seg('kept', 1000, 4), endMs: 9000 }];
     const merged = mergeTranscript(live, []);
@@ -436,7 +464,10 @@ describe('cloud transcription of a recording', () => {
   it('reads no speech as silence', async () => {
     mockTranscribe.mockRejectedValue(new Error('No speech detected'));
     await expect(createCloudPostPassDeps(undefined).transcribe('file:///x.wav')).resolves.toBe('');
-    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual([]);
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
+      segments: [],
+      utteranceTimed: false,
+    });
   });
 
   it('times chunked text on the recording clock', async () => {
@@ -449,18 +480,80 @@ describe('cloud transcription of a recording', () => {
         { text: 'two', t0: 24_000, t1: 36_000 },
       ],
     });
-    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual([
-      { text: 'one', startMs: 0, endMs: 120_000, speakerLabel: null, sortOrder: 0 },
-      { text: 'two', startMs: 240_000, endMs: 360_000, speakerLabel: null, sortOrder: 1 },
-    ]);
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
+      segments: [
+        { text: 'one', startMs: 0, endMs: 120_000, speakerLabel: null, sortOrder: 0 },
+        { text: 'two', startMs: 240_000, endMs: 360_000, speakerLabel: null, sortOrder: 1 },
+      ],
+      utteranceTimed: false,
+    });
+  });
+
+  it('reports phrases the server timed as utterance-timed, unless none is left', async () => {
+    mockTranscribe.mockResolvedValue({
+      text: 'Shall we start? Yes.',
+      duration: 0,
+      provider: 'cloud',
+      segmentGranularity: 'utterance',
+      segments: [
+        { text: 'Shall we start?', t0: 100, t1: 250 },
+        { text: 'Yes.', t0: 300, t1: 340 },
+      ],
+    });
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
+      segments: [
+        { text: 'Shall we start?', startMs: 1000, endMs: 2500, speakerLabel: null, sortOrder: 0 },
+        { text: 'Yes.', startMs: 3000, endMs: 3400, speakerLabel: null, sortOrder: 1 },
+      ],
+      utteranceTimed: true,
+      measuredSpeech: [
+        { startMs: 1000, endMs: 2500 },
+        { startMs: 3000, endMs: 3400 },
+      ],
+    });
+
+    mockTranscribe.mockResolvedValue({
+      text: '[Music]',
+      duration: 0,
+      provider: 'cloud',
+      segmentGranularity: 'utterance',
+      segments: [{ text: '[Music]', t0: 0, t1: 200 }],
+    });
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
+      segments: [],
+      utteranceTimed: false,
+    });
   });
 
   it('spans a short recording sent whole with one segment', async () => {
     mockTranscribe.mockResolvedValue({ text: ' Short. ', duration: 0, provider: 'cloud' });
     mockGetInfo.mockResolvedValue({ exists: true, size: 44 + 32 * 5000 });
-    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual([
-      { text: 'Short.', startMs: 0, endMs: 5000, speakerLabel: null, sortOrder: 0 },
-    ]);
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
+      segments: [{ text: 'Short.', startMs: 0, endMs: 5000, speakerLabel: null, sortOrder: 0 }],
+      utteranceTimed: false,
+    });
+  });
+
+  it('drops wrong-script fragments using all spoken languages when multi-language is configured', async () => {
+    mockTranscribe.mockResolvedValue({
+      text: 'はい Let us ship.',
+      duration: 0,
+      provider: 'cloud',
+      segmentGranularity: 'utterance',
+      segments: [
+        { text: 'はい', t0: 0, t1: 100 },
+        { text: 'Let us ship.', t0: 150, t1: 300 },
+      ],
+    });
+    await expect(
+      transcribeRecordingToSegments(RECORDING, undefined, { languages: ['en', 'es'] }),
+    ).resolves.toEqual({
+      segments: [
+        { text: 'Let us ship.', startMs: 1500, endMs: 3000, speakerLabel: null, sortOrder: 0 },
+      ],
+      utteranceTimed: true,
+      measuredSpeech: [{ startMs: 1500, endMs: 3000 }],
+    });
   });
 
   it('reads the length of a recording from its size, and null when it cannot tell', async () => {
@@ -490,7 +583,10 @@ describe('cloud transcription of a recording', () => {
         { text: 'Thank you for watching!', t0: 200, t1: 500 },
       ],
     });
-    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual([]);
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
+      segments: [],
+      utteranceTimed: false,
+    });
   });
 
   it('falls back to raw text when whole-recording segments contain only blank strings (R4-L6)', async () => {
@@ -504,14 +600,17 @@ describe('cloud transcription of a recording', () => {
       ],
     });
     mockGetInfo.mockResolvedValue({ exists: true, size: 44 + 32 * 5000 });
-    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual([
-      {
-        text: 'Whole recording fallback.',
-        startMs: 0,
-        endMs: 5000,
-        speakerLabel: null,
-        sortOrder: 0,
-      },
-    ]);
+    await expect(transcribeRecordingToSegments(RECORDING, undefined)).resolves.toEqual({
+      segments: [
+        {
+          text: 'Whole recording fallback.',
+          startMs: 0,
+          endMs: 5000,
+          speakerLabel: null,
+          sortOrder: 0,
+        },
+      ],
+      utteranceTimed: false,
+    });
   });
 });

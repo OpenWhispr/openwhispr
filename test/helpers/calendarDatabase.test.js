@@ -694,6 +694,9 @@ test("web_link round-trips through upsertCalendarEvents", (t) => {
 // SQLite reads local dates through libc, which follows process.env.TZ, so a
 // non-UTC zone exercises what CI (TZ=UTC) would otherwise hide.
 function useTimeZone(t, zone) {
+  // On Windows only JavaScript follows process.env.TZ and SQLite keeps the system zone, so these
+  // tests run in that one there.
+  if (process.platform === "win32") return;
   const original = process.env.TZ;
   process.env.TZ = zone;
   t.after(() => {

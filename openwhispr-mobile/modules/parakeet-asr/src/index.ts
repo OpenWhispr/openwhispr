@@ -1,8 +1,11 @@
 import { EventEmitter, requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
-/** Shipped CoreML/FluidAudio TDT speech variants (Parakeet v2/v3 and OpenWhispr Ribbon 1). */
-export type ParakeetVersion = 'v2' | 'v3' | 'ribbon-1';
+/**
+ * Shipped CoreML/FluidAudio TDT speech variants (Parakeet v2/v3, Parakeet TDT-CTC 110M and
+ * OpenWhispr Ribbon 1).
+ */
+export type ParakeetVersion = 'v2' | 'v3' | 'ribbon-1' | '110m';
 
 /** Word-piece timing from the TDT decoder. Times are seconds from the start of the clip. */
 export interface ParakeetTokenTiming {
@@ -15,7 +18,7 @@ export interface ParakeetTokenTiming {
 export interface ParakeetTranscribeOptions {
   /**
    * Base ISO-639-1 code feeding the v3 decoder's language filter. Omit for auto language ID.
-   * Ignored for v2 (English-only).
+   * Ignored for v2 and 110m (English-only).
    */
   language?: string;
   /** Include word-piece timings in the result (used for meeting diarization word timestamps). */

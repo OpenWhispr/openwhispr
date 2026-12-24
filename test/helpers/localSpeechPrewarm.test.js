@@ -211,3 +211,31 @@ test("deleteParakeetModel stops a loaded Cohere ONNX server before unlinking wei
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("localSpeechPrewarm pulses ANE keep-warm while recording on CoreML and stops immediately on processing or idle", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const warmUps = [];
+  const prewarm = createLocalSpeechPrewarm({
+    parakeetManager: {
+      isModelDownloaded: () => true,
+      getServerStatus: () => ({ running: true, starting: false, backend: "coreml-ane" }),
+      warmUpForDictation: async (model) => warmUps.push(model),
+    },
+    whisperManager: {},
+  });
+
+  prewarm.setRoute({ engine: "parakeet", model: "openwhispr-ribbon-1" });
+  prewarm.setLifecycleState("recording");
+  assert.deepEqual(warmUps, ["openwhispr-ribbon-1"]);
+
+  t.mock.timers.tick(2500);
+  assert.equal(warmUps.length, 3);
+
+  prewarm.setLifecycleState("processing");
+  t.mock.timers.tick(5000);
+  assert.equal(warmUps.length, 3, "keep-warm stops as soon as recording enters processing");
+
+  prewarm.setLifecycleState("idle");
+  t.mock.timers.tick(5000);
+  assert.equal(warmUps.length, 3);
+});

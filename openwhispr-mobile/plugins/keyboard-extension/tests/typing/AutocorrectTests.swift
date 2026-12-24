@@ -114,9 +114,64 @@ extension TypingTests {
       for character in "teh " { document.apply(session.insert(String(character))) }
       check("a word typed again after its correction is kept (\(corrected) → \(document.text))", corrected == "I saw the " && document.text.hasSuffix("teh "))
     }
-    // A missed space is put back; the second word is never dropped.
+    // A missed space is put back; the second word is never dropped, and Backspace after the
+    // split deletes the trailing space rather than gluing the two words back together.
     check("a missed space is put back", typed("I need help withthis now ") == "I need help with this now ")
     check("a missed space after a name is put back", typed("My friend Kimis here ") == "My friend Kim is here ")
+    do {
+      let splitSession = TypingSession(corrector: environment.corrector())
+      splitSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
+      var doc = BenchDocument()
+      for ch in "I need help withthis " { doc.apply(splitSession.insert(String(ch))) }
+      let undo = splitSession.backspace()
+      check(
+        "backspace after missed-space split does not remove the inserted space (\(doc.text) | \(String(describing: undo)))",
+        doc.text == "I need help with this " && undo == nil && splitSession.tail == "I need help with this"
+          && !splitSession.corrector.keptAsTyped.contains("withthis")
+      )
+      // Explicit iOS text replacements with spaces still undo on Backspace.
+      splitSession.reset()
+      splitSession.replacements = ["omw": "On my way!"]
+      var replDoc = BenchDocument()
+      for ch in "omw " { replDoc.apply(splitSession.insert(String(ch))) }
+      let expandedRepl = replDoc.text
+      let replUndo = splitSession.backspace()
+      if let replUndo { replDoc.apply(replUndo) }
+      check(
+        "backspace still undoes multi-word text replacements (\(expandedRepl) → \(replDoc.text))",
+        expandedRepl == "On my way! " && replUndo != nil && replDoc.text == "omw "
+      )
+      // "." + letter domain reversion still works for missed-space splits ("withthis.com").
+      splitSession.reset()
+      var domainDoc = BenchDocument()
+      for ch in "withthis." { domainDoc.apply(splitSession.insert(String(ch))) }
+      let splitBeforeDotLetter = domainDoc.text
+      for ch in "com " { domainDoc.apply(splitSession.insert(String(ch))) }
+      check(
+        "missed-space split before full stop still reverts on following letter (\(splitBeforeDotLetter) → \(domainDoc.text))",
+        splitBeforeDotLetter == "with this." && domainDoc.text == "withthis.com "
+      )
+      // tailTruncated tracks whether `tail` was trimmed from a long or multi-paragraph document
+      // and clears once the host confirms the buffer is short/empty.
+      splitSession.resync(before: "Short text")
+      check("short resync leaves tailTruncated false", !splitSession.tailTruncated)
+      splitSession.resync(before: "\nSecond paragraph")
+      check("newline-prefixed resync sets tailTruncated true", splitSession.tailTruncated)
+      splitSession.noteDeletedBackward(17)
+      splitSession.resync(before: "")
+      check("resync confirming drained empty buffer clears tailTruncated", !splitSession.tailTruncated)
+      splitSession.resync(before: String(repeating: "a", count: 300))
+      check("long resync sets tailTruncated true", splitSession.tailTruncated)
+      splitSession.reset()
+      check("reset clears tailTruncated", !splitSession.tailTruncated)
+      for _ in 0..<485 { _ = splitSession.insert("a") }
+      check("inserting past 2x tailLimit trims tail and sets tailTruncated true", splitSession.tailTruncated)
+      splitSession.noteDeletedBackward(240)
+      splitSession.resync(before: "", preservingTruncation: true)
+      check("resync with preservingTruncation keeps tailTruncated true", splitSession.tailTruncated)
+      splitSession.resync(before: "")
+      check("subsequent host resync clears tailTruncated", !splitSession.tailTruncated)
+    }
     // A letter straight after the full stop: an address or abbreviation, not a sentence end.
     check("a correction before a full stop is undone when a letter follows", typed("I asked i.e. him ") .hasPrefix("I asked i.e."))
     check("an address keeps its lower case", typed("Mail kent.shoemaker now ").contains("kent.shoemaker"))

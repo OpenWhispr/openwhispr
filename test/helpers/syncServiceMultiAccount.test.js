@@ -77,10 +77,13 @@ async function sync(t) {
 
 // The next launch must still open the database: a folder name two scopes
 // share once stopped the app from starting.
-function assertRelaunches(t) {
+function assertRelaunches() {
   const reopened = new DatabaseManager();
-  t.after(() => reopened.db.close());
-  assert.ok(reopened.getPrivateSpaceId());
+  try {
+    assert.ok(reopened.getPrivateSpaceId());
+  } finally {
+    reopened.db.close();
+  }
 }
 
 function visibleDefaults(db) {
@@ -207,7 +210,7 @@ for (const serverDefaults of [true, false]) {
       0
     );
     signOut(db);
-    assertRelaunches(t);
+    assertRelaunches();
   });
 }
 
@@ -265,7 +268,7 @@ test("a pre-fix shared folder is repaired without giving either account the othe
   assert.equal(cloudA.folders().length, DEFAULT_NAMES.length);
   assert.equal(db.db.prepare("SELECT COUNT(*) AS count FROM notes").get().count, 2);
   signOut(db);
-  assertRelaunches(t);
+  assertRelaunches();
 });
 
 for (const backup of [true, false]) {
@@ -315,7 +318,7 @@ for (const backup of [true, false]) {
     assert.equal(cloudA.notes().length, 1);
     assert.equal(cloudA.folders().length, DEFAULT_NAMES.length);
     signOut(db);
-    assertRelaunches(t);
+    assertRelaunches();
   });
 }
 
@@ -366,7 +369,7 @@ test("a second account older than the device's last pull still gets its own rows
   });
   await signIn(t, db, "account-b", cloudB);
   assert.deepEqual(notesFor(db), []);
-  assertRelaunches(t);
+  assertRelaunches();
 });
 
 // The pre-fix shape on one account: a device-owned folder bound to the
@@ -437,7 +440,7 @@ test("an upgraded account recovers one visible copy of its legacy folder, whatev
   assert.equal(works[0].cloud_id, work.id);
   assert.deepEqual(visibleDefaults(db), ownDefaults("account-a"));
   assert.equal(cloudA.folders().length, DEFAULT_NAMES.length + 1, "nothing is pushed twice");
-  assertRelaunches(t);
+  assertRelaunches();
 });
 
 test("another account's unclaimed legacy default never stands in for a new account's own", async (t) => {
@@ -466,7 +469,7 @@ test("another account's unclaimed legacy default never stands in for a new accou
   assert.equal(folderOf(db, "account-a", "Meetings").cloud_id, meetingsA.id);
   assert.equal(db.getFolders().filter((folder) => folder.cloud_id === meetingsA.id).length, 1);
   assert.equal(cloudA.folders().length, DEFAULT_NAMES.length);
-  assertRelaunches(t);
+  assertRelaunches();
 });
 
 test("an unowned upgrade cursor cannot hide an older second account's notes", async (t) => {

@@ -84,6 +84,8 @@ export function SettingsHost({
         openUpgradePrompt?.();
         setSettingsOpen(false);
       } else if (
+        // Dictionary, Snippets, and Rewrites are standalone sidebar views;
+        // "toneStyle" stays in Settings (and also has its own sidebar nav item).
         request.section === "dictionary" ||
         request.section === "snippets" ||
         request.section === "transforms"

@@ -4,7 +4,7 @@ const { runLinuxFastPasteFixture } = require("../lib/linuxFastPasteFixture");
 
 test(
   "native input regions scale, clip and route clicks without changing the visible window",
-  { skip: process.platform !== "linux", timeout: 30_000 },
+  { skip: process.platform !== "linux" && "compiles a Linux helper", timeout: 30_000 },
   async (t) => {
     const result = await runLinuxFastPasteFixture(t, "linuxInputRegion");
     if (!result) return;

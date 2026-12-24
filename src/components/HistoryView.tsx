@@ -70,7 +70,7 @@ function HistoryView({
   const dataRetentionEnabled = usePolicyStore((policyState) =>
     effectiveLocalHistoryEnabled(policyState, personalDataRetentionEnabled)
   );
-  const { events, isLoading: eventsLoading, isConnected } = useUpcomingEvents();
+  const { events, isLoading: eventsLoading, isConnected, mcalNeedsReconnect } = useUpcomingEvents();
   const toneStylePrompt = useToneStylePrompt();
   const [wrappedDismissed, setWrappedDismissed] = useState(
     () => localStorage.getItem(WRAPPED_BANNER_DISMISSED_KEY) === "true"
@@ -283,6 +283,7 @@ function HistoryView({
             events={events}
             isLoading={eventsLoading}
             isConnected={isConnected}
+            mcalNeedsReconnect={mcalNeedsReconnect}
             onConnectCalendar={onOpenIntegrations}
           />
         </div>

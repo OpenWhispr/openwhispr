@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { ownByCurrentUser } = require("./harness/windowsOwner.js");
 const crypto = require("node:crypto");
 const {
   registerEnterpriseAudioSetup,
@@ -149,35 +150,34 @@ test("a proxy slot only accepts a {username, password} credential", async () => 
   assert.equal(fixture.writes.length, 2);
 });
 
-test(
-  "a bootstrap file cannot import a malformed proxy credential",
-  { skip: process.platform === "win32" },
-  async (t) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ow-audio-bootstrap-"));
-    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const fixture = setup({ bootstrapDirectory: directory });
-    const write = (credentials) =>
-      fs.writeFileSync(
-        path.join(directory, "enterprise-audio-bootstrap.json"),
-        JSON.stringify({
-          version: 1,
-          accountId: "account-a",
-          workspaceId: "workspace-a",
-          credentials,
-        }),
-        { mode: 0o600 }
-      );
-    write({ http: "local-test", proxy: "proxy-password" });
-    const rejected = await fixture.invoke("import-bootstrap", { context: fixture.context });
-    assert.equal(rejected.success, false);
-    assert.deepEqual(fixture.writes, []);
-    write({ http: "local-test", proxy: JSON.stringify({ username: "user", password: "p" }) });
-    const imported = await fixture.invoke("import-bootstrap", { context: fixture.context });
-    assert.equal(imported.success, true);
-    assert.equal(imported.imported, true);
-    assert.equal(fixture.writes.length, 1);
-  }
-);
+test("a bootstrap file cannot import a malformed proxy credential", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ow-audio-bootstrap-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const fixture = setup({ bootstrapDirectory: directory });
+  const source = path.join(directory, "enterprise-audio-bootstrap.json");
+  const write = (credentials) => {
+    fs.writeFileSync(
+      source,
+      JSON.stringify({
+        version: 1,
+        accountId: "account-a",
+        workspaceId: "workspace-a",
+        credentials,
+      }),
+      { mode: 0o600 }
+    );
+    ownByCurrentUser(source);
+  };
+  write({ http: "local-test", proxy: "proxy-password" });
+  const rejected = await fixture.invoke("import-bootstrap", { context: fixture.context });
+  assert.equal(rejected.success, false);
+  assert.deepEqual(fixture.writes, []);
+  write({ http: "local-test", proxy: JSON.stringify({ username: "user", password: "p" }) });
+  const imported = await fixture.invoke("import-bootstrap", { context: fixture.context });
+  assert.equal(imported.success, true);
+  assert.equal(imported.imported, true);
+  assert.equal(fixture.writes.length, 1);
+});
 
 test("a policy or setup refusal before the probe is shown and never reported as a device check", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ow-audio-refusal-"));

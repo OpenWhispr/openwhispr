@@ -13,6 +13,11 @@ export interface RealtimeUtterance {
   startMs: number | null;
   endMs: number | null;
   avgLogprob?: number | null;
+  /**
+   * The times are a window worked out from what was sent, or the text is no longer all that was
+   * spoken in them: not the provider's own speech start and end for this text.
+   */
+  timingEstimated?: boolean;
 }
 
 export interface RealtimeAudioActivity {

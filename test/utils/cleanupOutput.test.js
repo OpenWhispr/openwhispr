@@ -163,3 +163,216 @@ test("the wider check accepts ordinary cleanup, including modest growth", async 
     assert.doesNotThrow(() => assertPlausibleCleanupOutput(raw, output), output);
   }
 });
+
+test("cleanup rejects mid-sentence dictionary prompt-copy leaks", async () => {
+  const { assertValidCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+  const raw =
+    "But we need to think about this because it doesn't make sense that the app is selected, but it says you can search open or installed websites or type in a URL.";
+
+  // Exact regression: model latched onto "open" -> "OpenWhispr" and copied the dictionary list.
+  assert.throws(
+    () =>
+      assertValidCleanupOutput(
+        raw,
+        "But we need to think about this because it doesn't make sense that the app is selected, but it says you can search OpenWhispr, Review this PR, Post a PR approval message, or type in a URL.",
+        { dictionaryLists: [["OpenWhispr", "Review this PR", "Post a PR approval message"]] }
+      ),
+    {
+      code: "CLEANUP_OUTPUT_INVALID",
+      messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+    }
+  );
+
+  // Two-word personal dictionary list leak without snippets.
+  assert.throws(
+    () =>
+      assertValidCleanupOutput(
+        "It says you can search open or type in a URL.",
+        "It says you can search OpenWhispr, Parakeet, or type in a URL.",
+        { dictionaryLists: [["OpenWhispr", "Parakeet", "Electron"]] }
+      ),
+    {
+      code: "CLEANUP_OUTPUT_INVALID",
+      messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+    }
+  );
+
+  // Shared team dictionary JSON-formatted leak, curly-quoted, semicolon, newline/bullet, CJK, and symbol leaks.
+  for (const [leakedRaw, leakedOutput, list] of [
+    [
+      "we should deploy this soon",
+      'We should deploy this to ["GCP","SOTA","SOC2"] soon.',
+      ["GCP", "SOTA", "SOC2", "Orukeet"],
+    ],
+    [
+      "we should check it soon",
+      "We should check “OpenWhispr”, “Parakeet” soon.",
+      ["OpenWhispr", "Parakeet"],
+    ],
+    [
+      "we should check it soon",
+      "We should check OpenWhispr; Parakeet soon.",
+      ["OpenWhispr", "Parakeet"],
+    ],
+    [
+      "we should check it soon",
+      "We should check\nOpenWhispr\nParakeet\nElectron\nsoon.",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
+    [
+      "we should check it soon",
+      "We should check\n- OpenWhispr\n- Parakeet\n- Electron\nsoon.",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
+    ["we should check it soon", "We should check C++, C#, Rust soon.", ["C++", "C#", "Rust"]],
+    ["we should check it soon", "We should check @alice, @bob soon.", ["@alice", "@bob"]],
+    ["we should check it soon", "We should check #general, #random soon.", ["#general", "#random"]],
+    ["we should check it soon", "We should check /review, /ship soon.", ["/review", "/ship"]],
+    ["we should check it soon", "We should check $NVDA, $AAPL soon.", ["$NVDA", "$AAPL"]],
+    [
+      "we should check it soon",
+      "We should check Dr. Smith, Mr. Jones soon.",
+      ["Dr. Smith", "Mr. Jones"],
+    ],
+    ["we should check it soon", "We should check AT&T, R&D soon.", ["AT&T", "R&D"]],
+    ["we should check it soon", "We should check U.S.A., U.K. soon.", ["U.S.A.", "U.K."]],
+    ["we should check it soon", "We should check foo–bar, baz–qux soon.", ["foo–bar", "baz–qux"]],
+    [
+      "we should check it soon",
+      "We should check **Kubernetes**, **PostgreSQL** soon.",
+      ["Kubernetes", "PostgreSQL"],
+    ],
+    ["我们应该检查一下。", "我们应该检查超微、英伟达、特斯拉显卡。", ["超微", "英伟达", "特斯拉"]],
+    // The words after the leak are spoken twice, so the nearer copy must anchor it.
+    [
+      "check the open or uh installed websites and then the closed or installed websites too",
+      "Check the OpenWhispr, Parakeet, Electron, Kubernetes, Qdrant or installed websites and then the closed or installed websites too.",
+      ["OpenWhispr", "Parakeet", "Electron", "Kubernetes", "Qdrant"],
+    ],
+    // The list carries on past the entries that were spoken.
+    [
+      "we use open whisper parakeet and electron",
+      "We use OpenWhispr, Parakeet, Electron, Kubernetes, Qdrant.",
+      ["OpenWhispr", "Parakeet", "Electron", "Kubernetes", "Qdrant"],
+    ],
+    // Two entries in place of one spoken word.
+    ["check the installed websites", "Check the Slack, Jira websites.", ["Slack", "Jira"]],
+    [
+      "we should deploy this soon",
+      "We should deploy this soon.\n1. OpenWhispr\n2. Parakeet\n3. Electron",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        assertValidCleanupOutput(leakedRaw, leakedOutput, {
+          dictionaryLists: [list],
+        }),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      },
+      leakedOutput
+    );
+  }
+});
+
+test("cleanup allows legitimate consecutive dictionary terms, phonetic repairs, and stays fast on long inputs", async () => {
+  const { assertValidCleanupOutput } = await import("../../src/utils/cleanupOutput.ts");
+
+  for (const [raw, output, list] of [
+    [
+      "we support gcp, sota, and soc2 in production",
+      "We support GCP, SOTA, and SOC2 in production.",
+      ["GCP", "SOTA", "SOC2"],
+    ],
+    [
+      "we use open whisper, parakeet, and electron",
+      "We use OpenWhispr, Parakeet, and Electron.",
+      ["OpenWhispr", "Parakeet", "Electron"],
+    ],
+    [
+      "open whisper is fast and parakeet runs locally",
+      "OpenWhispr is fast. Parakeet runs locally.",
+      ["OpenWhispr", "Parakeet"],
+    ],
+    // Multiple adjacent 1-for-1 phonetic / verbalized dictionary repairs must NEVER be rejected.
+    [
+      "please invite ana beyorn cheedy and dimitry to the meeting",
+      "Please invite Anna, Björn, Chidi, and Dmitri to the meeting.",
+      ["Anna", "Björn", "Chidi", "Dmitri"],
+    ],
+    [
+      "we should compare q three, q four results",
+      "We should compare Q3, Q4 results.",
+      ["Q3", "Q4"],
+    ],
+    [
+      "we use node dot js, next dot js in production",
+      "We use Node.js, Next.js in production.",
+      ["Node.js", "Next.js"],
+    ],
+    // Single phonetic/acronym/CJK-homophone STT repair inside a consecutive dictionary list.
+    [
+      "we deploy to gcb, aws, and azure",
+      "We deploy to GCP, AWS, and Azure.",
+      ["GCP", "AWS", "Azure"],
+    ],
+    [
+      "we use cloud, cursor, and vercel",
+      "We use Claude, Cursor, and Vercel.",
+      ["Claude", "Cursor", "Vercel"],
+    ],
+    [
+      "we deploy with docker, engine x, and kubernetes",
+      "We deploy with Docker, Nginx, and Kubernetes.",
+      ["Docker", "Nginx", "Kubernetes"],
+    ],
+    ["我们使用阿里运、腾讯", "我们使用阿里云、腾讯。", ["阿里云", "腾讯"]],
+    // Diacritics, German ß, CJK substrings.
+    ["send my cafe, resume, and notes", "Send my Café, Résumé, and notes.", ["Café", "Résumé"]],
+    ["visit Friedrich Strasse, Zurich", "Visit Friedrich Straße, Zürich.", ["Straße", "Zürich"]],
+    ["使用超微处理器和英伟达显卡", "使用超微、英伟达显卡。", ["超微", "英伟达"]],
+    ["I write C plus plus, C sharp, and Rust", "I write C++, C#, and Rust.", ["C++", "C#", "Rust"]],
+    ["STRAẞE, MAẞE", "Straße, Maße", ["Straße", "Maße"]],
+    // Multi-word dictionary entry must not match across sentence boundaries.
+    ["leave it open. saw, code it", "Leave it open. Source, code it.", ["Open Source", "Code"]],
+    // Known limit: entries swapped in word for word read the same as a phonetic repair.
+    [
+      "check the open or installed websites",
+      "Check the OpenWhispr, Parakeet, Qdrant websites.",
+      ["OpenWhispr", "Parakeet", "Qdrant"],
+    ],
+    // A spoken numbered list of dictionary terms.
+    ["the steps are one ana two beyorn", "The steps are:\n1. Anna\n2. Björn", ["Anna", "Björn"]],
+  ]) {
+    assert.doesNotThrow(
+      () => assertValidCleanupOutput(raw, output, { dictionaryLists: [list] }),
+      output
+    );
+  }
+
+  // Performance regression guards: long grounded lists AND pathological shared-prefix dictionaries.
+  const dict200 = Array.from({ length: 200 }, (_, i) => `CustomTerm${String(i).padStart(3, "0")}`);
+  const filler = Array.from({ length: 1800 }, (_, i) => `word${i}`).join(" ");
+  const longRaw = `${filler} ${dict200.join(", ")}`;
+  const longOutput = `${filler} ${dict200.join(", ")}.`;
+  const startMs = performance.now();
+  assert.doesNotThrow(() =>
+    assertValidCleanupOutput(longRaw, longOutput, { dictionaryLists: [dict200] })
+  );
+  assert.ok(performance.now() - startMs < 500, "validation must stay linear on long inputs");
+
+  const pathologicalDict = Array.from({ length: 5000 }, (_, i) => `a b ${i}`);
+  const repeatedPrefix = Array.from({ length: 500 }, (_, i) => `a b item${i}`).join(" ");
+  const pathStartMs = performance.now();
+  assert.doesNotThrow(() =>
+    assertValidCleanupOutput(repeatedPrefix, repeatedPrefix, {
+      dictionaryLists: [pathologicalDict],
+    })
+  );
+  assert.ok(
+    performance.now() - pathStartMs < 500,
+    "validation must stay fast on pathological shared-prefix dictionaries"
+  );
+});

@@ -11,9 +11,14 @@ const {
 // i18n is not initialized, so labels render as their keys: the fork chip is
 // "chat.forkedFrom".
 
-async function renderList(t, { messages, forkOrigin }) {
+async function renderList(t, { messages, forkOrigin, desktopControlEnabled }) {
   installBrowserGlobals(t);
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-agent-message-list-" });
+  if (typeof desktopControlEnabled === "boolean") {
+    const release = await vite.ssrLoadModule("/config/desktopControlRelease.js");
+    release.setDesktopControlReleaseOverrideForTests(desktopControlEnabled);
+    t.after(() => release.setDesktopControlReleaseOverrideForTests(null));
+  }
   const { AgentMessageList } = await vite.ssrLoadModule("/components/agent/AgentMessages.tsx");
   const noop = () => {};
   return renderToStaticMarkup(
@@ -45,6 +50,20 @@ const MESSAGES = [
   message("m3", "user", "Shorter, please"),
   message("m4", "assistant", "A shorter plan."),
 ];
+
+test("local control guidance has a dedicated model link without relabeling other settings", async (t) => {
+  const messages = ["dictationAgent", "agentMode", "llms"].map((settingsTarget, i) => ({
+    ...message(`m${i}`, "assistant", "Choose a model"),
+    error: { settingsTarget },
+  }));
+  const gatedMarkup = await renderList(t, { messages });
+  assert.equal(gatedMarkup.match(/agentWindow.desktopModes.viewRecommendedModels/g), null);
+  assert.equal(gatedMarkup.match(/providerErrors.openSettings/g)?.length, 3);
+
+  const markup = await renderList(t, { messages, desktopControlEnabled: true });
+  assert.equal(markup.match(/agentWindow.desktopModes.viewRecommendedModels/g)?.length, 2);
+  assert.equal(markup.match(/providerErrors.openSettings/g)?.length, 1);
+});
 
 test("a regenerated reply still shows earlier private note and folder receipts", async (t) => {
   const call = { name: "create_note", arguments: "{}", startedAt: 5 };

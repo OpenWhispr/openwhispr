@@ -3,9 +3,13 @@ import {
   localModelKeyForParakeetVersion,
   type LocalEngineChoice,
 } from '@/services/transcription/localEngine';
-import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { DEFAULT_CLEANUP_PROMPT, DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { capDictionaryForLocalGguf } from '@/lib/localCleanupCatalog';
 import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
+import {
+  buildKeyboardCalendarContext,
+  type KeyboardCalendarContext,
+} from '@/services/agent/composerContext';
 import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import {
   gatherKeyboardDirectInputs,
@@ -24,7 +28,11 @@ export type KeyboardDirectDisabledReason =
   // Local Mode with no model installed.
   | 'local_model_missing';
 
-export type KeyboardLocalModel = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3';
+export type KeyboardLocalModel =
+  | 'openwhispr-ribbon-1'
+  | 'parakeet-v2'
+  | 'parakeet-v3'
+  | 'parakeet-110m';
 
 export interface KeyboardAppleCleanupConfig {
   instructions: string;
@@ -32,6 +40,18 @@ export interface KeyboardAppleCleanupConfig {
   customPrompt?: boolean;
   tones?: Record<string, string>;
 }
+
+/**
+ * What the keyboard reads from the App Group (`keyboard_assistant_context`) to use the user's
+ * calendar in its own assistant requests: the calendar, whose it is and when the app read it.
+ * Kept apart from the snapshot, which the keyboard compares as text to remember a refusal and
+ * which must not change each time a meeting ends.
+ */
+export type KeyboardAssistantContext = KeyboardCalendarContext & { userId: string; atMs: number };
+
+// How long an unchanged calendar keeps the time it was first read at, so it isn't rewritten on
+// every store change. The keyboard only needs to know it isn't a day old.
+const CONTEXT_TIME_KEPT_MS = 60 * 60 * 1000;
 
 /**
  * What the keyboard reads from the App Group (`keyboard_direct_config`) to dictate without the
@@ -49,7 +69,13 @@ export interface KeyboardDirectConfig {
   apiBaseUrl: string;
   appVersion: string | null;
   language: string | null;
-  cleanup: { enabled: boolean; language: string | null; toneApplies: boolean };
+  cleanup: {
+    enabled: boolean;
+    language: string | null;
+    toneApplies: boolean;
+    /** Present when the user has custom-instruction style rules, so the keyboard can call /api/reason directly. */
+    customStyleTemplate?: string;
+  };
   /**
    * Set when the keyboard may run Apple Intelligence (`FoundationModels`) cleanup on device.
    * `required: false` for Local Mode default prompt (falls back to raw if unavailable on device);
@@ -97,6 +123,8 @@ export interface KeyboardDirectInputs {
   cleanupLanguage?: string | null;
   /** Dictation assistant name substituted into `{{agentName}}` in cleanup prompts. */
   cleanupAgentName?: string;
+  /** True when any enabled keyboard style rule uses a custom instruction. */
+  hasCustomStyleRules?: boolean;
   /** True when the installed iOS native keyboard extension supports Apple Intelligence cleanup. */
   supportsAppleCleanup?: boolean;
   /** True when the user has Apple Intelligence local reasoning enabled on iOS. */
@@ -124,6 +152,8 @@ export interface KeyboardDirectInputs {
     onCloud: boolean;
     dictionary: { personal: string[]; shared: string[] };
     language: string | null;
+    /** Whether the assistant may read the user's calendar (Use My Notes and Calendar). */
+    usesCalendar: boolean;
   };
 }
 
@@ -277,6 +307,14 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
       enabled: serverCleanupEnabled,
       language: inputs.language,
       toneApplies: local || appleCleanup ? false : inputs.toneApplies,
+      ...(enabled && serverCleanupEnabled && inputs.hasCustomStyleRules
+        ? {
+            customStyleTemplate: DEFAULT_CLEANUP_PROMPT.replace(
+              /\{\{agentName\}\}/g,
+              (): string => inputs.cleanupAgentName?.trim() ?? '',
+            ),
+          }
+        : {}),
     },
     appleCleanup,
     dictionary: enabled ? inputs.dictionary : { personal: [], shared: [], prompt: '' },
@@ -299,19 +337,53 @@ export interface KeyboardDirectSyncDeps {
   gather: () => KeyboardDirectInputs;
   subscribe: (listener: () => void) => () => void;
   write: (json: string) => boolean;
+  readCalendar: () => KeyboardCalendarContext | null;
+  /** Null removes it. */
+  writeContext: (json: string | null) => boolean;
 }
 
 const defaultDeps: KeyboardDirectSyncDeps = {
   gather: gatherKeyboardDirectInputs,
   subscribe: subscribeKeyboardDirectInputs,
   write: (json) => AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_DIRECT_CONFIG, json),
+  readCalendar: buildKeyboardCalendarContext,
+  writeContext: (json) =>
+    json === null
+      ? AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ASSISTANT_CONTEXT)
+      : AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_ASSISTANT_CONTEXT, json),
 };
 
-/** Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes. */
+/**
+ * Keeps `keyboard_direct_config` up to date, writing only when the snapshot changes, and beside
+ * it the calendar for a keyboard that runs the assistant itself. The calendar is read and left
+ * there only while that assistant may use it, and removed as soon as it may not.
+ */
 export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDeps): () => void {
   let written: string | null = null;
+  // Undefined until the first pass, which removes whatever an earlier launch left.
+  let context: KeyboardAssistantContext | null | undefined;
+
+  const syncContext = (calendar: KeyboardCalendarContext | null, userId: string | null): void => {
+    if (!calendar || !userId) {
+      if (context !== null && deps.writeContext(null)) context = null;
+      return;
+    }
+    const next: KeyboardAssistantContext = { ...calendar, userId, atMs: Date.now() };
+    const unchanged =
+      context &&
+      next.atMs - context.atMs < CONTEXT_TIME_KEPT_MS &&
+      JSON.stringify({ ...context, atMs: 0 }) === JSON.stringify({ ...next, atMs: 0 });
+    if (!unchanged && deps.writeContext(JSON.stringify(next))) context = next;
+  };
+
   const sync = (): void => {
-    const json = JSON.stringify(buildKeyboardDirectConfig(deps.gather()));
+    const inputs = deps.gather();
+    const config = buildKeyboardDirectConfig(inputs);
+    syncContext(
+      config.assistant && inputs.assistant.usesCalendar ? deps.readCalendar() : null,
+      config.userId,
+    );
+    const json = JSON.stringify(config);
     if (json === written) return;
     if (deps.write(json)) written = json;
   };

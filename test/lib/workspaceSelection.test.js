@@ -83,6 +83,12 @@ test("while the default workspace isn't known, the pending Private shows and no 
     isSpaceInWorkspaceScope({ ...privateOf(3, "d"), is_default_private: 1 }, "a", [], null),
     false
   );
+  // Offline / failed workspace load with no active workspace still keeps the default Private reachable.
+  assert.equal(
+    isSpaceInWorkspaceScope({ ...privateOf(3, "d"), is_default_private: 1 }, null, [], null),
+    true
+  );
+  assert.equal(isSpaceInWorkspaceScope(privateOf(2, "b"), null, [], null), false);
 });
 
 test("spacesInWorkspaceScope keeps order and drops other workspaces' spaces", () => {

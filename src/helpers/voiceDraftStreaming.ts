@@ -41,6 +41,7 @@ type SttConfigSnapshot = NonNullable<
 interface StreamingAdapter {
   finalizeAcknowledged?: boolean;
   preferStopTranscript?: boolean;
+  isCaptureScoped?: boolean;
   start: (
     opts: Record<string, unknown>
   ) => Promise<{ success: boolean; error?: string; code?: string }>;
@@ -192,6 +193,7 @@ function getStreamingAdapter(
     const acknowledge = providerName === HOSTED_STT_PROVIDER || providerName === "sarvam";
     return {
       finalizeAcknowledged: acknowledge,
+      isCaptureScoped: Boolean(captureId),
       start: (opts) => {
         if (providerName === "sarvam" && captureId) api.reserveSarvamDictation?.(captureId);
         return api.dictationRealtimeStart!({
@@ -368,9 +370,11 @@ export function startVoiceDraftStream(
   }
 
   let aborted = false;
+  let finished = false;
   let failed = false;
   let failureMessage = "";
   let connected = false;
+  let adapterTeardownSent = false;
   let workletFlushed = false;
   let flushResolve: (() => void) | null = null;
   let textBump: (() => void) | null = null;
@@ -423,14 +427,29 @@ export function startVoiceDraftStream(
     }
   };
 
+  const teardownAdapter = (
+    adapter: StreamingAdapter | null,
+    { stopSession = false }: { stopSession?: boolean } = {}
+  ) => {
+    heldFrames.length = 0;
+    if (adapter && activeAdapter === adapter) activeAdapter = null;
+    detachListeners();
+    adapter?.release?.();
+    if (stopSession && adapter && (!adapterTeardownSent || adapter.isCaptureScoped)) {
+      adapterTeardownSent = true;
+      void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
+    }
+  };
+
   const setupTask = (async (): Promise<boolean> => {
+    let setupAdapter: StreamingAdapter | null = null;
     try {
       audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
       if (audioContext.state === "suspended") {
         void audioContext.resume().catch(() => {});
       }
       await audioContext.audioWorklet.addModule(getPcmStreamingWorkletUrl());
-      if (aborted) return false;
+      if (aborted || failed) return false;
 
       sourceNode = audioContext.createMediaStreamSource(mediaStream);
       workletNode = new AudioWorkletNode(audioContext, "pcm-streaming-processor", {
@@ -481,6 +500,7 @@ export function startVoiceDraftStream(
 
       activeProviderName = providerName;
       activeAdapter = adapter;
+      setupAdapter = adapter;
       activeIsLiveCapture = isLiveCapture;
 
       if (adapter.onPartial) {
@@ -540,7 +560,7 @@ export function startVoiceDraftStream(
       if (aborted || failed || !startRes?.success) {
         failed = true;
         failureMessage = startRes?.error || failureMessage;
-        adapter.release?.();
+        teardownAdapter(adapter, { stopSession: Boolean(startRes?.success) });
         return false;
       }
 
@@ -553,6 +573,8 @@ export function startVoiceDraftStream(
     } catch (err) {
       failed = true;
       failureMessage = err instanceof Error ? err.message : String(err);
+      teardownAdapter(setupAdapter ?? activeAdapter, { stopSession: false });
+      teardownAudio();
       return false;
     }
   })();
@@ -578,21 +600,14 @@ export function startVoiceDraftStream(
 
   return {
     abort() {
-      if (aborted) return;
+      if (aborted || finished) return;
       aborted = true;
-      heldFrames.length = 0;
       teardownAudio();
-      detachListeners();
-      const adapter = activeAdapter;
-      activeAdapter = null;
-      adapter?.release?.();
-      if (adapter) {
-        void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
-      }
+      teardownAdapter(activeAdapter, { stopSession: true });
     },
 
     async finish(durationSeconds, { hasFallbackBlob = true } = {}) {
-      if (aborted) return null;
+      if (aborted || finished) return null;
       const tStopStart = performance.now();
 
       // 1. Flush any remaining samples in the 50ms worklet ring buffer.
@@ -619,10 +634,14 @@ export function startVoiceDraftStream(
 
       // 2. Ensure the connect task settled within budget.
       let connectTimer: ReturnType<typeof setTimeout> | undefined;
+      let connectTimedOut = false;
       const ready = await Promise.race([
         setupTask,
         new Promise<boolean>((resolve) => {
-          connectTimer = setTimeout(() => resolve(false), CONNECT_SETTLE_TIMEOUT_MS);
+          connectTimer = setTimeout(() => {
+            connectTimedOut = true;
+            resolve(false);
+          }, CONNECT_SETTLE_TIMEOUT_MS);
         }),
       ]);
       if (connectTimer) clearTimeout(connectTimer);
@@ -631,11 +650,15 @@ export function startVoiceDraftStream(
       const providerName = activeProviderName;
 
       if (aborted || !ready || failed || !connected || !adapter || !providerName) {
-        detachListeners();
-        adapter?.release?.();
-        if (adapter) void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
-        if (!hasFallbackBlob && failureMessage) {
-          throw new Error(failureMessage);
+        const wasAborted = aborted;
+        const timedOut = !wasAborted && connectTimedOut;
+        aborted = true;
+        finished = true;
+        teardownAdapter(adapter, { stopSession: true });
+        if (!wasAborted && !hasFallbackBlob) {
+          const message =
+            failureMessage || (timedOut ? "Streaming transcription connection timed out" : "");
+          if (message) throw new Error(message);
         }
         return null;
       }
@@ -662,6 +685,13 @@ export function startVoiceDraftStream(
         failed = true;
       }
 
+      if (aborted) {
+        teardownAdapter(adapter, { stopSession: false });
+        finished = true;
+        return null;
+      }
+
+      adapterTeardownSent = true;
       const stopResult = await adapter.stop().catch(() => ({
         success: false,
         text: undefined,
@@ -670,8 +700,8 @@ export function startVoiceDraftStream(
         audioBytesSent: undefined,
         asrFinalMs: undefined,
       }));
-      adapter.release?.();
-      detachListeners();
+      teardownAdapter(adapter, { stopSession: false });
+      finished = true;
 
       if (aborted) return null;
 

@@ -1,11 +1,25 @@
-import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Pressable,
+  StyleSheet,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
 import { readableColumn } from '@/components/ui/readableColumn';
+
+// Remembers the last rendered onboarding progress ratio across step mounts so
+// the progress bar smoothly interpolates from the previous step instead of snapping.
+let lastProgressRatio: number | null = null;
 
 interface OnboardingShellProps {
   progress?: { current: number; total: number };
@@ -22,15 +36,17 @@ interface OnboardingShellProps {
    * step can mix icons / images inline with its heading. */
   titleNode?: ReactNode;
   subtitle?: string;
-  ctaLabel: string;
+  ctaLabel?: string;
   ctaDisabled?: boolean;
   /** Runs when the user taps the button while it is disabled, to say why it is. */
   onDisabledCtaPress?: () => void;
   ctaLoading?: boolean;
-  onCta: () => void | Promise<unknown>;
+  onCta?: () => void | Promise<unknown>;
   secondaryCtaLabel?: string;
   onSecondaryCta?: () => void | Promise<unknown>;
   secondaryCtaVariant?: 'link' | 'card';
+  /** Optional custom footer content rendered below (or instead of) the standard buttons. */
+  footerNote?: ReactNode;
   children?: ReactNode;
 }
 
@@ -54,13 +70,119 @@ export function OnboardingShell({
   secondaryCtaLabel,
   onSecondaryCta,
   secondaryCtaVariant = 'link',
+  footerNote,
   children,
 }: OnboardingShellProps): ReactElement {
+  const reducedMotion = useReducedMotionFlag();
+  const { palette } = useThemePalette();
   const inFlight = useRef(false);
   const failedAction = useRef<OnboardingAction | null>(null);
   const [busyAction, setBusyAction] = useState<OnboardingAction | null>(null);
   const busy = busyAction !== null;
   const [error, setError] = useState<string | null>(null);
+
+  const progressRatio =
+    progress && progress.total > 0
+      ? Math.min(1, Math.max(0, progress.current / progress.total))
+      : null;
+  const progressPercent = progressRatio !== null ? Math.round(progressRatio * 100) : null;
+
+  // Smoothly animate the progress fill from the previous step's ratio to this step's ratio.
+  const [trackWidth, setTrackWidth] = useState(0);
+  const initialRatio = progressRatio !== null ? (lastProgressRatio ?? progressRatio) : 0;
+  const progressAnim = useRef(new Animated.Value(initialRatio)).current;
+
+  useEffect(() => {
+    if (progressRatio === null) {
+      lastProgressRatio = null;
+      return;
+    }
+    lastProgressRatio = progressRatio;
+    if (reducedMotion) {
+      progressAnim.setValue(progressRatio);
+      return;
+    }
+    const animation = Animated.timing(progressAnim, {
+      toValue: progressRatio,
+      duration: 300,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [progressAnim, progressRatio, reducedMotion]);
+
+  // Subtle entrance glide on step content while keeping the top header anchored.
+  // Use direct Animated.Values + memoized styles so re-renders (e.g. layout or list
+  // interactions) never recreate native-driven interpolations at their initial opacity.
+  const enterOpacity = useRef(new Animated.Value(reducedMotion ? 1 : 0.25)).current;
+  const enterTranslateY = useRef(new Animated.Value(reducedMotion ? 0 : 10)).current;
+  useEffect(() => {
+    if (reducedMotion) {
+      enterOpacity.setValue(1);
+      enterTranslateY.setValue(0);
+      return;
+    }
+    const animation = Animated.parallel([
+      Animated.timing(enterOpacity, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(enterTranslateY, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    animation.start(({ finished }) => {
+      if (finished) {
+        enterOpacity.setValue(1);
+        enterTranslateY.setValue(0);
+      }
+    });
+    return () => animation.stop();
+  }, [enterOpacity, enterTranslateY, reducedMotion]);
+
+  const handleTrackLayout = (event: LayoutChangeEvent): void => {
+    const width = event.nativeEvent.layout.width;
+    if (width > 0 && width !== trackWidth) {
+      setTrackWidth(width);
+    }
+  };
+
+  const progressFillStyle = useMemo(
+    () => [
+      styles.progressFill,
+      {
+        width: trackWidth,
+        transform: [
+          {
+            translateX: progressAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [-trackWidth / 2, 0],
+            }),
+          },
+          { scaleX: progressAnim },
+        ],
+      },
+    ],
+    [progressAnim, trackWidth],
+  );
+
+  const contentAnimatedStyle = useMemo(
+    () => [
+      styles.content,
+      {
+        opacity: enterOpacity,
+        transform: [{ translateY: enterTranslateY }],
+      },
+    ],
+    [enterOpacity, enterTranslateY],
+  );
+
   const run = async (actionName: OnboardingAction): Promise<void> => {
     if (inFlight.current) return;
     const action = { primary: onCta, secondary: onSecondaryCta, back: onBack, skip: onSkip }[
@@ -80,10 +202,15 @@ export function OnboardingShell({
       setBusyAction(null);
     }
   };
+
+  const hasFooter = Boolean(
+    error || (ctaLabel && onCta) || (secondaryCtaLabel && onSecondaryCta) || footerNote,
+  );
+
   return (
     <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom', 'left', 'right']}>
       <View className="flex-1" style={readableColumn}>
-        <View className="flex-row items-center justify-between px-6 pt-2">
+        <View className="min-h-[40px] flex-row items-center justify-between px-6 pt-2">
           {onBack ? (
             <Pressable
               onPress={() => run('back')}
@@ -101,16 +228,33 @@ export function OnboardingShell({
               />
             </Pressable>
           ) : null}
-          <View className="flex-1 pr-4">
-            {progress ? (
-              <Text className="text-[13px] font-medium text-secondaryLabel">
-                Step {progress.current} of {progress.total}
-              </Text>
+          <View className={onHelp || onSkip ? 'flex-1 pr-4' : 'flex-1'}>
+            {progress && progressPercent !== null ? (
+              <View
+                onLayout={handleTrackLayout}
+                accessibilityRole="progressbar"
+                accessibilityLabel={`Step ${progress.current} of ${progress.total}`}
+                accessibilityValue={{ min: 0, max: progress.total, now: progress.current }}
+                className="h-1 w-full overflow-hidden rounded-full bg-tertiarySystemFill"
+              >
+                {trackWidth > 0 ? (
+                  <Animated.View
+                    className="h-full rounded-full bg-primary"
+                    style={progressFillStyle}
+                  />
+                ) : (
+                  <View
+                    className="h-full rounded-full bg-primary"
+                    style={{ width: `${Math.round(initialRatio * 100)}%` }}
+                  />
+                )}
+              </View>
             ) : null}
           </View>
           {onHelp ? (
             <Pressable
               onPress={onHelp}
+              disabled={busy}
               hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel="Help"
@@ -136,7 +280,7 @@ export function OnboardingShell({
           ) : null}
         </View>
 
-        <View className="flex-1 px-6 pt-8">
+        <Animated.View style={contentAnimatedStyle}>
           {titleNode ?? (
             <Text
               accessibilityRole="header"
@@ -149,74 +293,97 @@ export function OnboardingShell({
             <Text className="mt-2 text-[16px] leading-[21px] text-secondaryLabel">{subtitle}</Text>
           ) : null}
 
-          <View className="mt-6 flex-1">{children}</View>
-        </View>
+          <View className="mt-5 flex-1">{children}</View>
+        </Animated.View>
 
-        <View className="px-6 pb-4">
-          {error ? (
-            <View className="mb-3 flex-row items-center gap-3">
-              <Text accessibilityRole="alert" className="flex-1 text-[14px] text-systemRed">
-                {error}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy || (failedAction.current === 'primary' && ctaDisabled)}
-                hitSlop={12}
-                onPress={() => {
-                  if (failedAction.current) run(failedAction.current);
-                }}
-              >
-                <Text className="text-[15px] font-medium text-primary">Retry</Text>
-              </Pressable>
-            </View>
-          ) : null}
-          {/* A disabled button takes no touches, so this wrapper catches the tap on it. */}
-          <Pressable
-            accessible={false}
-            disabled={!ctaDisabled || busy || !onDisabledCtaPress}
-            onPress={onDisabledCtaPress}
-          >
-            <Button
-              onPress={() => run('primary')}
-              disabled={ctaDisabled || busy}
-              loading={ctaLoading || busyAction === 'primary'}
-              size="lg"
-            >
-              {ctaLabel}
-            </Button>
-          </Pressable>
-          {secondaryCtaLabel && onSecondaryCta ? (
-            secondaryCtaVariant === 'card' ? (
-              <Pressable
-                onPress={() => run('secondary')}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityState={{ busy: busyAction === 'secondary', disabled: busy }}
-                className="mt-3 flex-row items-center justify-center gap-2 rounded-full border border-separator bg-secondarySystemGroupedBackground py-4 active:opacity-80"
-              >
-                {busyAction === 'secondary' ? <ActivityIndicator size="small" /> : null}
-                <Text className="text-[16px] font-semibold text-label">{secondaryCtaLabel}</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={() => run('secondary')}
-                disabled={busy}
-                className="mt-3 flex-row items-center justify-center gap-2 py-2"
-                accessibilityRole="button"
-                accessibilityState={{ busy: busyAction === 'secondary', disabled: busy }}
-              >
-                {busyAction === 'secondary' ? <ActivityIndicator size="small" /> : null}
-                <Text className="text-[15px] font-medium text-secondaryLabel">
-                  {secondaryCtaLabel}
+        {hasFooter ? (
+          <View className="px-6 pb-4">
+            {error ? (
+              <View className="mb-3 flex-row items-center gap-3">
+                <Text accessibilityRole="alert" className="flex-1 text-[14px] text-systemRed">
+                  {error}
                 </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy || (failedAction.current === 'primary' && ctaDisabled)}
+                  hitSlop={12}
+                  onPress={() => {
+                    if (failedAction.current) run(failedAction.current);
+                  }}
+                >
+                  <Text className="text-[15px] font-medium text-primary">Retry</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {ctaLabel && onCta ? (
+              /* A disabled button takes no touches, so this wrapper catches the tap on it. */
+              <Pressable
+                accessible={false}
+                disabled={!ctaDisabled || busy || !onDisabledCtaPress}
+                onPress={onDisabledCtaPress}
+              >
+                <Button
+                  onPress={() => run('primary')}
+                  disabled={ctaDisabled || busy}
+                  loading={ctaLoading || busyAction === 'primary'}
+                  size="lg"
+                >
+                  {ctaLabel}
+                </Button>
               </Pressable>
-            )
-          ) : null}
-        </View>
+            ) : null}
+            {secondaryCtaLabel && onSecondaryCta ? (
+              secondaryCtaVariant === 'card' ? (
+                <Pressable
+                  onPress={() => run('secondary')}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityState={{ busy: busyAction === 'secondary', disabled: busy }}
+                  className="mt-3 flex-row items-center justify-center gap-2 rounded-full border border-separator bg-secondarySystemGroupedBackground py-4 active:opacity-80"
+                >
+                  {busyAction === 'secondary' ? (
+                    <ActivityIndicator size="small" color={palette.textPrimary} />
+                  ) : null}
+                  <Text className="text-[16px] font-semibold text-label">{secondaryCtaLabel}</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => run('secondary')}
+                  disabled={busy}
+                  className="mt-3 flex-row items-center justify-center gap-2 py-2"
+                  accessibilityRole="button"
+                  accessibilityState={{ busy: busyAction === 'secondary', disabled: busy }}
+                >
+                  {busyAction === 'secondary' ? (
+                    <ActivityIndicator size="small" color={palette.textSecondary} />
+                  ) : null}
+                  <Text className="text-[15px] font-medium text-secondaryLabel">
+                    {secondaryCtaLabel}
+                  </Text>
+                </Pressable>
+              )
+            ) : null}
+            {footerNote}
+          </View>
+        ) : null}
       </View>
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  content: {
+    flex: 1,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+  },
+  progressFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+  },
+});
 
 function renderTitle(title: string, accent: string | undefined): ReactNode {
   if (!accent) return title;

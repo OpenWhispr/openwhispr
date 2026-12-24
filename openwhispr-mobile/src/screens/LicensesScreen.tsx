@@ -43,6 +43,13 @@ function getLicenseEntries(): LicenseEntry[] {
       url: 'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2',
     },
     {
+      name: 'NVIDIA Parakeet TDT-CTC 110M',
+      license: 'CC-BY-4.0',
+      copyright: '© NVIDIA Corporation',
+      note: 'On-device English speech recognition model. CoreML conversion by FluidInference.',
+      url: 'https://huggingface.co/nvidia/parakeet-tdt_ctc-110m',
+    },
+    {
       name: 'Leipzig Corpora Collection',
       license: 'CC BY 4.0',
       copyright: 'D. Goldhahn, T. Eckart and U. Quasthoff, Leipzig Corpora Collection.',

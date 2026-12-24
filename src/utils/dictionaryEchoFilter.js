@@ -32,6 +32,13 @@ const TRAILING_DELIMITER_RE = /[,、，]\s*$/;
 const promptTerms = (dictionaryPrompt) =>
   dictionaryPrompt.split(PROMPT_DELIMITER_RE).map(normalize).filter(Boolean);
 
+export function usesOnlyPromptWords(text, prompt) {
+  const promptWords = new Set(normalize(prompt).split(" "));
+  return normalize(text)
+    .split(" ")
+    .every((word) => promptWords.has(word));
+}
+
 const hasLoopedWord = (textWords) => {
   const counts = new Map();
   for (const word of textWords) {

@@ -45,9 +45,30 @@ it('builds cleanup prompts locally with language, dictionary, tone and agent-nam
   expect(prompt.systemPrompt).toContain(
     "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation;",
   );
+  expect(prompt.systemPrompt).toContain(
+    'It never changes meaning, intent, or which "you" is used (keep each du/Sie, tu/vous, tú/usted as spoken).',
+  );
   expect(prompt.text).toBe(
     '<transcript>\num hello\n</transcript>\n\nOutput only the cleaned transcript.',
   );
+});
+
+it('preserves grammatical form of address in untoned cleanup and lets customStyle override preset tone', () => {
+  const untoned = buildProviderPrompt({ text: 'Kannst du mir helfen?', language: 'de' });
+  expect(untoned.systemPrompt).toContain('"you" forms');
+  expect(untoned.systemPrompt).toContain('du/Sie, tu/vous, tú/usted');
+
+  const custom = buildProviderPrompt({
+    text: 'Kannst du mir helfen?',
+    language: 'de',
+    tone: 'formal',
+    customStyle: 'Always address using formal Sie.',
+  });
+  expect(custom.systemPrompt).toContain('Apply this style: Always address using formal Sie.');
+  expect(custom.systemPrompt).toContain(
+    'keeps each "you" form (such as du/Sie) as spoken unless this style asks for another.',
+  );
+  expect(custom.systemPrompt).not.toContain('Apply this tone: formal and polished.');
 });
 
 it('keeps custom cleanup prompts as cleanup transforms with contextual instructions but no tone', () => {
@@ -108,10 +129,7 @@ describe('buildTunedCleanupPrompt desktop fixture parity', () => {
     'matches desktop fixture exactly: %s',
     (_name, fixtureCase) => {
       const { settings, toneStyle } = fixtureCase;
-      const customDictionary = [
-        ...settings.customDictionary,
-        ...settings.snippets.map((s) => s.trigger),
-      ];
+      const customDictionary = settings.customDictionary;
       const sharedDictionary = [
         ...settings.sharedDictionaryHints.space,
         ...settings.sharedDictionaryHints.workspace,

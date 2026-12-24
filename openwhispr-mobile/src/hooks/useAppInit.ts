@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { isLocalCleanupGgufEnabled } from '@/lib/localCleanupCatalog';
 import { startMeetingRecoveryOnce } from '@/lib/meetingRecovery';
+import { startTranscriptSearchBackfillOnce } from '@/lib/notes/transcriptSearchBackfill';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
@@ -52,6 +53,10 @@ export function useAppInit() {
   // process died mid-recording or mid-pipeline.
   useEffect(() => {
     if (isNotesInitialized) startMeetingRecoveryOnce();
+  }, [isNotesInitialized]);
+
+  useEffect(() => {
+    if (isNotesInitialized) startTranscriptSearchBackfillOnce();
   }, [isNotesInitialized]);
 
   // While GGUF cleanup is gated off on iOS, clean up any interrupted `.gguf.downloading` staging

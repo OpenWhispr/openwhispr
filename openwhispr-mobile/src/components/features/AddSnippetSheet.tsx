@@ -3,14 +3,11 @@ import { StyleSheet, TextInput, View, type TextInputInstance } from 'react-nativ
 import { Text } from '@/components/ui/Text';
 import { FormSheet } from '@/components/ui/FormSheet';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { confirmDestructive } from '@/lib/alerts';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
 import type { Snippet } from '@/lib/snippets';
-
-const LABEL_COLOR = iosColor('label');
-const PLACEHOLDER_COLOR = iosColor('tertiaryLabel');
 
 // Matches desktop's SnippetsView trigger cap.
 const TRIGGER_MAX_LENGTH = 80;
@@ -36,6 +33,7 @@ export function AddSnippetSheet({
   onSubmit,
   onDelete,
 }: Props) {
+  const { palette } = useThemePalette();
   const [trigger, setTrigger] = useState('');
   const [replacement, setReplacement] = useState('');
   const triggerRef = useRef<TextInputInstance>(null);
@@ -107,12 +105,12 @@ export function AddSnippetSheet({
           value={trigger}
           onChangeText={setTrigger}
           placeholder="e.g. signoff"
-          placeholderTextColor={PLACEHOLDER_COLOR}
+          placeholderTextColor={palette.textTertiary}
           maxLength={TRIGGER_MAX_LENGTH}
           returnKeyType="next"
           autoCorrect={false}
           autoCapitalize="none"
-          style={styles.input}
+          style={[styles.input, { color: palette.textPrimary }]}
         />
       </View>
 
@@ -134,9 +132,9 @@ export function AddSnippetSheet({
           value={replacement}
           onChangeText={setReplacement}
           placeholder="e.g. Best regards, Alex"
-          placeholderTextColor={PLACEHOLDER_COLOR}
+          placeholderTextColor={palette.textTertiary}
           multiline
-          style={[styles.input, styles.multiline]}
+          style={[styles.input, styles.multiline, { color: palette.textPrimary }]}
         />
       </View>
 
@@ -147,7 +145,6 @@ export function AddSnippetSheet({
 
 const styles = StyleSheet.create({
   input: {
-    color: LABEL_COLOR,
     fontFamily: AppFont.regular,
     fontSize: 15,
     fontWeight: '400',
