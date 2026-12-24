@@ -8,7 +8,7 @@ const BYTES_PER_SAMPLE = 2; // PCM16
 const BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_SAMPLE;
 
 const DEFAULT_PRE_ROLL_MS = 300;
-const DEFAULT_PAUSE_COMMIT_MS = 600;
+const DEFAULT_PAUSE_COMMIT_MS = 450;
 const DEFAULT_TRAILING_SILENCE_CAP_MS = 250;
 // Stays inside Parakeet / Ribbon 1's 15 s single-window encoder envelope.
 const DEFAULT_MAX_UTTERANCE_MS = 14000;

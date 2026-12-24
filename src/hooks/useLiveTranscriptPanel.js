@@ -24,7 +24,9 @@ function normalizePreviewPayload(incoming) {
   if (incoming && typeof incoming === "object") {
     const raw = typeof incoming.text === "string" ? incoming.text : "";
     const leadingTrim = raw.length - raw.trimStart().length;
-    const text = raw.trim();
+    // Preserve intentional trailing paragraph/line breaks (e.g. pausing right
+    // after "New paragraph") so the fresh paragraph opens immediately on screen.
+    const text = raw.replace(/^[ \t\r\n]+|[ \t]+$/gu, "");
     const settledLength =
       typeof incoming.settledLength === "number" && Number.isFinite(incoming.settledLength)
         ? Math.min(text.length, Math.max(0, Math.floor(incoming.settledLength - leadingTrim)))

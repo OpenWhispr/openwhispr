@@ -5,6 +5,7 @@ const {
   createLivePreviewCleaner,
   splitOverflowPrefix,
   isStandaloneFormattingCommand,
+  formatSpokenPreviewTail,
 } = require("../../src/helpers/livePreviewCleaner");
 
 function deferred() {
@@ -31,20 +32,26 @@ test("polishes committed pauses in place, updates settledLength, and keeps activ
     onUpdate: (state) => updates.push(state),
   });
 
-  // Live active speech before pause is unpolished (settledLength === 0).
+  // Live active speech before pause gets instant spoken-punctuation display
+  // while staying in the active zone (settledLength === 0) until 2B polishes it.
   cleaner.setActiveText("Elena stood by the window comma staring out at the red barn period");
   assert.deepEqual(updates.at(-1), {
-    text: "Elena stood by the window comma staring out at the red barn period",
+    text: "Elena stood by the window, staring out at the red barn.",
     settledLength: 0,
     cleaning: false,
   });
 
-  // Natural pause triggers cleanup; while cleaning, cleaning === true.
+  // Natural pause triggers cleanup with raw text; while cleaning, cleaning === true.
   cleaner.commitSegment("Elena stood by the window comma staring out at the red barn period");
   assert.equal(updates.at(-1).cleaning, true);
 
   await new Promise((r) => setImmediate(r));
   assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0],
+    "Elena stood by the window comma staring out at the red barn period",
+    "2B model still receives the exact raw words"
+  );
   assert.deepEqual(updates.at(-1), {
     text: "Elena stood by the window, staring out at the red barn.",
     settledLength: "Elena stood by the window, staring out at the red barn.".length,
@@ -56,13 +63,13 @@ test("polishes committed pauses in place, updates settledLength, and keeps activ
   const mid = updates.at(-1);
   assert.equal(
     mid.text,
-    "Elena stood by the window, staring out at the red barn. actually scratch that make it gray"
+    "Elena stood by the window, staring out at the red barn. Actually scratch that make it gray"
   );
   assert.equal(
     mid.text.slice(0, mid.settledLength),
     "Elena stood by the window, staring out at the red barn. "
   );
-  assert.equal(mid.text.slice(mid.settledLength), "actually scratch that make it gray");
+  assert.equal(mid.text.slice(mid.settledLength), "Actually scratch that make it gray");
 
   // Second pause rewrites the earlier sentence cleanly across pauses.
   cleaner.commitSegment("actually scratch that make it gray");
@@ -99,10 +106,13 @@ test("holds standalone formatting commands like 'New paragraph.' until the next 
   await new Promise((r) => setImmediate(r));
   assert.equal(calls.length, 1);
 
-  // Pausing on bare "New paragraph." does not fire a premature pass that would trim \n\n.
+  // Pausing on bare "New paragraph." renders an immediate blank paragraph line
+  // instead of showing the literal words "New paragraph.", while holding the
+  // raw command until the next sentence commits so 2B preserves \n\n.
   cleaner.commitSegment("New paragraph.");
   await new Promise((r) => setImmediate(r));
   assert.equal(calls.length, 1);
+  assert.equal(cleaner.getDisplayState().text, "The door clicked shut.\n\n");
 
   // Next spoken utterance commits both together and yields the paragraph break.
   cleaner.commitSegment("Hours passed period");
@@ -110,6 +120,32 @@ test("holds standalone formatting commands like 'New paragraph.' until the next 
   assert.equal(calls.length, 2);
   assert.equal(calls[1], "The door clicked shut. New paragraph. Hours passed period");
   assert.equal(cleaner.getDisplayState().text, "The door clicked shut.\n\nHours passed.");
+});
+
+test("formatSpokenPreviewTail converts dictated punctuation and paragraphs live while sparing literal English words", () => {
+  assert.equal(
+    formatSpokenPreviewTail("Chapter one. New paragraph. The rain fell comma turning mud period"),
+    "Chapter one.\n\nThe rain fell, turning mud."
+  );
+  assert.equal(
+    formatSpokenPreviewTail("She whispered open quote are you sure question mark close quote"),
+    'She whispered "are you sure?"'
+  );
+  assert.equal(
+    formatSpokenPreviewTail("Here are three rules colon wait exclamation point"),
+    "Here are three rules: wait!"
+  );
+  // Literal prose uses must stay untouched.
+  assert.equal(
+    formatSpokenPreviewTail("Over a period of time we launched a new line of products"),
+    "Over a period of time we launched a new line of products"
+  );
+  assert.equal(
+    formatSpokenPreviewTail("Please add a comma after the trial period"),
+    "Please add a comma after the trial period"
+  );
+  // Trailing paragraph break stays visible when a settled prefix already exists.
+  assert.equal(formatSpokenPreviewTail("New paragraph.", { hasSettledPrefix: true }), "\n\n");
 });
 
 test("coalesces rapid pauses while an LLM pass is in flight and aborts cleanly on reset", async () => {

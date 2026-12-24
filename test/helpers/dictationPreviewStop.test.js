@@ -724,10 +724,10 @@ test("Ribbon 1 with local 2B cleanup polishes sentences immediately on natural p
   for (let i = 0; i < speechPcm.length; i += 2) speechPcm.writeInt16LE(7000, i);
   const silencePcm = Buffer.alloc(16000 * 2 * 0.7);
 
-  // Active speech streams unpolished (settledLength === 0).
+  // Active speech streams with instant spoken punctuation (settledLength === 0).
   s.audio(speechPcm);
   await s.tick();
-  assert.equal(s.calls.shown.at(-1), "The door was red period");
+  assert.equal(s.calls.shown.at(-1), "The door was red.");
   assert.deepEqual(s.calls.shownMeta.at(-1), { settledLength: 0, cleaning: false });
 
   // Natural pause commits immediately (no timer wait needed!) and triggers 2B cleanup.
@@ -747,7 +747,7 @@ test("Ribbon 1 with local 2B cleanup polishes sentences immediately on natural p
   await s.tick();
   assert.equal(
     s.calls.shown.at(-1),
-    "The door was red. Actually wait no scratch that comma make it blue period"
+    "The door was red. Actually wait no scratch that, make it blue."
   );
   assert.equal(s.calls.shownMeta.at(-1).settledLength, "The door was red. ".length);
 
@@ -762,4 +762,36 @@ test("Ribbon 1 with local 2B cleanup polishes sentences immediately on natural p
   pendingStopCleanup.resolve({ text: "The door was blue." });
   await new Promise((r) => setImmediate(r));
   assert.notEqual(s.calls.shown.at(-1), "The door was blue.");
+});
+
+test("Ribbon 1 rolling preview automatically backs off when decodes run slowly under heavy CPU/GPU load", async (t) => {
+  let fakeNow = 1000;
+  t.mock.method(Date, "now", () => fakeNow);
+
+  const s = scenario(t, {
+    decode: async () => {
+      // Simulate a heavily loaded machine where CoreML takes 400 ms.
+      fakeNow += 400;
+      return { success: true, text: "Working under load" };
+    },
+  });
+  await s.start("openwhispr-ribbon-1");
+
+  const speechPcm = Buffer.alloc(16000 * 2 * 0.4);
+  for (let i = 0; i < speechPcm.length; i += 2) speechPcm.writeInt16LE(7000, i);
+
+  s.audio(speechPcm);
+  await s.tick();
+  assert.equal(s.calls.decode.length, 1);
+
+  // 250 ms later (< 1.25 * 400 ms = 500 ms cooldown), the tick backs off cleanly.
+  fakeNow += 250;
+  s.audio(speechPcm);
+  await s.tick();
+  assert.equal(s.calls.decode.length, 1, "adaptive backpressure skips rapid tick under load");
+
+  // Once cooldown passes (another 300 ms -> 550 ms total), decode resumes smoothly.
+  fakeNow += 300;
+  await s.tick();
+  assert.equal(s.calls.decode.length, 2);
 });

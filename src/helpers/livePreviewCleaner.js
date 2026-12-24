@@ -8,6 +8,82 @@ const DEFAULT_KEEP_WINDOW_WORDS = 60;
 const STANDALONE_FORMAT_COMMAND_RE =
   /^(?:new\s+paragraph|next\s+paragraph|new\s+line|next\s+line)[\s.,!?;:]*$/i;
 
+// Words that commonly precede literal uses of "comma" / "period" / "colon" in prose.
+const LITERAL_ARTICLE_PREFIX_RE =
+  /\b(?:a|an|the|my|your|his|her|its|our|their|no|with|without|semi)$/i;
+const LITERAL_PERIOD_PREFIX_RE =
+  /\b(?:a|an|the|this|that|my|your|his|her|its|our|their|no|with|without|time|grace|waiting|trial|probation|billing|pay|same|short|long|entire|whole|full|brief|quiet|dark|modern|classical|historical)$/i;
+
+function capitalizeAfterBreaks(text, { capitalizeStart = true } = {}) {
+  const re = capitalizeStart
+    ? /(^|\n{1,2}|[.!?]["'”’)\]]*\s+)([a-z])/gu
+    : /(\n{1,2}|[.!?]["'”’)\]]*\s+)([a-z])/gu;
+  return text.replace(re, (_m, prefix, ch) => `${prefix}${ch.toUpperCase()}`);
+}
+
+/**
+ * Lightweight 0 ms visual formatter for the unpolished live preview tail.
+ * Converts spoken punctuation and paragraph/line commands immediately as words
+ * arrive (Apple Dictation feel) without mutating the raw text sent to the 2B
+ * cleanup model on pause.
+ */
+function formatSpokenPreviewTail(
+  rawText,
+  { hasSettledPrefix = false, capitalizeStart = true } = {}
+) {
+  if (typeof rawText !== "string" || !rawText.trim()) return "";
+  let out = rawText.trim();
+
+  // Paragraph and line breaks first: keep preceding sentence-ending punctuation
+  // (e.g. "shut. New paragraph." -> "shut.\n\n") while dropping stray commas.
+  out = out.replace(
+    /[ \t]*(?:,[ \t]*)?(?:^|\s+)(?:new\s+paragraph|next\s+paragraph)[.,!?;:]*(?=\s|$)/giu,
+    "\n\n"
+  );
+  out = out.replace(
+    /[ \t]*(?:,[ \t]*)?(?:^|\s+)(?:new\s+line|next\s+line)[.,!?;:]*(?=\s+(?!of\b)|$)/giu,
+    "\n"
+  );
+
+  // Unambiguous multi-word / distinct spoken punctuation commands.
+  out = out.replace(/[ \t]*[.,;:]?[ \t]+\bquestion\s+mark\b[.,!?;:]*/giu, "?");
+  out = out.replace(/[ \t]*[.,;:]?[ \t]+\bexclamation\s+(?:point|mark)\b[.,!?;:]*/giu, "!");
+  out = out.replace(/[ \t]*[.,;:]?[ \t]+\bsemicolon\b[.,;:]*/giu, ";");
+  out = out.replace(/(^|\s)\b(?:open|begin)\s+quote\b[.,;:]*\s*/giu, '$1"');
+  out = out.replace(/[ \t]*[.,;:]?[ \t]+\b(?:close|end)\s+quote\b[.,;:]*/giu, '"');
+
+  // Context-guarded single-word spoken punctuation ("comma", "period", "colon").
+  out = out.replace(
+    /(\S+)[ \t]*[.,;:]?[ \t]+\b(comma|period|colon)\b[.,;:]?(?=\s|$)/giu,
+    (match, prevWord, cmd, offset, full) => {
+      const cleanedPrev = prevWord.replace(/^[^a-z]+|[^a-z]+$/giu, "");
+      const lower = cmd.toLowerCase();
+      if (lower === "period") {
+        if (LITERAL_PERIOD_PREFIX_RE.test(cleanedPrev)) return match;
+        const after = full.slice(offset + match.length);
+        if (/^\s+of\b/iu.test(after)) return match;
+        return `${prevWord.replace(/[.,;:]+$/u, "")}.`;
+      }
+      if (LITERAL_ARTICLE_PREFIX_RE.test(cleanedPrev)) return match;
+      if (lower === "comma") {
+        return `${prevWord.replace(/[.,;:]+$/u, "")},`;
+      }
+      return `${prevWord.replace(/[.,;:]+$/u, "")}:`;
+    }
+  );
+
+  // Clean up duplicate spaces around line breaks while preserving trailing \n / \n\n
+  // so pausing right after "New paragraph" visibly opens the next paragraph line.
+  out = out.replace(/[ \t]*\n[ \t]*/gu, "\n");
+  out = out.replace(/\n{3,}/gu, "\n\n");
+  out = out.replace(/[ \t]{2,}/gu, " ");
+  if (!hasSettledPrefix) {
+    out = out.replace(/^\n+/u, "");
+  }
+  out = out.replace(/^[ \t]+|[ \t]+$/gu, "");
+  return capitalizeAfterBreaks(out, { capitalizeStart });
+}
+
 function countWords(text) {
   const trimmed = typeof text === "string" ? text.trim() : "";
   if (!trimmed) return 0;
@@ -99,11 +175,21 @@ function createLivePreviewCleaner({
   function buildDisplayState() {
     const settledText = joinTranscriptSegments([frozenPrefix, cleanedWindow]);
     const pendingText = joinTranscriptSegments(pendingSegments);
-    const trailingRaw = joinTranscriptSegments([pendingText, activeText]);
-    const text = joinTranscriptSegments([settledText, trailingRaw]);
+    const rawTrailing = joinTranscriptSegments([pendingText, activeText]);
+    const formattedTrailing = formatSpokenPreviewTail(rawTrailing, {
+      hasSettledPrefix: Boolean(settledText),
+      capitalizeStart: !settledText || /(?:[.!?]["'”’)\]]*|\n)\s*$/u.test(settledText),
+    });
+    const text = formattedTrailing
+      ? settledText
+        ? formattedTrailing.startsWith("\n")
+          ? `${settledText}${formattedTrailing}`
+          : joinTranscriptSegments([settledText, formattedTrailing])
+        : formattedTrailing
+      : settledText;
     const settledLength = settledText
-      ? trailingRaw
-        ? Math.max(0, text.length - trailingRaw.length)
+      ? formattedTrailing
+        ? Math.max(0, text.length - formattedTrailing.length)
         : text.length
       : 0;
     return {
@@ -249,4 +335,5 @@ module.exports = {
   createLivePreviewCleaner,
   splitOverflowPrefix,
   isStandaloneFormattingCommand,
+  formatSpokenPreviewTail,
 };
