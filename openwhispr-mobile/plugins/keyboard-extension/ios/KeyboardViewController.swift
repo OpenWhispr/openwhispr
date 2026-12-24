@@ -4396,29 +4396,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func makeTypingLanguageSubmenu() -> UIMenu {
-    let icon = UIImage(systemName: "globe")
     if #available(iOS 16.0, *) {
       return UIMenu(
         title: "Language",
         subtitle: activeTypingLanguageTitle,
-        image: icon,
         children: makeTypingLanguageActions()
       )
     }
-    return UIMenu(title: "Language", image: icon, children: makeTypingLanguageActions())
+    return UIMenu(title: "Language", children: makeTypingLanguageActions())
   }
 
   private func makeTypingLayoutSubmenu() -> UIMenu {
-    let icon = UIImage(systemName: "keyboard")
     if #available(iOS 16.0, *) {
       return UIMenu(
         title: "Keyboard Layout",
         subtitle: activeTypingLayoutTitle,
-        image: icon,
         children: makeTypingLayoutActions()
       )
     }
-    return UIMenu(title: "Keyboard Layout", image: icon, children: makeTypingLayoutActions())
+    return UIMenu(title: "Keyboard Layout", children: makeTypingLayoutActions())
   }
 
   func typingLanguageMenu() -> UIMenu {
