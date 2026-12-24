@@ -430,7 +430,7 @@ export function startVoiceDraftStream(
         void audioContext.resume().catch(() => {});
       }
       await audioContext.audioWorklet.addModule(getPcmStreamingWorkletUrl());
-      if (aborted) return false;
+      if (aborted || failed) return false;
 
       sourceNode = audioContext.createMediaStreamSource(mediaStream);
       workletNode = new AudioWorkletNode(audioContext, "pcm-streaming-processor", {
@@ -540,7 +540,13 @@ export function startVoiceDraftStream(
       if (aborted || failed || !startRes?.success) {
         failed = true;
         failureMessage = startRes?.error || failureMessage;
+        heldFrames.length = 0;
+        if (activeAdapter === adapter) activeAdapter = null;
+        detachListeners();
         adapter.release?.();
+        if (startRes?.success) {
+          void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
+        }
         return false;
       }
 
@@ -619,10 +625,14 @@ export function startVoiceDraftStream(
 
       // 2. Ensure the connect task settled within budget.
       let connectTimer: ReturnType<typeof setTimeout> | undefined;
+      let connectTimedOut = false;
       const ready = await Promise.race([
         setupTask,
         new Promise<boolean>((resolve) => {
-          connectTimer = setTimeout(() => resolve(false), CONNECT_SETTLE_TIMEOUT_MS);
+          connectTimer = setTimeout(() => {
+            connectTimedOut = true;
+            resolve(false);
+          }, CONNECT_SETTLE_TIMEOUT_MS);
         }),
       ]);
       if (connectTimer) clearTimeout(connectTimer);
@@ -631,11 +641,17 @@ export function startVoiceDraftStream(
       const providerName = activeProviderName;
 
       if (aborted || !ready || failed || !connected || !adapter || !providerName) {
+        const timedOut = !aborted && connectTimedOut;
+        aborted = true;
+        heldFrames.length = 0;
+        activeAdapter = null;
         detachListeners();
         adapter?.release?.();
         if (adapter) void Promise.resolve((adapter.abort ?? adapter.stop)()).catch(() => {});
-        if (!hasFallbackBlob && failureMessage) {
-          throw new Error(failureMessage);
+        if (!hasFallbackBlob) {
+          const message =
+            failureMessage || (timedOut ? "Streaming transcription connection timed out" : "");
+          if (message) throw new Error(message);
         }
         return null;
       }
