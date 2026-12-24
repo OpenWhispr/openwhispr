@@ -92,13 +92,13 @@ class AndroidDictationModule : Module() {
     OnActivityEntersForeground {
       DebugLog.event('I', "app", "foreground", "module" to "m$instanceNumber")
       navigationBar.attach(appContext.currentActivity)
-      DictationService.appVisible = true
+      DictationService.foregroundActivity(appContext.currentActivity)
       DictationService.instance?.unhide()
       DictationService.instance?.updateVisibility()
     }
     OnActivityEntersBackground {
       DebugLog.event('I', "app", "background", "module" to "m$instanceNumber")
-      DictationService.appVisible = false
+      DictationService.backgroundActivity()
       DictationService.instance?.updateVisibility()
     }
     OnDestroy {

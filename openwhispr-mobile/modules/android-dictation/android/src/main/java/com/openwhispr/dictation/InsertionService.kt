@@ -12,6 +12,8 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.core.util.isEmpty
+import androidx.core.util.size
 
 class InsertionService : AccessibilityService() {
   companion object {
@@ -137,13 +139,13 @@ class InsertionService : AccessibilityService() {
    * location of the IME, which may be on a different display or absent entirely. */
   private fun inputWindows(): InputWindows? = runCatching {
     val all = if (Build.VERSION.SDK_INT >= 30) windowsOnAllDisplays else null
-    val displayId = if (all == null || all.size() == 0) Display.DEFAULT_DISPLAY else {
-      val focused = (0 until all.size()).filter { i -> all.valueAt(i).any { it.isFocused } }
+    val displayId = if (all == null || all.isEmpty()) Display.DEFAULT_DISPLAY else {
+      val focused = (0 until all.size).filter { i -> all.valueAt(i).any { it.isFocused } }
       val index = focused.singleOrNull() ?: focused.singleOrNull { i ->
         all.valueAt(i).any { it.isFocused && it.isActive }
       }
       // A sensitive editor can hide its window. On a single display its IME is unambiguous.
-      if (index != null) all.keyAt(index) else if (all.size() == 1) all.keyAt(0) else return null
+      if (index != null) all.keyAt(index) else if (all.size == 1) all.keyAt(0) else return null
     }
     val keyboard = (all?.get(displayId) ?: windows).firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
     InputWindows(displayId, keyboard?.let { Rect().also(it::getBoundsInScreen) })

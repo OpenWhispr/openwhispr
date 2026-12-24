@@ -151,6 +151,10 @@ object BubblePolicy {
   fun overlayDisplay(current: Int, focused: Int, busy: Boolean, touching: Boolean): Int =
     if (busy || touching) current else focused
 
+  /** Hide over OpenWhispr itself. A recording stays on the display where it started. */
+  fun appOnBubbleDisplay(app: Int?, current: Int, focused: Int, busy: Boolean): Boolean =
+    app == if (busy) current else focused
+
   private const val INPUT_CLASS_MASK = 0x0000000f
   private const val INPUT_VARIATION_MASK = 0x00000ff0
   private const val INPUT_CLASS_TEXT = 0x00000001

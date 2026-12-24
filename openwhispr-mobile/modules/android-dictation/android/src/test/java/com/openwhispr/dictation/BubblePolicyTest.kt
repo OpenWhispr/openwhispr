@@ -36,6 +36,15 @@ class BubblePolicyTest {
     assertEquals(0, BubblePolicy.overlayDisplay(41, 0, busy = false, touching = false))
   }
 
+  @Test fun resumedPhoneAppDoesNotHideAnExternalEditorOrCancelItsRecording() {
+    assertFalse(BubblePolicy.appOnBubbleDisplay(null, 0, 0, busy = false))
+    assertFalse(BubblePolicy.appOnBubbleDisplay(0, 0, 41, busy = false))
+    assertFalse(BubblePolicy.appOnBubbleDisplay(0, 41, 0, busy = true))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(0, 41, 0, busy = false))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(41, 41, 0, busy = true))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(41, 0, 41, busy = false))
+  }
+
   @Test fun practiceAlwaysShowsAndAnActiveDictationStaysOnScreen() {
     assertTrue(visible(appVisible = true, practice = true))
     assertTrue(visible(busy = true, typing = false))

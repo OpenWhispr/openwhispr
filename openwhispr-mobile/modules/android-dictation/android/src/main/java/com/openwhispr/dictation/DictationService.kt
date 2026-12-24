@@ -40,8 +40,13 @@ class DictationService : Service() {
   companion object {
     var instance: DictationService? = null; private set
     var emit: ((String, Map<String, Any>) -> Unit)? = null
-    /** Whether one of OpenWhispr's own screens is in front. A process restarted without one has none. */
-    var appVisible = false
+    /** A resumed activity on the phone can coexist with a focused editor on a desktop display. */
+    private var appDisplay: Int? = null
+    fun foregroundActivity(activity: Activity?) {
+      appDisplay = if (Build.VERSION.SDK_INT >= 30) activity?.display?.displayId ?: Display.DEFAULT_DISPLAY
+        else Display.DEFAULT_DISPLAY
+    }
+    fun backgroundActivity() { appDisplay = null }
     var practiceVisible = false
     /** A screen requested from the bubble before Root mounted, consumed once it opens. */
     @Volatile var pendingOpen: String? = null
@@ -62,7 +67,7 @@ class DictationService : Service() {
   private val displays by lazy { getSystemService(Context.DISPLAY_SERVICE) as DisplayManager }
   private var displayId = Display.DEFAULT_DISPLAY
   private var editorDisplay = Display.DEFAULT_DISPLAY
-  private var windowContext: Context = this
+  private val windowContext: Context get() = root?.context ?: this
   private lateinit var windows: WindowManager
   /** Adds, moves and removes every overlay window, so they can change layer together. */
   private lateinit var overlays: OverlayWindows
@@ -147,8 +152,8 @@ class DictationService : Service() {
     pending.park(); retryKept = true; fail(StatusMessage.FAILED)
   }
   private val screens = object : Application.ActivityLifecycleCallbacks {
-    override fun onActivityResumed(activity: Activity) { appVisible = true; updateVisibility() }
-    override fun onActivityPaused(activity: Activity) { appVisible = false; updateVisibility() }
+    override fun onActivityResumed(activity: Activity) { foregroundActivity(activity); updateVisibility() }
+    override fun onActivityPaused(activity: Activity) { backgroundActivity(); updateVisibility() }
     override fun onActivityCreated(activity: Activity, state: Bundle?) {}
     override fun onActivityStarted(activity: Activity) {}
     override fun onActivityStopped(activity: Activity) {}
@@ -314,9 +319,11 @@ class DictationService : Service() {
     hint = null
     if (tab.currentLabel == words) tab.hide()
   }
+  private val busy get() = (state != BubbleState.READY || stopping) && !keyTakeResting
+  private val appVisible get() = BubblePolicy.appOnBubbleDisplay(appDisplay, displayId, editorDisplay, busy)
+
   fun updateVisibility() {
     // A resting own-key take keeps the bubble where it is when idle: beside a text box.
-    val busy = (state != BubbleState.READY || stopping) && !keyTakeResting
     checkLayer()
     val appInFront = appVisible && !practiceVisible
     if (appInFront) {
@@ -367,7 +374,6 @@ class DictationService : Service() {
     root?.visibility = if (visible) View.VISIBLE else View.GONE
   }
   private fun bindWindows(context: Context, id: Int) {
-    windowContext = context
     displayId = id
     windows = context.getSystemService(WINDOW_SERVICE) as WindowManager
     overlays = OverlayWindows(windows)
@@ -379,7 +385,6 @@ class DictationService : Service() {
    * later (the menu and status tab). Keep the recording and its controls on their original display. */
   private fun syncDisplay() {
     if (root == null || displayId == editorDisplay || Build.VERSION.SDK_INT < 30) return
-    val busy = (state != BubbleState.READY || stopping) && !keyTakeResting
     val next = BubblePolicy.overlayDisplay(displayId, editorDisplay, busy, touched || dragging)
     if (next == displayId) return
     val destination = if (next == Display.DEFAULT_DISPLAY) this else runCatching {
@@ -389,7 +394,7 @@ class DictationService : Service() {
     removeWindows()
     bindWindows(destination, next)
     try {
-      createWindow()
+      createWindow(destination)
     } catch (failure: RuntimeException) {
       // A display can be removed or refuse overlays between the lookup and any of the adds.
       if (next == Display.DEFAULT_DISPLAY || (failure !is WindowManager.InvalidDisplayException &&
@@ -428,7 +433,6 @@ class DictationService : Service() {
    * and back in the app layer afterwards (BubblePolicy.overlayLayer).
    */
   private fun syncLayer() {
-    val busy = (state != BubbleState.READY || stopping) && !keyTakeResting
     val accessibility = InsertionService.instance
     val locked = !power.isInteractive || keyguard.isKeyguardLocked
     val next = BubblePolicy.overlayLayer(overlays.layer, accessibility != null, locked,
@@ -520,8 +524,10 @@ class DictationService : Service() {
     if (Build.VERSION.SDK_INT >= 30) windows.currentWindowMetrics.bounds.let { it.width() to it.height() }
     else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
 
-  private fun createWindow() {
-    val view = BubbleRoot(windowContext).apply {
+  private fun createWindow(context: Context = this) {
+    val view = BubbleRoot(context)
+    root = view
+    view.apply {
       visibility = View.GONE
       setPadding(shadowRoom, shadowRoom, shadowRoom, shadowRoom); clipToPadding = false; clipChildren = false
       startsGesture = { event -> canStartGesture() || startsOnCancel(event) }
@@ -540,7 +546,7 @@ class DictationService : Service() {
       onUndo = { words -> emit?.invoke("onLearnedUndo", mapOf("words" to words)) },
       onRedo = { words -> emit?.invoke("onLearnedRedo", mapOf("words" to words)) },
       onOpen = ::openDictionary).also { it.create() }
-    root = view; layout = params
+    layout = params
     render()
     overlays.addView(view, params)
     face?.unseen = unseen
