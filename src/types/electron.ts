@@ -3323,6 +3323,7 @@ declare global {
           closeSession?: boolean;
           cacheOnly?: boolean;
           includeTimings?: boolean;
+          speechGate?: boolean;
         }
       ) => Promise<ParakeetTranscriptionResult>;
       checkParakeetInstallation: (
