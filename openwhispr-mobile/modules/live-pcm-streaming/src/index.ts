@@ -10,6 +10,12 @@ export interface PcmFrame {
   audio: string;
   frameNumber: number;
   timestampMs: number;
+  /**
+   * The frame's RMS and peak, 0 to 1 with each sample scaled by 0x7fff (a full-scale negative
+   * sample reads a hair over 1). Absent from a native build that predates them.
+   */
+  rms?: number;
+  peak?: number;
 }
 
 /**
@@ -24,8 +30,13 @@ export interface CaptureStateEvent {
 }
 
 export interface StartOptions {
-  /** file:// URI to record 16 kHz mono WAV into. */
+  /** file:// URI to record 16 kHz mono WAV into. Required with `streamFrames: false`. */
   recordingUri?: string;
+  /**
+   * false records to `recordingUri` only: no `pcm-frame` events are sent, and a file that can't
+   * be opened rejects `start`, since nothing else would keep the audio. Defaults to true.
+   */
+  streamFrames?: boolean;
 }
 
 type LivePCMStreamingEvents = {
@@ -64,7 +75,9 @@ export const LivePCMStreaming = {
    *
    * With `recordingUri`, also records the audio to that WAV file. A file that
    * can't be opened or written never fails capture: `recording-failed` fires
-   * once and streaming carries on.
+   * once and streaming carries on. With `streamFrames: false` the file is the
+   * only output: one that can't be opened rejects, and `recording-failed`
+   * means nothing more is being kept.
    */
   async start(sampleRate: number = DEFAULT_SAMPLE_RATE, options?: StartOptions): Promise<void> {
     if (!NativeModule) {
@@ -113,7 +126,8 @@ export function addCaptureStateListener(
 }
 
 /**
- * The recording file stopped (or never started); the stream is unaffected.
+ * The recording file stopped (or never started). The stream is unaffected; a capture started
+ * with `streamFrames: false` keeps nothing more.
  * Fires at most once per `start`. Attach it before calling `start`: a file
  * that can't be opened is reported before `start` resolves.
  */

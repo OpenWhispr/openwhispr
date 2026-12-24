@@ -186,6 +186,8 @@ function parakeetEngine() {
   manager.getModelsDir = () => modelsDirectory;
   manager.serverManager.getModelsDir = () => modelsDirectory;
   manager.serverManager.isAvailable = () => false;
+  // This fixture serves an ONNX tarball even on Macs with the CoreML helper installed.
+  manager.serverManager.coreMlServer.isAvailable = () => false;
   pointCatalogAt(
     "parakeetModels",
     PARAKEET_MODEL,

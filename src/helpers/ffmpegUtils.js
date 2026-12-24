@@ -337,11 +337,12 @@ function parseWavFormat(wavBuffer) {
   if (!isWavFormat(wavBuffer)) return null;
 
   let offset = 12; // Skip RIFF header (4) + size (4) + WAVE (4)
-  while (offset < wavBuffer.length - 8) {
+  while (offset <= wavBuffer.length - 8) {
     const chunkId = wavBuffer.toString("ascii", offset, offset + 4);
     const chunkSize = wavBuffer.readUInt32LE(offset + 4);
 
     if (chunkId === "fmt ") {
+      if (chunkSize < 16 || offset + 24 > wavBuffer.length) return null;
       return {
         audioFormat: wavBuffer.readUInt16LE(offset + 8),
         channels: wavBuffer.readUInt16LE(offset + 10),
@@ -368,6 +369,35 @@ function isPcm16Mono16kWav(buffer) {
   );
 }
 
+function getWavDataRange(wavBuffer) {
+  if (!isWavFormat(wavBuffer)) return null;
+  let offset = 12;
+  while (offset <= wavBuffer.length - 8) {
+    const chunkId = wavBuffer.toString("ascii", offset, offset + 4);
+    const chunkSize = wavBuffer.readUInt32LE(offset + 4);
+    const payloadOffset = offset + 8;
+    if (chunkId === "data") {
+      return {
+        offset: payloadOffset,
+        length: Math.max(0, Math.min(chunkSize, wavBuffer.length - payloadOffset)),
+      };
+    }
+    offset = payloadOffset + chunkSize + (chunkSize % 2);
+  }
+  return null;
+}
+
+function getWavDataByteLength(wavBuffer) {
+  return getWavDataRange(wavBuffer)?.length ?? null;
+}
+
+function extractPcm16Mono16kWavData(wavBuffer) {
+  if (!isPcm16Mono16kWav(wavBuffer)) return null;
+  const range = getWavDataRange(wavBuffer);
+  if (!range || range.length < 2) return null;
+  return wavBuffer.subarray(range.offset, range.offset + (range.length - (range.length % 2)));
+}
+
 function wavToFloat32Samples(wavBuffer) {
   if (!isWavFormat(wavBuffer)) {
     throw new Error("Buffer is not a valid WAV file");
@@ -379,15 +409,19 @@ function wavToFloat32Samples(wavBuffer) {
   let dataSize = 0;
   let bitsPerSample = 16;
 
-  while (offset < wavBuffer.length - 8) {
+  while (offset <= wavBuffer.length - 8) {
     const chunkId = wavBuffer.toString("ascii", offset, offset + 4);
     const chunkSize = wavBuffer.readUInt32LE(offset + 4);
 
     if (chunkId === "fmt ") {
+      if (chunkSize < 16 || offset + 24 > wavBuffer.length) {
+        throw new Error("Truncated WAV fmt chunk");
+      }
       bitsPerSample = wavBuffer.readUInt16LE(offset + 22);
     } else if (chunkId === "data") {
       dataOffset = offset + 8;
-      dataSize = chunkSize;
+      // A cut-off or streamed file declares more data than it holds.
+      dataSize = Math.max(0, Math.min(chunkSize, wavBuffer.length - dataOffset));
       break;
     }
 
@@ -397,6 +431,10 @@ function wavToFloat32Samples(wavBuffer) {
 
   if (dataOffset < 0) {
     throw new Error("WAV data chunk not found");
+  }
+
+  if (bitsPerSample !== 16 && bitsPerSample !== 8) {
+    throw new Error(`Unsupported WAV bit depth: ${bitsPerSample}`);
   }
 
   const bytesPerSample = bitsPerSample / 8;
@@ -779,6 +817,8 @@ module.exports = {
   isWavFormat,
   parseWavFormat,
   isPcm16Mono16kWav,
+  getWavDataByteLength,
+  extractPcm16Mono16kWavData,
   convertToWav,
   convertToPcm16,
   convertBufferToWav,

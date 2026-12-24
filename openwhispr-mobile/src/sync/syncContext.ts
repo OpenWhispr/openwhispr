@@ -17,3 +17,11 @@ export class SyncStalledError extends Error {
     this.name = 'SyncStalledError';
   }
 }
+
+// The note push finished, but some notes did not go up. The rest of the run carried on.
+export class NotesNotSyncedError extends Error {
+  constructor(count: number) {
+    super(count === 1 ? "1 note couldn't sync" : `${count} notes couldn't sync`);
+    this.name = 'NotesNotSyncedError';
+  }
+}

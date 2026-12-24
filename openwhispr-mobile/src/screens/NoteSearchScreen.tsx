@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
-import { SEARCH_FIELD_HEIGHT, SearchField } from '@/components/ui/SearchField';
+import { SearchField } from '@/components/ui/SearchField';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
@@ -12,18 +12,21 @@ import { MoveToFolderSheet } from '@/components/notes/MoveToFolderSheet';
 import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
 import { useMoveNote } from '@/hooks/useMoveNote';
 import { useNoteSearch } from '@/hooks/useNoteSearch';
+import { useReducedMotionFlag } from '@/hooks/useMotion';
 import { useNotesStore } from '@/store/useNotesStore';
 import {
   highlightParts,
-  searchExcerpt,
+  searchMatch,
   searchResultTime,
   type NoteSearchFilter,
   type NoteSearchGroup,
 } from '@/lib/noteSearch';
+import { getNoteBodyTabLabel } from '@/lib/notes/noteBodyTabs';
 import { safeHaptics } from '@/lib/utils';
 import { alertMeetingNoteNotDeletable, confirmDestructive } from '@/lib/alerts';
 import type { Note } from '@/data';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useThemePalette } from '@/hooks/useThemePalette';
 
 function Highlighted({
   text,
@@ -60,14 +63,18 @@ function FilterChip({
   selected: boolean;
   onPress: () => void;
 }) {
+  const { isDark } = useThemePalette();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={({ pressed }) => [selected ? null : CARD_SHADOW, { opacity: pressed ? 0.7 : 1 }]}
+      style={({ pressed }) => [
+        selected || isDark ? null : CARD_SHADOW,
+        { borderCurve: 'continuous', opacity: pressed ? 0.7 : 1 },
+      ]}
       className={`h-8 justify-center rounded-full px-3.5 ${
-        selected ? 'bg-[#111113]' : 'bg-secondarySystemGroupedBackground'
+        selected ? 'bg-brand' : 'border border-border-default bg-surface-primary'
       }`}
     >
       <Text className={`text-[13px] font-semibold ${selected ? 'text-white' : 'text-label'}`}>
@@ -79,6 +86,7 @@ function FilterChip({
 
 function ResultRow({
   note,
+  transcriptExcerpt,
   group,
   query,
   folderName,
@@ -86,6 +94,7 @@ function ResultRow({
   onMove,
 }: {
   note: Note;
+  transcriptExcerpt: string | null;
   group: NoteSearchGroup['key'];
   query: string;
   folderName: string | undefined;
@@ -93,7 +102,12 @@ function ResultRow({
   onMove: () => void;
 }) {
   const kind = note.noteType === 'meeting' ? 'Meeting' : (folderName ?? 'Note');
-  const excerpt = searchExcerpt(note.content, query);
+  const { source, excerpt } = searchMatch(note, transcriptExcerpt, query);
+  // The note's own text needs no label; a summary or transcript is named as its tab is.
+  const sourceLabel =
+    source === 'enhanced' || source === 'transcript'
+      ? getNoteBodyTabLabel(source, { contentIsTranscript: false })
+      : null;
   // Swipe for Move and Delete and long-press for Move, as on the notes list's rows.
   return (
     <SwipeableCard inset onDelete={onDelete} onMove={onMove}>
@@ -116,6 +130,7 @@ function ResultRow({
         />
         <Text className="text-[13px] text-secondaryLabel" numberOfLines={1}>
           {`${kind} · ${searchResultTime(note, group)}`}
+          {sourceLabel ? ` · ${sourceLabel}` : ''}
           {excerpt ? ' · “' : ''}
           {excerpt
             ? highlightParts(excerpt, query).map((part, i) =>
@@ -140,7 +155,23 @@ function ResultRow({
  * once; chips narrow the results to meetings, other notes, or the folder search was opened from.
  */
 export default function NoteSearchScreen() {
+  const { isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
   const insets = useSafeAreaInsets();
+  const chipsEntrance = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      chipsEntrance.setValue(1);
+      return;
+    }
+    Animated.timing(chipsEntrance, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [chipsEntrance, reducedMotion]);
   const params = useLocalSearchParams<{ folderId?: string }>();
   const folderId = params.folderId ? Number(params.folderId) : null;
   const [query, setQuery] = useState('');
@@ -148,7 +179,7 @@ export default function NoteSearchScreen() {
   const folders = useNotesStore((state) => state.folders);
   const spaceFolders = useNotesStore((state) => state.spaceFolders);
   const deleteNote = useNotesStore((state) => state.deleteNote);
-  const { groups, isSearching } = useNoteSearch(query, filter, folderId);
+  const { groups, transcriptExcerpts, isSearching } = useNoteSearch(query, filter, folderId);
   // Each note resolves its own space and Private workspace once picked, so these only stand in
   // until then.
   const move = useMoveNote({ scopeSpaceId: null, targetFolders: folders, excludeFolderId: null });
@@ -197,7 +228,7 @@ export default function NoteSearchScreen() {
   return (
     <View className="flex-1 bg-systemBackground">
       <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
-        <View className="min-h-[44px] flex-row items-center gap-3">
+        <View className="min-h-[44px] flex-row items-center gap-2.5">
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -205,33 +236,43 @@ export default function NoteSearchScreen() {
             accessibilityLabel="Search notes"
             autoFocus
           />
-          <GlassIconButton
-            size={SEARCH_FIELD_HEIGHT}
-            accessibilityLabel="Close search"
-            onPress={close}
-          >
+          <GlassIconButton accessibilityLabel="Close search" onPress={close}>
             <SystemIcon name="xmark" mdName="X" size={14} color="label" />
           </GlassIconButton>
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          className="mt-3 grow-0"
-          contentContainerStyle={{ gap: 8 }}
+        <Animated.View
+          style={{
+            opacity: chipsEntrance,
+            transform: [
+              {
+                translateY: chipsEntrance.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-6, 0],
+                }),
+              },
+            ],
+          }}
         >
-          {chips.map((chip) => (
-            <FilterChip
-              key={chip.id}
-              label={chip.label}
-              selected={filter === chip.id}
-              onPress={() => {
-                safeHaptics('selection');
-                setFilter(chip.id);
-              }}
-            />
-          ))}
-        </ScrollView>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            className="mt-3 grow-0"
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {chips.map((chip) => (
+              <FilterChip
+                key={chip.id}
+                label={chip.label}
+                selected={filter === chip.id}
+                onPress={() => {
+                  safeHaptics('selection');
+                  setFilter(chip.id);
+                }}
+              />
+            ))}
+          </ScrollView>
+        </Animated.View>
       </View>
 
       <ScrollView
@@ -256,24 +297,33 @@ export default function NoteSearchScreen() {
                 {group.label}
               </Text>
               <View
-                style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-                className="mx-4 overflow-hidden rounded-2xl bg-secondarySystemGroupedBackground"
+                style={[
+                  { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
+                  !isDark && CARD_SHADOW,
+                ]}
+                className="mx-4 bg-surface-primary"
               >
-                {group.notes.map((note, i) => (
-                  <View key={note.id}>
-                    {i > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
-                    <ResultRow
-                      note={note}
-                      group={group.key}
-                      query={query}
-                      folderName={
-                        note.folderId != null ? folderNames.get(note.folderId) : undefined
-                      }
-                      onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
-                      onMove={() => move.open(note.id)}
-                    />
-                  </View>
-                ))}
+                <View
+                  style={{ borderCurve: 'continuous' }}
+                  className="overflow-hidden rounded-[16px] border border-border-default"
+                >
+                  {group.notes.map((note, i) => (
+                    <View key={note.id}>
+                      {i > 0 ? <View className="ml-4 h-px bg-border-default" /> : null}
+                      <ResultRow
+                        note={note}
+                        transcriptExcerpt={transcriptExcerpts.get(note.id) ?? null}
+                        group={group.key}
+                        query={query}
+                        folderName={
+                          note.folderId != null ? folderNames.get(note.folderId) : undefined
+                        }
+                        onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
+                        onMove={() => move.open(note.id)}
+                      />
+                    </View>
+                  ))}
+                </View>
               </View>
             </View>
           ))

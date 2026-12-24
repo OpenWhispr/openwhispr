@@ -2,6 +2,11 @@
 
 Native iOS and Android companion app for [OpenWhispr](https://openwhispr.com). Fast on-device or cloud transcription, AI-powered cleanup, notes, and a system-wide dictation keyboard.
 
+Both apps are live:
+
+- **iOS** — [OpenWhispr on the App Store](https://apps.apple.com/us/app/openwhispr-voice-to-text/id6763804420)
+- **Android** — [OpenWhispr on Google Play](https://play.google.com/store/apps/details?id=com.gizmolabs.openwhispr)
+
 The mobile app lives in the main [`OpenWhispr/openwhispr`](https://github.com/OpenWhispr/openwhispr) repository under `openwhispr-mobile/`. It currently remains self-contained, with its own dependencies, lockfile, CI checks, and release process. Run all mobile commands from this directory.
 
 ## Highlights
@@ -28,8 +33,8 @@ Expo SDK 58 · React 19 · expo-router (NativeTabs) · NativeWind · Zustand · 
 
 ## Platform status
 
-- **iOS** is the active release target. The keyboard extension and several native features require a development build; they do not run in Expo Go.
-- **Android** can be built locally from the checked-in source, but native Android build and release validation are not yet part of CI.
+- **iOS** is live on the App Store. The keyboard extension and several native features require a development build; they do not run in Expo Go.
+- **Android** is live on Google Play. Releases are built from the [`android/beta`](https://github.com/OpenWhispr/openwhispr/tree/android/beta) branch. It can be built locally from the checked-in source, but native Android build and release validation are not yet part of CI.
 
 ## Quick start
 

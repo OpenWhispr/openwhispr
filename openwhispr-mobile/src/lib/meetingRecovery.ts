@@ -7,9 +7,11 @@ import { notesRepository } from '@/data';
 import { calendarEventKeyFromNote } from '@/lib/calendar/upcomingMeetings';
 import { activeMeetingNoteId } from '@/lib/notes/activeMeeting';
 import { discardEmptyRecording } from '@/lib/notes/wavRange';
+import { sweepStaleRecorderFiles } from '@/lib/recorderFileSweep';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import { tryParseNoteTimestamp } from '@/lib/parseNoteTimestamp';
+import { isSummaryInProgress } from '@/lib/notes/summaryStatus';
 import { Sentry } from '@/lib/sentry';
 import {
   clearPendingBackfill,
@@ -32,6 +34,7 @@ import type { TranscriptionStatus } from '@/types';
 import { LivePCMStreaming } from '../../modules/live-pcm-streaming/src';
 
 export const MEETING_RESUME_MARKER_PREFIX = 'meetingResumeAttempted:';
+export const MEETING_SUMMARY_RESUME_MARKER_PREFIX = 'meetingSummaryResumeAttempted:';
 
 const RUNTIME_STARTED_AT_MS = Date.now();
 
@@ -73,8 +76,13 @@ export interface MeetingRecoveryDeps {
   hasTranscript(noteId: number): boolean;
   /** Reopens the note as done with its saved segments. Synchronous so a short background launch still lands it. */
   keepTranscript(noteId: number): void;
-  /** Title and AI summary for a note whose transcript was kept. */
-  finishNotes(noteId: number): Promise<void>;
+  /**
+   * Title and AI summary for a note whose transcript was kept, or whose summary pass the last
+   * process never finished.
+   */
+  finishNotes(noteId: number, options?: { onStart?: () => void }): Promise<void>;
+  /** Marks a summary that crashed its recovery attempt as failed so the note offers Retry. */
+  markSummaryFailed?(noteId: number): void;
   /** Fixes the header of a recording cut off by a kill; false when it is missing or unusable. */
   repairRecording(uri: string): Promise<boolean>;
   recordingUri(noteId: number): string;
@@ -437,6 +445,7 @@ async function recoverOrphan(
  *   that still owes audio from its recording gets it transcribed when online, as does a meeting
  *   whose whole recording waits for the connection (killed mid-upload included).
  * - Any other done meeting's recording is deleted: a processed meeting keeps no audio.
+ * - A done meeting whose title and summary pass was cut off gets it run again.
  *
  * Safe to run twice; one note's failure never stops the others.
  */
@@ -466,6 +475,49 @@ export async function recoverOrphanedMeetings(deps: MeetingRecoveryDeps): Promis
       await attempt(deps, note.id, () => recoverOrphan(note, pendingBackfills, backfills, deps));
     } finally {
       notesInLaunchRecovery.delete(note.id);
+    }
+  }
+
+  // Read at launch, so these marks are the last process's: a summary Stop left on its way when
+  // the app died. Their transcripts are done, so nothing here needs the recording. One that
+  // failed keeps its Retry.
+  const orphanIds = new Set(orphans.map((note) => note.id));
+  const unfinishedSummaries = notes.filter(
+    (note) =>
+      note.noteType === 'meeting' &&
+      note.transcriptionStatus === 'done' &&
+      isSummaryInProgress(note.summaryStatus) &&
+      !orphanIds.has(note.id),
+  );
+  if (unfinishedSummaries.length > 0) {
+    // An on-device summary started in the background would be suspended.
+    await deps.waitUntilActive();
+    for (const note of unfinishedSummaries) {
+      const markerKey = `${MEETING_SUMMARY_RESUME_MARKER_PREFIX}${note.id}`;
+      // Re-read after awaiting orphans/active: sync, a manual action, or delete may have settled it.
+      const current = deps.getNote(note.id);
+      if (
+        !current ||
+        current.deletedAt != null ||
+        current.transcriptionStatus !== 'done' ||
+        !isSummaryInProgress(current.summaryStatus)
+      ) {
+        if (deps.storage.getItem(markerKey) != null) deps.storage.removeItem(markerKey);
+        continue;
+      }
+      if (deps.storage.getItem(markerKey) != null) {
+        deps.storage.removeItem(markerKey);
+        deps.markSummaryFailed?.(note.id);
+        continue;
+      }
+      let markerSet = false;
+      const markAttempt = (): void => {
+        if (markerSet) return;
+        markerSet = true;
+        deps.storage.setItem(markerKey, '1');
+      };
+      await attempt(deps, note.id, () => deps.finishNotes(note.id, { onStart: markAttempt }));
+      if (markerSet) deps.storage.removeItem(markerKey);
     }
   }
 
@@ -675,6 +727,7 @@ type RecoveryRepository = Pick<
   | 'getSegments'
   | 'getSpeakers'
   | 'restoreMeetingRecordingPath'
+  | 'setSummaryStatus'
   | 'updateNoteMeta'
 >;
 
@@ -732,7 +785,12 @@ export function createMeetingRecoveryDeps(input: {
     waitUntilActive: () => waitForAppActive(AppState),
     hasTranscript: (noteId) => repository.getSegments(noteId).length > 0,
     keepTranscript: (noteId) => useNotesStore.getState().keepCloudMeetingTranscript(noteId),
-    finishNotes: (noteId) => useNotesStore.getState().finishRecoveredMeetingNotes(noteId),
+    finishNotes: (noteId, options) =>
+      useNotesStore.getState().finishRecoveredMeetingNotes(noteId, options),
+    markSummaryFailed: (noteId) => {
+      repository.setSummaryStatus(noteId, 'failed');
+      useNotesStore.getState().loadNotes();
+    },
     resume: (noteId) =>
       useNotesStore
         .getState()
@@ -816,6 +874,9 @@ export function startMeetingRecoveryOnce(): void {
     // Without it, a return to the app still resumes the work.
     reportRecoveryError(error);
   }
+  // Recorder files a killed app left in Caches; nothing reads them again.
+  sweepStaleRecorderFiles();
+
   // A recording found again can make its meeting resumable, so this runs first.
   const repaired: Promise<number[]> = directory
     ? repairMeetingRecordings(createMeetingRecordingRepairDeps(directory, notesRepository)).catch(

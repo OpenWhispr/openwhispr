@@ -5,11 +5,14 @@ const { createSessionOwners } = require("./harness/sessionOwners");
 const { withDevicePolicy } = require("./harness/devicePolicy");
 const { readSource } = require("./harness/sourceText");
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
+
+const { createQuitSave, SAVE_LIMIT_MS } = require("../../src/helpers/quitSave");
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
@@ -70,6 +73,9 @@ const electronStub = {
 
 Module._load = function loadWithElectronStub(request, parent, isMain) {
   if (request === "electron") return electronStub;
+  if (parent?.filename === handlersModulePath && request === "./annotateDelivery") {
+    return { annotateTempDirs: () => [path.join(userData, "openwhispr-annotate")] };
+  }
   if (parent?.filename === handlersModulePath && request === "./tokenStore") {
     return {
       get: () => tokenState.token,
@@ -251,6 +257,7 @@ test.before(() => {
 });
 
 test.after(() => {
+  disposeIpcServices(target);
   Module._load = originalLoad;
   fs.rmSync(userData, { recursive: true, force: true });
 });
@@ -293,6 +300,11 @@ test.afterEach(async () => {
 });
 
 const invoke = (channel, ...args) => handlers.get(channel)({ sender: {} }, ...args);
+
+// Lets promises and immediates run without settle()'s own flush of the queued notes.
+async function turns() {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+}
 
 // Everything the handlers schedule: setImmediate work, then the batches.
 async function settle() {
@@ -364,6 +376,7 @@ const legacyNote = (id, title, folder, body) =>
 
 function dictationStartupSender() {
   // Each startup scenario represents a fresh app launch.
+  disposeIpcServices(target);
   registerHandlers();
   const sender = { mainFrame: {} };
   target.windowManager = { mainWindow: { webContents: sender, isDestroyed: () => false } };
@@ -1418,6 +1431,30 @@ for (const transition of ["account switch", "scope sign-out", "token sign-out"])
   });
 }
 
+const QUIT_NULLS = [
+  "registryLoader",
+  "disposeRegistryIpc",
+  "wakeRewarmTimer",
+  "whisperManager",
+  "authBridgeServer",
+  "cliBridge",
+  "hotkeyManager",
+  "globeKeyManager",
+  "windowsKeyManager",
+  "linuxKeyManager",
+  "meetingDetectionEngine",
+  "googleCalendarManager",
+  "microsoftCalendarManager",
+  "appleCalendarManager",
+  "calendarReminderScheduler",
+  "audioTapManager",
+  "linuxPortalAudioManager",
+  "windowsLoopbackAudioManager",
+  "meetingAecManager",
+  "textEditMonitor",
+  "managedDevicePolicy",
+];
+
 function mockQuitRequire(closeMediaPlayer) {
   return (name) => {
     assert.equal(name, "./src/helpers/mediaPlayer", "unexpected shutdown dependency");
@@ -1425,8 +1462,26 @@ function mockQuitRequire(closeMediaPlayer) {
   };
 }
 
-for (const mode of ["normal", "update", "held delete"]) {
+// main.js's own wiring, over the page a test gives its windowManager.
+function quitSaveFor(context, response) {
+  return createQuitSave({
+    getPage: () => context.windowManager?.controlPanelWindow ?? null,
+    canSave: () => true,
+    showMessageBox: async () => ({ response }),
+    t: (key) => key,
+    onStay: () => {},
+  });
+}
+
+const QUIT_HOOKS = {
+  "held delete": "commitHeldSpaceDeletes",
+  "unsaved note edit": "savePendingNoteEdits",
+  "live transcript": "saveLiveTranscript",
+};
+
+for (const mode of ["normal", "update", ...Object.keys(QUIT_HOOKS)]) {
   const updating = mode === "update";
+  const quitHook = QUIT_HOOKS[mode];
   // Every quit, an update's included, also ends a live meeting as app-quit in
   // the audit log while its windows are still open.
   test(`${mode} quit synchronously drains queued and deferred note writes once and closes the audit session`, async (t) => {
@@ -1447,100 +1502,237 @@ for (const mode of ["normal", "update", "held delete"]) {
     );
     const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
     const callbacks = new Map();
+    // Everything the shutdown does, in order, beside the held save.
+    const order = [];
     let prevented = false;
     let exited = false;
     let bodyAtExit;
     let auditCloses = 0;
-    const closeMediaPlayer = t.mock.fn();
+    let saved = false;
+    let releaseSave;
+    const saveHeld = new Promise((resolve) => {
+      releaseSave = resolve;
+    });
+    // A quit left waiting by a failed assertion would hold up the next test's.
+    t.after(async () => {
+      releaseSave();
+      await turns();
+    });
+    const closeMediaPlayer = t.mock.fn(() => order.push("teardown"));
+    const flushNoteFiles = target._noteFilesSync.flushSync;
+    t.mock.method(target._noteFilesSync, "flushSync", () => {
+      order.push("drain");
+      flushNoteFiles();
+    });
     const context = {
       require: mockQuitRequire(closeMediaPlayer),
       app: {
         on: (event, callback) => callbacks.set(event, callback),
+        quit: () => quit(),
         exit: () => {
+          order.push("exit");
           exited = true;
           bodyAtExit = fs.readFileSync(fileOf(103), "utf8");
         },
       },
       ipcHandlers: target,
-      sidecarRegistry: { shutdownAll: async () => {} },
+      sidecarRegistry: { shutdownAll: async () => order.push("sidecars") },
       meetingAuditLog: {
         closeOpenSession: async () => {
+          order.push("audit");
           auditCloses++;
         },
       },
       updateManager: { isQuittingForUpdate: updating, cleanup: () => {} },
-      windowManager:
-        mode === "held delete"
-          ? {
-              controlPanelWindow: {
-                webContents: {
-                  executeJavaScript: async () => {
-                    await Promise.resolve();
-                    target.noteFiles.writeNote({
-                      ...db.getNote(103),
-                      content: "body from held delete",
-                    });
-                  },
-                },
+      windowManager: quitHook
+        ? {
+            controlPanelWindow: {
+              isVisible: () => true,
+              isMinimized: () => false,
+              webContents: {
+                isCrashed: () => false,
+                isLoadingMainFrame: () => false,
+                executeJavaScript: async (script) =>
+                  require("node:vm").runInNewContext(script, {
+                    window: {
+                      [quitHook]: async () => {
+                        if (saved) return;
+                        saved = true;
+                        await saveHeld;
+                        target.noteFiles.writeNote({
+                          ...db.getNote(103),
+                          content: `body from ${mode}`,
+                        });
+                        order.push("saved");
+                      },
+                    },
+                  }),
               },
-            }
-          : null,
+            },
+          }
+        : null,
       isLiveWindow: (window) => Boolean(window),
+      // A held save has to outlast the time limit's timer, so that one never fires here.
       setTimeout: (callback) => {
-        callback();
+        if (!quitHook) callback();
       },
       clearTimeout: () => {},
       globalShortcut: { unregisterAll: () => {} },
       clearPendingNoteDeepLink: () => {},
     };
-    for (const name of [
-      "registryLoader",
-      "disposeRegistryIpc",
-      "wakeRewarmTimer",
-      "whisperManager",
-      "authBridgeServer",
-      "cliBridge",
-      "hotkeyManager",
-      "globeKeyManager",
-      "windowsKeyManager",
-      "linuxKeyManager",
-      "meetingDetectionEngine",
-      "googleCalendarManager",
-      "microsoftCalendarManager",
-      "appleCalendarManager",
-      "calendarReminderScheduler",
-      "audioTapManager",
-      "linuxPortalAudioManager",
-      "windowsLoopbackAudioManager",
-      "meetingAecManager",
-      "textEditMonitor",
-      "managedDevicePolicy",
-    ])
-      context[name] = null;
+    for (const name of QUIT_NULLS) context[name] = null;
     target._cleanupTextEditMonitor = () => {};
+    context.quitSave = quitSaveFor(context);
     require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
-    callbacks.get("before-quit")({
-      preventDefault: () => {
-        prevented = true;
-      },
-    });
+    const quit = () =>
+      callbacks.get("before-quit")({
+        preventDefault: () => {
+          prevented = true;
+        },
+      });
+    quit();
+    // An unsaved edit or transcript holds the shutdown back until it is stored.
+    const savesFirst = quitHook && mode !== "held delete";
+    if (savesFirst) {
+      await turns();
+      assert.deepEqual(order, [], "nothing is shut down before the save");
+      assert.doesNotMatch(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
+      releaseSave();
+    }
+    if (quitHook) await turns();
+    // Read before settle(), which writes the queued notes itself.
     assert.match(fs.readFileSync(fileOf(100), "utf8"), /body at quit$/);
     assert.match(fs.readFileSync(fileOf(101), "utf8"), /local body at quit$/);
     if (updating) assert.equal(auditCloses, 1);
     const recordsAtQuit = records;
     await settle();
+    if (quitHook && !savesFirst) {
+      assert.equal(exited, false, "the app waits for the save");
+      releaseSave();
+      await settle();
+    }
     assert.equal(auditCloses, 1);
     assert.equal(closeMediaPlayer.mock.callCount(), 1);
     assert.equal(
       records,
-      recordsAtQuit + (mode === "held delete" ? 1 : 0),
+      recordsAtQuit + (quitHook && !savesFirst ? 1 : 0),
       "scheduled immediates do not write twice after the drain"
     );
     assert.equal(prevented, !updating);
     assert.equal(exited, !updating);
-    if (mode === "held delete") assert.match(bodyAtExit, /body from held delete$/);
+    const shutdown = ["drain", "teardown", "sidecars", "audit"];
+    if (updating) assert.deepEqual(order.slice(0, 4), ["audit", "drain", "teardown", "sidecars"]);
+    else if (savesFirst) assert.deepEqual(order.slice(0, 5), ["saved", ...shutdown]);
+    else assert.deepEqual(order.slice(0, 4), shutdown);
+    if (!updating)
+      assert.deepEqual(order.slice(-2), ["drain", "exit"], "the last writes land first");
+    if (quitHook) assert.ok(bodyAtExit.endsWith(`body from ${mode}`));
   });
 }
+
+test("quit asks about a page that never answers, and a second quit meanwhile changes nothing", async (t) => {
+  const source = readSource("main.js");
+  const listener = source.slice(
+    source.indexOf("  let isShuttingDown = false;"),
+    source.indexOf("\n}\n\nfunction performSyncTeardown")
+  );
+  const teardown = source.slice(source.indexOf("function performSyncTeardown()"));
+  const callbacks = new Map();
+  const timers = [];
+  let exits = 0;
+  let prevented = 0;
+  const context = {
+    require: mockQuitRequire(t.mock.fn()),
+    app: {
+      on: (event, callback) => callbacks.set(event, callback),
+      quit: () => quit(),
+      exit: () => exits++,
+    },
+    ipcHandlers: {
+      _noteFilesSync: { flushSync: () => {} },
+      _cleanupTextEditMonitor: () => {},
+    },
+    sidecarRegistry: { shutdownAll: async () => {} },
+    meetingAuditLog: { closeOpenSession: async () => {} },
+    updateManager: { isQuittingForUpdate: false, cleanup: () => {} },
+    windowManager: {
+      controlPanelWindow: {
+        isVisible: () => true,
+        isMinimized: () => false,
+        webContents: {
+          isCrashed: () => false,
+          isLoadingMainFrame: () => false,
+          executeJavaScript: () => new Promise(() => {}),
+        },
+      },
+    },
+    isLiveWindow: (window) => Boolean(window),
+    setTimeout: (callback, ms) => timers.push({ callback, ms }),
+    clearTimeout: () => {},
+    globalShortcut: { unregisterAll: () => {} },
+    clearPendingNoteDeepLink: () => {},
+  };
+  for (const name of QUIT_NULLS) context[name] = null;
+  const pageLimits = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) =>
+    ms === SAVE_LIMIT_MS ? pageLimits.push(callback) : realSetTimeout(callback, ms, ...args)
+  );
+  let asked = 0;
+  context.quitSave = createQuitSave({
+    getPage: () => context.windowManager.controlPanelWindow,
+    canSave: () => true,
+    showMessageBox: async () => {
+      asked++;
+      return { response: 1 };
+    },
+    t: (key) => key,
+    onStay: () => {},
+  });
+  require("node:vm").runInNewContext(`${listener}\n${teardown}`, context);
+  const quit = () => callbacks.get("before-quit")({ preventDefault: () => prevented++ });
+
+  quit();
+  await settle();
+  assert.equal(exits, 0);
+  // An unprevented quit would close the windows while the page is still saving.
+  quit();
+  assert.equal(prevented, 2);
+  pageLimits.shift()();
+  await settle();
+  assert.equal(asked, 1);
+  quit();
+  for (const { callback, ms } of timers) if (ms <= 1500) callback();
+  await settle();
+  assert.equal(exits, 0);
+  pageLimits.shift()();
+  await settle();
+  assert.equal(exits, 1);
+  assert.equal(asked, 1, "the user already chose to quit");
+});
+
+test("a quit whose shutdown fails can be quit again", () => {
+  const source = readSource("main.js");
+  const listener = source.slice(
+    source.indexOf("  let isShuttingDown = false;"),
+    source.indexOf("\n}\n\nfunction performSyncTeardown")
+  );
+  const callbacks = new Map();
+  let prevented = 0;
+  require("node:vm").runInNewContext(listener, {
+    app: { on: (event, callback) => callbacks.set(event, callback) },
+    managedDevicePolicy: null,
+    updateManager: null,
+    quitSave: quitSaveFor({}),
+    performSyncTeardown: () => {
+      throw new Error("teardown failed");
+    },
+  });
+  const quit = () => callbacks.get("before-quit")({ preventDefault: () => prevented++ });
+  assert.throws(quit, /teardown failed/);
+  quit();
+  assert.equal(prevented, 1, "the second quit goes through");
+});
 
 test("before-quit stops in-flight meeting starts before closing the meeting audit log", async (t) => {
   const source = readSource("main.js");
@@ -1582,6 +1774,7 @@ test("before-quit stops in-flight meeting starts before closing the meeting audi
     },
     updateManager: { isQuittingForUpdate: false, cleanup: () => {} },
     windowManager: null,
+    quitSave: quitSaveFor({}),
     isLiveWindow: () => false,
     setTimeout: () => 0,
     clearTimeout: () => {},
@@ -1995,6 +2188,13 @@ for (const timing of ["before", "after"]) {
         await target.refreshEffectivePolicy();
         init.signal.throwIfAborted();
       }
+      // The account is gone once the server says so, even if the connection then drops.
+      if (url.endsWith("/api/auth/delete-account"))
+        return new Response(
+          new ReadableStream({
+            start: (body) => body.error(new Error("net::ERR_CONNECTION_RESET")),
+          })
+        );
       return Response.json({ success: true });
     });
     const remote = await invoke("cloud-api-request", {

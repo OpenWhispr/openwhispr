@@ -36,6 +36,9 @@ export async function pullNotes(checkpoint: SyncCheckpoint = uncheckedSync): Pro
       notesRepository.applyRemoteNote(r, resolveFolder);
       if (r.updated_at > maxUpdatedAt) maxUpdatedAt = r.updated_at;
     }
+    // Saved page by page, so a first sync cut short resumes here instead of at the start.
+    // The saved time alone re-reads the rows that share it, which applying twice leaves as is.
+    if (maxUpdatedAt) notesRepository.setSyncState(NOTES_CURSOR_KEY, maxUpdatedAt);
     // A short page always means done; hasMore saves one request when the
     // total is an exact multiple of the page size.
     if (notes.length < PAGE_SIZE || hasMore === false) break;
@@ -43,6 +46,4 @@ export async function pullNotes(checkpoint: SyncCheckpoint = uncheckedSync): Pro
     cursor = last.updated_at;
     cursorId = last.id;
   }
-
-  if (maxUpdatedAt) notesRepository.setSyncState(NOTES_CURSOR_KEY, maxUpdatedAt);
 }

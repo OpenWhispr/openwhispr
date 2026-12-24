@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, AppState, Platform } from 'react-native';
-import { getNotificationStatus } from '@/lib/notifications';
+import { getNotificationStatus, requestNotifications } from '@/lib/notifications';
 import {
   PARTIAL_CAPTURE_TITLE,
   meetingCaptureAlert,
@@ -76,6 +76,65 @@ export async function cancelCapturePausedNotification(id: string | null): Promis
   } catch {
     // Never delivered, or already dismissed.
   }
+}
+
+/**
+ * Return the inline explanation's Continue action only for the meeting that read the permission.
+ * Stop and cloud refusal can precede effect cleanup, so both the read and tap check the live session.
+ */
+export function useCapturePausedPermission(isCurrent: (() => boolean) | null): (() => void) | null {
+  const [offer, setOffer] = useState<{
+    owner: () => boolean;
+    onContinue: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isCurrent || Platform.OS !== 'ios') return;
+    let finished = false;
+    let foreground = false;
+    let revision = 0;
+
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      subscription.remove();
+      setOffer(null);
+    };
+
+    const refresh = (): void => {
+      const active = AppState.currentState === 'active';
+      if (finished || foreground === active || !isCurrent()) return;
+      foreground = active;
+      const read = ++revision;
+      if (!active) {
+        setOffer(null);
+        return;
+      }
+      // A trip to Settings can change the decision even if the read resolves back in the app.
+      const valid = (): boolean =>
+        !finished && read === revision && AppState.currentState === 'active' && isCurrent();
+      getNotificationStatus()
+        .then((status) => {
+          if (!valid()) return;
+          if (status !== 'undetermined') return finish();
+          setOffer({
+            owner: isCurrent,
+            onContinue: () => {
+              if (!valid()) return;
+              finish();
+              requestNotifications().catch(() => undefined);
+            },
+          });
+        })
+        .catch(() => undefined);
+    };
+
+    const subscription = AppState.addEventListener('change', refresh);
+    refresh();
+    return finish;
+  }, [isCurrent]);
+
+  return offer?.owner === isCurrent ? offer.onContinue : null;
 }
 
 /**

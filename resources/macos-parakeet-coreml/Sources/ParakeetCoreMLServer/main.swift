@@ -1,14 +1,18 @@
+import Accelerate
 @preconcurrency import CoreML
 import Darwin
 import FluidAudio
 import Foundation
 
 // Loopback HTTP sidecar for macOS Apple Silicon CoreML/ANE Parakeet & Orukeet inference.
-// Protocol:
-//   GET  /health                             -> 200 {"status":"ok","engine":"coreml-ane","version":"..."}
-//   POST /transcribe?language=<code>         -> body: raw 16kHz mono Float32LE PCM
-//                                            -> 200 {"text":"...","processingMs":...}
-// Prints "Listening on: 127.0.0.1:<port>" to stderr once the model is loaded and ready.
+// Prints "Listening on: 127.0.0.1:<port>" to stderr once the model is loaded and warm.
+
+private let minimumDecodeSamples = 8_000
+private let silenceRmsThreshold: Float = 0.0001
+private let emptyDecodeRetryRmsThreshold: Float = 0.001
+private let warmupCooldownSeconds: CFAbsoluteTime = 1.2
+private let sessionTtlSeconds: CFAbsoluteTime = 300.0
+private let maxCachedSessions = 2
 
 private func logErr(_ msg: String) {
     let line = msg + "\n"
@@ -99,9 +103,159 @@ private enum LoadedBackend {
     case unified(manager: UnifiedAsrManager)
 }
 
-// Serializes CoreML/ANE inference safely across concurrent HTTP connections.
+private enum AudioInputError: LocalizedError {
+    case invalidWavHeader
+    case unsupportedWavFormat
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidWavHeader:
+            return "Invalid WAV container"
+        case .unsupportedWavFormat:
+            return "Unsupported WAV format (expected 16kHz mono PCM16)"
+        }
+    }
+}
+
+private func extractSamplesFromWav(_ data: Data) throws -> [Float] {
+    guard data.count >= 44 else { throw AudioInputError.invalidWavHeader }
+    return try data.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+            return []
+        }
+        func u16(_ offset: Int) -> UInt16 {
+            var v: UInt16 = 0
+            memcpy(&v, base.advanced(by: offset), 2)
+            return UInt16(littleEndian: v)
+        }
+        func u32(_ offset: Int) -> UInt32 {
+            var v: UInt32 = 0
+            memcpy(&v, base.advanced(by: offset), 4)
+            return UInt32(littleEndian: v)
+        }
+        guard u32(0) == 0x46464952, u32(8) == 0x45564157 else {
+            throw AudioInputError.invalidWavHeader
+        }
+
+        var offset = 12
+        var foundFmt = false
+        var dataOffset = -1
+        var dataSize = 0
+
+        while offset <= data.count - 8 {
+            let chunkId = u32(offset)
+            let chunkSize = Int(u32(offset + 4))
+            let payloadOffset = offset + 8
+            if chunkId == 0x20746d66 {
+                guard payloadOffset + 16 <= data.count else {
+                    throw AudioInputError.invalidWavHeader
+                }
+                let audioFormat = u16(payloadOffset)
+                let channels = u16(payloadOffset + 2)
+                let sampleRate = u32(payloadOffset + 4)
+                let bitsPerSample = u16(payloadOffset + 14)
+                guard audioFormat == 1, channels == 1, sampleRate == 16000, bitsPerSample == 16 else {
+                    throw AudioInputError.unsupportedWavFormat
+                }
+                foundFmt = true
+                if dataOffset >= 0 { break }
+            } else if chunkId == 0x61746164 {
+                dataOffset = payloadOffset
+                dataSize = max(0, min(chunkSize, data.count - payloadOffset))
+                if foundFmt { break }
+            }
+            guard chunkSize >= 0 else { throw AudioInputError.invalidWavHeader }
+            let padded = chunkSize + (chunkSize & 1)
+            if payloadOffset > data.count - padded { break }
+            offset = payloadOffset + padded
+        }
+
+        guard foundFmt, dataOffset >= 0 else {
+            throw AudioInputError.invalidWavHeader
+        }
+        let sampleCount = dataSize / 2
+        guard sampleCount > 0 else { return [] }
+
+        let srcPtr = base.advanced(by: dataOffset)
+        if (Int(bitPattern: srcPtr) & 1) != 0 {
+            var aligned = [Int16](repeating: 0, count: sampleCount)
+            aligned.withUnsafeMutableBytes { dst in
+                if let dstBase = dst.baseAddress {
+                    memcpy(dstBase, srcPtr, sampleCount * 2)
+                }
+            }
+            return [Float](unsafeUninitializedCapacity: sampleCount) { outBuf, initializedCount in
+                aligned.withUnsafeBufferPointer { intBuf in
+                    vDSP_vflt16(intBuf.baseAddress!, 1, outBuf.baseAddress!, 1, vDSP_Length(sampleCount))
+                }
+                var scale: Float = 32768.0
+                vDSP_vsdiv(outBuf.baseAddress!, 1, &scale, outBuf.baseAddress!, 1, vDSP_Length(sampleCount))
+                initializedCount = sampleCount
+            }
+        }
+
+        return [Float](unsafeUninitializedCapacity: sampleCount) { outBuf, initializedCount in
+            let int16Ptr = UnsafeRawPointer(srcPtr).assumingMemoryBound(to: Int16.self)
+            vDSP_vflt16(int16Ptr, 1, outBuf.baseAddress!, 1, vDSP_Length(sampleCount))
+            var scale: Float = 32768.0
+            vDSP_vsdiv(outBuf.baseAddress!, 1, &scale, outBuf.baseAddress!, 1, vDSP_Length(sampleCount))
+            initializedCount = sampleCount
+        }
+    }
+}
+
+private func extractSamplesFromFloat32(_ pcmData: Data) -> [Float] {
+    let sampleCount = pcmData.count / MemoryLayout<Float>.size
+    guard sampleCount > 0 else { return [] }
+    return [Float](unsafeUninitializedCapacity: sampleCount) { outBuf, initializedCount in
+        pcmData.withUnsafeBytes { rawBuf in
+            if let src = rawBuf.baseAddress, let dst = outBuf.baseAddress {
+                memcpy(dst, src, sampleCount * MemoryLayout<Float>.size)
+            }
+        }
+        initializedCount = sampleCount
+    }
+}
+
+private func computeSamplesRms(_ samples: [Float]) -> Float {
+    guard !samples.isEmpty else { return 0 }
+    var rms: Float = 0
+    samples.withUnsafeBufferPointer { buf in
+        vDSP_rmsqv(buf.baseAddress!, 1, &rms, vDSP_Length(buf.count))
+    }
+    return rms
+}
+
+// Strict FIFO queue so warm-up or window-cache passes never interleave with final transcription
+// across Swift actor suspension points.
+private actor SerialQueue {
+    private var tail: Task<Void, Never>?
+
+    func run<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let previous = tail
+        let task = Task(priority: .userInitiated) { () async throws -> T in
+            await previous?.value
+            return try await work()
+        }
+        tail = Task(priority: .userInitiated) { _ = try? await task.value }
+        return try await task.value
+    }
+}
+
+private struct SessionEntry {
+    let context: BatchWindowReuseContext
+    var lastUsedAt: CFAbsoluteTime
+}
+
 private actor TranscriberEngine {
+    private static let emptyTranscriptBody = Data("{\"text\":\"\",\"processingMs\":0}".utf8)
+    private static let warmCachedBody = Data("{\"status\":\"warm\",\"cached\":true}".utf8)
+
     private let backend: LoadedBackend
+    private let serial = SerialQueue()
+    private var activeRequests = 0
+    private var lastInferenceEndedAt: CFAbsoluteTime = 0
+    private var sessions: [String: SessionEntry] = [:]
     nonisolated let healthBody: Data
 
     init(backend: LoadedBackend, versionLabel: String) {
@@ -115,49 +269,185 @@ private actor TranscriberEngine {
             (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"status\":\"ok\"}".utf8)
     }
 
-    func transcribe(pcmData: Data, languageHint: String?) async throws -> Data {
-        let sampleCount = pcmData.count / MemoryLayout<Float>.size
-        guard sampleCount > 0 else {
-            let obj: [String: Any] = ["text": "", "processingMs": 0]
-            return try JSONSerialization.data(withJSONObject: obj)
-        }
+    private func pruneSessions(now: CFAbsoluteTime) {
+        sessions = sessions.filter { now - $0.value.lastUsedAt <= sessionTtlSeconds }
+    }
 
-        let samples: [Float] = pcmData.withUnsafeBytes { rawBuf in
-            let floats = rawBuf.bindMemory(to: Float.self)
-            return Array(floats.prefix(sampleCount))
+    private func sessionContext(for sessionId: String?) -> BatchWindowReuseContext? {
+        guard let sessionId, !sessionId.isEmpty else { return nil }
+        let now = CFAbsoluteTimeGetCurrent()
+        pruneSessions(now: now)
+        if var existing = sessions[sessionId] {
+            existing.lastUsedAt = now
+            sessions[sessionId] = existing
+            return existing.context
         }
+        if sessions.count >= maxCachedSessions,
+            let oldestKey = sessions.min(by: { $0.value.lastUsedAt < $1.value.lastUsedAt })?.key
+        {
+            sessions.removeValue(forKey: oldestKey)
+        }
+        let context = BatchWindowReuseContext(maximumEntries: 16)
+        sessions[sessionId] = SessionEntry(context: context, lastUsedAt: now)
+        return context
+    }
 
+    func removeSession(_ sessionId: String?) {
+        guard let sessionId, !sessionId.isEmpty else { return }
+        sessions.removeValue(forKey: sessionId)
+    }
+
+    private func shouldSkipWarmup() -> Bool {
+        activeRequests > 0 || (CFAbsoluteTimeGetCurrent() - lastInferenceEndedAt) < warmupCooldownSeconds
+    }
+
+    private func markInferenceCompleted() {
+        lastInferenceEndedAt = CFAbsoluteTimeGetCurrent()
+    }
+
+    func warmUp(force: Bool = false) async -> Data {
+        if !force && shouldSkipWarmup() {
+            return Self.warmCachedBody
+        }
+        activeRequests += 1
+        defer { activeRequests -= 1 }
         let t0 = CFAbsoluteTimeGetCurrent()
-        let text: String
-        var tokenTimingsPayload: [[String: Any]]? = nil
-        switch backend {
-        case .tdt(let manager, let version, let supportsLanguageFilter):
-            var state = TdtDecoderState.make()
-            let language: Language? = (version == .v3 && supportsLanguageFilter)
-                ? languageHint.flatMap { Language(rawValue: $0) }
-                : nil
-            let result = try await manager.transcribe(samples, decoderState: &state, language: language)
-            text = result.text
-            if let timings = result.tokenTimings, !timings.isEmpty {
-                tokenTimingsPayload = timings.map { timing in
-                    [
-                        "token": timing.token,
-                        "startTime": timing.startTime,
-                        "endTime": timing.endTime,
-                    ]
-                }
+        let backend = self.backend
+        try? await serial.run {
+            if !force {
+                let warm = await self.isRecentlyWarm()
+                if warm { return }
             }
-        case .unified(let manager):
-            text = try await manager.transcribe(samples)
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical],
+                reason: "CoreML ANE warmup"
+            )
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            let silence = [Float](repeating: 0, count: minimumDecodeSamples)
+            switch backend {
+            case .tdt(let manager, let version, _):
+                var state = TdtDecoderState.make(decoderLayers: version.decoderLayers)
+                _ = try? await manager.transcribe(silence, decoderState: &state, language: nil)
+            case .unified(let manager):
+                _ = try? await manager.transcribe(silence)
+            }
+            await self.markInferenceCompleted()
         }
         let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
+        return Data("{\"status\":\"warm\",\"processingMs\":\(elapsedMs)}".utf8)
+    }
+
+    private func isRecentlyWarm() -> Bool {
+        (CFAbsoluteTimeGetCurrent() - lastInferenceEndedAt) < warmupCooldownSeconds
+    }
+
+    func transcribe(
+        body: Data,
+        isWavInput: Bool,
+        languageHint: String?,
+        includeTimings: Bool,
+        sessionId: String?,
+        closeSession: Bool,
+        cacheOnly: Bool
+    ) async throws -> Data {
+        defer {
+            if closeSession {
+                removeSession(sessionId)
+            }
+        }
+
+        let backend = self.backend
+        if cacheOnly, case .unified = backend {
+            return Self.emptyTranscriptBody
+        }
+
+        let rawSamples = isWavInput ? try extractSamplesFromWav(body) : extractSamplesFromFloat32(body)
+        guard !rawSamples.isEmpty else {
+            return Self.emptyTranscriptBody
+        }
+
+        let rms: Float? = isWavInput ? computeSamplesRms(rawSamples) : nil
+        if let rms, rms < silenceRmsThreshold {
+            return Self.emptyTranscriptBody
+        }
+
+        let samples =
+            rawSamples.count >= minimumDecodeSamples
+            ? rawSamples
+            : rawSamples + [Float](repeating: 0, count: minimumDecodeSamples - rawSamples.count)
+
+        let reuseContext: BatchWindowReuseContext?
+        if case .tdt = backend {
+            reuseContext = sessionContext(for: sessionId)
+        } else {
+            reuseContext = nil
+        }
+
+        activeRequests += 1
+        defer { activeRequests -= 1 }
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let decoded = try await serial.run { () -> (text: String, timings: [TokenTiming]?) in
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical],
+                reason: "CoreML speech transcription"
+            )
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+
+            func decodeOnce() async throws -> (text: String, timings: [TokenTiming]?) {
+                switch backend {
+                case .tdt(let manager, let version, let supportsLanguageFilter):
+                    var state = TdtDecoderState.make(decoderLayers: version.decoderLayers)
+                    let language: Language? =
+                        (version == .v3 && supportsLanguageFilter)
+                        ? languageHint.flatMap { Language(rawValue: $0) }
+                        : nil
+                    let result = try await manager.transcribe(
+                        samples,
+                        decoderState: &state,
+                        language: language,
+                        reuse: reuseContext
+                    )
+                    return (result.text, includeTimings ? result.tokenTimings : nil)
+                case .unified(let manager):
+                    if includeTimings {
+                        let result = try await manager.transcribeWithTimings(samples)
+                        return (result.text, result.tokenTimings)
+                    }
+                    let text = try await manager.transcribe(samples)
+                    return (text, nil)
+                }
+            }
+
+            var out = try await decodeOnce()
+            if !cacheOnly,
+                let rms,
+                rms >= emptyDecodeRetryRmsThreshold,
+                out.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                out = try await decodeOnce()
+            }
+            await self.markInferenceCompleted()
+            return out
+        }
+
+        let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
+        if cacheOnly {
+            return Data("{\"text\":\"\",\"processingMs\":\(elapsedMs)}".utf8)
+        }
 
         var obj: [String: Any] = [
-            "text": text,
+            "text": decoded.text,
             "processingMs": elapsedMs,
         ]
-        if let tokenTimingsPayload {
-            obj["tokenTimings"] = tokenTimingsPayload
+        if includeTimings, let timings = decoded.timings, !timings.isEmpty {
+            obj["tokenTimings"] = timings.map { timing in
+                [
+                    "token": timing.token,
+                    "startTime": timing.startTime,
+                    "endTime": timing.endTime,
+                ]
+            }
         }
         return try JSONSerialization.data(withJSONObject: obj)
     }
@@ -266,11 +556,13 @@ private func loadLocalAsrModels(
     if version.hasFusedEncoder {
         encoder = nil
     } else {
+        // FluidAudio's Conformer encoder runs ~25% faster on Apple Silicon GPU and
+        // pipelines cleanly with ANE decoder steps on multi-window audio.
         let encoderNames = (precision == .int4) ? ["EncoderInt4", "Encoder"] : ["Encoder"]
         encoder = try await loadLocalMLModel(
             baseNames: encoderNames,
             in: dirURL,
-            computeUnits: .cpuAndNeuralEngine
+            computeUnits: .cpuAndGPU
         ).model
     }
 
@@ -280,13 +572,15 @@ private func loadLocalAsrModels(
         computeUnits: .cpuAndNeuralEngine
     )
 
+    // JointDecision runs dozens of tiny sequential steps per window; CPU/AMX avoids
+    // per-step ANE dispatch overhead while leaving ANE/GPU free for encoder & decoder.
     let jointNames = (version == .v3)
         ? ["JointDecisionv3", "JointDecision"]
         : ["JointDecision", "JointDecisionv3"]
     let (joint, jointName) = try await loadLocalMLModel(
         baseNames: jointNames,
         in: dirURL,
-        computeUnits: .cpuAndNeuralEngine
+        computeUnits: .cpuOnly
     )
 
     let vocab = try loadLocalVocabulary(in: dirURL)
@@ -302,26 +596,35 @@ private func loadLocalAsrModels(
     return (asrModels, jointName == "JointDecisionv3")
 }
 
-// Minimal HTTP/1.1 loopback parser (handles Content-Length requests cleanly).
-private struct HttpRequest {
+private struct HttpRequest: Sendable {
     let method: String
     let path: String
     let query: [String: String]
+    let headers: [String: String]
     let body: Data
+    let wantsClose: Bool
+}
+
+private enum HttpReadOutcome {
+    case request(HttpRequest)
+    case closed
+    case malformed
 }
 
 private func configureClientSocket(fd: Int32) {
     var yes: Int32 = 1
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-    var timeout = timeval(tv_sec: 30, tv_usec: 0)
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
+    var rcvTimeout = timeval(tv_sec: 60, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rcvTimeout, socklen_t(MemoryLayout<timeval>.size))
+    var sndTimeout = timeval(tv_sec: 30, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTimeout, socklen_t(MemoryLayout<timeval>.size))
 }
 
 private func readExact(fd: Int32, count: Int) -> Data? {
     var out = Data()
     out.reserveCapacity(count)
-    var buf = [UInt8](repeating: 0, count: min(65536, max(4096, count)))
+    var buf = [UInt8](repeating: 0, count: min(262_144, max(4096, count)))
     while out.count < count {
         let remaining = count - out.count
         let n = recv(fd, &buf, min(buf.count, remaining), 0)
@@ -332,33 +635,37 @@ private func readExact(fd: Int32, count: Int) -> Data? {
     return out
 }
 
-private func readHttpRequest(fd: Int32) -> HttpRequest? {
-    let headerDelimiter = Data([13, 10, 13, 10]) // \r\n\r\n
-    var raw = Data()
-    var buf = [UInt8](repeating: 0, count: 8192)
-    var headerEndRange: Range<Data.Index>? = nil
+private func readHttpRequest(fd: Int32, carryover: inout Data) -> HttpReadOutcome {
+    let headerDelimiter = Data([13, 10, 13, 10])
+    var raw = carryover
+    carryover.removeAll(keepingCapacity: false)
+    var buf = [UInt8](repeating: 0, count: 16_384)
+    var headerEndRange = raw.range(of: headerDelimiter)
 
     while headerEndRange == nil {
         let n = recv(fd, &buf, buf.count, 0)
         if n < 0 && errno == EINTR { continue }
-        if n <= 0 { return nil }
+        if n <= 0 {
+            return raw.isEmpty ? .closed : .malformed
+        }
         raw.append(contentsOf: buf[0..<n])
-        if raw.count > 65536 { return nil }
+        if raw.count > 65_536 { return .malformed }
         headerEndRange = raw.range(of: headerDelimiter)
     }
 
-    guard let range = headerEndRange else { return nil }
+    guard let range = headerEndRange else { return .malformed }
     let headerData = raw.subdata(in: raw.startIndex..<range.lowerBound)
-    let leftover = raw.subdata(in: range.upperBound..<raw.endIndex)
-    guard let headerStr = String(data: headerData, encoding: .utf8) else { return nil }
+    let afterHeader = raw.subdata(in: range.upperBound..<raw.endIndex)
+    guard let headerStr = String(data: headerData, encoding: .utf8) else { return .malformed }
 
     let lines = headerStr.components(separatedBy: "\r\n")
-    guard let firstLine = lines.first else { return nil }
+    guard let firstLine = lines.first else { return .malformed }
     let parts = firstLine.split(separator: " ", maxSplits: 2)
-    guard parts.count >= 2 else { return nil }
+    guard parts.count >= 2 else { return .malformed }
 
     let method = String(parts[0])
     let target = String(parts[1])
+    let httpVersion = parts.count >= 3 ? String(parts[2]).uppercased() : "HTTP/1.1"
 
     var pathPart = target
     var queryMap: [String: String] = [:]
@@ -375,54 +682,139 @@ private func readHttpRequest(fd: Int32) -> HttpRequest? {
         }
     }
 
-    var contentLength = 0
+    var headers: [String: String] = [:]
     for line in lines.dropFirst() {
         if let colon = line.firstIndex(of: ":") {
             let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            if key == "content-length" {
-                let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                contentLength = Int(val) ?? 0
-            }
+            let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers[key] = val
         }
     }
 
-    // Cap single request body at 128 MB (~35 min of 16kHz Float32 audio)
-    if contentLength < 0 || contentLength > 128 * 1024 * 1024 {
-        return nil
+    let contentLength: Int
+    if let rawLen = headers["content-length"] {
+        guard let parsed = Int(rawLen), parsed >= 0 else { return .malformed }
+        contentLength = parsed
+    } else {
+        contentLength = 0
     }
 
-    var body = leftover
-    if body.count < contentLength {
-        guard let rest = readExact(fd: fd, count: contentLength - body.count) else { return nil }
-        body.append(rest)
-    } else if body.count > contentLength {
-        body = body.prefix(contentLength)
+    if contentLength > 128 * 1024 * 1024 {
+        return .malformed
     }
 
-    return HttpRequest(method: method, path: pathPart, query: queryMap, body: body)
+    let body: Data
+    if afterHeader.count < contentLength {
+        guard let rest = readExact(fd: fd, count: contentLength - afterHeader.count) else {
+            return .malformed
+        }
+        var combined = Data()
+        combined.reserveCapacity(contentLength)
+        combined.append(afterHeader)
+        combined.append(rest)
+        body = combined
+    } else if afterHeader.count > contentLength {
+        body = afterHeader.subdata(in: 0..<contentLength)
+        carryover = afterHeader.subdata(in: contentLength..<afterHeader.count)
+    } else {
+        body = afterHeader
+    }
+
+    let connHeader = headers["connection"]?.lowercased() ?? ""
+    let wantsClose =
+        connHeader.contains("close") || (httpVersion == "HTTP/1.0" && !connHeader.contains("keep-alive"))
+
+    return .request(
+        HttpRequest(
+            method: method,
+            path: pathPart,
+            query: queryMap,
+            headers: headers,
+            body: body,
+            wantsClose: wantsClose
+        )
+    )
 }
 
-private func writeAll(fd: Int32, data: Data) {
+@discardableResult
+private func writeAll(fd: Int32, data: Data) -> Bool {
     data.withUnsafeBytes { rawBuf in
-        guard let base = rawBuf.baseAddress else { return }
+        guard let base = rawBuf.baseAddress else { return true }
         var sent = 0
         while sent < data.count {
             let n = send(fd, base.advanced(by: sent), data.count - sent, 0)
             if n < 0 && errno == EINTR { continue }
-            if n <= 0 { break }
+            if n <= 0 { return false }
             sent += n
         }
+        return true
     }
 }
 
-private func sendJsonResponse(fd: Int32, statusCode: Int, statusText: String, body: Data) {
+@discardableResult
+private func sendJsonResponse(
+    fd: Int32,
+    statusCode: Int,
+    statusText: String,
+    body: Data,
+    keepAlive: Bool
+) -> Bool {
+    let connection = keepAlive ? "keep-alive" : "close"
     let header =
         "HTTP/1.1 \(statusCode) \(statusText)\r\n" +
         "Content-Type: application/json\r\n" +
         "Content-Length: \(body.count)\r\n" +
-        "Connection: close\r\n\r\n"
-    writeAll(fd: fd, data: Data(header.utf8))
-    writeAll(fd: fd, data: body)
+        "Connection: \(connection)\r\n\r\n"
+    let headerBytes = Data(header.utf8)
+    var packet = Data()
+    packet.reserveCapacity(headerBytes.count + body.count)
+    packet.append(headerBytes)
+    packet.append(body)
+    return writeAll(fd: fd, data: packet)
+}
+
+private func handleAsyncRoute(req: HttpRequest, engine: TranscriberEngine) async -> (Int, String, Data) {
+    if req.method == "POST" && req.path == "/warmup" {
+        let body = await engine.warmUp()
+        return (200, "OK", body)
+    }
+    if req.method == "DELETE" && req.path == "/session" {
+        await engine.removeSession(req.query["id"])
+        return (200, "OK", Data("{\"status\":\"ok\"}".utf8))
+    }
+    if req.method == "POST" && req.path == "/transcribe" {
+        let contentType = req.headers["content-type"]?.lowercased() ?? ""
+        let isWavInput = contentType.contains("audio/wav") || contentType.contains("audio/wave")
+        let includeTimings = req.query["timings"] != "0"
+        let sessionId = req.query["session"]
+        let closeSession = req.query["closeSession"] == "1"
+        let cacheOnly = req.query["cacheOnly"] == "1"
+        do {
+            let body = try await engine.transcribe(
+                body: req.body,
+                isWavInput: isWavInput,
+                languageHint: req.query["language"],
+                includeTimings: includeTimings,
+                sessionId: sessionId,
+                closeSession: closeSession,
+                cacheOnly: cacheOnly
+            )
+            return (200, "OK", body)
+        } catch let error as AudioInputError {
+            let errObj = ["error": error.localizedDescription]
+            let body =
+                (try? JSONSerialization.data(withJSONObject: errObj))
+                ?? Data("{\"error\":\"invalid audio\"}".utf8)
+            return (400, "Bad Request", body)
+        } catch {
+            let errObj = ["error": error.localizedDescription]
+            let body =
+                (try? JSONSerialization.data(withJSONObject: errObj))
+                ?? Data("{\"error\":\"transcribe failed\"}".utf8)
+            return (500, "Internal Server Error", body)
+        }
+    }
+    return (404, "Not Found", Data("{\"error\":\"not found\"}".utf8))
 }
 
 private func bindLoopbackSocket(port: UInt16) -> Int32 {
@@ -472,56 +864,61 @@ private func runAcceptLoop(listenFd: Int32, engine: TranscriberEngine) {
             break
         }
         DispatchQueue.global(qos: .userInitiated).async {
+            defer { close(clientFd) }
             configureClientSocket(fd: clientFd)
-            guard let req = readHttpRequest(fd: clientFd) else {
-                sendJsonResponse(
-                    fd: clientFd,
-                    statusCode: 400,
-                    statusText: "Bad Request",
-                    body: Data("{\"error\":\"malformed request\"}".utf8)
-                )
-                close(clientFd)
-                return
-            }
-            if req.method == "GET" && req.path == "/health" {
-                sendJsonResponse(
-                    fd: clientFd,
-                    statusCode: 200,
-                    statusText: "OK",
-                    body: engine.healthBody
-                )
-                close(clientFd)
-                return
-            }
-            if req.method == "POST" && req.path == "/transcribe" {
-                Task {
-                    defer { close(clientFd) }
-                    do {
-                        let lang = req.query["language"]
-                        let body = try await engine.transcribe(pcmData: req.body, languageHint: lang)
-                        sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
-                    } catch {
-                        let errObj = ["error": error.localizedDescription]
-                        let body =
-                            (try? JSONSerialization.data(withJSONObject: errObj))
-                            ?? Data("{\"error\":\"transcribe failed\"}".utf8)
-                        sendJsonResponse(
+            var carryover = Data()
+            while true {
+                switch readHttpRequest(fd: clientFd, carryover: &carryover) {
+                case .closed:
+                    return
+                case .malformed:
+                    sendJsonResponse(
+                        fd: clientFd,
+                        statusCode: 400,
+                        statusText: "Bad Request",
+                        body: Data("{\"error\":\"malformed request\"}".utf8),
+                        keepAlive: false
+                    )
+                    return
+                case .request(let req):
+                    let keepAlive = !req.wantsClose
+                    if req.method == "GET" && req.path == "/health" {
+                        if !sendJsonResponse(
                             fd: clientFd,
-                            statusCode: 500,
-                            statusText: "Internal Server Error",
-                            body: body
-                        )
+                            statusCode: 200,
+                            statusText: "OK",
+                            body: engine.healthBody,
+                            keepAlive: keepAlive
+                        ) || !keepAlive {
+                            return
+                        }
+                        continue
+                    }
+
+                    let sem = DispatchSemaphore(value: 0)
+                    nonisolated(unsafe) var routeResult: (Int, String, Data) = (
+                        500,
+                        "Internal Server Error",
+                        Data("{\"error\":\"internal error\"}".utf8)
+                    )
+                    Task(priority: .userInitiated) {
+                        routeResult = await handleAsyncRoute(req: req, engine: engine)
+                        sem.signal()
+                    }
+                    sem.wait()
+
+                    let (statusCode, statusText, body) = routeResult
+                    if !sendJsonResponse(
+                        fd: clientFd,
+                        statusCode: statusCode,
+                        statusText: statusText,
+                        body: body,
+                        keepAlive: keepAlive
+                    ) || !keepAlive {
+                        return
                     }
                 }
-                return
             }
-            sendJsonResponse(
-                fd: clientFd,
-                statusCode: 404,
-                statusText: "Not Found",
-                body: Data("{\"error\":\"not found\"}".utf8)
-            )
-            close(clientFd)
         }
     }
 }
@@ -555,7 +952,13 @@ struct ParakeetCoreMLMain {
                     precision: precision
                 )
                 let blankId = max(version.blankId, (models.vocabulary.keys.max() ?? -1) + 1)
-                let manager = AsrManager(config: ASRConfig(tdtConfig: TdtConfig(blankId: blankId)))
+                let manager = AsrManager(
+                    config: ASRConfig(
+                        tdtConfig: TdtConfig(blankId: blankId),
+                        parallelChunkConcurrency: 6,
+                        seamGapRepair: false
+                    )
+                )
                 try await manager.loadModels(models)
                 loaded = .tdt(
                     manager: manager,
@@ -571,9 +974,10 @@ struct ParakeetCoreMLMain {
                 try await manager.loadModels(from: dirURL)
                 loaded = .unified(manager: manager)
             }
+            engine = TranscriberEngine(backend: loaded, versionLabel: args.version)
+            _ = await engine.warmUp(force: true)
             let loadMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
             logErr("Loaded CoreML Parakeet model (\(args.version), \(args.precision)) in \(loadMs) ms")
-            engine = TranscriberEngine(backend: loaded, versionLabel: args.version)
         } catch let error as LocalModelError {
             logErr(error.localizedDescription)
             exit(3)
@@ -585,7 +989,6 @@ struct ParakeetCoreMLMain {
         let listenFd = bindLoopbackSocket(port: args.port)
         logErr("Listening on: 127.0.0.1:\(args.port)")
 
-        // Graceful shutdown on SIGTERM / SIGINT
         let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
         signal(SIGTERM, SIG_IGN)
         sigTerm.setEventHandler {
@@ -602,7 +1005,6 @@ struct ParakeetCoreMLMain {
         }
         sigInt.resume()
 
-        // Accept loop on a dedicated blocking thread, dispatching each client to Swift concurrency.
         let acceptQueue = DispatchQueue(label: "com.openwhispr.parakeet-coreml.accept")
         acceptQueue.async {
             runAcceptLoop(listenFd: listenFd, engine: engine)

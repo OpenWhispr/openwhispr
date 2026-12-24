@@ -1,5 +1,10 @@
 import { forgetHeldSpaces, isSpaceHeld } from "../lib/heldSpaceDeletes";
 import { forgetHeldTeams } from "../lib/heldTeamDeletes";
+import {
+  dropUnsavedNoteWrites,
+  notifyLocalNoteDeleted,
+  resetUnsavedNoteWrites,
+} from "../lib/unsavedNoteWrites";
 import { create } from "zustand";
 import logger from "../utils/logger";
 import { syncService } from "../services/SyncService.js";
@@ -484,7 +489,8 @@ function ensureIpcListeners() {
   }
 
   if (window.electronAPI.onNoteDeleted) {
-    const dispose = window.electronAPI.onNoteDeleted(({ id }) => {
+    const dispose = window.electronAPI.onNoteDeleted(({ id, deletedHere }) => {
+      if (deletedHere) rememberNotesDeletedHere([id]);
       removeNote(id);
       loadFolders();
       // Push the tombstone right away so a shared link stops serving now,
@@ -541,7 +547,8 @@ function ensureIpcListeners() {
   // UI-originated deleteFolder already cleaned up by the time the echo
   // arrives, so every step here is idempotent.
   if (window.electronAPI.onFolderDeleted) {
-    const dispose = window.electronAPI.onFolderDeleted(({ id }) => {
+    const dispose = window.electronAPI.onFolderDeleted(({ id, noteIds, deletedHere }) => {
+      if (deletedHere) rememberNotesDeletedHere(noteIds ?? []);
       if (id == null) return;
       const state = useNoteStore.getState();
       // Main sends one event per folder it deletes; a parent's subfolders
@@ -741,6 +748,7 @@ export function resetForAccountChange(): void {
   pickedNoteId = null;
   pickedContext = null;
   notesDeletedHere.clear();
+  resetUnsavedNoteWrites();
   // The next account's first scope reads the spaces again, even one that names
   // the same workspaces (the same account signing back in).
   publishedScopeKey = null;
@@ -969,6 +977,39 @@ export async function initializeNotesTree(): Promise<void> {
       landOnArrivedPrivate();
     }
   }
+}
+
+/**
+ * Invalidate cached per-container note lists after a bulk DB import and reload
+ * the tree once so newly imported notes appear immediately even inside folders
+ * that were already opened earlier in the session.
+ */
+export async function reloadNotesAfterImport() {
+  const accountGen = accountGeneration;
+  invalidateKeyedLoadGenerations(containerLoadGenerations);
+  containerLoadsInFlight.clear();
+  const [spaces, folders] = await Promise.all([loadSpaces(), loadFolders()]);
+  if (accountGen !== accountGeneration) return;
+  const validKeys = new Set<string>([
+    ...spaces.map((s) => spaceContainerKey(s.id)),
+    ...folders.map((f) => folderContainerKey(f.id)),
+  ]);
+  const state = useNoteStore.getState();
+  const keysToReload = new Set<string>();
+  if (state.activeContext) {
+    const activeKey = contextContainerKey(state.activeContext);
+    if (validKeys.has(activeKey)) keysToReload.add(activeKey);
+  }
+  for (const key of state.expandedContainers) {
+    if (validKeys.has(key)) keysToReload.add(key);
+  }
+  for (const key of Object.keys(state.notesByContainer)) {
+    if (validKeys.has(key)) keysToReload.add(key);
+  }
+  if (keysToReload.size === 0) {
+    return initializeNotesTree();
+  }
+  await Promise.all([...keysToReload].map((key) => loadContainerNotes(key)));
 }
 
 export async function initializeNotes(
@@ -1249,7 +1290,7 @@ export async function setFolderParent(
   return result;
 }
 
-// Notes the user deleted here with their folder. An open note's save that the delete refused is
+// Notes the user deleted here, alone or with their folder. A save that the delete refused is
 // then dropped as the delete intended, not rescued like a note deleted elsewhere (see
 // PersonalNotesView). Kept briefly: that save is sent as the view closes the note.
 const NOTE_DELETED_HERE_TTL_MS = 60_000;
@@ -1261,6 +1302,15 @@ function rememberNotesDeletedHere(ids: Iterable<number>): void {
     if (now - at >= NOTE_DELETED_HERE_TTL_MS) notesDeletedHere.delete(id);
   }
   for (const id of ids) notesDeletedHere.set(id, now);
+}
+
+export function markNoteDeletedHere(id: number): () => void {
+  const previous = notesDeletedHere.get(id);
+  rememberNotesDeletedHere([id]);
+  return () => {
+    if (previous === undefined) notesDeletedHere.delete(id);
+    else notesDeletedHere.set(id, previous);
+  };
 }
 
 export function wasNoteDeletedHere(id: number): boolean {
@@ -1277,10 +1327,12 @@ export async function deleteFolder(id: number): Promise<{ success: boolean; erro
   const keys = folderAndSubfolderKeys(state.folders, id);
   const teardown = teardownNoteContainers(state, keys);
   // Before the teardown closes an open note in the folder, which sends its pending save.
-  rememberNotesDeletedHere([
-    ...(result.noteIds ?? []),
-    ...teardown.removedNotes.map((note) => note.id),
-  ]);
+  const deletedIds = [...(result.noteIds ?? []), ...teardown.removedNotes.map((note) => note.id)];
+  rememberNotesDeletedHere(deletedIds);
+  for (const noteId of deletedIds) {
+    dropUnsavedNoteWrites(noteId);
+    notifyLocalNoteDeleted(noteId);
+  }
   persistExpandedContainers(teardown.expandedContainers);
   useNoteStore.setState({
     notesByContainer: teardown.notesByContainer,

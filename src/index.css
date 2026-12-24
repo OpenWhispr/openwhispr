@@ -139,20 +139,33 @@
     min-height: 100vh;
   }
 
-  /* Make dictation window (App) transparent, but keep control panel solid */
+  /* Make dictation window (App), meeting notification, and Guide overlay transparent, but keep control panel solid */
+  :root[data-guide-overlay-window="true"],
+  :root[data-guide-overlay-window="true"] body,
+  :root[data-guide-overlay-window="true"] #root {
+    background: transparent !important;
+    background-color: transparent !important;
+    transition: none !important;
+    overflow: hidden;
+  }
+
+  :root:has([data-guide-overlay]),
   body:has(.dictation-window),
-  body:has(.meeting-notification-window) {
+  body:has(.meeting-notification-window),
+  body:has([data-guide-overlay]) {
     background: transparent;
   }
 
   /* The notification card slides and swipes past the window edge; without this
      the transparent window grows scrollbars mid-animation. */
-  body:has(.meeting-notification-window) {
+  body:has(.meeting-notification-window),
+  body:has([data-guide-overlay]) {
     overflow: hidden;
   }
 
   body:has(.dictation-window) #root,
-  body:has(.meeting-notification-window) #root {
+  body:has(.meeting-notification-window) #root,
+  body:has([data-guide-overlay]) #root {
     background: transparent;
   }
 
@@ -1817,4 +1830,49 @@ a:hover {
 .emoji-picker-scroll::-webkit-scrollbar-thumb {
   border-radius: 8px;
   background-color: var(--color-border-default);
+}
+
+/* Perimeter glow highlight for guided Explore OpenWhispr targets. */
+@keyframes guided-beacon-ring {
+  0% {
+    opacity: 0.95;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-brand-solid) 75%, transparent);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--color-brand-solid) 0%, transparent);
+  }
+}
+
+@keyframes guided-beacon-border {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 14px 1px color-mix(in srgb, var(--color-brand-solid) 60%, transparent);
+  }
+  50% {
+    opacity: 0.65;
+    box-shadow: 0 0 6px 0 color-mix(in srgb, var(--color-brand-solid) 25%, transparent);
+  }
+}
+
+.guided-beacon-ring {
+  animation: guided-beacon-ring 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.guided-beacon-border {
+  animation: guided-beacon-border 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guided-beacon-ring {
+    animation: none;
+    opacity: 0;
+  }
+  .guided-beacon-border {
+    animation: none;
+    opacity: 1;
+    box-shadow: 0 0 10px 0 color-mix(in srgb, var(--color-brand-solid) 45%, transparent);
+  }
 }

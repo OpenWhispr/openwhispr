@@ -172,6 +172,37 @@ test("a container chat's search stays inside the scope", async () => {
   assert.deepEqual(calls.semantic.at(-1).at(-1), []);
 });
 
+test("spoken title lookup ranks scoped local titles ahead of unrelated semantic hits", async (t) => {
+  const { NotesService } = await import("../../src/services/NotesService.ts");
+  const search = t.mock.method(
+    NotesService,
+    "search",
+    cloudAnswering([cloudRow("cloud-alpha", "Other")])
+  );
+  const protectedNotes = [];
+  const create = await loadSearch();
+  const tool = create({
+    useCloudSearch: true,
+    preferNoteTitles: true,
+    scopeSpaceIds: SCOPE,
+    protectNotes: async (notes) => protectedNotes.push(...notes),
+  });
+  const result = await tool.execute({ query: "plan" });
+  assert.deepEqual(calls.keyword, [["plan", 5, null, null, SCOPE, true]]);
+  assert.deepEqual(
+    result.data.map((row) => row.id),
+    [OWN_PRIVATE.id]
+  );
+  assert.deepEqual(protectedNotes, [OWN_PRIVATE]);
+  assert.equal(search.mock.callCount(), 0);
+  assert.equal(calls.semantic.length, 0);
+
+  global.window.electronAPI.searchNotes = async () => [];
+  const fallback = await tool.execute({ query: "other" });
+  assert.equal(fallback.data[0].title, "Other");
+  assert.equal(search.mock.callCount(), 1);
+});
+
 test("cloud-first search returns the server ranking without reading the local indexes", async (t) => {
   const { NotesService } = await import("../../src/services/NotesService.ts");
   const search = t.mock.method(NotesService, "search", async () => ({
@@ -488,6 +519,9 @@ test("get_note refuses another workspace's private note and reads the open note"
   const own = await getNote.execute({ id: OWN_PRIVATE.id });
   assert.equal(own.success, true);
   assert.equal(own.data.title, OWN_PRIVATE.title);
+  const title = await getNote.execute({ id: OWN_PRIVATE.id, title_only: true });
+  assert.deepEqual(title.data, { id: OWN_PRIVATE.id, title: OWN_PRIVATE.title });
+  assert.equal((await getNote.execute({ id: OTHER_PRIVATE.id, title_only: true })).success, false);
 
   // A note's own chat reads its note wherever it is: its text is already the chat's subject.
   const openNoteChat = createGetNoteTool({ spaceIds: SCOPE, openNoteId: OTHER_PRIVATE.id });

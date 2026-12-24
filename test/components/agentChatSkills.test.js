@@ -5,7 +5,7 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 const { installInteractiveDom } = require("../lib/interactiveDom");
 const { SKILLS_MOCKS, ariaLabel, click, findAll, settle } = require("../lib/skillsHarness");
 
-async function mountChat(t, electronAPI = {}) {
+async function mountChat(t, { messages, ...electronAPI } = {}) {
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -16,7 +16,7 @@ async function mountChat(t, electronAPI = {}) {
     },
   });
   const container = installInteractiveDom(t);
-  const calls = { sends: [], regenerated: [], streaming: null };
+  const calls = { sends: [], regenerated: [], rewrites: [], streaming: null, messages };
   globalThis.__agentSkillCalls = calls;
   t.after(() => delete globalThis.__agentSkillCalls);
   const vite = await createRendererServer(t, {
@@ -25,17 +25,24 @@ async function mountChat(t, electronAPI = {}) {
     mockModules: {
       "react-i18next": SKILLS_MOCKS["react-i18next"],
       "/chat/useChatPersistence": `
-        const messages = [
-          { id: "u1", role: "user", content: "Prep my meeting", isStreaming: false },
+        const messages = globalThis.__agentSkillCalls.messages ?? [
+          { id: "u1", role: "user", content: "Prep my meeting", isStreaming: false, dbId: 7 },
           { id: "a1", role: "assistant", content: "Your prep", isStreaming: false },
         ];
         export function useChatPersistence() { return {
-          messages, conversationId: 1, noteId: null, forkOrigin: null, setMessages() {},
+          messages, conversationId: 1, noteId: null, forkOrigin: null,
+          setMessages(update) { globalThis.__agentSkillCalls.rewrites.push(update(messages)); },
           async createConversation() { return 1; },
           async loadConversation(id, beforeOpen) { beforeOpen?.(); return { id }; },
-          getSessionVersion: () => 1,
+          getSessionVersion: () => globalThis.__agentSkillCalls.sessionVersion ?? 1,
           handleNewChat() {}, async forkConversation() { return 2; },
           saveAssistantMessage() {},
+          async claimConversation(id) {
+            return globalThis.__agentSkillCalls.claim?.(id) ?? { release() {} };
+          },
+          async resolveMessageDbId(id) {
+            return globalThis.__agentSkillCalls.resolveDbId?.(id) ?? null;
+          },
         }; }
       `,
       "/chat/useChatStreaming": `
@@ -50,10 +57,13 @@ async function mountChat(t, electronAPI = {}) {
       `,
       "/chat/useChatMessageSender": `
         export function useChatMessageSender() { return async (text, options) => {
-          globalThis.__agentSkillCalls.sends.push({ text, options }); return true;
+          globalThis.__agentSkillCalls.sends.push({ text, options });
+          return globalThis.__agentSkillCalls.hold ?? true;
         }; }
       `,
-      "/chat/useInterruptedInteractions": `export function useInterruptedInteractions() {}`,
+      "/chat/useInterruptedInteractions": `export function useInterruptedInteractions(_host, send) {
+        globalThis.__agentSkillCalls.restoredSend = send;
+      }`,
     },
   });
   const [{ useAgentChat }, { AgentComposer }, { SkillChip }] = await Promise.all([
@@ -152,4 +162,204 @@ test("regenerating an assistant answer keeps the skill it was using", async (t) 
   await React.act(async () => view.chat().regenerate(view.chat().messages[1]));
   assert.equal(view.calls.regenerated.length, 1);
   assert.deepEqual(view.calls.regenerated[0].options.attachedSkill, { name: "meeting-prep" });
+});
+
+test("a request a pause cut short replaces its first half and answers in place of its reply", async (t) => {
+  const view = await mountChat(t);
+  const updates = [];
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  const voice = { replyLanguage: null };
+  await React.act(async () => view.chat().sendJoined("Prep my meeting with Dana", { voice }));
+  const [answered] = view.calls.regenerated;
+  assert.equal(answered.text, "Prep my meeting with Dana");
+  assert.deepEqual(
+    answered.messages.map((message) => message.content),
+    ["Prep my meeting with Dana"]
+  );
+  assert.equal(answered.options.replaceMessage.id, "a1");
+  assert.equal(answered.options.voice, voice);
+  assert.deepEqual(
+    view.calls.rewrites[0].map((message) => message.content),
+    ["Prep my meeting with Dana", "Your prep"]
+  );
+  assert.deepEqual(updates, [[7, "Prep my meeting with Dana", undefined]]);
+  assert.equal(view.calls.sends.length, 0, "no second request is added");
+
+  await React.act(async () => view.chat().sendJoined("Plan my week", { voice }));
+  assert.equal(view.calls.sends.at(-1).text, "Plan my week", "anything else is sent as it is");
+});
+
+test("a request a pause cut short leaves a conversation another window holds as saved", async (t) => {
+  const view = await mountChat(t);
+  const updates = [];
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.claim = async () => false;
+  let sent;
+  await React.act(async () => {
+    sent = await view
+      .chat()
+      .sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
+  });
+  assert.equal(sent, false);
+  assert.deepEqual(view.calls.rewrites, []);
+  assert.deepEqual(updates, []);
+  assert.equal(view.calls.regenerated.length, 0);
+});
+
+test("a request a pause cut short is sent as new once the saved chat moved on, its claim given back first", async (t) => {
+  const view = await mountChat(t);
+  const order = [];
+  const sends = view.calls.sends;
+  view.calls.sends = { push: (entry) => (order.push("send"), sends.push(entry)) };
+  view.calls.claim = async () => ({
+    release: async () => void order.push("release"),
+    // Another window ran a turn after this one let go.
+    messages: [
+      { id: "u1", role: "user", content: "Prep my meeting", isStreaming: false, dbId: 7 },
+      { id: "a1", role: "assistant", content: "Your prep", isStreaming: false },
+      { id: "u2", role: "user", content: "Plan my week", isStreaming: false, dbId: 8 },
+      { id: "a2", role: "assistant", content: "Your week", isStreaming: false },
+    ],
+  });
+  await React.act(async () =>
+    view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } })
+  );
+  assert.deepEqual(order, ["release", "send"]);
+  assert.equal(sends.at(-1).text, "Prep my meeting with Dana");
+  assert.deepEqual(view.calls.rewrites, []);
+});
+
+test("a first half stopped before its reply started is still replaced, never left as a fragment", async (t) => {
+  const view = await mountChat(t, {
+    messages: [{ id: "u1", role: "user", content: "Prep my meeting", isStreaming: false }],
+  });
+  await React.act(async () =>
+    view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } })
+  );
+  const [answered] = view.calls.regenerated;
+  assert.deepEqual(
+    answered.messages.map((message) => message.content),
+    ["Prep my meeting with Dana"]
+  );
+  assert.equal(answered.options.replaceMessage, undefined);
+  assert.deepEqual(
+    view.calls.rewrites[0].map((message) => message.content),
+    ["Prep my meeting with Dana"]
+  );
+  assert.equal(view.calls.sends.length, 0, "no second request is added");
+});
+
+test("a spoken turn waits for a restored card's answer to finish sending", async (t) => {
+  const view = await mountChat(t);
+  let release;
+  view.calls.hold = new Promise((resolve) => (release = resolve));
+  void view.calls.restoredSend("Thursday");
+  let settled = false;
+  void view
+    .chat()
+    .settled()
+    .then(() => (settled = true));
+  await settle();
+  assert.equal(settled, false, "the answer's send still holds the chat");
+  release(true);
+  await settle();
+  assert.equal(settled, true);
+});
+
+test("sendJoined aborts without rewriting or updating SQLite if the call ended during claim", async (t) => {
+  const view = await mountChat(t);
+  const updates = [];
+  let released = 0;
+  let resolveClaim;
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.claim = () =>
+    new Promise((resolve) => {
+      resolveClaim = () => resolve({ release: async () => (released += 1) });
+    });
+  let current = true;
+  let sending;
+  await React.act(async () => {
+    sending = view.chat().sendJoined("Prep my meeting with Dana", {
+      voice: { replyLanguage: null, isCurrent: () => current },
+    });
+    await settle();
+  });
+  current = false;
+  resolveClaim();
+  const sent = await React.act(async () => sending);
+
+  assert.equal(sent, false);
+  assert.equal(released, 1, "the claim is released when the call ended");
+  assert.deepEqual(view.calls.rewrites, []);
+  assert.deepEqual(updates, []);
+  assert.equal(view.calls.regenerated.length, 0);
+});
+
+test("sendJoined resolves a pending user message dbId before updating SQLite", async (t) => {
+  const view = await mountChat(t, {
+    messages: [{ id: "u1", role: "user", content: "Prep my meeting", isStreaming: false }],
+  });
+  const updates = [];
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.resolveDbId = async (id) => (id === "u1" ? 42 : null);
+
+  await React.act(async () =>
+    view.chat().sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } })
+  );
+  assert.deepEqual(updates, [[42, "Prep my meeting with Dana", undefined]]);
+});
+
+test("sendJoined aborts and releases its claim if sessionVersion changes during resolveMessageDbId", async (t) => {
+  const view = await mountChat(t, {
+    messages: [{ id: "u1", role: "user", content: "Prep my meeting", isStreaming: false }],
+  });
+  const updates = [];
+  let released = 0;
+  let resolveDbId;
+  globalThis.window.electronAPI.updateAgentMessage = async (...args) => updates.push(args);
+  view.calls.claim = async () => ({ release: async () => (released += 1) });
+  view.calls.resolveDbId = () => new Promise((resolve) => (resolveDbId = resolve));
+  view.calls.sessionVersion = 1;
+
+  let sending;
+  await React.act(async () => {
+    sending = view
+      .chat()
+      .sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
+    await settle();
+  });
+  view.calls.sessionVersion = 2;
+  resolveDbId(42);
+  const sent = await React.act(async () => sending);
+
+  assert.equal(sent, false);
+  assert.equal(released, 1);
+  assert.deepEqual(view.calls.rewrites, []);
+  assert.deepEqual(updates, []);
+  assert.equal(view.calls.regenerated.length, 0);
+});
+
+test("sendJoined does not fall back to send when sessionVersion changes while releasing a stale claim", async (t) => {
+  const view = await mountChat(t);
+  let resolveRelease;
+  view.calls.claim = async () => ({
+    messages: [{ id: "other", role: "user", content: "Another message", isStreaming: false }],
+    release: () => new Promise((resolve) => (resolveRelease = resolve)),
+  });
+  view.calls.sessionVersion = 1;
+
+  let sending;
+  await React.act(async () => {
+    sending = view
+      .chat()
+      .sendJoined("Prep my meeting with Dana", { voice: { replyLanguage: null } });
+    await settle();
+  });
+  view.calls.sessionVersion = 2;
+  resolveRelease();
+  const sent = await React.act(async () => sending);
+
+  assert.equal(sent, false);
+  assert.deepEqual(view.calls.sends, []);
+  assert.equal(view.calls.regenerated.length, 0);
 });

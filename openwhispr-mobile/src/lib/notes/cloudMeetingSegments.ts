@@ -27,17 +27,20 @@ export function inSpokenOrder<T extends { startMs: number }>(
  * absent timings fall back to values derived from the utterance's position
  * across the captured audio, never before the utterance that finished ahead of
  * it — keeping segments ordered and non-null. `untimed` lists the windows made up
- * that way, which say nothing about when the words were spoken. Speakers are
- * unlabeled: OpenAI realtime transcription returns no diarization.
+ * that way, which say nothing about when the words were spoken. `measured` lists the
+ * windows that are the provider's own speech start and end for the row's text, the
+ * only rows the speaker pass may split between speakers. Speakers are unlabeled:
+ * OpenAI realtime transcription returns no diarization.
  */
 export function mapUtterancesToSegments(
   utterances: RealtimeUtterance[],
   capturedSeconds: number,
-): { segments: CloudMeetingSegment[]; untimed: AudioWindow[] } {
+): { segments: CloudMeetingSegment[]; untimed: AudioWindow[]; measured: AudioWindow[] } {
   const totalMs = Math.max(0, capturedSeconds) * 1000;
   const count = utterances.length;
   let previousEndMs = 0;
   const untimed: AudioWindow[] = [];
+  const measured: AudioWindow[] = [];
   const segments = inSpokenOrder(
     utterances.map((utterance, index) => {
       const spreadStart = count > 0 ? Math.round((index / count) * totalMs) : 0;
@@ -47,8 +50,9 @@ export function mapUtterancesToSegments(
       const endMs = Math.max(utterance.endMs ?? Math.max(spreadEnd, fallbackStart), startMs);
       previousEndMs = endMs;
       if (utterance.startMs == null || utterance.endMs == null) untimed.push({ startMs, endMs });
+      else if (!utterance.timingEstimated) measured.push({ startMs, endMs });
       return { text: utterance.text.trim(), startMs, endMs, speakerLabel: null };
     }),
   );
-  return { segments, untimed };
+  return { segments, untimed, measured };
 }

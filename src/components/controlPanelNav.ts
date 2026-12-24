@@ -6,8 +6,8 @@ import {
   MessageSquare,
   NotebookPen,
   BookOpen,
-  PanelRight,
-  SquareSparkle,
+  SquareSlash,
+  Palette,
   Wand2,
   Upload,
   Blocks,
@@ -25,7 +25,8 @@ export type ControlPanelView =
   | "upload"
   | VocabularyView
   | "toneStyle"
-  | "integrations";
+  | "integrations"
+  | "finish-setup";
 
 export interface ControlPanelNavItem {
   id: ControlPanelView;
@@ -54,8 +55,8 @@ export function useControlPanelNavItems(): ControlPanelNavItem[] {
       ? [{ id: "upload" as const, label: t("sidebar.upload"), icon: Upload }]
       : []),
     { id: "dictionary", label: t("sidebar.dictionary"), icon: BookOpen },
-    { id: "snippets", label: t("sidebar.snippets"), icon: PanelRight },
-    { id: "toneStyle", label: t("sidebar.toneStyle"), icon: SquareSparkle },
+    { id: "snippets", label: t("sidebar.snippets"), icon: SquareSlash },
+    { id: "toneStyle", label: t("sidebar.toneStyle"), icon: Palette },
     { id: "transforms", label: t("sidebar.transforms"), icon: Wand2 },
     { id: "integrations", label: t("sidebar.integrations"), icon: Blocks },
   ];

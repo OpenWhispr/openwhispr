@@ -206,3 +206,169 @@ describe('rejected note upload tracking', () => {
     expect(repo.isNotePushRejected(note.id)).toBe(false);
   });
 });
+
+describe('per-note push retry state', () => {
+  const pendingNote = (repo: ReturnType<typeof createMemoryRepository>['repo'], db: TestDb) => {
+    const note = repo.createNote('Title', 'Body');
+    db.update(notes).set({ pendingSync: 1 }).where(eq(notes.id, note.id)).run();
+    return note;
+  };
+
+  it('counts each failure and keeps the latest retry time, leaving the note queued', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = pendingNote(repo, db);
+
+    repo.recordNotePushFailure(note.id, '2026-09-01T12:01:00.000Z');
+    repo.recordNotePushFailure(note.id, '2026-09-01T12:03:00.000Z');
+
+    const row = noteRow(db, note.id);
+    expect(row.pushAttempts).toBe(2);
+    expect(row.pushRetryAt).toBe('2026-09-01T12:03:00.000Z');
+    expect(row.pendingSync).toBe(1);
+    expect(row.updatedAt).toBe(note.updatedAt);
+    expect(repo.getPendingNotes().map((n) => n.id)).toEqual([note.id]);
+  });
+
+  it('a summary status is kept on the device: it neither queues the note nor moves its edit time', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = repo.createNote('Title', 'Content');
+    repo.markNotePushed(repo.getNoteById(note.id)!, 'remote', 'server-time', null);
+    const before = noteRow(db, note.id);
+
+    repo.setSummaryStatus(note.id, 'running');
+
+    expect(noteRow(db, note.id)).toMatchObject({
+      summaryStatus: 'running',
+      pendingSync: 0,
+      updatedAt: before.updatedAt,
+    });
+    expect(repo.getPendingNotes()).toEqual([]);
+
+    repo.setSummaryStatus(note.id, null);
+    expect(noteRow(db, note.id).summaryStatus).toBeNull();
+  });
+
+  it('touches only the note that failed', () => {
+    const { repo, db } = createMemoryRepository();
+    const failed = pendingNote(repo, db);
+    const other = pendingNote(repo, db);
+
+    repo.recordNotePushFailure(failed.id, '2026-09-01T12:01:00.000Z');
+
+    expect(noteRow(db, other.id)).toMatchObject({ pushAttempts: 0, pushRetryAt: null });
+  });
+
+  it('an edit ends the wait, so the edit goes with the next sync', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = pendingNote(repo, db);
+    repo.recordNotePushFailure(note.id, '2026-09-01T12:01:00.000Z');
+
+    repo.updateNote(note.id, { content: 'Edited' });
+
+    expect(noteRow(db, note.id)).toMatchObject({ pushAttempts: 1, pushRetryAt: null });
+  });
+
+  it('clearing the retry times frees every waiting note but keeps how often each failed', () => {
+    const { repo, db } = createMemoryRepository();
+    const first = pendingNote(repo, db);
+    const second = pendingNote(repo, db);
+    repo.recordNotePushFailure(first.id, '2026-09-01T12:01:00.000Z');
+    repo.recordNotePushFailure(second.id, '2026-09-01T13:00:00.000Z');
+
+    repo.clearNotePushRetryTimes();
+
+    expect(noteRow(db, first.id)).toMatchObject({ pushAttempts: 1, pushRetryAt: null });
+    expect(noteRow(db, second.id)).toMatchObject({ pushAttempts: 1, pushRetryAt: null });
+  });
+
+  it('a note the server accepts starts over', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = pendingNote(repo, db);
+    repo.recordNotePushFailure(note.id, '2026-09-01T12:01:00.000Z');
+
+    repo.markNotePushed(repo.getNoteById(note.id)!, 'remote', 'server-time', null);
+
+    expect(noteRow(db, note.id)).toMatchObject({
+      pendingSync: 0,
+      pushAttempts: 0,
+      pushRetryAt: null,
+    });
+  });
+
+  it('an accepted push starts over even when a newer edit is still waiting to go', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = pendingNote(repo, db);
+    repo.recordNotePushFailure(note.id, '2099-01-01T00:00:00.000Z');
+    const pushed = repo.getNoteById(note.id)!;
+    db.update(notes)
+      .set({ content: 'Newer body', updatedAt: '2030-01-01 00:00:00' })
+      .where(eq(notes.id, note.id))
+      .run();
+
+    repo.markNotePushed(pushed, 'remote', 'server-time', null);
+
+    // The edit must not sit behind a wait earned by a failure the server has since got past.
+    expect(noteRow(db, note.id)).toMatchObject({
+      pendingSync: 1,
+      pushAttempts: 0,
+      pushRetryAt: null,
+    });
+  });
+
+  it.each(['markNoteTerminal', 'dropNotePushAttempt'] as const)(
+    '%s leaves no wait behind for the next edit',
+    (method) => {
+      const { repo, db } = createMemoryRepository();
+      const note = pendingNote(repo, db);
+      repo.recordNotePushFailure(note.id, '2099-01-01T00:00:00.000Z');
+
+      repo[method](note.id);
+
+      expect(noteRow(db, note.id)).toMatchObject({ pushAttempts: 0, pushRetryAt: null });
+    },
+  );
+});
+
+describe('what a notes list reads besides its rows', () => {
+  it('lists the notes whose push was refused, until one goes up', () => {
+    const { repo } = createMemoryRepository();
+    const terminal = repo.createNote('Terminal', '');
+    const dropped = repo.createNote('Dropped', '');
+    repo.createNote('Fine', '');
+    repo.setSyncState('note.pushRejectedElsewhere', '1');
+
+    repo.markNoteTerminal(terminal.id);
+    repo.dropNotePushAttempt(dropped.id);
+
+    expect(repo.listPushRejectedNoteIds().sort()).toEqual([terminal.id, dropped.id].sort());
+
+    repo.markNotePushed(repo.getNoteById(terminal.id)!, 'remote', 'server-time', null);
+    expect(repo.listPushRejectedNoteIds()).toEqual([dropped.id]);
+  });
+
+  it("gives the start of each note's first transcript line that has text", () => {
+    const { repo } = createMemoryRepository();
+    const meeting = repo.createNote('Meeting', '');
+    const other = repo.createNote('Other', '');
+    const silent = repo.createNote('Silent', '');
+    repo.replaceSegments(meeting.id, [
+      { noteId: meeting.id, startMs: 0, endMs: 1000, text: '  ', speakerLabel: null },
+      {
+        noteId: meeting.id,
+        startMs: 1000,
+        endMs: 2000,
+        text: 'First words spoken here.',
+        speakerLabel: null,
+      },
+      { noteId: meeting.id, startMs: 2000, endMs: 3000, text: 'Later words.', speakerLabel: null },
+    ]);
+    repo.replaceSegments(other.id, [
+      { noteId: other.id, startMs: 0, endMs: 1000, text: 'Another meeting.', speakerLabel: null },
+    ]);
+
+    const previews = repo.getTranscriptPreviews([meeting.id, silent.id], 11);
+
+    expect([...previews]).toEqual([[meeting.id, 'First words']]);
+    expect(repo.getTranscriptPreviews([], 11).size).toBe(0);
+  });
+});

@@ -30,7 +30,14 @@ afterEach(() => {
   else process.env.APPIMAGE = originalAppImage;
 });
 
-function setup({ snapshot = managed("user_choice"), getPolicy, download, check, onAbort } = {}) {
+function setup({
+  snapshot = managed("user_choice"),
+  getPolicy,
+  download,
+  check,
+  onAbort,
+  saveBeforeInstall,
+} = {}) {
   let current = snapshot;
   const events = [];
   const autoUpdater = new EventEmitter();
@@ -93,7 +100,10 @@ function setup({ snapshot = managed("user_choice"), getPolicy, download, check, 
     return originalLoad.call(this, request, parent, isMain);
   };
   const UpdateManager = require(modulePath);
-  const manager = new UpdateManager({ getPolicy: getPolicy ?? (async () => current) });
+  const manager = new UpdateManager({
+    getPolicy: getPolicy ?? (async () => current),
+    saveBeforeInstall,
+  });
   managers.push(manager);
   manager.setWindowManager({
     controlPanelWindow: {
@@ -556,6 +566,35 @@ test("managed mode reports an earlier macOS staged update without offering insta
   assert.equal(autoUpdater.installs, 0);
 });
 
+test("an update installs only once the app's unsaved work is stored or given up", async () => {
+  let answer;
+  const { manager, autoUpdater, setPolicy } = setup({
+    saveBeforeInstall: async (install) =>
+      (await new Promise((resolve) => (answer = resolve))) ? install() : false,
+  });
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+  const install = async (saved, meanwhile = () => {}) => {
+    const installing = manager.installUpdate();
+    await flush();
+    assert.equal(autoUpdater.installs, 0, "installing waits for the save");
+    meanwhile();
+    answer(saved);
+    return installing;
+  };
+  assert.deepEqual(await install(false), {
+    success: false,
+    cancelled: true,
+    message: "Kept open to save changes",
+  });
+  const refused = await install(true, () => setPolicy(managed("it_managed")));
+  assert.equal(refused.code, "UPDATES_MANAGED_BY_ORG");
+  setPolicy(managed("user_choice"));
+  manager.updateDownloaded = true;
+  assert.equal((await install(true)).success, true);
+  assert.equal(autoUpdater.installs, 1);
+});
+
 test("a restart into a staged update goes through Squirrel under any policy, without a lookup", async () => {
   for (const snapshot of [managed("it_managed"), { success: false }]) {
     let lookups = 0;
@@ -648,4 +687,109 @@ test("cleanup cancels a queued startup check", async (t) => {
   t.mock.timers.tick(4 * 60 * 60 * 1000);
   await flush();
   assert.equal(autoUpdater.checks, 0);
+});
+
+test("macOS installUpdate fails immediately when Squirrel.Mac errored before clicking Install", async () => {
+  const { manager, autoUpdater, nativeUpdater } = setup();
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+  autoUpdater.squirrelDownloadedUpdate = false;
+  nativeUpdater.emit("error", new Error("code signature invalid"));
+  await assert.rejects(() => manager.installUpdate(), /code signature invalid/);
+  assert.equal(autoUpdater.installs, 0);
+  manager.cleanup();
+  assert.equal(nativeUpdater.listenerCount("error"), 0);
+});
+
+test("macOS installUpdate re-checks policy after staging before prompting to save", async () => {
+  let saveCalled = 0;
+  const { manager, autoUpdater, nativeUpdater, setPolicy } = setup({
+    saveBeforeInstall: async (install) => {
+      saveCalled += 1;
+      return install();
+    },
+  });
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+  autoUpdater.squirrelDownloadedUpdate = false;
+
+  const installing = manager.installUpdate();
+  await flush();
+  setPolicy(managed("it_managed"));
+  autoUpdater.squirrelDownloadedUpdate = true;
+  nativeUpdater.emit("update-downloaded");
+
+  const result = await installing;
+  assert.equal(result.code, "UPDATES_MANAGED_BY_ORG");
+  assert.equal(saveCalled, 0, "does not prompt about unsaved work once IT policy blocks install");
+  assert.equal(autoUpdater.installs, 0);
+});
+
+test("concurrent installUpdate calls are rejected while staging or saving is pending", async () => {
+  let finishSave;
+  const { manager, autoUpdater } = setup({
+    saveBeforeInstall: async (install) => {
+      await new Promise((resolve) => (finishSave = resolve));
+      return install();
+    },
+  });
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+
+  const first = manager.installUpdate();
+  await flush();
+  const second = await manager.installUpdate();
+  assert.equal(second.success, false);
+  assert.match(second.message, /already in progress/i);
+
+  finishSave();
+  assert.equal((await first).success, true);
+  assert.equal(autoUpdater.installs, 1);
+});
+
+test("non-darwin before-quit does not mutate autoInstallOnAppQuit while quitSave is holding quit", async () => {
+  Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  const { createQuitSave } = require("../../src/helpers/quitSave");
+  const { manager, autoUpdater, app } = setup({ snapshot: managed("user_choice") });
+  await manager.refreshPolicy();
+  assert.equal(autoUpdater.autoInstallOnAppQuit, true);
+
+  // Invalidate policy momentarily while a quit is held for saving.
+  manager.invalidatePolicy();
+  let releaseSave;
+  const quitSave = createQuitSave({
+    getPage: () => ({
+      isVisible: () => true,
+      isMinimized: () => false,
+      webContents: {
+        isCrashed: () => false,
+        isLoadingMainFrame: () => false,
+        executeJavaScript: () => new Promise((resolve) => (releaseSave = resolve)),
+      },
+    }),
+    canSave: () => true,
+    showMessageBox: async () => ({ response: 0 }),
+    t: (k) => k,
+    onStay: () => {},
+  });
+
+  const leaving = quitSave.leave(() => true);
+  try {
+    await flush();
+    app.emit("before-quit");
+    assert.equal(
+      autoUpdater.autoInstallOnAppQuit,
+      true,
+      "held quit must not flip autoInstallOnAppQuit"
+    );
+  } finally {
+    releaseSave?.(false);
+    await leaving;
+  }
+  app.emit("before-quit");
+  assert.equal(
+    autoUpdater.autoInstallOnAppQuit,
+    false,
+    "unheld before-quit syncs autoInstallOnAppQuit to false while policy is not ready"
+  );
 });

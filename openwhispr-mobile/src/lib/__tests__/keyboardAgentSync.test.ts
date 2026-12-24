@@ -8,6 +8,7 @@ import {
   consumeKeyboardAgentAction,
   isKeyboardAgentCancelled,
   hideKeyboardAgentHints,
+  enableOnboardingAgentTry,
 } from '@/lib/keyboardAgentSync';
 import type { KeyboardAgentJob, KeyboardAgentResult } from '@/lib/keyboardAgentSync';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -39,6 +40,9 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     KEYBOARD_AGENT_ACTION_AT_MS: 'keyboard_agent_action_at_ms',
     KEYBOARD_AGENT_HINTS_HIDDEN_UNTIL_MS: 'keyboard_agent_hints_hidden_until_ms',
     KEYBOARD_CANCEL_REQUESTED: 'keyboard_cancel_requested',
+    KEYBOARD_DICTATION_TONE: 'keyboard_dictation_tone',
+    KEYBOARD_STYLE_RULES: 'keyboard_style_rules',
+    KEYBOARD_ACTIVE_STYLE_RULE_ID: 'keyboard_active_style_rule_id',
   },
 }));
 
@@ -116,6 +120,24 @@ describe('startKeyboardAgentSync mirror keys', () => {
 
     const stop = startKeyboardAgentSync();
     expect(store.keyboard_agent_applicable).toBe('1');
+    stop();
+  });
+
+  it('temporarily enables applicable=1 for an anonymous user during onboarding live try', () => {
+    mockAuthStore.setState({ user: { id: 'anon', isAnonymous: true } });
+    useConfigStore.setState({
+      config: { defaultMode: 'cloud', dictationAgentEnabled: true } as any,
+    });
+    useProcessingModeStore.setState({ activeMode: 'cloud' });
+
+    const stop = startKeyboardAgentSync();
+    expect(store.keyboard_agent_applicable).toBe('0');
+
+    const restore = enableOnboardingAgentTry();
+    expect(store.keyboard_agent_applicable).toBe('1');
+
+    restore();
+    expect(store.keyboard_agent_applicable).toBe('0');
     stop();
   });
 
@@ -462,6 +484,51 @@ describe('clearKeyboardAgentJob', () => {
 // ─── writeKeyboardAgentResult ─────────────────────────────────────────────────
 
 describe('writeKeyboardAgentResult', () => {
+  const readStored = (): KeyboardAgentResult =>
+    JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
+
+  it('writes what each version is, cut where the versions are', () => {
+    writeKeyboardAgentResult({
+      sessionId: 'sess-1',
+      jobId: 'job-1',
+      versions: ['v1', 'v2', 'v3', 'v4', 'v5', 'v6'],
+      dispositions: ['answer', 'draft', 'draft', 'draft', 'draft', 'answer'],
+      activeIndex: 5,
+    });
+
+    expect(readStored().versions).toEqual(['v2', 'v3', 'v4', 'v5', 'v6']);
+    expect(readStored().dispositions).toEqual(['draft', 'draft', 'draft', 'draft', 'answer']);
+  });
+
+  it('drops them with the versions the payload cap drops', () => {
+    writeKeyboardAgentResult({
+      sessionId: 'sess-1',
+      jobId: 'job-1',
+      versions: ['a'.repeat(12_000), 'b'.repeat(12_000), 'c'.repeat(12_000), 'short'],
+      dispositions: ['answer', 'draft', 'draft', 'answer'],
+      activeIndex: 3,
+    });
+
+    expect(readStored().dispositions).toHaveLength(readStored().versions.length);
+    expect(readStored().dispositions?.at(-1)).toBe('answer');
+    expect(readStored().versions.at(-1)).toBe('short');
+  });
+
+  it.each([
+    ['none are given', undefined],
+    ['they do not line up with the versions', ['answer' as const]],
+  ])('writes none when %s, so every version is a draft', (_label, dispositions) => {
+    writeKeyboardAgentResult({
+      sessionId: 'sess-1',
+      jobId: 'job-1',
+      versions: ['v1', 'v2'],
+      dispositions,
+      activeIndex: 1,
+    });
+
+    expect(readStored()).not.toHaveProperty('dispositions');
+  });
+
   it('writes a result with versions and stamps updatedAtMs', () => {
     const before = Date.now();
     writeKeyboardAgentResult({
@@ -702,5 +769,66 @@ describe('hideKeyboardAgentHints', () => {
     expect(store.keyboard_agent_hints_hidden_until_ms).toBeUndefined();
     mockAppStateListener?.('active');
     expect(store.keyboard_agent_hints_hidden_until_ms).toBeUndefined();
+  });
+});
+
+describe('snapshotKeyboardAgentRequest style rule resolution', () => {
+  it('does not resurrect a stale config rule after the keyboard switches back to a built-in tone', () => {
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'cloud',
+        dictationAgentEnabled: true,
+        keyboardTone: 'default',
+        keyboardStyleRules: [
+          {
+            id: 'rule-1',
+            name: 'Slack',
+            enabled: true,
+            style: { mode: 'custom', instruction: 'Be super concise' },
+            overrides: { language: 'es' },
+          },
+        ],
+        activeKeyboardStyleRuleId: 'rule-1',
+      } as any,
+    });
+    // Keyboard cleared the custom rule and switched to formal tone.
+    delete store.keyboard_active_style_rule_id;
+    store.keyboard_dictation_tone = 'formal';
+    store.keyboard_agent_request = JSON.stringify({
+      kind: 'compose',
+      requestedAtMs: Date.now(),
+    });
+
+    const job = snapshotKeyboardAgentRequest('job-agent-1');
+    expect(job?.kind).toBe('compose');
+    expect(job?.tone).toBe('formal');
+    expect(job?.customStyle).toBeUndefined();
+    expect(job?.language).toBeUndefined();
+  });
+
+  it('captures customStyle and explicit auto language (null) from an active App Group style rule', () => {
+    useConfigStore.setState({ config: null });
+    store.keyboard_style_rules = JSON.stringify([
+      {
+        id: 'rule-auto',
+        name: 'Auto Bullets',
+        subtitle: 'Custom',
+        mode: 'custom',
+        customStyle: 'Reply in 3 bullets',
+        language: 'auto',
+      },
+    ]);
+    store.keyboard_active_style_rule_id = 'rule-auto';
+    store.keyboard_dictation_tone = 'formal';
+    store.keyboard_agent_request = JSON.stringify({
+      kind: 'compose',
+      requestedAtMs: Date.now(),
+    });
+
+    const job = snapshotKeyboardAgentRequest('job-agent-2');
+    expect(job?.kind).toBe('compose');
+    expect(job?.tone).toBe('default');
+    expect(job?.customStyle).toBe('Reply in 3 bullets');
+    expect(job?.language).toBeNull();
   });
 });

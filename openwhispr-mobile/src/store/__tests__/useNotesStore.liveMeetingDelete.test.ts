@@ -20,6 +20,9 @@ const mockRepo = new Proxy(mockRepoFns, {
     return fns[key];
   },
 });
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   get notesRepository() {
     return mockRepo;

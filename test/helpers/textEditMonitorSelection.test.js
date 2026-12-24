@@ -168,7 +168,7 @@ const linuxProbe = (script) => {
   m.resolveBinary = () => ({ command: "/bin/sh", args: ["-c", script] });
   return m;
 };
-const posixOnly = { skip: process.platform === "win32" };
+const posixOnly = { skip: process.platform === "win32" && "the probe stand-in is a shell script" };
 
 const LINUX_TARGET = { kind: "x11-window", id: "7", pid: "4242" };
 

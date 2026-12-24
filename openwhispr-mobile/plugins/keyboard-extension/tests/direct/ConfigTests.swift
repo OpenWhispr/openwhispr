@@ -100,6 +100,9 @@ extension DirectDictationTests {
     expect(DirectLocalModel.ribbon1.folderName, "openwhispr-ribbon-1", "ribbon-1 folder")
     expect(DirectLocalModel.parakeetV2.folderName, "parakeet-tdt-0.6b-v2", "v2 folder")
     expect(DirectLocalModel.parakeetV3.folderName, "parakeet-tdt-0.6b-v3", "v3 folder")
+    let p110m = v2.replacingOccurrences(of: "parakeet-v2", with: "parakeet-110m")
+    expect(DirectDictationConfig.decode(p110m)?.engine, .local(model: .parakeet110m, languageHint: nil), "local: 110m, no hint")
+    expect(DirectLocalModel.parakeet110m.folderName, "parakeet-tdt-ctc-110m", "110m folder")
   }
 
   static func testLocalNeedsNoApiBase() {

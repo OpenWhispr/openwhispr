@@ -17,6 +17,7 @@ import { confirmDestructive } from '@/lib/alerts';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { Fab, FAB_BOTTOM_PADDING, type FabAction } from '@/components/ui/Fab';
+import { AccountAvatarButton } from '@/components/ui/AccountAvatarButton';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { CalendarConnectCard } from '@/components/notes/CalendarConnectCard';
 import { CalendarSyncNotice } from '@/components/notes/CalendarSyncNotice';
@@ -28,7 +29,7 @@ import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 
 const NEW_NOTE_FAB_ACTION: FabAction = {
   id: 'note',
-  label: 'New Note',
+  label: 'New note',
   icon: 'square.and.pencil',
   mdIcon: 'SquarePen',
 };
@@ -49,14 +50,10 @@ const IMPORT_CALL_FAB_ACTION: FabAction = {
 
 const NEW_FOLDER_FAB_ACTION: FabAction = {
   id: 'folder',
-  label: 'New Folder',
+  label: 'New folder',
   icon: 'folder.badge.plus',
   mdIcon: 'FolderPlus',
 };
-
-function renderWorkspaceTitle(heading: ReactElement): ReactElement {
-  return <PrivateWorkspaceSwitcher heading={heading} />;
-}
 
 export default function FoldersScreen(): ReactElement {
   const {
@@ -195,9 +192,9 @@ export default function FoldersScreen(): ReactElement {
   return (
     <View className="flex-1 bg-systemBackground">
       <NotesTopBar
-        title="Folders"
-        wrapTitle={renderWorkspaceTitle}
+        left={<PrivateWorkspaceSwitcher variant="pill" />}
         onSearchPress={() => router.push('/(tabs)/(notes)/search')}
+        rightExtra={<AccountAvatarButton />}
       />
       <ScrollView
         contentContainerStyle={[

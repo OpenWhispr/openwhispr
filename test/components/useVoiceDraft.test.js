@@ -15,10 +15,22 @@ const {
 // and transcribed through a stubbed file transcription, so what reaches the
 // microphone and the transcription config can be read back. `gate` holds the
 // transcription open until it resolves; `agent` mounts the agent window's
-// useAgentVoice over it instead.
+// useAgentVoice over it instead, and `annotate` the annotation overlay's
+// useAnnotateVoice. `texts` are what successive takes transcribe to, and
+// `recorded` is the audio a take captures ("" for none).
 async function mountVoiceDraft(
   t,
-  { settings, getUserMedia, gate = null, agent = false, admission }
+  {
+    settings,
+    getUserMedia,
+    gate = null,
+    agent = false,
+    annotate = false,
+    admission,
+    texts = [],
+    recorded = "audio",
+    onEmpty,
+  }
 ) {
   const bridge = [];
   const scopes = new Set();
@@ -30,9 +42,11 @@ async function mountVoiceDraft(
   const cancelled = [];
   globalThis.__voiceDraftTranscribed = transcribed;
   globalThis.__voiceDraftGate = gate;
+  globalThis.__voiceDraftTexts = [...texts];
   t.after(() => {
     delete globalThis.__voiceDraftTranscribed;
     delete globalThis.__voiceDraftGate;
+    delete globalThis.__voiceDraftTexts;
   });
   installBrowserGlobals(t, {
     window: {
@@ -49,6 +63,10 @@ async function mountVoiceDraft(
         agentWindowSetVoiceState: async (state, attempt) => {
           bridge.push(`voice:${state}`);
           return admission ? admission(state, attempt) : true;
+        },
+        annotateWindowSetVoiceState: async (state) => {
+          bridge.push(`voice:${state}`);
+          return true;
         },
         registerCancelHotkey: async (key) => {
           bridge.push(`esc:${key}`);
@@ -76,7 +94,7 @@ async function mountVoiceDraft(
   globalThis.MediaRecorder = class FakeMediaRecorder {
     start() {}
     stop() {
-      this.ondataavailable({ data: new Blob(["audio"]) });
+      this.ondataavailable({ data: new Blob(recorded ? [recorded] : []) });
       this.onstop();
     }
   };
@@ -89,8 +107,12 @@ async function mountVoiceDraft(
       "/services/fileTranscription": `
         export const transcribeFile = async (_path, config, _diarize, options) => {
           globalThis.__voiceDraftTranscribed.push({ ...config, requestId: options.requestId });
-          const text = (await globalThis.__voiceDraftGate) ?? "hello there";
-          return { success: true, text };
+          const next =
+            globalThis.__voiceDraftTexts.shift() ??
+            (await globalThis.__voiceDraftGate) ??
+            "hello there";
+          if (next && typeof next === "object") return next;
+          return { success: true, text: next };
         };
         export const getTranscriptionApiKey = () => "";
         export const resolveFileTranscriptionRoute = () => ({ transport: "http" });`,
@@ -102,22 +124,26 @@ async function mountVoiceDraft(
   useSettingsStore.setState(settings);
   const { useVoiceDraft } = await vite.ssrLoadModule("/components/chat/useVoiceDraft.ts");
   const { useAgentVoice } = await vite.ssrLoadModule("/components/agent/useAgentVoice.ts");
+  const { useAnnotateVoice } = await vite.ssrLoadModule("/components/annotate/useAnnotateVoice.ts");
 
   const transcripts = [];
   let voice = null;
   function Harness() {
-    voice = agent
-      ? useAgentVoice({
-          onTranscript: (text, intent) => transcripts.push(`${intent}:${text}`),
-          onEmpty: () => transcripts.push("empty"),
-          onError: (message) => transcripts.push(`error:${message}`),
-          onMicError: (message) => transcripts.push(`mic:${message}`),
-        })
-      : useVoiceDraft({
-          onTranscript: (text) => transcripts.push(text),
-          onError: (message) => transcripts.push(`error:${message}`),
-          onMicError: (message) => transcripts.push(`mic:${message}`),
-        });
+    voice = annotate
+      ? useAnnotateVoice()
+      : agent
+        ? useAgentVoice({
+            onTranscript: (text, intent) => transcripts.push(`${intent}:${text}`),
+            onEmpty: () => transcripts.push("empty"),
+            onError: (message) => transcripts.push(`error:${message}`),
+            onMicError: (message) => transcripts.push(`mic:${message}`),
+          })
+        : useVoiceDraft({
+            onTranscript: (text) => transcripts.push(text),
+            onEmpty,
+            onError: (message) => transcripts.push(`error:${message}`),
+            onMicError: (message) => transcripts.push(`mic:${message}`),
+          });
     return null;
   }
   const { createRoot } = require("react-dom/client");
@@ -231,6 +257,151 @@ test("a signed-in Cloud user's take goes to OpenWhispr Cloud even where no sessi
   assert.equal(harness.transcribed.length, 1);
   assert.equal(harness.transcribed[0].isOpenWhisprCloud, true);
   assert.deepEqual(harness.transcripts, ["hello there"]);
+});
+
+test("a take that captured no audio goes idle without reporting an empty take", async (t) => {
+  const empties = [];
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    recorded: "",
+    onEmpty: () => empties.push("empty"),
+  });
+
+  assert.equal(await recordTake(harness), true);
+  assert.equal(harness.voice().status, "idle");
+  assert.deepEqual(harness.transcribed, [], "nothing is sent to transcription");
+  assert.deepEqual(empties, [], "the agent window shows no 'nothing heard' notice for it");
+  assert.deepEqual(harness.transcripts, []);
+});
+
+// What submit collects. The promise is awaited outside act: an empty take
+// settles from an effect, which act only flushes once its scope ends.
+async function collectAnnotation(harness) {
+  let pending;
+  await React.act(async () => {
+    pending = harness.voice().stopAndCollect();
+    await settle();
+  });
+  return pending;
+}
+
+test("muting the annotation overlay keeps what was said, and submit joins every take in order", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    annotate: true,
+    texts: ["move this button", "and make it blue"],
+  });
+  const act = (step) =>
+    React.act(async () => {
+      await step();
+      await settle();
+    });
+
+  await act(() => harness.voice().start());
+  assert.equal(harness.voice().status, "recording");
+  await act(() => harness.voice().toggleMute());
+  assert.equal(harness.voice().status, "idle", "muted: the first take is transcribed, not lost");
+  assert.equal(harness.transcribed.length, 1);
+
+  await act(() => harness.voice().toggleMute());
+  assert.equal(harness.voice().status, "recording", "unmute starts a new take");
+
+  const spoken = { text: "move this button and make it blue", error: null };
+  assert.deepEqual(await collectAnnotation(harness), spoken);
+  // A submit retried after a refused send still carries the transcript.
+  assert.deepEqual(await collectAnnotation(harness), spoken);
+
+  // A cancelled session starts the next one empty.
+  await act(() => harness.voice().cancel());
+  assert.deepEqual(await collectAnnotation(harness), { text: "", error: null });
+});
+
+test("an annotation take that captured no audio settles submit with nothing", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    annotate: true,
+    recorded: "",
+  });
+  await React.act(async () => {
+    await harness.voice().start();
+  });
+  assert.deepEqual(await collectAnnotation(harness), { text: "", error: null });
+});
+
+test("rapid mute + submit before MediaRecorder onstop settles without deadlocking", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    annotate: true,
+    texts: ["align this card"],
+  });
+  await React.act(async () => {
+    await harness.voice().start();
+  });
+  assert.equal(harness.voice().status, "recording");
+
+  // Trigger mute and submit in the same tick (before MediaRecorder.onstop
+  // transitions React status from "recording" to "transcribing").
+  let pending;
+  await React.act(async () => {
+    harness.voice().toggleMute();
+    pending = harness.voice().stopAndCollect();
+    await settle();
+  });
+  assert.deepEqual(await pending, { text: "align this card", error: null });
+});
+
+test("retrying after a failed muted annotation take succeeds on submit", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    annotate: true,
+    texts: [{ success: false, error: "network" }, "make it larger"],
+  });
+  const act = (step) =>
+    React.act(async () => {
+      await step();
+      await settle();
+    });
+
+  await act(() => harness.voice().start());
+  await act(() => harness.voice().toggleMute());
+  assert.equal(harness.voice().errorKey, "agentWindow.notices.transcriptionFailed");
+
+  await act(() => harness.voice().toggleMute());
+  assert.equal(harness.voice().errorKey, null);
+  assert.deepEqual(await collectAnnotation(harness), { text: "make it larger", error: null });
+});
+
+test("fast cancel + queued reopen starts recording once prior mic open finishes", async (t) => {
+  const micGate = deferred();
+  let calls = 0;
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: async (_constraints, stream) => {
+      calls += 1;
+      if (calls === 1) await micGate.promise;
+      return stream;
+    },
+    annotate: true,
+    texts: ["after reopen"],
+  });
+
+  await React.act(async () => {
+    void harness.voice().start();
+  });
+  await React.act(async () => {
+    harness.voice().cancel();
+    void harness.voice().start({ queueIfBusy: true });
+    micGate.resolve();
+    await settle();
+  });
+
+  assert.equal(harness.voice().status, "recording");
+  assert.deepEqual(await collectAnnotation(harness), { text: "after reopen", error: null });
 });
 
 test("the take records from the chosen microphone with dictation's constraints", async (t) => {
@@ -347,6 +518,35 @@ test("unmount cancels the dispatched transcription and still removes the recorde
   await settle();
   assert.deepEqual(harness.transcripts, []);
   assert.deepEqual(harness.deleted, ["/tmp/take.webm"]);
+});
+
+test("a failed voice draft setup closes the audio context and lets the next take start", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: async (_constraints, stream) => stream,
+  });
+  const prototype = globalThis.AudioContext.prototype;
+  const close = t.mock.method(prototype, "close");
+  t.mock.method(
+    prototype,
+    "createAnalyser",
+    () => {
+      throw new Error("device lost");
+    },
+    { times: 1 }
+  );
+
+  await React.act(async () => {
+    assert.equal(await harness.voice().start(), false);
+  });
+  assert.equal(close.mock.callCount(), 1);
+  assert.deepEqual(harness.transcripts, ["mic:device lost"]);
+  await React.act(async () => {
+    assert.equal(await harness.voice().start(), true);
+  });
+  await React.act(async () => harness.voice().cancel());
+  assert.equal(close.mock.callCount(), 2);
+  assert.equal(harness.transcribed.length, 0);
 });
 
 test("a microphone that won't open is reported apart from a failed transcription", async (t) => {

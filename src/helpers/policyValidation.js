@@ -70,6 +70,8 @@ function isValidPolicyShape(policy) {
       typeof policy.features.screenContextEnabled === "boolean") &&
     (policy.features?.connectorsEnabled === undefined ||
       typeof policy.features.connectorsEnabled === "boolean") &&
+    (policy.features?.desktopControlEnabled === undefined ||
+      typeof policy.features.desktopControlEnabled === "boolean") &&
     (policy.features?.apiAccessEnabled === undefined ||
       typeof policy.features.apiAccessEnabled === "boolean") &&
     (policy.meetings === undefined ||

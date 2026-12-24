@@ -71,6 +71,7 @@ const MOCKS = {
     export const revealContainer = () => {};
     export const createFolder = async () => ({ success: false });
     export const getNoteFromStore = () => note();
+    export const markNoteDeletedHere = () => () => {};
     export const markNoteEdited = () => {};
     export const openNote = (copy) => globalThis.__opened.push(copy);
     export const wasNoteDeletedHere = (id) => globalThis.__deletedHere.has(id);
@@ -113,7 +114,7 @@ const TEAM = { id: 2, kind: "team", name: "Engineering" };
 // `stored` is the row main holds for the note: null once it is gone.
 async function mountView(t, { stored = null, accountId = OWNER, recording = false } = {}) {
   const calls = [];
-  const state = { stored, accountId, nextId: 500, deleteSucceeds: true };
+  const state = { stored, accountId, nextId: 500, deleteSucceeds: true, copies: new Map() };
   let root;
   globalThis.__note = NOTE;
   globalThis.__spaces = [PRIVATE, TEAM];
@@ -142,20 +143,28 @@ async function mountView(t, { stored = null, accountId = OWNER, recording = fals
     window: {
       electronAPI: {
         getNoteWriteGuard: async () => ({ accountId: state.accountId, authGeneration: 1 }),
-        getNote: async (id) => (id === NOTE.id ? state.stored : null),
+        getNote: async (id) => (id === NOTE.id ? state.stored : (state.copies.get(id) ?? null)),
         updateNote: async (id, updates) => {
           calls.push(["update", id, updates]);
           if (id === NOTE.id) return { success: false, error: "Note not found" };
-          return { success: true, note: { id, ...updates } };
+          const note = { ...state.copies.get(id), id, ...updates };
+          state.copies.set(id, note);
+          return { success: true, note };
         },
         saveNote: async (...args) => {
           calls.push(["save", ...args]);
           const [title, content, noteType, , , , spaceId, transcript] = args;
           const id = state.nextId++;
-          return {
-            success: true,
-            note: { id, title, content, note_type: noteType, space_id: spaceId ?? 1, transcript },
+          const note = {
+            id,
+            title,
+            content,
+            note_type: noteType,
+            space_id: spaceId ?? 1,
+            transcript,
           };
+          state.copies.set(id, note);
+          return { success: true, note };
         },
         deleteNote: async () => ({ success: state.deleteSucceeds }),
         discardNoteUndo: async () => {},
@@ -334,6 +343,7 @@ test("no copy is made for an account other than the one that opened the note", a
 test("edits to the recording's vanished note go to the note the recording went on in", async (t) => {
   const view = await mountView(t, { recording: true });
   globalThis.__recordingCopies[NOTE.id] = 700;
+  view.state.copies.set(700, { id: 700, title: "", content: "", space_id: PRIVATE.id });
   await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed"));
 
   await closeDeletedNote(view);

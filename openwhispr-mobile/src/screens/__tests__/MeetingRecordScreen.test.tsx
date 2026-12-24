@@ -19,6 +19,7 @@ const createSession = (overrides: Partial<MeetingSession> = {}): MeetingSession 
   expectedSpeakerCount: undefined,
   capturing: false,
   capturedSeconds: 0,
+  requestPauseNotifications: null,
   starting: false,
   cloud: {
     status: 'connecting',
@@ -45,6 +46,7 @@ jest.mock('@/components/notes/MeetingSessionProvider', () => ({
 }));
 
 const mockNotesState = {
+  notes: [] as { id: number; transcriptionStatus: string }[],
   isDiarizerAvailable: jest.fn(async () => true),
   isDiarizerModelReady: jest.fn(async () => true),
   isLocalAsrModelReady: jest.fn(async () => true),
@@ -164,6 +166,12 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 let mockCloudMeeting = false;
 jest.mock('@/lib/accountAccess', () => ({ canRunCloudMeeting: () => mockCloudMeeting }));
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
+let mockStorage: { level: 'ok' } | { level: 'low'; minutes: number } | { level: 'full' } = {
+  level: 'ok',
+};
+jest.mock('@/lib/notes/meetingStorage', () => ({
+  checkMeetingStorage: () => Promise.resolve(mockStorage),
+}));
 jest.mock('@/lib/superwall', () => ({
   SUPERWALL_PLACEMENTS: { meetingRecordStart: 'meeting_record_start' },
 }));
@@ -196,6 +204,7 @@ beforeEach(() => {
   mockSession = createSession();
   mockNotesState.isDiarizerModelReady.mockResolvedValue(true);
   mockNotesState.getNoteById.mockReturnValue(null);
+  mockNotesState.notes = [];
 });
 
 describe('MeetingRecordScreen', () => {
@@ -470,6 +479,87 @@ describe('MeetingRecordScreen', () => {
     expect(mockSession.startLocal).not.toHaveBeenCalled();
   });
 
+  it('refuses to start a meeting the phone has no room to record', async () => {
+    mockStorage = { level: 'full' };
+    mockCloudMeeting = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      expect(alert).toHaveBeenCalledWith('Not enough storage', expect.any(String));
+      expect(mockSession.startCloud).not.toHaveBeenCalled();
+      expect(mockSession.startLocal).not.toHaveBeenCalled();
+    } finally {
+      mockStorage = { level: 'ok' };
+      mockCloudMeeting = false;
+      alert.mockRestore();
+    }
+  });
+
+  it('says nothing about storage for a meeting another gate refuses', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockNotesState.isLocalAsrModelReady.mockResolvedValueOnce(false);
+    mockNotesState.missingMeetingAsrModel.mockResolvedValueOnce('openwhispr-ribbon-1');
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      await flush();
+      mockRegisteredGate?.feature?.();
+      await flush();
+      await flush();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(alert).toHaveBeenCalledWith(
+        'Speech model needed',
+        expect.any(String),
+        expect.any(Array),
+      );
+    } finally {
+      mockStorage = { level: 'ok' };
+      alert.mockRestore();
+    }
+  });
+
+  it('asks about storage once when Start is tapped twice', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    mockCloudMeeting = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(mockSession.startCloud).toHaveBeenCalledTimes(1);
+    } finally {
+      mockStorage = { level: 'ok' };
+      mockCloudMeeting = false;
+      alert.mockRestore();
+    }
+  });
+
+  it('warns how much fits and still starts when storage is low', async () => {
+    mockStorage = { level: 'low', minutes: 12 };
+    mockCloudMeeting = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      render(<MeetingRecordScreen />);
+      fireEvent.press(screen.getByTestId('speaker-count-submit'));
+      await flush();
+      expect(alert).toHaveBeenCalledWith(
+        'Storage is almost full',
+        expect.stringContaining('About 12 minutes'),
+      );
+      expect(mockSession.startCloud).toHaveBeenCalledTimes(1);
+    } finally {
+      mockStorage = { level: 'ok' };
+      mockCloudMeeting = false;
+      alert.mockRestore();
+    }
+  });
+
   it('does not start when the paywall lets the meeting through after unmount', async () => {
     const { unmount } = render(<MeetingRecordScreen />);
 
@@ -639,5 +729,131 @@ describe('MeetingRecordScreen', () => {
     expect(mockSession.startCloud).not.toHaveBeenCalled();
     expect(mockSession.startLocal).not.toHaveBeenCalled();
     alertSpy.mockRestore();
+  });
+});
+
+describe('MeetingRecordScreen — Stop asks first', () => {
+  const pressStop = (path: 'local' | 'cloud'): void => {
+    if (path === 'cloud') {
+      act(() => (mockCloudRecordingProps?.onStop as () => void)());
+      return;
+    }
+    fireEvent.press(screen.getByTestId('meeting-stop'));
+  };
+
+  describe.each([
+    ['on-device', 'local', 'recording'],
+    ['cloud', 'cloud', 'cloud-recording'],
+  ] as const)('an %s recording', (_label, path, phase) => {
+    let alertSpy: jest.SpyInstance;
+    beforeEach(() => {
+      alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      mockSession = createSession({ phase, path, noteId: 5, capturing: true });
+      render(<MeetingRecordScreen />);
+      pressStop(path);
+    });
+    afterEach(() => alertSpy.mockRestore());
+
+    it('asks before ending and stops nothing yet', () => {
+      const [title, , buttons] = alertSpy.mock.calls[0];
+      expect(title).toBe('End meeting?');
+      expect(buttons.map((button: { text: string }) => button.text)).toEqual([
+        'Keep recording',
+        'End meeting',
+      ]);
+      expect(mockSession.stop).not.toHaveBeenCalled();
+    });
+
+    it('End meeting stops the session', () => {
+      alertSpy.mock.calls[0][2][1].onPress();
+      expect(mockSession.stop).toHaveBeenCalledTimes(1);
+    });
+
+    it('Keep recording leaves it running', () => {
+      alertSpy.mock.calls[0][2][0].onPress?.();
+      expect(mockSession.stop).not.toHaveBeenCalled();
+    });
+  });
+
+  it('ends immediately without asking when a cloud recording is already in error', () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockSession = createSession({
+      phase: 'cloud-recording',
+      path: 'cloud',
+      noteId: 5,
+      capturing: false,
+      cloud: {
+        status: 'error',
+        error: 'Disconnected',
+        startFailure: null,
+        utterances: [],
+        partialText: '',
+        liveSinceMs: 1000,
+        recording: false,
+      },
+    });
+    render(<MeetingRecordScreen />);
+    pressStop('cloud');
+
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(mockSession.stop).toHaveBeenCalledTimes(1);
+    alertSpy.mockRestore();
+  });
+});
+
+describe('processing stages', () => {
+  const stage = (status: string | null, path: 'local' | 'cloud' = 'local') => {
+    mockNotesState.notes = status ? [{ id: 42, transcriptionStatus: status }] : [];
+    mockSession = createSession({ phase: 'processing', path, noteId: 42 });
+    const view = render(<Harness />);
+    return view.getByTestId('meeting-processing-stage').props.children;
+  };
+
+  it.each([
+    ['transcribing', 'Transcribing…'],
+    ['diarizing', 'Identifying speakers…'],
+    ['recording', 'Preparing meeting notes…'],
+    ['done', 'Preparing meeting notes…'],
+    [null, 'Preparing meeting notes…'],
+  ])('an on-device meeting whose note is %s reads "%s"', (status, title) => {
+    expect(stage(status)).toBe(title);
+  });
+
+  it('follows the note as the pipeline moves on', () => {
+    mockNotesState.notes = [{ id: 42, transcriptionStatus: 'transcribing' }];
+    mockSession = createSession({ phase: 'processing', path: 'local', noteId: 42 });
+    const view = render(<Harness />);
+    expect(view.getByText('Transcribing…')).toBeTruthy();
+
+    mockNotesState.notes = [{ id: 42, transcriptionStatus: 'diarizing' }];
+    act(() =>
+      setSessionAndRerender(createSession({ phase: 'processing', path: 'local', noteId: 42 })),
+    );
+
+    expect(view.getByText('Identifying speakers…')).toBeTruthy();
+    expect(view.getByText('Working out who said what')).toBeTruthy();
+  });
+
+  it('does not name on-device stages for a cloud meeting', () => {
+    expect(stage('transcribing', 'cloud')).toBe('Preparing meeting notes…');
+  });
+
+  it('reads another note’s status as none', () => {
+    mockNotesState.notes = [{ id: 7, transcriptionStatus: 'diarizing' }];
+    mockSession = createSession({ phase: 'processing', path: 'local', noteId: 42 });
+    const view = render(<Harness />);
+    expect(view.getByTestId('meeting-processing-stage').props.children).toBe(
+      'Preparing meeting notes…',
+    );
+  });
+
+  it('reads processing stages via getNoteById when the note is outside the active folder list', () => {
+    mockNotesState.notes = [];
+    mockNotesState.getNoteById.mockReturnValue({ id: 42, transcriptionStatus: 'diarizing' });
+    mockSession = createSession({ phase: 'processing', path: 'local', noteId: 42 });
+    const view = render(<Harness />);
+    expect(view.getByTestId('meeting-processing-stage').props.children).toBe(
+      'Identifying speakers…',
+    );
   });
 });

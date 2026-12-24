@@ -60,6 +60,7 @@ function partialDownloadMessage(key: DownloadableModelKey, staged: number): stri
   const reused =
     key === 'parakeet-v2' ||
     key === 'parakeet-v3' ||
+    key === 'parakeet-110m' ||
     (key === 'openwhispr-ribbon-1' && staged >= RIBBON_1_ZIP_BYTES);
   return reused
     ? `${formatBytes(staged)} saved from an earlier attempt will be reused.`
@@ -202,7 +203,10 @@ function ErrorCallout({
   onClearPartial: (row: RenderableModelRow, bytes: number) => void;
 }): React.JSX.Element {
   return (
-    <View style={styles.errorCallout} className="mt-3 gap-2.5 rounded-xl p-3">
+    <View
+      style={styles.continuous}
+      className="mt-3 gap-2.5 rounded-xl border border-red-border bg-red-surface p-3"
+    >
       <View className="flex-row items-start gap-2">
         <View className="mt-0.5">
           <SystemIcon
@@ -348,10 +352,7 @@ function HeroModelCard({
         {model.downloaded ? (
           <View className="mt-3.5 flex-row items-center justify-between border-t border-separator pt-3">
             <View className="flex-row items-center gap-1.5">
-              <View
-                style={styles.installedBadgeTint}
-                className="h-5 w-5 items-center justify-center rounded-full"
-              >
+              <View className="h-5 w-5 items-center justify-center rounded-full bg-green-surface">
                 <SystemIcon name="checkmark" mdName="Check" size={11} color="systemGreen" />
               </View>
               <Text className="text-xs font-semibold text-systemGreen">Downloaded</Text>
@@ -364,13 +365,12 @@ function HeroModelCard({
               hitSlop={8}
               style={({ pressed }) => [
                 styles.continuous,
-                styles.destructiveTint,
                 {
                   opacity: pressed ? 0.85 : 1,
                   transform: [{ scale: pressed ? 0.97 : 1 }],
                 },
               ]}
-              className="flex-row items-center gap-1.5 rounded-lg px-2.5 py-1.5"
+              className="flex-row items-center gap-1.5 rounded-lg bg-red-surface px-2.5 py-1.5"
             >
               <SystemIcon name="trash" mdName="Trash2" size={13} color="systemRed" />
               <Text className="text-xs font-medium text-systemRed">Delete</Text>
@@ -524,14 +524,11 @@ function OtherModelRow({
             accessibilityLabel={`Delete ${model.title}`}
             onPress={() => callbacks.onDelete(model)}
             hitSlop={8}
-            style={({ pressed }) => [
-              styles.destructiveTint,
-              {
-                opacity: pressed ? 0.85 : 1,
-                transform: [{ scale: pressed ? 0.96 : 1 }],
-              },
-            ]}
-            className="h-8 w-8 items-center justify-center rounded-full"
+            style={({ pressed }) => ({
+              opacity: pressed ? 0.85 : 1,
+              transform: [{ scale: pressed ? 0.96 : 1 }],
+            })}
+            className="h-8 w-8 items-center justify-center rounded-full bg-red-surface"
           >
             <SystemIcon name="trash" mdName="Trash2" size={15} color="systemRed" />
           </Pressable>
@@ -822,10 +819,11 @@ export default function ModelDownloadScreen() {
     const readId = ++stagedReadIdRef.current;
     try {
       const checkCleanupStaged = LocalCleanupModelService.isAvailable();
-      const [ribbon1, v2, v3, ...cleanupStaged] = await Promise.all([
+      const [ribbon1, v2, v3, p110m, ...cleanupStaged] = await Promise.all([
         LocalParakeetService.stagedDownloadBytes('ribbon-1'),
         LocalParakeetService.stagedDownloadBytes('v2'),
         LocalParakeetService.stagedDownloadBytes('v3'),
+        LocalParakeetService.stagedDownloadBytes('110m'),
         ...(checkCleanupStaged
           ? LOCAL_CLEANUP_MODEL_KEYS.map((key) => LocalCleanupModelService.stagedDownloadBytes(key))
           : []),
@@ -835,6 +833,7 @@ export default function ModelDownloadScreen() {
         'openwhispr-ribbon-1': ribbon1,
         'parakeet-v2': v2,
         'parakeet-v3': v3,
+        'parakeet-110m': p110m,
       };
       if (checkCleanupStaged) {
         LOCAL_CLEANUP_MODEL_KEYS.forEach((key, index) => {
@@ -1100,20 +1099,6 @@ const styles = StyleSheet.create({
   },
   continuous: {
     borderCurve: 'continuous',
-  },
-  // Explicit RGBA tints because systemRed/systemGreen in tailwind.config.js are PlatformColor
-  // tokens, which Tailwind 3.4 cannot apply opacity modifiers to.
-  errorCallout: {
-    backgroundColor: 'rgba(255, 59, 48, 0.10)',
-    borderColor: 'rgba(255, 59, 48, 0.25)',
-    borderWidth: 1,
-    borderCurve: 'continuous',
-  },
-  destructiveTint: {
-    backgroundColor: 'rgba(255, 59, 48, 0.14)',
-  },
-  installedBadgeTint: {
-    backgroundColor: 'rgba(52, 199, 89, 0.15)',
   },
   scrollContent: {
     padding: 16,

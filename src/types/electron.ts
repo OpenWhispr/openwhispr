@@ -36,6 +36,7 @@ import type {
   ConnectorCommitResult,
   ConnectorConnectProgress,
   ConnectorConnectResult,
+  ConnectorDestinationsResult,
   ConnectorDirectResult,
   ConnectorDisconnectResult,
   ConnectorEdits,
@@ -74,6 +75,7 @@ import type {
   SharedDictionarySnapshot,
 } from "./sharedDictionary";
 import type { ScopedSharedHintWords, SharedHintWords } from "../utils/sharedDictionaryHints";
+import type { VoiceCallLanguage, VoiceSpeechProfile } from "../services/voice/types";
 import type { ChineseScriptTarget } from "../utils/chineseScript";
 import type { EnglishVariantTarget } from "../utils/englishSpelling";
 
@@ -415,6 +417,8 @@ export type ProxyTranscriptionResult<SuccessFields = unknown> =
 export interface AuthTokenState {
   token: string | null;
   generation: number;
+  /** True when an encrypted token exists on disk but cannot be decrypted until the keychain unlocks. */
+  locked?: boolean;
 }
 
 export interface AuthTokenMutationResult extends AuthTokenState {
@@ -960,7 +964,7 @@ export interface NoteMutationResult {
   success: boolean;
   note?: NoteItem;
   error?: string;
-  code?: MoveRefusalCode;
+  code?: MoveRefusalCode | "AUTH_CONTEXT_CHANGED";
 }
 
 export interface WorkspaceScope {
@@ -1550,6 +1554,7 @@ export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  elementSummary?: string;
   activeWindow?: ScreenContextActiveWindow;
 }
 
@@ -1588,6 +1593,8 @@ export interface UpdateInfoResult {
 
 export interface UpdateResult {
   code?: string;
+  /** The user kept the app open to save changes. */
+  cancelled?: boolean;
   success: boolean;
   message: string;
 }
@@ -1693,6 +1700,25 @@ export interface ParakeetDiagnosticsResult {
   models: string[];
 }
 
+export interface YdotoolStatus {
+  isLinux: boolean;
+  isWayland: boolean;
+  hasYdotool: boolean;
+  hasYdotoold: boolean;
+  hasWtype: boolean;
+  hasWlCopy: boolean;
+  daemonRunning: boolean;
+  hasService: boolean;
+  hasUinput: boolean;
+  hasUdevRule: boolean;
+  hasGroup: boolean;
+  isNixOS: boolean;
+  isKde: boolean;
+  isWlroots: boolean;
+  isCosmic: boolean;
+  requiresWlCopy: boolean;
+}
+
 export interface PasteToolsResult {
   platform: "darwin" | "win32" | "linux";
   available: boolean;
@@ -1712,6 +1738,16 @@ export interface PasteToolsResult {
 }
 
 export type GpuBackend = "vulkan" | "cpu" | "metal" | null;
+
+export interface ControlWarmupPrompt {
+  messages: { role: "system" | "user"; content: string }[];
+  tools: {
+    type: "function";
+    function: { name: string; description?: string; parameters: unknown };
+  }[];
+  chat_template_kwargs?: { enable_thinking: false } | { reasoning_effort: string };
+  think?: false;
+}
 
 export interface LlamaServerStatus {
   available: boolean;
@@ -1939,6 +1975,135 @@ export type AgentWindowLayout = "pill" | "typing" | "standalone" | "modal";
 /** The agent window's voice take, which keeps dictation off the microphone while recording. */
 export type AgentVoiceState = "idle" | "recording" | "transcribing";
 
+export interface AnnotateTarget {
+  id: string;
+  label: string;
+  shortLabel: string;
+  sublabel: string;
+  running: boolean;
+  variant: "cli" | "desktop" | "web" | "ide" | "app" | "assistant" | "clipboard";
+  deliveryMode:
+    | "image-then-text"
+    | "path-and-text"
+    | "open-url-clipboard"
+    | "assistant-direct"
+    | "clipboard-only";
+}
+
+/**
+ * The app a capture was taken over. `contextKey` stands for the page host, which
+ * never leaves the main process: a stable digest, or null outside a browser page.
+ */
+export interface AnnotateSourceContext {
+  appName: string | null;
+  bundleId: string | null;
+  contextKey: string | null;
+}
+
+export type AnnotateSessionMode = "deliver" | "assistant-attach";
+
+export interface AnnotateOpenPayload {
+  sessionId: string;
+  mode?: AnnotateSessionMode;
+  screenshot: {
+    dataUrl: string;
+    width: number;
+    height: number;
+    scaleFactor: number;
+    displayBounds: { x: number; y: number; width: number; height: number };
+  };
+  targets: AnnotateTarget[];
+  sourceContext: AnnotateSourceContext;
+  initialTargetId?: string;
+  initialNote?: string;
+  initialNewChat?: boolean;
+  /** True when Voice Assistant is actively recording during assistant-attach mode. */
+  agentRecording?: boolean;
+  /** True when the compact Voice Assistant recording pill is elevated above the crop overlay. */
+  agentPillElevated?: boolean;
+  /** Bottom clearance in CSS pixels to keep the floating action bar above the elevated pill. */
+  agentPillClearancePx?: number;
+  /** Top inset in CSS pixels to keep top-anchored overlay HUD clear of the macOS notch and top bars. */
+  topInsetPx?: number;
+}
+
+export interface AnnotateAssistantAttachment {
+  captureId: string;
+  image: string;
+  mediaType: string;
+  width: number;
+  height: number;
+  annotated: boolean;
+  cropMode: "full" | "region";
+  manual: true;
+}
+
+export interface AnnotateAssistantAttachResult {
+  success: boolean;
+  cancelled?: boolean;
+  error?: string;
+  /** True when the user pressed the Voice Assistant hotkey while cropping to attach and submit in one step. */
+  submitVoice?: boolean;
+  attachment?: AnnotateAssistantAttachment;
+}
+
+export interface AnnotateSendToAppPayload {
+  captureId?: string | null;
+  target: string;
+  prompt?: string;
+  autoSubmit?: boolean;
+  newChat?: boolean;
+  includeScreenshot?: boolean;
+}
+
+export interface AnnotateSendToAppResult extends Omit<AnnotateDeliveryResult, "targetLabel"> {
+  awaitingSelection?: boolean;
+  deliveredVia?: "attached_capture" | "text_only";
+  targetId?: string | null;
+  targetLabel?: string | null;
+  availableTargets?: string[];
+}
+
+export interface AnnotateStrokeSummary {
+  tool: "circle" | "box" | "arrow";
+  color: string;
+  bounds: { x: number; y: number; width: number; height: number };
+}
+
+export interface AnnotateSubmitPayload {
+  sessionId: string;
+  pngBase64: string;
+  width?: number;
+  height?: number;
+  cropMode?: "full" | "region";
+  annotated?: boolean;
+  fullPngBase64?: string;
+  fullWidth?: number;
+  fullHeight?: number;
+  annotations?: AnnotateStrokeSummary[];
+  transcript: string;
+  targetId: string;
+  autoSubmit: boolean;
+  newChat?: boolean;
+  saveCapture?: boolean;
+  retentionDays?: number;
+}
+
+export interface AnnotateDeliveryResult {
+  success: boolean;
+  sessionEnded?: boolean;
+  delivered?: boolean;
+  autoSubmitted?: boolean;
+  fallbackCopied?: boolean;
+  mode?: string;
+  targetLabel?: string;
+  filePath?: string;
+  captureId?: number;
+  transcript?: string;
+  reason?: string;
+  error?: string;
+}
+
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
@@ -1947,7 +2112,17 @@ export interface AgentWindowCommand {
   /** The originating workspace when the command was spoken, checked again before dispatch. */
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
-  attachment: { image: string; mediaType: string } | null;
+  attachment: {
+    screenRoute?: string;
+    image: string;
+    mediaType: string;
+    captureId?: string;
+    width?: number;
+    height?: number;
+    annotated?: boolean;
+    cropMode?: "full" | "region";
+    manual?: boolean;
+  } | null;
   /** Text selected in another app when the command was spoken. */
   selectedContext: { text: string; source: "external" } | null;
   /** When the command was spoken (ISO), so main can refuse it after an account change. */
@@ -1966,6 +2141,11 @@ export interface ReferralItem {
 declare global {
   interface Window {
     commitHeldSpaceDeletes?: () => Promise<void>;
+    /** False when something isn't stored. */
+    savePendingNoteEdits?: () => Promise<boolean>;
+    /** Flushes pending saves for a note (or all notes) and reports whether failed writes remain. */
+    settleNoteSaves?: (noteId?: number) => Promise<boolean>;
+    saveLiveTranscript?: () => Promise<boolean>;
     electronAPI: {
       // Basic window operations
       setOnboardingWindowMode?: (
@@ -1982,6 +2162,7 @@ declare global {
       onPermissionGuideState?: (callback: (state: PermissionGuideState) => void) => () => void;
       onPermissionGuideAction?: (callback: (action: PermissionGuideAction) => void) => () => void;
       agentWindowReady?: () => void;
+      agentWindowSetPointerOverContent?: (over: boolean) => void;
       /** Bounds for a layout, and keyboard focus for typing in it. */
       agentWindowSetLayout?: (request: {
         layout: AgentWindowLayout;
@@ -1990,6 +2171,8 @@ declare global {
         contentHeight?: number;
         /** pill only: the wider pill that reads "Waiting for answer". */
         wide?: boolean;
+        /** A voice call's pill and the cards above it; its transcript is the typed modal. */
+        call?: boolean;
       }) => Promise<boolean>;
       agentWindowHide?: () => Promise<boolean>;
       agentWindowSetDragging?: (dragging: boolean) => void;
@@ -2004,6 +2187,20 @@ declare global {
       onAgentWindowOpen?: (
         callback: (payload: { layout: AgentWindowLayout }) => void
       ) => () => void;
+      annotateWindowReady?: () => void;
+      annotateWindowFrameReady?: (sessionId: string) => void;
+      annotateWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
+      annotateWindowCancel?: () => Promise<boolean>;
+      annotateWindowSubmit?: (payload: AnnotateSubmitPayload) => Promise<AnnotateDeliveryResult>;
+      annotateOpenForAssistant?: () => Promise<AnnotateAssistantAttachResult>;
+      annotateClearAttachedCapture?: (captureId?: string | null) => Promise<boolean>;
+      annotateSendToApp?: (payload: AnnotateSendToAppPayload) => Promise<AnnotateSendToAppResult>;
+      getSavedCapturesCount?: () => Promise<number>;
+      deleteAllSavedCaptures?: () => Promise<{ success: boolean; deleted: number }>;
+      onSavedCapturesChanged?: (callback: () => void) => () => void;
+      onAnnotateWindowOpen?: (callback: (payload: AnnotateOpenPayload) => void) => () => void;
+      onAnnotateWindowConfirm?: (callback: () => void) => () => void;
+      onAnnotateWindowDismiss?: (callback: () => void) => () => void;
       onAgentWindowCommand?: (callback: (command: AgentWindowCommand) => void) => () => void;
       onAgentWindowDismiss?: (callback: () => void) => () => void;
       /** The dictation window's view of the agent's microphone: no dictation starts while it records. */
@@ -2060,7 +2257,13 @@ declare global {
             clipboardCopied: true;
           }
       >;
-      captureSelectedText?: (options?: { probeEditable?: boolean }) => Promise<
+      captureSelectedText?: (options?: {
+        probeEditable?: boolean;
+        /** Read the app in front now rather than the one the hotkey was pressed over. */
+        refreshTarget?: boolean;
+        /** Skip reading selection/caret when only refreshing the frontmost app target. */
+        readSelection?: boolean;
+      }) => Promise<
         | {
             status: "selected";
             sessionId: string;
@@ -2242,6 +2445,7 @@ declare global {
         transcriptRetentionDays: number;
         dataRetentionEnabled: boolean;
         localHistoryPolicyResolved: boolean;
+        annotateCaptureRetentionDays?: number;
       }) => void;
       retryTranscription: (
         id: number,
@@ -2388,7 +2592,12 @@ declare global {
         spaceId?: number | null,
         transcript?: string | null,
         writeGuard?: NoteWriteGuard
-      ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
+      ) => Promise<{
+        success: boolean;
+        note?: NoteItem;
+        error?: string;
+        code?: "AUTH_CONTEXT_CHANGED";
+      }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
         noteType?: string | null,
@@ -2455,7 +2664,8 @@ declare global {
         limit?: number,
         spaceId?: number | null,
         folderId?: number | null,
-        spaceIds?: number[] | null
+        spaceIds?: number[] | null,
+        titleOnly?: boolean
       ) => Promise<NoteItem[]>;
       // spaceIds: the spaces the assistant may read; an empty list reads nothing.
       semanticSearchNotes: (
@@ -2683,6 +2893,113 @@ declare global {
         fileName?: string;
         bytes?: Uint8Array;
       }>;
+      importerDetectInstalled?: () => Promise<{
+        success: boolean;
+        detected: Array<{ sourceId: string; detectedPath: string }>;
+      }>;
+      importerPreview?: (options: {
+        sourceId: string;
+        mode?: "auto" | "pick";
+        pickDirectory?: boolean;
+      }) => Promise<{
+        canceled: boolean;
+        success?: boolean;
+        needsPicker?: boolean;
+        error?: string;
+        sourceId?: string;
+        sourceLabel?: string;
+        counts?: {
+          dictionary: { total: number; samples: string[] };
+          snippets: { total: number; samples: string[] };
+          transcriptions: {
+            total: number;
+            newCount: number;
+            duplicateCount: number;
+            samples: string[];
+          };
+          notes: {
+            total: number;
+            newCount: number;
+            duplicateCount: number;
+            samples: string[];
+          };
+          appRules: { total: number; samples: string[] };
+          customTransforms: { total: number; samples: string[] };
+        };
+        rendererItems?: {
+          dictionary: string[];
+          snippets: Array<{ trigger: string; replacement: string }>;
+          appRules: Array<{
+            id: string;
+            enabled: boolean;
+            name: string;
+            match: { kind: "app" | "site"; appId?: string; appName?: string; urlHost?: string };
+            style:
+              | { mode: "inherit" }
+              | { mode: "preset"; tone: "formal" | "casual" | "very_casual" | "excited" }
+              | { mode: "custom"; instruction: string }
+              | { mode: "raw" };
+            overrides?: {
+              language?: string;
+              translationTarget?: string;
+              autoPaste?: boolean;
+              keepInClipboard?: boolean;
+            };
+          }>;
+          customTransforms: Array<{
+            id: string;
+            name: string;
+            instructions: string;
+            respectToneStyle?: boolean;
+          }>;
+        };
+        warningCount?: number;
+      }>;
+      importerCommit?: (selection?: {
+        dictionary?: boolean;
+        snippets?: boolean;
+        transcriptions?: boolean;
+        notes?: boolean;
+        appRules?: boolean;
+        customTransforms?: boolean;
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        sourceId?: string;
+        notes?: { imported: number; skipped: number };
+        transcriptions?: { imported: number; skipped: number };
+        rendererPayload?: {
+          dictionary: string[];
+          snippets: Array<{ trigger: string; replacement: string }>;
+          appRules: Array<{
+            id: string;
+            enabled: boolean;
+            name: string;
+            match: { kind: "app" | "site"; appId?: string; appName?: string; urlHost?: string };
+            style:
+              | { mode: "inherit" }
+              | { mode: "preset"; tone: "formal" | "casual" | "very_casual" | "excited" }
+              | { mode: "custom"; instruction: string }
+              | { mode: "raw" };
+            overrides?: {
+              language?: string;
+              translationTarget?: string;
+              autoPaste?: boolean;
+              keepInClipboard?: boolean;
+            };
+          }>;
+          customTransforms: Array<{
+            id: string;
+            name: string;
+            instructions: string;
+            respectToneStyle?: boolean;
+          }>;
+        };
+      }>;
+      importerCancel?: () => Promise<{ success: boolean }>;
+      onTranscriptionsChanged?: (
+        callback: (payload: { imported?: number; sourceId?: string }) => void
+      ) => () => void;
       showNoteFile?: (noteId: number) => Promise<{ success: boolean }>;
       showFolderInExplorer?: (folderId: number) => Promise<{ success: boolean }>;
 
@@ -2763,19 +3080,23 @@ declare global {
       // Note event listeners
       onNoteAdded?: (callback: (note: NoteItem) => void) => () => void;
       onNoteUpdated?: (callback: (note: NoteItem) => void) => () => void;
-      onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
+      /** `deletedHere`: deleted by the user on this device, not by a sync. */
+      onNoteDeleted?: (
+        callback: (payload: { id: number; deletedHere?: boolean }) => void
+      ) => () => void;
       onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
       onFolderCreated?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderRenamed?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (
-        callback: (payload: { id: number; noteIds?: number[] }) => void
+        callback: (payload: { id: number; noteIds?: number[]; deletedHere?: boolean }) => void
       ) => () => void;
 
       // Cross-window sync events
       emitSyncEvent?: (name: string, payload?: unknown) => Promise<{ success: boolean }>;
       onSyncEvent?: (callback: (event: { name: string; payload?: unknown }) => void) => () => void;
+      settleNoteSaves?: (noteId?: number) => Promise<{ hasFailed: boolean }>;
 
       // Database event listeners
       onTranscriptionAdded?: (callback: (item: TranscriptionItem) => void) => () => void;
@@ -2911,12 +3232,99 @@ declare global {
       takeGpuPackMigrationNotice: () => Promise<{ packs: string[] } | null>;
       onGpuPackMigrationNoticeReady: (callback: () => void) => () => void;
 
+      // Voice calls on the agent window (see voiceConversationIpc.js)
+      voiceConversation?: {
+        start: (options: {
+          language: VoiceCallLanguage;
+          preferredParakeet?: string;
+          preferredWhisper?: string;
+          /** The model that answers, for the harness report. */
+          brainModel?: string;
+        }) => Promise<{
+          sessionId: number;
+          sampleRate: number;
+          loadMs: number;
+          smartTurn: boolean;
+        }>;
+        sendMic: (samples: Float32Array) => void;
+        /** Microphone off, or a card asking for a secret: nothing heard becomes a turn. */
+        pauseInput: (sessionId: number, paused: boolean) => Promise<boolean>;
+        /** A reply waits on the user's speech: a word or two ends the turn at its first pause. */
+        holdReply: (sessionId: number, held: boolean) => void;
+        /** The call's language changed: false when no downloaded model hears it. */
+        setLanguage: (
+          sessionId: number,
+          request: {
+            language: VoiceCallLanguage;
+            preferredParakeet?: string;
+            preferredWhisper?: string;
+          }
+        ) => Promise<boolean>;
+        keepModelWarm: (modelId: string) => Promise<{ warmed: boolean }>;
+        speak: (request: {
+          utteranceId: string;
+          text: string;
+          profile: VoiceSpeechProfile;
+        }) => Promise<{
+          queueWaitMs?: number;
+          firstAudioMs?: number | null;
+          cancelled?: boolean;
+        }>;
+        /** Synthesizes short lines ahead of time so they play without a wait. */
+        prepareSpeech: (request: {
+          texts: readonly string[];
+          profile: VoiceSpeechProfile;
+        }) => Promise<{ queued: number }>;
+        cancelSpeech: (utteranceId: string) => Promise<{ cancelled: boolean }>;
+        /** Ends the named session; null ends whichever is running (e.g. one still starting). */
+        stop: (sessionId: number | null) => Promise<{ stopped: boolean }>;
+        getReadiness: (request: {
+          language: VoiceCallLanguage;
+          preferredParakeet?: string;
+          preferredWhisper?: string;
+          brain: { mode: string; model: string; provider: string; signedIn: boolean };
+        }) => Promise<import("../services/voice/types").VoiceConversationReadiness>;
+        /** The speech engine that hears each call language now, or null without one. */
+        languages: (request: {
+          preferredParakeet?: string;
+          preferredWhisper?: string;
+        }) => Promise<
+          Array<{ language: VoiceCallLanguage; engine: "parakeet" | "whisper" | null }>
+        >;
+        downloadModels: () => Promise<{ ready: boolean; missing: string[]; missingBytes: number }>;
+        cancelModelDownload: () => Promise<{ cancelled: boolean }>;
+        openVoiceLicense: () => Promise<{ opened: boolean }>;
+        onDownloadProgress: (
+          callback: (progress: {
+            model: string;
+            downloadedBytes: number;
+            totalBytes: number;
+          }) => void
+        ) => () => void;
+        isHarness: () => Promise<boolean>;
+        reportTurn: (report: import("../services/voice/types").VoiceTurnReport) => void;
+        reportTurnEvent: (turnEvent: { type: "first-audio" | "flushed"; at: number }) => void;
+        onHarnessDone: (callback: () => void) => () => void;
+        onEvent: (
+          callback: (event: import("../services/voice/types").VoiceConversationEvent) => void
+        ) => () => void;
+      };
+
       takeLocalDataWipeNotice: () => Promise<"workspace-removal" | null>;
+      desktopAgent?: import("./desktopAgent").DesktopAgentBridge;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
         audioBlob: ArrayBuffer,
-        options?: { model?: string; language?: string }
+        options?: {
+          model?: string;
+          language?: string;
+          session?: string;
+          closeSession?: boolean;
+          cacheOnly?: boolean;
+          includeTimings?: boolean;
+          speechGate?: boolean;
+        }
       ) => Promise<ParakeetTranscriptionResult>;
       checkParakeetInstallation: (
         verifyRuntime?: "offline" | "online"
@@ -3081,7 +3489,12 @@ declare global {
         modelId: string,
         requestId?: string
       ) => Promise<{ success: boolean; port?: number; error?: string; code?: string }>;
-      /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
+      llamaServerPrewarmControl: (
+        modelId: string,
+        requestId: string,
+        prompt?: ControlWarmupPrompt
+      ) => Promise<boolean>;
+      /** Cancel a pending server start or control warmup. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
       llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;
@@ -3212,24 +3625,7 @@ declare global {
       getHyprlandConfigStatus?: () => Promise<{ canWrite: boolean; path: string } | null>;
 
       // Wayland paste diagnostics
-      getYdotoolStatus?: () => Promise<{
-        isLinux: boolean;
-        isWayland: boolean;
-        hasYdotool: boolean;
-        hasYdotoold: boolean;
-        hasWtype: boolean;
-        hasWlCopy: boolean;
-        daemonRunning: boolean;
-        hasService: boolean;
-        hasUinput: boolean;
-        hasUdevRule: boolean;
-        hasGroup: boolean;
-        isNixOS: boolean;
-        isKde: boolean;
-        isWlroots: boolean;
-        isCosmic: boolean;
-        requiresWlCopy: boolean;
-      }>;
+      getYdotoolStatus?: () => Promise<YdotoolStatus>;
 
       // Globe key listener for hotkey capture (macOS only)
       onGlobeKeyPressed?: (callback: () => void) => () => void;
@@ -3581,8 +3977,10 @@ declare global {
       checkScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
       requestScreenRecordingAccess?: () => Promise<ScreenRecordingAccessResult>;
       captureScreenContext?: (options?: {
+        atCursor?: boolean;
         preuploadCloud?: boolean;
       }) => Promise<ScreenContextImage | null>;
+      invalidateScreenContext?: () => void;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;
@@ -3668,6 +4066,8 @@ declare global {
       cloudReason?: (
         text: string,
         opts: {
+          requestId?: string;
+          timeoutSeconds?: number;
           model?: string;
           agentName?: string;
           customDictionary?: string[];
@@ -3687,23 +4087,20 @@ declare global {
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        text?: string;
-        model?: string;
-        provider?: string;
-        promptMode?: string;
-        matchType?: string;
-        screenContextApplied?: boolean;
-        /** Managed cleanup can return the raw transcript after an empty model reply. */
-        cleanupApplied?: boolean;
-        error?: string;
-        code?: string;
-        status?: number;
-        messageKey?: string;
-        messageParams?: Record<string, string | number>;
-      }>;
-      cancelCloudReason?: () => void;
+      ) => Promise<
+        {
+          success: boolean;
+          text?: string;
+          model?: string;
+          provider?: string;
+          promptMode?: string;
+          matchType?: string;
+          screenContextApplied?: boolean;
+          /** Managed cleanup can return the raw transcript after an empty model reply. */
+          cleanupApplied?: boolean;
+        } & Partial<IpcErrorFields>
+      >;
+      cancelCloudReason?: (requestId?: string) => void;
       cloudStreamingUsage?: (
         text: string,
         audioDurationSeconds: number,
@@ -3974,6 +4371,8 @@ declare global {
       getVoiceAgentKey?: () => Promise<string>;
       updateTranslationHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getTranslationKey?: () => Promise<string>;
+      updateAnnotateHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
+      getAnnotateKey?: () => Promise<string>;
       updateTransformHotkey?: (
         transformId: string,
         hotkey: string,
@@ -4292,6 +4691,8 @@ declare global {
         args: Record<string, unknown>
       ) => Promise<ConnectorQueryResult>;
       connectorCommit?: (actionId: string, edits: ConnectorEdits) => Promise<ConnectorCommitResult>;
+      /** Where a pending card may send instead: its bound Slack login's channels. */
+      connectorDestinations?: (actionId: string) => Promise<ConnectorDestinationsResult>;
       /** Cancels a pending approval, or a direct run (by its runId) still waiting on policy. */
       connectorCancel?: (
         actionId: string,
@@ -4741,10 +5142,14 @@ declare global {
       onGcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
       // Microsoft Calendar
-      mcalStartOAuth?: (requestId?: string) => Promise<{
+      mcalStartOAuth?: (
+        requestId?: string,
+        options?: { loginHint?: string }
+      ) => Promise<{
         success: boolean;
         email?: string;
         tenantId?: string | null;
+        needsReconnect?: boolean;
         error?: string;
       }>;
       mcalDisconnect?: (email?: string) => Promise<{ success: boolean; error?: string }>;
@@ -4755,7 +5160,9 @@ declare global {
         failed?: boolean;
       }>;
       mcalSetPrimaryOnly?: (value: boolean) => Promise<{ success: boolean; error?: string }>;
-      onMcalConnectionChanged?: (callback: (data: any) => void) => () => void;
+      onMcalConnectionChanged?: (
+        callback: (data: { accounts: MicrosoftCalendarAccount[] }) => void
+      ) => () => void;
       onMcalEventsSynced?: (callback: (data: any) => void) => () => void;
 
       // Apple Calendar (macOS EventKit)

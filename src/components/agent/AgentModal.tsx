@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, GitFork, Minimize, Plus } from "../icons";
-import { cn } from "../lib/utils";
 import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import {
   DropdownMenu,
@@ -128,6 +127,10 @@ interface AgentModalProps {
   children: ReactNode;
   /** The composer or the pill, docked at the bottom. */
   footer: ReactNode;
+  /** Optional control chip beside Collapse in the header bar (e.g. DesktopModeSelector). */
+  headerExtra?: ReactNode;
+  /** A call's transcript growing out of its pill, or shrinking back into it. */
+  callPanel?: "entering" | "leaving" | null;
 }
 
 /** The expanded assistant: chat controls and title, the conversation, and the input docked below. */
@@ -140,17 +143,38 @@ export function AgentModal({
   onCollapse,
   children,
   footer,
+  headerExtra,
+  callPanel = null,
 }: AgentModalProps) {
   const { t } = useTranslation();
   const dragHandlers = useAgentWindowDrag();
+  const panelRef = useRef<HTMLDivElement>(null);
+  // The pill's box in the panel, which a call's transcript grows out of and shrinks back
+  // into; measured on every render of the animation, since the window may still resize.
+  useLayoutEffect(() => {
+    if (!callPanel) return;
+    const panel = panelRef.current;
+    const pill = panel?.querySelector("[data-voice-pill]");
+    if (!panel || !pill) return;
+    const outer = panel.getBoundingClientRect();
+    const box = pill.getBoundingClientRect();
+    panel.style.setProperty(
+      "--call-pill-inset",
+      `${box.top - outer.top}px ${outer.right - box.right}px ${outer.bottom - box.bottom}px ${box.left - outer.left}px`
+    );
+  });
   return (
-    <div className="agent-modal agent-panel relative flex h-full w-full flex-col overflow-hidden rounded-3xl border border-default bg-surface-primary shadow-[var(--shadow-modal)]">
+    <div
+      ref={panelRef}
+      className="agent-modal agent-panel relative flex h-full w-full flex-col overflow-hidden rounded-3xl border border-default bg-surface-primary shadow-[var(--shadow-modal)]"
+      data-call-panel={callPanel ?? undefined}
+    >
       <div
         data-glow={glow}
         className="agent-modal-glow pointer-events-none absolute inset-x-0 bottom-0 h-1/2"
       />
       <header
-        className="relative grid h-14 shrink-0 cursor-grab grid-cols-[1fr_auto_1fr] items-center px-3 select-none active:cursor-grabbing"
+        className="relative grid h-14 shrink-0 cursor-grab grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 px-3 select-none active:cursor-grabbing"
         {...dragHandlers}
       >
         <div className="flex h-7.5 items-center gap-0.5 justify-self-start rounded-full border border-default bg-surface-secondary px-1">
@@ -166,20 +190,27 @@ export function AgentModal({
           <ChatSwitcher activeConversationId={conversationId} onSelect={onSelectChat} />
         </div>
         {!bare && (
-          <div className="flex items-center gap-2 text-[15px] text-secondary">
-            <BrandMarkIcon size={18} />
-            {t("agentWindow.title")}
+          <div className="flex min-w-0 items-center gap-2 text-[15px] text-secondary">
+            <BrandMarkIcon size={18} className="shrink-0" />
+            <span
+              className={headerExtra != null ? "hidden truncate min-[440px]:inline" : "truncate"}
+            >
+              {t("agentWindow.title")}
+            </span>
           </div>
         )}
-        <button
-          type="button"
-          onClick={onCollapse}
-          aria-label={t("agentWindow.actions.collapse")}
-          title={t("agentWindow.actions.collapse")}
-          className={cn(HEADER_BUTTON, "col-start-3 justify-self-end")}
-        >
-          {bare ? <ChevronDown size={16} /> : <Minimize size={15} />}
-        </button>
+        <div className="col-start-3 flex w-full min-w-0 items-center justify-end gap-1.5 overflow-hidden">
+          {headerExtra}
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label={t("agentWindow.actions.collapse")}
+            title={t("agentWindow.actions.collapse")}
+            className={HEADER_BUTTON}
+          >
+            {bare ? <ChevronDown size={16} /> : <Minimize size={15} />}
+          </button>
+        </div>
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">{children}</div>
       <div className="relative shrink-0 px-3 pb-3">{footer}</div>

@@ -416,9 +416,28 @@
       "models": [
         {
           "name": "GPT-6.2 Astra",
-          "description": "OpenAI's most capable model for coding, computer use, and research, 1M context",
+          "description": "Astra model for coding, computer use, and research, 1M context",
           "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_astra",
           "id": "gpt-6.2-astra",
+          "supportsVision": true,
+          "tokenParam": "max_completion_tokens",
+          "supportsTemperature": false,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "GPT-6.3 Astra",
+          "description": "Latest Astra model for complex coding, visual design, and research, 1M context",
+          "descriptionKey": "models.descriptions.cloud.openai_gpt_6_3_astra",
+          "id": "gpt-6.3-astra",
           "supportsVision": true,
           "tokenParam": "max_completion_tokens",
           "supportsTemperature": false,
@@ -728,16 +747,32 @@
           "supportsTemperature": false
         },
         {
-          "name": "Claude Opus 5.5",
+          "name": "Claude Opus 5.6",
           "description": "Latest Opus model for complex reasoning, 1M context",
+          "descriptionKey": "models.descriptions.cloud.anthropic_claude_opus_5_6",
+          "id": "claude-opus-5-6",
+          "supportsVision": true,
+          "supportsTemperature": false
+        },
+        {
+          "name": "Claude Opus 5.5",
+          "description": "Opus model for complex reasoning, 1M context",
           "descriptionKey": "models.descriptions.cloud.anthropic_claude_opus_5_5",
           "id": "claude-opus-5-5",
           "supportsVision": true,
           "supportsTemperature": false
         },
         {
-          "name": "Claude Sonnet 5.5",
+          "name": "Claude Sonnet 5.6",
           "description": "Latest Sonnet: fast and capable for everyday work, 1M context",
+          "descriptionKey": "models.descriptions.cloud.anthropic_claude_sonnet_5_6",
+          "id": "claude-sonnet-5-6",
+          "supportsVision": true,
+          "supportsTemperature": false
+        },
+        {
+          "name": "Claude Sonnet 5.5",
+          "description": "Fast and capable for everyday work, 1M context",
           "descriptionKey": "models.descriptions.cloud.anthropic_claude_sonnet_5_5",
           "id": "claude-sonnet-5-5",
           "supportsVision": true,
@@ -1760,8 +1795,8 @@
           "description": "Powerful hybrid model",
           "descriptionKey": "models.descriptions.local.qwen_qwen3_5_9b_q4_k_m",
           "id": "qwen3.5-9b-q4_k_m",
-          "size": "5.5GB",
-          "sizeBytes": 5889811552,
+          "size": "5.7GB",
+          "sizeBytes": 6169341984,
           "fileName": "Qwen_Qwen3.5-9B-Q4_K_M.gguf",
           "quantization": "q4_k_m",
           "contextLength": 262144,
@@ -1774,8 +1809,8 @@
           "description": "Balanced Qwen3.5 for general use",
           "descriptionKey": "models.descriptions.local.qwen_qwen3_5_4b_q4_k_m",
           "id": "qwen3.5-4b-q4_k_m",
-          "size": "2.7GB",
-          "sizeBytes": 2871743520,
+          "size": "2.8GB",
+          "sizeBytes": 3013027808,
           "fileName": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
           "quantization": "q4_k_m",
           "contextLength": 262144,
@@ -2100,8 +2135,8 @@
           "description": "OpenAI's open-weight model for consumer hardware",
           "descriptionKey": "models.descriptions.local.openai_oss_gpt_oss_20b_mxfp4",
           "id": "gpt-oss-20b-mxfp4",
-          "size": "12.1GB",
-          "sizeBytes": 12999763968,
+          "size": "11.3GB",
+          "sizeBytes": 12109566624,
           "fileName": "gpt-oss-20b-MXFP4.gguf",
           "quantization": "mxfp4",
           "contextLength": 128000,

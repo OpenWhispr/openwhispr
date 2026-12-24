@@ -15,6 +15,8 @@ export interface CompletedActionOutcome {
   status: "sent" | "unknown" | "draft_opened";
   url?: string;
   reference?: string;
+  destination?: string;
+  chosenOnCard?: boolean;
 }
 
 /**
@@ -66,6 +68,8 @@ export interface ToolDefinition {
   promptInstruction?: string;
   /** Set on every connector tool: the connector rules join the prompt when any is offered. */
   connectorId?: string;
+  /** The user must connect a service before this tool can run. */
+  connectionRequired?: boolean;
   execute: (args: Record<string, unknown>, context?: ToolExecutionContext) => Promise<ToolResult>;
 }
 
@@ -129,7 +133,12 @@ export class ToolRegistry {
    */
   toAISDKFormat(
     createContext?: (toolCallId: string, abortSignal?: AbortSignal) => ToolExecutionContext,
-    onDisplayText?: (toolCallId: string, displayText: string, result: ToolResult) => void
+    onDisplayText?: (
+      toolCallId: string,
+      displayText: string,
+      result: ToolResult,
+      toolName: string
+    ) => void
   ): Record<string, Tool> {
     const result: Record<string, Tool> = {};
     for (const def of this.getAll()) {
@@ -142,7 +151,7 @@ export class ToolRegistry {
               def,
               args as Record<string, unknown>,
               createContext?.(options.toolCallId, options.abortSignal),
-              (result) => onDisplayText?.(options.toolCallId, result.displayText, result)
+              (result) => onDisplayText?.(options.toolCallId, result.displayText, result, def.name)
             );
             return toolResult.success ? toolResult.data : { error: toolResult.displayText };
           } catch (error) {

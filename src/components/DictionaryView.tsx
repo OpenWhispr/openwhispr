@@ -80,6 +80,8 @@ import { getSherpaHotwordsScore, MAX_SHERPA_HOTWORDS } from "../utils/sherpaHotw
 import { getParakeetModelInfo } from "../models/ModelRegistry";
 import { workspaceCan } from "../lib/capabilities";
 import { usePolicySnapshot } from "../hooks/usePolicy";
+import { useOptionalAutoLearnCorrections } from "../hooks/autoLearnContext";
+import { Toggle } from "./ui/toggle";
 import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { isOpenRouterEndpoint, resolveTranscriptionRoute } from "../helpers/transcriptionRoute";
 
@@ -165,18 +167,31 @@ const sameWord = (left: string, right: string): boolean =>
 interface DictionaryViewProps {
   // Opens Plans & Billing from a Shared list's upsell.
   onUpgrade: () => void;
+  // Highlights the add input and Add button when arriving from Explore OpenWhispr.
+  guided?: boolean;
 }
 
 // Remounted when the personal lists start belonging to another account, which
 // closes any open editor or selection; an edit from the old instance carries
 // its owner and is refused.
-export default function DictionaryView({ onUpgrade }: DictionaryViewProps): ReactElement {
+export default function DictionaryView({
+  onUpgrade,
+  guided = false,
+}: DictionaryViewProps): ReactElement {
   const listsOwner = useListsOwnerRevision();
-  return <DictionaryPage key={listsOwner} listsOwner={listsOwner} onUpgrade={onUpgrade} />;
+  return (
+    <DictionaryPage
+      key={listsOwner}
+      listsOwner={listsOwner}
+      onUpgrade={onUpgrade}
+      guided={guided}
+    />
+  );
 }
 
 function DictionaryPage({
   onUpgrade,
+  guided = false,
   listsOwner,
 }: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
@@ -255,6 +270,8 @@ function DictionaryPage({
   const bulkImportChosen = useRef(false);
   const bulkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
+  const autoLearn = useOptionalAutoLearnCorrections();
+  const autoPasteEnabled = useSettingsStore((s) => s.autoPasteEnabled ?? true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const getScrollElement = useCallback((): HTMLElement | null => scrollRef.current, []);
 
@@ -913,7 +930,7 @@ function DictionaryPage({
       </div>
 
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
-        <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 pt-3 pb-5")}>
+        <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 pt-4", guided ? "pb-20" : "pb-5")}>
           <div className="flex min-w-0 flex-1 flex-col gap-3">
             {lockedAccess && !readOnlyList ? (
               <SharedDictionaryLocked
@@ -948,6 +965,7 @@ function DictionaryPage({
                     actions.wordsInTarget(addTarget).some((existing) => sameWord(existing, word))
                   }
                   isHiddenInTarget={(word) => actions.isHiddenInTarget(addTarget, word)}
+                  isAgentName={(word) => sameWord(word, agentName)}
                   onUnhide={(word) => actions.unhideInTarget(addTarget, word)}
                   onImport={() => setShowBulkImport(true)}
                   importMenu={
@@ -966,6 +984,7 @@ function DictionaryPage({
                       : undefined
                   }
                   inputRef={addInputRef}
+                  guided={guided && userWords.length === 0 && (snapshot?.entries.length ?? 0) === 0}
                 />
 
                 {/* ─── Bulk import ─── */}
@@ -1036,6 +1055,7 @@ function DictionaryPage({
                     count={selectedRows.length}
                     total={rows.length}
                     allShownSelected={selection.allShownSelected}
+                    lifted={guided}
                     onSelectAll={selection.selectAll}
                     onClear={clearSelection}
                     onDelete={selectedPersonal.length > 0 ? deleteSelectedPersonal : undefined}
@@ -1063,6 +1083,34 @@ function DictionaryPage({
                         : undefined
                     }
                   />
+                )}
+
+                {/* ─── Auto-learn from corrections (Personal / All words views) ─── */}
+                {personalView && autoLearn && (
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-4 rounded-lg border border-default/70 bg-surface-primary/50 px-4 py-2.5",
+                      !autoPasteEnabled && !autoLearn.autoLearnCorrections && "opacity-60",
+                      selectionActive && "mt-2"
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-primary">
+                        {t("settingsPage.dictionary.autoLearnTitle")}
+                      </p>
+                      <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">
+                        {autoPasteEnabled
+                          ? t("settingsPage.dictionary.autoLearnDescription")
+                          : t("settingsPage.general.dictation.autoLearnRequiresPaste")}
+                      </p>
+                    </div>
+                    <Toggle
+                      ariaLabel={t("settingsPage.dictionary.autoLearnTitle")}
+                      checked={autoLearn.autoLearnCorrections}
+                      disabled={!autoPasteEnabled && !autoLearn.autoLearnCorrections}
+                      onChange={autoLearn.setAutoLearnCorrections}
+                    />
+                  </div>
                 )}
               </>
             )}

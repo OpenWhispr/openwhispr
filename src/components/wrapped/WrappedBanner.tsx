@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import logo from "../../assets/logo.svg";
 import { ArrowRight, X } from "../icons";
-import { cn } from "../lib/utils";
 import "../../styles/wrapped.css";
 
 interface WrappedBannerProps {
@@ -10,39 +9,12 @@ interface WrappedBannerProps {
   onDismiss: () => void;
 }
 
-function useWindowActive(): boolean {
-  const [active, setActive] = useState(() =>
-    typeof document === "undefined" ? true : !document.hidden
-  );
-
-  useEffect(() => {
-    const onFocus = () => setActive(!document.hidden);
-    const onBlur = () => setActive(false);
-    const onVisibility = () => setActive(!document.hidden && document.hasFocus());
-
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("blur", onBlur);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("blur", onBlur);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
-
-  return active;
-}
-
-export default function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps) {
+function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps) {
   const { t } = useTranslation();
-  const isWindowActive = useWindowActive();
 
   return (
     <div
-      className={cn(
-        "relative mb-3 flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl border border-white/15 px-5 py-4 text-white shadow-sm sm:flex-nowrap",
-        !isWindowActive && "wrapped-paused"
-      )}
+      className="wrapped-banner relative mb-3 flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl border border-white/15 px-5 py-4 text-white shadow-sm sm:flex-nowrap"
       style={{
         backgroundImage: "linear-gradient(125deg, #121318 0%, #1B2142 52%, #2056DF 100%)",
         backgroundOrigin: "border-box",
@@ -54,18 +26,24 @@ export default function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps)
         aria-hidden="true"
       />
       <div
-        className="wrapped-orb-a pointer-events-none absolute -top-14 end-16 h-40 w-40 opacity-25 blur-3xl"
-        style={{ background: "#D8FF4E" }}
+        className="pointer-events-none absolute -top-24 end-4 h-64 w-64 rounded-full"
+        style={{
+          background:
+            "radial-gradient(circle closest-side, rgba(216, 255, 78, 0.24) 0%, rgba(216, 255, 78, 0.08) 54%, transparent 100%)",
+        }}
         aria-hidden="true"
       />
       <div
-        className="wrapped-orb-b pointer-events-none absolute -bottom-16 start-20 h-36 w-36 opacity-25 blur-3xl"
-        style={{ background: "#6C50E9" }}
+        className="pointer-events-none absolute -bottom-24 start-8 h-60 w-60 rounded-full"
+        style={{
+          background:
+            "radial-gradient(circle closest-side, rgba(108, 80, 233, 0.28) 0%, rgba(108, 80, 233, 0.08) 56%, transparent 100%)",
+        }}
         aria-hidden="true"
       />
       <svg
         aria-hidden="true"
-        className="wrapped-anim-spin pointer-events-none absolute -end-4 -top-4 opacity-20"
+        className="pointer-events-none absolute -end-4 -top-4 rotate-12 opacity-20"
         width="88"
         height="88"
         viewBox="0 0 64 64"
@@ -74,16 +52,14 @@ export default function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps)
         <path d="M32 2L38 24L60 22L42 36L52 56L32 44L12 56L22 36L4 22L26 24L32 2Z" fill="#D8FF4E" />
       </svg>
 
-      <div className="wrapped-anim-float relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[11px] shadow-md ring-1 ring-white/25">
+      <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[11px] shadow-md ring-1 ring-white/25">
         <img src={logo} alt="" className="h-11 w-11" draggable={false} />
       </div>
 
       <div className="relative min-w-0 flex-1 pe-4">
         <div className="mb-1 flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D8FF4E]/15 px-2.5 py-0.5 font-mono text-[11px] font-bold tracking-wider text-[#D8FF4E] uppercase">
-            <span className={isWindowActive ? "animate-pulse" : undefined} aria-hidden="true">
-              ●
-            </span>
+            <span aria-hidden="true">●</span>
             {t("wrapped.banner.badge")}
           </span>
         </div>
@@ -96,7 +72,7 @@ export default function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps)
         <button
           type="button"
           onClick={onOpen}
-          className="wrapped-btn-sheen inline-flex h-9 items-center gap-1.5 rounded-full bg-[#D8FF4E] px-4 text-xs font-extrabold tracking-tight text-[#111115] shadow-sm transition-transform hover:scale-[1.03] hover:brightness-105 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8FF4E]/80"
+          className="wrapped-btn-sheen-hover inline-flex h-9 items-center gap-1.5 rounded-full bg-[#D8FF4E] px-4 text-xs font-extrabold tracking-tight text-[#111115] shadow-sm transition-transform hover:scale-[1.03] hover:brightness-105 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8FF4E]/80"
         >
           <span>{t("wrapped.banner.cta")}</span>
           <ArrowRight size={14} className="rtl:rotate-180" />
@@ -113,3 +89,5 @@ export default function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps)
     </div>
   );
 }
+
+export default memo(WrappedBanner);

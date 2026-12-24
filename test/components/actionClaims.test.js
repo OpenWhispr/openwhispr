@@ -25,6 +25,106 @@ const call = (name, extra = {}) => ({
 const sent = (name = "email_draft", extra = {}) =>
   call(name, { metadata: { status: "sent", ...extra } });
 
+test("desktop receipts require literal names, ordered clicks, matching apps and no extra actions", async () => {
+  const { localDesktopRequest, desktopRequestFulfilled } = await load();
+  for (const text of [
+    "Click A, then click B if it appears.",
+    "Click A then click B and verify the result",
+    "Click A then click B then click C",
+    "Click A instead of B",
+    "Click A. If a notice appears, dismiss it.",
+    "Click A in Calendar. If a notice appears, approve it.",
+    "Click A in Calendar, then click B. If a notice appears, close it.",
+    "Open Calendar. If a notice appears, dismiss it.",
+    "Open https://example.org",
+    "Open Mail and check the inbox",
+    "How do I click Save?",
+  ])
+    assert.equal(localDesktopRequest(text), undefined, text);
+  const step = (toolName, input, output) => ({
+    toolCalls: [{}],
+    toolResults: [{ toolName, input, output }],
+  });
+  const open = step("open_desktop_target", {}, { opened: "Calendar", kind: "app" });
+  const launch = localDesktopRequest("Open Calendar.");
+  assert.ok(desktopRequestFulfilled(launch, [], [open]));
+  for (const output of [
+    { preview: true },
+    { opened: "Mail", kind: "app" },
+    { opened: "Calendar", kind: "folder" },
+  ])
+    assert.equal(
+      desktopRequestFulfilled(launch, [], [step("open_desktop_target", {}, output)]),
+      false
+    );
+  const request = localDesktopRequest(
+    "Click the Add button in Calendar, then click Save on the next page."
+  );
+  const add = { name: "Add", app: "Calendar" };
+  const save = { name: "Save", app: "Calendar" };
+  const click = step("desktop_action", { action: "act" }, { completedSteps: 1 });
+  const observe = step("desktop_action", { action: "observe" }, "screen");
+  assert.ok(desktopRequestFulfilled(localDesktopRequest("Click Add"), [add], [observe, click]));
+  assert.ok(desktopRequestFulfilled(request, [add, save], [open, click, observe, click]));
+  const recovery = localDesktopRequest(
+    "Click Add in Calendar. If a notice blocks it, dismiss it first."
+  );
+  const dismiss = { name: "Dismiss", app: "Calendar" };
+  assert.ok(desktopRequestFulfilled(recovery, [add], [observe, click]));
+  assert.ok(desktopRequestFulfilled(recovery, [dismiss, add], [observe, click, click]));
+  for (const buttons of [[add, dismiss], [save, add], [{ ...dismiss, app: "Mail" }, add], [add]])
+    assert.equal(desktopRequestFulfilled(recovery, buttons, [click, click]), false);
+  for (const buttons of [[add], [save, add], [add, { ...save, app: "Mail" }], [add, add]])
+    assert.equal(desktopRequestFulfilled(request, buttons, [click, click]), false);
+  for (const other of [
+    { toolCalls: [{}], toolResults: [] },
+    { ...click, toolCalls: [{}, {}] },
+    step("desktop_action", { action: "observe" }, { error: "stopped" }),
+    step("create_note", {}, {}),
+  ])
+    assert.equal(desktopRequestFulfilled(request, [add, save], [other, click, click]), false);
+});
+
+test("only direct click sequences and affirmative completion reports need click receipts", async () => {
+  const { requestedClickSequence, claimsClickSequence, confirmedClicks } = await load();
+  assert.equal(requestedClickSequence("Please click A, then click B, then click C."), 3);
+  assert.equal(
+    claimsClickSequence('The notice was dismissed. I clicked the **"Save"** button.', true),
+    true
+  );
+  for (const text of [
+    "Click A",
+    'Click "Save then click Next"',
+    "How do I click A, then click B?",
+    "Click A, then click B if it appears.",
+  ])
+    assert.equal(requestedClickSequence(text), 0, text);
+  for (const reply of ["Done!", "I’ve clicked both buttons.", "Clicked A, then clicked B."]) {
+    assert.equal(claimsClickSequence(reply), true, reply);
+  }
+  for (const reply of [
+    "I clicked A.",
+    "I clicked A, then couldn't find B.",
+    "I clicked A, then stopped.",
+    "Click A and then click B.",
+    "I can’t confirm that both were clicked.",
+  ])
+    assert.equal(claimsClickSequence(reply), false, reply);
+  const clicks = call("desktop_action", {
+    arguments: JSON.stringify({ action: "act", steps: [{ type: "click" }, { type: "click" }] }),
+    metadata: { completedSteps: 1 },
+  });
+  assert.equal(confirmedClicks(clicks), 1);
+  for (const patch of [
+    { failed: true },
+    { arguments: "invalid" },
+    { name: "open_desktop_target" },
+    { metadata: { completedSteps: 1, preview: true } },
+    { metadata: { completedSteps: 1, pendingConfirmation: true } },
+  ])
+    assert.equal(confirmedClicks({ ...clicks, ...patch }), 0);
+});
+
 test("a send cannot back a claim that a note was created, this turn or earlier", async () => {
   for (const calls of ["turnCalls", "earlierCalls"]) {
     assert.equal(

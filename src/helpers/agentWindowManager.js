@@ -9,6 +9,7 @@ const { plasmaWorkAreas } = require("./plasmaWorkAreas");
 const { AGENT_WINDOW_CONFIG, WindowPositionUtil } = require("./windowConfig");
 const {
   AGENT_LAYOUT_SIZES,
+  CALL_WINDOW_LIFT,
   computeAgentAnchor,
   clampAgentAnchor,
   computeAgentWindowBounds,
@@ -41,6 +42,12 @@ class AgentWindowManager {
     // A standalone card's measured height.
     this.contentHeight = 0;
     this.wide = false;
+    // The layouts of a voice call (its pill and the cards above it).
+    this.call = false;
+    // Whether the pointer is over something the window shows, and whether clicks
+    // pass through the rest (a call's pill on macOS, _keepsTranscriptWindow).
+    this.pointerOverContent = false;
+    this.passingClicks = false;
     this.anchor = null;
     this.displayId = null;
     this.savedAnchors = new Map();
@@ -48,7 +55,10 @@ class AgentWindowManager {
       constrainBounds: (bounds) => {
         const display = this._windowDisplay();
         this.anchor = clampAgentAnchor(
-          { centerX: bounds.x + bounds.width / 2, bottom: bounds.y + bounds.height },
+          {
+            centerX: bounds.x + bounds.width / 2,
+            bottom: bounds.y + bounds.height + (this._sizedAsCall() ? CALL_WINDOW_LIFT : 0),
+          },
           display.workArea || display.bounds,
           this._defaultAnchor(display).bottom
         );
@@ -92,6 +102,18 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     if (windowManager.isDictationActive()) return;
+    if (windowManager.annotateWindow?.isOpen?.() || windowManager.annotateWindow?.opening) {
+      // Pressing the Voice Assistant hotkey while cropping in assistant-attach
+      // mode while actively recording attaches the selection and submits the take.
+      if (
+        this.isRecording() &&
+        windowManager.annotateWindow.isOpen?.() &&
+        windowManager.annotateWindow.activeSession?.mode === "assistant-attach"
+      ) {
+        windowManager.annotateWindow.confirmAssistantAttachAndSubmit?.();
+      }
+      return;
+    }
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
@@ -110,7 +132,13 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     // The typing layout takes the keyboard, and with it a dictation's paste.
-    if (windowManager.isDictationActive()) return;
+    if (
+      windowManager.isDictationActive() ||
+      windowManager.annotateWindow?.isOpen?.() ||
+      windowManager.annotateWindow?.opening
+    ) {
+      return;
+    }
     this._ensureWindow();
     void this._show(async () => this._cursorDisplay());
     this._send("agent-window-open", { layout });
@@ -126,7 +154,27 @@ class AgentWindowManager {
     const attachment =
       typeof command.attachment?.image === "string" &&
       typeof command.attachment?.mediaType === "string"
-        ? { image: command.attachment.image, mediaType: command.attachment.mediaType }
+        ? {
+            image: command.attachment.image,
+            mediaType: command.attachment.mediaType,
+            ...(typeof command.attachment.screenRoute === "string"
+              ? { screenRoute: command.attachment.screenRoute }
+              : {}),
+            ...(typeof command.attachment.captureId === "string"
+              ? { captureId: command.attachment.captureId }
+              : {}),
+            ...(Number.isInteger(command.attachment.width) && command.attachment.width > 0
+              ? { width: command.attachment.width }
+              : {}),
+            ...(Number.isInteger(command.attachment.height) && command.attachment.height > 0
+              ? { height: command.attachment.height }
+              : {}),
+            ...(command.attachment.annotated === true ? { annotated: true } : {}),
+            ...(command.attachment.cropMode === "full" || command.attachment.cropMode === "region"
+              ? { cropMode: command.attachment.cropMode }
+              : {}),
+            ...(command.attachment.manual === true ? { manual: true } : {}),
+          }
         : null;
     const selectedText =
       typeof command.selectedContext?.text === "string" ? command.selectedContext.text : "";
@@ -152,7 +200,8 @@ class AgentWindowManager {
   // The window goes away without the renderer asking (onboarding took the
   // screen, Alt+F4, Cmd+W): it drops its take and turn, starts a new chat, and hides.
   dismiss() {
-    if (!this.window) return;
+    // The control panel also closes on quit, after desktop IPC has been disposed.
+    if (!this.window || this.windowManager.isQuitting) return;
     this._send("agent-window-dismiss");
     this._hide();
   }
@@ -174,19 +223,40 @@ class AgentWindowManager {
 
   setLayout(event, request) {
     if (!isFromWindow(event, this.window) || !AGENT_LAYOUT_SIZES[request?.layout]) return false;
+    const call = request.call === true;
     const standalone = request.layout === "standalone";
     if (standalone && !Number.isFinite(request.contentHeight)) return false;
     const focus = request.focus === true;
-    if (request.layout !== this.layout) void this.dragManager.stopWindowDrag();
+    if (request.layout !== this.layout || call !== this.call) {
+      void this.dragManager.stopWindowDrag();
+    }
     // A card that only changed height must not take the keyboard back from
     // the app the user went to.
     const refocus = request.layout !== this.layout || focus !== this.keyboardFocus;
     this.layout = request.layout;
-    this.contentHeight = standalone ? request.contentHeight : 0;
+    this.call = call;
+    this.contentHeight =
+      standalone ||
+      (!call &&
+        (request.layout === "pill" || request.layout === "typing") &&
+        Number.isFinite(request.contentHeight) &&
+        request.contentHeight > 0)
+        ? request.contentHeight
+        : 0;
     this.wide = request.layout === "pill" && request.wide === true;
     this._applyBounds();
-    if (refocus) this._setKeyboardFocus(focus);
+    this._applyClickThrough();
+    const annotateActive = Boolean(
+      this.windowManager.annotateWindow?.isOpen?.() || this.windowManager.annotateWindow?.opening
+    );
+    if (refocus && !(focus && annotateActive)) this._setKeyboardFocus(focus);
     return true;
+  }
+
+  setPointerOverContent(event, over) {
+    if (!isFromWindow(event, this.window)) return;
+    this.pointerOverContent = over === true;
+    this._applyClickThrough();
   }
 
   hide(event) {
@@ -202,6 +272,7 @@ class AgentWindowManager {
     } else if (dragging === true && this.window.isVisible()) {
       void this.dragManager.startWindowDrag(this.window);
     }
+    this._applyClickThrough();
   }
 
   // False refuses a recording while dictation owns the microphone.
@@ -213,7 +284,12 @@ class AgentWindowManager {
       !attempt
     )
       return false;
-    if (state === "recording" && this.windowManager.isDictationActive()) return false;
+    if (
+      state === "recording" &&
+      (this.windowManager.isDictationActive() || this.windowManager.annotateWindow?.isRecording?.())
+    ) {
+      return false;
+    }
     if (state === "recording" && !this.voiceAttempt) this.voiceAttempt = attempt;
     if (this.voiceAttempt !== attempt) return false;
     this._applyVoiceState(state);
@@ -231,7 +307,9 @@ class AgentWindowManager {
     // through main's hotkey guard, so it is told when the agent holds the mic.
     const main = this.windowManager.mainWindow;
     if (wasRecording !== this.isRecording() && main && !main.isDestroyed()) {
-      main.webContents.send("agent-recording-changed", this.isRecording());
+      const anyAuxRecording =
+        this.isRecording() || Boolean(this.windowManager.annotateWindow?.isRecording?.());
+      main.webContents.send("agent-recording-changed", anyAuxRecording);
     }
   }
 
@@ -330,18 +408,24 @@ class AgentWindowManager {
     this.pressSlackTitle = null;
     this.slackTitle = null;
     void this.dragManager.stopWindowDrag();
+    this.pointerOverContent = false;
+    this.passingClicks = false;
     this.window = null;
     this.ready = false;
     this.pending?.resolve?.(false);
     this.pending = null;
     this.layout = "pill";
     this.wide = false;
+    this.call = false;
+    this.contentHeight = 0;
     this.keyboardFocus = false;
     this.inputRegion?.stop();
     this.inputRegion = null;
     this.linuxFocusRequest = null;
     clearTimeout(this.linuxFocusRetry);
     this._applyVoiceState("idle");
+    this.windowManager.annotateWindow?.dismissAssistantAttach?.();
+    this.windowManager.annotateWindow?.clearAttachedCapture?.();
   }
 
   _send(channel, payload, isCurrent) {
@@ -414,6 +498,10 @@ class AgentWindowManager {
     return this.slackTitle;
   }
 
+  _clearPressSlackTitle() {
+    this.pressSlackTitle = null;
+  }
+
   _hide() {
     this.pressSlackTitle = null;
     this.slackTitle = null;
@@ -426,10 +514,15 @@ class AgentWindowManager {
     // pill on Windows) or flash a remap on Linux.
     if (win.isVisible()) win.hide();
     this._setKeyboardFocus(false);
+    this.windowManager.annotateWindow?.dismissAssistantAttach?.();
     // Shrunk while hidden, so the next show never paints a stale modal frame.
     this.layout = "pill";
+    this.contentHeight = 0;
     this.wide = false;
+    this.call = false;
+    this.pointerOverContent = false;
     if (this.anchor) this._applyBounds();
+    this._applyClickThrough();
   }
 
   _place(display) {
@@ -491,11 +584,38 @@ class AgentWindowManager {
   _bounds(display) {
     return computeAgentWindowBounds({
       anchor: this.anchor,
-      layout: this.layout,
+      layout: this._keepsTranscriptWindow() ? "modal" : this.layout,
       workArea: display.workArea || display.bounds,
       contentHeight: this.contentHeight,
       wide: this.wide,
+      call: this._sizedAsCall(),
     });
+  }
+
+  // On macOS a call's pill keeps the transcript's window: a transparent window can't
+  // resize and draw its new size in the same frame, so Expand and Minimize would blink
+  // the pill. The renderer places the pill where the transcript's sits, and clicks pass
+  // through the rest (_applyClickThrough): macOS doesn't let them through on its own.
+  _keepsTranscriptWindow() {
+    return this.platform === "darwin" && this.call && this.layout === "pill";
+  }
+
+  // Clicks reach the app behind everywhere but what the window shows, while a call's
+  // pill keeps the transcript's window (the renderer reports the pointer).
+  _applyClickThrough() {
+    const win = this.window;
+    if (!win || win.isDestroyed()) return;
+    const passing =
+      this._keepsTranscriptWindow() && !this.pointerOverContent && !this.dragManager.isDragActive();
+    if (passing === this.passingClicks) return;
+    this.passingClicks = passing;
+    if (passing) win.setIgnoreMouseEvents(true, { forward: true });
+    else win.setIgnoreMouseEvents(false);
+  }
+
+  // A call layout with a window of its own, lifted so its pill sits where the transcript's does.
+  _sizedAsCall() {
+    return this.call && !this._keepsTranscriptWindow();
   }
 
   // Displays changed: re-anchor on the window's display.

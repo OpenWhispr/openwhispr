@@ -6,8 +6,14 @@ import {
   namespaceItemId,
   legItemPrefix,
   applyLegOffset,
+  applyLegTimeline,
+  LegCaptureTimeline,
   shouldRotate,
   pcmTailCapBytes,
+  pcm16Samples,
+  pcmFrameMaxBytes,
+  splitPcm,
+  jitteredDelayMs,
   ROTATION_MS,
   ROTATE_ON_RECONNECT_THRESHOLD_MS,
   RECONNECT_MAX_RETRIES,
@@ -19,6 +25,23 @@ import {
   shortLegBackoffMs,
 } from '../realtimeReconnect';
 import { createRealtimeEventReducer } from '../realtimeEvents';
+
+describe('LegCaptureTimeline', () => {
+  it('keeps exclusive ends and inclusive starts on opposite sides of each cut', () => {
+    const timeline = new LegCaptureTimeline(200);
+    timeline.record(1000, 2200);
+    timeline.record(1500, 3000);
+    expect(applyLegTimeline({ audio_start_ms: 0, audio_end_ms: 1000 }, timeline)).toEqual({
+      audio_start_ms: 200,
+      audio_end_ms: 1200,
+    });
+    expect(applyLegTimeline({ audio_start_ms: 1000, audio_end_ms: 1500 }, timeline)).toEqual({
+      audio_start_ms: 2200,
+      audio_end_ms: 2700,
+    });
+    expect(timeline.toCaptureMs(1500)).toBe(3000);
+  });
+});
 
 describe('PcmRingBuffer', () => {
   const sampleRate = 24000;
@@ -67,6 +90,18 @@ describe('PcmRingBuffer', () => {
     expect(ring.droppedWindows).toEqual([{ startMs: 0, endMs: 2000 }]); // a drain drops nothing
   });
 
+  it('keeps the audibility of evicted frames separate from the retained audio', () => {
+    const ring = new PcmRingBuffer(200, 100);
+    ring.push(Buffer.alloc(100), 0);
+    ring.push(Buffer.alloc(100, 7), 500, true);
+    ring.push(Buffer.alloc(100), 1000);
+    expect(ring.droppedWindows).toEqual([{ startMs: 0, endMs: 500 }]);
+    expect(ring.hasAudibleAudio).toBe(true);
+    ring.push(Buffer.alloc(100), 1500);
+    expect(ring.droppedWindows).toEqual([{ startMs: 0, endMs: 1000, replayTail: true }]);
+    expect(ring.hasAudibleAudio).toBe(false);
+  });
+
   it('empties on drain so a subsequent drain returns nothing', () => {
     const ring = new PcmRingBuffer(100, sampleRate);
     ring.push(Buffer.from([9, 9]), 0);
@@ -100,6 +135,19 @@ describe('mergeAudioWindows', () => {
     ).toEqual([
       { startMs: 0, endMs: 1000 },
       { startMs: 2000, endMs: 3000 },
+    ]);
+  });
+
+  it('preserves a replay tail without filling a short gap of already sent audio', () => {
+    expect(
+      mergeAudioWindows([
+        { startMs: 0, endMs: 500 },
+        { startMs: 1000, endMs: 1500, replayTail: true },
+        { startMs: 1500, endMs: 2000 },
+      ]),
+    ).toEqual([
+      { startMs: 0, endMs: 500 },
+      { startMs: 1000, endMs: 2000, replayTail: true },
     ]);
   });
 
@@ -335,5 +383,97 @@ describe('reconnect constants', () => {
     expect(RECONNECT_INITIAL_DELAY_MS).toBe(1000);
     expect(RECONNECT_MAX_DELAY_MS).toBe(15000);
     expect(CONNECT_TIMEOUT_MS).toBe(15000);
+  });
+});
+
+describe('pcm16Samples', () => {
+  const reference = (pcm: Buffer): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i + 1 < pcm.length; i += 2) out.push(pcm.readInt16LE(i));
+    return out;
+  };
+  // Every byte value in both halves of a sample, extremes included.
+  const pcmBytes = (): Buffer => {
+    const samples = [0, 1, -1, 255, 256, -256, 0x7fff, -0x8000, 12345, -12345];
+    const pcm = Buffer.alloc(samples.length * 2);
+    samples.forEach((sample, i) => pcm.writeInt16LE(sample, i * 2));
+    return pcm;
+  };
+
+  it('reads the samples readInt16LE reads, from a buffer decoded from base64', () => {
+    const pcm = Buffer.from(pcmBytes().toString('base64'), 'base64');
+    expect(Array.from(pcm16Samples(pcm))).toEqual(reference(pcm));
+    expect(Array.from(pcm16Samples(pcm))).toEqual([
+      0, 1, -1, 255, 256, -256, 0x7fff, -0x8000, 12345, -12345,
+    ]);
+  });
+
+  it('reads a buffer that starts at an odd byte offset', () => {
+    const backing = Buffer.alloc(64);
+    pcmBytes().copy(backing, 3);
+    const pcm = backing.subarray(3, 3 + 20);
+    expect(pcm.byteOffset % 2).toBe(1);
+    expect(Array.from(pcm16Samples(pcm))).toEqual(reference(pcm));
+  });
+
+  it('reads a buffer at an even, non-zero offset in place', () => {
+    const backing = Buffer.alloc(64);
+    pcmBytes().copy(backing, 6);
+    const pcm = backing.subarray(6, 6 + 20);
+    const samples = pcm16Samples(pcm);
+    expect(Array.from(samples)).toEqual(reference(pcm));
+    expect(samples.buffer).toBe(pcm.buffer);
+  });
+
+  it('leaves out a trailing odd byte, and reads nothing from a single byte', () => {
+    const pcm = Buffer.concat([pcmBytes(), Buffer.from([7])]);
+    expect(Array.from(pcm16Samples(pcm))).toEqual(reference(pcm));
+    expect(pcm16Samples(Buffer.from([7]))).toHaveLength(0);
+    expect(pcm16Samples(Buffer.alloc(0))).toHaveLength(0);
+  });
+});
+
+describe('splitPcm', () => {
+  it('keeps a buffer within the limit as it is', () => {
+    const pcm = Buffer.from([1, 2, 3, 4]);
+    expect(splitPcm(pcm, 4)).toEqual([pcm]);
+    expect(splitPcm(pcm, 4)[0]).toBe(pcm);
+  });
+
+  it('cuts a longer buffer into consecutive pieces that join back byte for byte', () => {
+    const pcm = Buffer.from(Array.from({ length: 1001 }, (_, i) => (i * 7) % 256));
+    const frames = splitPcm(pcm, 200);
+    expect(frames.map((frame) => frame.length)).toEqual([200, 200, 200, 200, 200, 1]);
+    expect(Buffer.concat(frames).equals(pcm)).toBe(true);
+  });
+
+  it('preserves base64 encoding and PCM reads when Hermes returns plain Uint8Array views', () => {
+    const { Buffer: MobileBuffer } = jest.requireActual<typeof import('buffer')>('buffer/');
+    const pcm = MobileBuffer.from([255, 1, 2, 3, 4, 5, 6, 255]).slice(1, 7);
+    // Make this instance's subarray() behave as it does without Symbol.species on Hermes.
+    Object.defineProperty(pcm, 'constructor', { value: Uint8Array });
+
+    const frames = splitPcm(pcm, 4);
+    expect(frames.map((frame) => frame.toString('base64'))).toEqual(['AQIDBA==', 'BQY=']);
+    expect(frames.map((frame) => frame.readInt16LE(0))).toEqual([0x0201, 0x0605]);
+    for (const frame of frames) expect(frame.buffer).toBe(pcm.buffer);
+  });
+
+  it('holds one second of PCM16 mono in a frame', () => {
+    expect(pcmFrameMaxBytes(24000)).toBe(48000);
+    expect(pcmFrameMaxBytes(16000)).toBe(32000);
+  });
+});
+
+describe('jitteredDelayMs', () => {
+  it('cuts a delay by up to half and never lengthens it', () => {
+    expect(jitteredDelayMs(15000, () => 0)).toBe(7500);
+    expect(jitteredDelayMs(15000, () => 0.5)).toBe(11250);
+    expect(jitteredDelayMs(15000, () => 0.999999)).toBe(15000);
+    for (let i = 0; i < 100; i++) {
+      const delay = jitteredDelayMs(1000);
+      expect(delay).toBeGreaterThanOrEqual(500);
+      expect(delay).toBeLessThanOrEqual(1000);
+    }
   });
 });

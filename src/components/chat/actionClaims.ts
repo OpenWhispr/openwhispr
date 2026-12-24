@@ -1,4 +1,5 @@
 import type { ToolCallInfo } from "./types";
+import type { StepResult, ToolSet } from "ai";
 
 // A narrow safety net for a final answer that says something was done when no
 // tool did it. It errs towards silence: a "not done" note on a truthful reply
@@ -35,8 +36,10 @@ const KINDS: Record<
       "github_comment",
       "salesforce_export_conversation",
       "salesforce_update_fields",
+      "send_capture_to_app",
     ],
-    did: wentOut,
+    did: (call) =>
+      wentOut(call) || (call.name === "send_capture_to_app" && resultStatus(call) === "pasted"),
   },
   // "Emailed" names its channel: a Slack message never backs it.
   email: { verbs: "emailed", tools: ["email_draft"], did: wentOut },
@@ -309,10 +312,173 @@ function argumentText(call: ToolCallInfo): string[] {
 
 // An earlier result backs a report that names someone only if it went there.
 function wentTo(call: ToolCallInfo, destination: string | null): boolean {
-  const label = call.metadata && !Array.isArray(call.metadata) ? call.metadata.destination : null;
+  const meta = call.metadata && !Array.isArray(call.metadata) ? call.metadata : null;
+  const label = meta ? (meta.destination ?? meta.target ?? null) : null;
   if (!destination || typeof label !== "string") return true;
   const [named, sent] = [destination.toLowerCase(), label.toLowerCase()];
   return sent.includes(named) || named.includes(sent);
+}
+
+export type DesktopRequest =
+  | { kind: "open"; app: string }
+  | { kind: "type"; app: string; text: string; field: string }
+  | { kind: "click"; labels: string[]; app?: string; dismiss?: string };
+
+// Only literal button and app names. Allow one explicit instruction to
+// dismiss a blocking notice before the requested click in the same app.
+export function localDesktopRequest(text: string): DesktopRequest | undefined {
+  if (text.length > 256) return;
+  const clean = text
+    .trim()
+    .replace(/^please,? +/i, "")
+    .replace(/[.!]$/, "");
+  const notice =
+    /[.] +if (?:a|an|the) (?:notice|dialog|alert|warning) (?:blocks it|appears|is in the way),? (dismiss|close) it(?: first)?$/i.exec(
+      clean
+    );
+  const request = notice ? clean.slice(0, notice.index) : clean;
+  if (
+    /\b(?:if|unless|instead|or|after|before|until|when|once|verify|check|whether)\b/i.test(request)
+  )
+    return;
+  const literal = (s: string) =>
+    /^[\p{L}\p{N}][\p{L}\p{N} -]{0,63}$/u.test(s) && !/\b(?:and|then)\b/i.test(s);
+  const open = /^(?:open|launch) (.+)$/i.exec(request);
+  if (!notice && open && literal(open[1])) return { kind: "open", app: open[1] };
+  if (!/^click /i.test(request)) return;
+  const parts = request.slice(6).split(/,? (?:and )?then click /i);
+  if (parts.length > 2) return;
+  const [first, app, extra] = parts[0].split(/ in /i);
+  if (notice && (!app || parts.length !== 1)) return;
+  if (extra != null || (app != null && !literal(app))) return;
+  parts[0] = first;
+  if (parts.length === 2) parts[1] = parts[1].replace(/ on the next (?:page|screen)$/i, "");
+  const labels = parts.map((s) => s.replace(/^the (.+) button$/i, "$1").replace(/ button$/i, ""));
+  if (labels.every(literal)) return { kind: "click", labels, app, dismiss: notice?.[1] };
+}
+
+type ButtonClick = { app: string; name: string };
+
+// A verified dismissal or first navigation step changes the screen, but
+// neither completes the user's request. Use only names the user supplied.
+export function pendingDesktopClick(
+  request: DesktopRequest | undefined,
+  buttons: readonly ButtonClick[]
+): string | undefined {
+  if (request?.kind !== "click" || !request.app || buttons.length !== 1) return;
+  const [button] = buttons;
+  if (request.app.toLowerCase() !== button.app.toLowerCase()) return;
+  const [first, second] = request.labels;
+  if (first.toLowerCase() === button.name.toLowerCase()) return second;
+  if (request.dismiss?.toLowerCase() === button.name.toLowerCase()) return first;
+}
+
+export function clickedRequestedButtons(
+  request: Extract<DesktopRequest, { kind: "click" }>,
+  buttons: readonly ButtonClick[]
+): boolean {
+  const expected =
+    request.dismiss && buttons.length === 2 ? [request.dismiss, ...request.labels] : request.labels;
+  return (
+    expected.length === buttons.length &&
+    buttons.every(
+      ({ app, name }, i) =>
+        app.toLowerCase() === (request.app ?? buttons[0].app).toLowerCase() &&
+        name.toLowerCase() === expected[i].toLowerCase()
+    )
+  );
+}
+
+export function desktopRequestFulfilled(
+  request: DesktopRequest,
+  buttons: readonly ButtonClick[],
+  steps: readonly Pick<StepResult<ToolSet>, "toolCalls" | "toolResults">[],
+  verifiedField?: { app: string; name: string }
+): boolean {
+  let actions = 0;
+  for (const step of steps) {
+    // Parallel calls, failures, approvals and unrelated tools still need an answer.
+    if (step.toolCalls.length !== 1 || step.toolResults.length !== 1) return false;
+    const { toolName, input, output } = step.toolResults[0];
+    if (toolName === "open_desktop_target" && !actions) {
+      // The scoped launcher can return the already-running app's observation.
+      if (request.kind !== "open" && typeof output === "string") continue;
+      if (
+        !output ||
+        typeof output !== "object" ||
+        !("kind" in output) ||
+        output.kind !== "app" ||
+        !("opened" in output) ||
+        typeof output.opened !== "string" ||
+        output.opened.toLowerCase() !== (request.app ?? buttons[0]?.app)?.toLowerCase()
+      )
+        return false;
+    } else if (
+      toolName === "desktop_action" &&
+      request.kind !== "open" &&
+      input &&
+      typeof input === "object" &&
+      "action" in input
+    ) {
+      if (input.action === "observe" && typeof output === "string") continue;
+      if (input.action !== "act") return false;
+      actions++;
+    } else return false;
+  }
+  if (request.kind === "open") return steps.length === 1;
+  if (request.kind === "type")
+    return (
+      actions === 1 &&
+      verifiedField?.app.toLowerCase() === request.app.toLowerCase() &&
+      verifiedField.name.toLowerCase() === request.field.toLowerCase()
+    );
+  return actions === buttons.length && clickedRequestedButtons(request, buttons);
+}
+
+// A completed batch proves only its own steps. Keep this separate from the
+// retryable claim check: repeating even one successful click can be destructive.
+export function requestedClickSequence(text: string): number {
+  if (text.length > MAX_CHECKED_CHARS) return 0;
+  const request = text.replace(QUOTED, '""').trim();
+  if (!/^(?:(?:can|would|could) you )?(?:please,? )?click\s/i.test(request)) return 0;
+  if (/\b(?:if|unless|instead|or)\b/i.test(request)) return 0;
+  const next = request.match(/\bthen\s+click\s/gi);
+  return next ? next.length + 1 : 0;
+}
+
+export function confirmedClicks(call: ToolCallInfo): number {
+  if (call.name !== "desktop_action" || call.status !== "completed" || call.failed) return 0;
+  const data = call.metadata;
+  if (!data || Array.isArray(data) || data.preview || data.pendingConfirmation) return 0;
+  const count = data.completedSteps;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1) return 0;
+  try {
+    const { action, steps } = JSON.parse(call.arguments);
+    if (action === "act" && Array.isArray(steps)) {
+      return steps.slice(0, count).filter((step) => step?.type === "click").length;
+    }
+  } catch {
+    // Missing or malformed arguments cannot establish what was clicked.
+  }
+  return 0;
+}
+
+export function claimsClickSequence(text: string, single = false): boolean {
+  if (text.length > MAX_CHECKED_CHARS) return false;
+  const reply = ownWords(text, false).trim();
+  if (/\b(?:but|however|couldn['’]t|can['’]t|cannot|not|failed|unable|stopped|only)\b/i.test(reply))
+    return false;
+  return (
+    (single &&
+      (/(?:^|[.!?\n])\W*(?:i(?:['’]ve| have)?\s+)?(?:successfully\s+)?clicked\b/i.test(reply) ||
+        /\b(?:was|has been) (?:successfully )?clicked\b/i.test(reply))) ||
+    /^\W*(?:all done|done|completed|both (?:steps|buttons) (?:completed|clicked))\W*$/i.test(
+      reply
+    ) ||
+    /^\W*(?:i(?:['’]ve| have)?\s+)?(?:successfully\s+)?clicked\s+(?:both\b|[^.!?\n]*?\bthen\b)/i.test(
+      reply
+    )
+  );
 }
 
 export interface ClaimContext {

@@ -242,6 +242,15 @@
   }
 }
 
+@keyframes wrapped-sheen-once {
+  from {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  to {
+    transform: translateX(270%) skewX(-22deg);
+  }
+}
+
 /* Radial confetti sparks on reveal */
 @keyframes wrapped-spark {
   0% {
@@ -500,12 +509,16 @@
 }
 
 /* Utility classes */
+.wrapped-banner {
+  contain: layout paint;
+}
+
 .wrapped-stage-bg {
-  transform: translate3d(var(--wrapped-px, 0px), var(--wrapped-py, 0px), 0);
+  transform: translate3d(0px, 0px, 0);
 }
 
 .wrapped-card-tilt {
-  transform: perspective(850px) rotateX(var(--wrapped-rx, 0deg)) rotateY(var(--wrapped-ry, 0deg));
+  transform: perspective(850px) rotateX(0deg) rotateY(0deg);
 }
 
 .wrapped-card-glare {
@@ -517,7 +530,11 @@
 }
 
 .wrapped-paused,
-.wrapped-paused * {
+.wrapped-paused::before,
+.wrapped-paused::after,
+.wrapped-paused *,
+.wrapped-paused *::before,
+.wrapped-paused *::after {
   animation-play-state: paused !important;
 }
 
@@ -587,12 +604,10 @@
 }
 
 .wrapped-orb-a {
-  border-radius: 46% 54% 58% 42% / 48% 44% 56% 52%;
   animation: wrapped-blob-morph-a 8.5s ease-in-out infinite;
 }
 
 .wrapped-orb-b {
-  border-radius: 54% 46% 42% 58% / 52% 60% 40% 48%;
   animation: wrapped-blob-morph-b 10.5s ease-in-out infinite;
 }
 
@@ -649,15 +664,18 @@
   animation: wrapped-wiggle 2s ease-in-out infinite;
 }
 
-.wrapped-btn-sheen {
+.wrapped-btn-sheen,
+.wrapped-btn-sheen-hover {
   position: relative;
   overflow: hidden;
 }
 
-.wrapped-btn-sheen::after {
+.wrapped-btn-sheen::after,
+.wrapped-btn-sheen-hover::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset-block: 0;
+  left: 0;
   width: 45%;
   background: linear-gradient(
     90deg,
@@ -666,8 +684,16 @@
     transparent 100%
   );
   transform: translateX(-140%) skewX(-22deg);
-  animation: wrapped-sheen 2.6s ease-in-out infinite;
   pointer-events: none;
+}
+
+.wrapped-btn-sheen::after {
+  animation: wrapped-sheen 2.6s ease-in-out infinite;
+}
+
+.wrapped-btn-sheen-hover:hover::after,
+.wrapped-btn-sheen-hover:focus-visible::after {
+  animation: wrapped-sheen-once 0.75s ease-in-out 1;
 }
 
 .wrapped-spark {
@@ -779,20 +805,13 @@
   );
 }
 
-.wrapped-brand-tile {
-  background: linear-gradient(180deg, #5588f0 0%, #2056df 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
-    0 10px 24px -8px rgba(32, 86, 223, 0.55);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .wrapped-shockwave,
   .wrapped-curtain-flash,
   .wrapped-spark,
   .wrapped-scanline,
   .wrapped-btn-sheen::after,
+  .wrapped-btn-sheen-hover::after,
   .wrapped-orbit-dot,
   .wrapped-orbit-dot-slow,
   .wrapped-ripple,

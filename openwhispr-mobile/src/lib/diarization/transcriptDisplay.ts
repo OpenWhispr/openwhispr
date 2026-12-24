@@ -9,7 +9,8 @@ export interface TranscriptBlock {
   speakerStatus: Speaker['speakerStatus'] | null;
   startMs: number;
   endMs: number;
-  timestamp: string;
+  /** Null when the block's first line carries no time, so no time is shown for it. */
+  timestamp: string | null;
   text: string;
   segmentIds: number[];
 }
@@ -91,9 +92,36 @@ const continuesUnlabeledBlock = (previous: TranscriptBlock, segment: Segment): b
   segment.startMs - previous.endMs < UNLABELED_BLOCK_GAP_MS &&
   segment.startMs - previous.startMs < UNLABELED_BLOCK_MAX_MS;
 
-export const groupTranscriptSegments = (
+// One person talking for minutes would otherwise be a single block under its first timestamp.
+export const SPEAKER_BLOCK_GAP_MS = 60_000;
+export const SPEAKER_BLOCK_MAX_MS = 90_000;
+
+const continuesSpeakerBlock = (previous: TranscriptBlock, segment: Segment): boolean =>
+  segment.startMs >= previous.startMs &&
+  segment.startMs - previous.endMs < SPEAKER_BLOCK_GAP_MS &&
+  segment.startMs - previous.startMs < SPEAKER_BLOCK_MAX_MS;
+
+// Untimed lines all sit at 0, so by the clock a whole transcript of them is one moment and
+// would merge into a single block per speaker. They are shown in blocks of about a paragraph.
+export const UNTIMED_BLOCK_MAX_CHARS = 600;
+
+type ContinuesBlock = (previous: TranscriptBlock, segment: Segment) => boolean;
+
+const shownTogether =
+  (continuesTimed: ContinuesBlock): ContinuesBlock =>
+  (previous, segment) => {
+    const untimed = !!segment.untimed;
+    if (untimed !== (previous.timestamp === null)) return false;
+    return untimed
+      ? previous.text.length + normalizedText(segment.text).length < UNTIMED_BLOCK_MAX_CHARS
+      : continuesTimed(previous, segment);
+  };
+
+const groupSegments = (
   segments: Segment[],
   speakers: Speaker[],
+  continuesSpeaker: ContinuesBlock,
+  continuesUnlabeled: ContinuesBlock,
 ): TranscriptBlock[] => {
   const speakerEntries = speakers.map((speaker, index) => ({
     speaker,
@@ -112,8 +140,8 @@ export const groupTranscriptSegments = (
 
     const previous = blocks[blocks.length - 1];
     const joinsPrevious = entry
-      ? previous?.speakerName === speakerName
-      : previous?.speakerId === null && continuesUnlabeledBlock(previous, segment);
+      ? previous?.speakerName === speakerName && continuesSpeaker(previous, segment)
+      : previous?.speakerId === null && continuesUnlabeled(previous, segment);
     if (previous && joinsPrevious) {
       previous.text = joinText(previous.text, text);
       previous.endMs = Math.max(previous.endMs, segment.endMs);
@@ -130,13 +158,38 @@ export const groupTranscriptSegments = (
       speakerStatus: entry?.speaker.speakerStatus ?? null,
       startMs: segment.startMs,
       endMs: segment.endMs,
-      timestamp: formatTranscriptTimestamp(segment.startMs),
+      timestamp: segment.untimed ? null : formatTranscriptTimestamp(segment.startMs),
       text,
       segmentIds: [segment.id],
     });
     return blocks;
   }, []);
 };
+
+/**
+ * The transcript as exports, prompts and the summary's input hash read it: consecutive segments
+ * of one speaker are one block however long. Changing how this groups changes that text, and
+ * every note summarized before the change would show its summary as out of date.
+ */
+export const groupTranscriptSegments = (
+  segments: Segment[],
+  speakers: Speaker[],
+): TranscriptBlock[] => groupSegments(segments, speakers, () => true, continuesUnlabeledBlock);
+
+/**
+ * The transcript as shown: a speaker's block also ends after a 60 s pause or at 90 s, and lines
+ * with no time are grouped by length instead.
+ */
+export const groupTranscriptSegmentsForDisplay = (
+  segments: Segment[],
+  speakers: Speaker[],
+): TranscriptBlock[] =>
+  groupSegments(
+    segments,
+    speakers,
+    shownTogether(continuesSpeakerBlock),
+    shownTogether(continuesUnlabeledBlock),
+  );
 
 export const formatTranscriptForExport = (input: FormatTranscriptInput): string => {
   const blocks =
@@ -153,7 +206,8 @@ export const formatTranscriptForExport = (input: FormatTranscriptInput): string 
     .map((block) => {
       const speakerPrefix =
         input.suppressUnlabeledSpeakerNames && !block.hasSpeaker ? '' : `${block.speakerName}: `;
-      return `[${block.timestamp}] ${speakerPrefix}${block.text}`;
+      const timePrefix = block.timestamp === null ? '' : `[${block.timestamp}] `;
+      return `${timePrefix}${speakerPrefix}${block.text}`;
     });
 
   if (!title) return lines.join('\n\n');

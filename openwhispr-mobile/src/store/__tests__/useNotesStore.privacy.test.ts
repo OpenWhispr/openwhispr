@@ -29,6 +29,9 @@ jest.mock('@/lib/uuid', () => ({
   randomUUID: () => 'test-uuid',
 }));
 let mockRepo: import('@/data/local/notesRepository').LocalNotesRepository;
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   get notesRepository() {
     return mockRepo;
@@ -127,7 +130,7 @@ it('does not recover a cloud copy for a never-uploaded private note', async () =
 it('publishes a fresh identity while retaining a lost create for later cleanup', async () => {
   const id = seed();
   jest.mocked(batchCreateNotes).mockRejectedValueOnce(new Error('Response lost'));
-  await expect(pushNotes()).rejects.toThrow();
+  await expect(pushNotes()).resolves.toEqual({ failed: 1, deferred: 0 });
   mockRepo.setNotePrivacy(id, true);
   await useNotesStore.getState().setNotePrivacy(id, false);
   expect(mockRepo.getNoteById(id)).toMatchObject({

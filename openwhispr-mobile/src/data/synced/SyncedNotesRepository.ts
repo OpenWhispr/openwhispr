@@ -2,6 +2,7 @@ import { LocalNotesRepository } from '../local/notesRepository';
 import { randomUUID } from '@/lib/uuid';
 import { requestSync } from '@/sync/syncEngine';
 import type { TranscriptionStatus } from '@/lib/diarization/diarizer';
+import type { SummaryStatus } from '@/lib/notes/summaryStatus';
 import type {
   CreateFolderOptions,
   NotesRepository,
@@ -20,6 +21,7 @@ import type {
   ConflictedNote,
   ChatCandidateNotes,
   ChatCandidateOptions,
+  NoteSearchResult,
   Segment,
   NewSegment,
   Speaker,
@@ -66,8 +68,11 @@ export class SyncedNotesRepository implements NotesRepository {
   getNoteById(id: number): Note | null {
     return this.local.getNoteById(id);
   }
-  searchNotes(query: string, folderId?: number): Note[] {
+  searchNotes(query: string, folderId?: number): NoteSearchResult[] {
     return this.local.searchNotes(query, folderId);
+  }
+  indexTranscriptsForSearch(limit: number): number {
+    return this.local.indexTranscriptsForSearch(limit);
   }
   getChatCandidateNotes(terms: string[], options: ChatCandidateOptions): ChatCandidateNotes {
     return this.local.getChatCandidateNotes(terms, options);
@@ -126,6 +131,16 @@ export class SyncedNotesRepository implements NotesRepository {
   resolveConflictUseServer(noteId: number): void {
     this.local.resolveConflictUseServer(noteId);
     requestSync('after-write');
+  }
+
+  parkDraftConflict(noteId: number, draft: { title?: string; content?: string }): boolean {
+    return this.local.parkDraftConflict(noteId, draft);
+  }
+
+  resolveConflictKeepBoth(noteId: number): number | null {
+    const copyId = this.local.resolveConflictKeepBoth(noteId);
+    if (copyId !== null) requestSync('after-write');
+    return copyId;
   }
 
   moveNoteToFolder(noteId: number, folderId: number): void {
@@ -237,11 +252,23 @@ export class SyncedNotesRepository implements NotesRepository {
   markNoteTerminal(localId: number): void {
     this.local.markNoteTerminal(localId);
   }
+  recordNotePushFailure(localId: number, retryAt: string): void {
+    this.local.recordNotePushFailure(localId, retryAt);
+  }
+  clearNotePushRetryTimes(): void {
+    this.local.clearNotePushRetryTimes();
+  }
   dropNotePushAttempt(localId: number): void {
     this.local.dropNotePushAttempt(localId);
   }
   isNotePushRejected(localId: number): boolean {
     return this.local.isNotePushRejected(localId);
+  }
+  listPushRejectedNoteIds(): number[] {
+    return this.local.listPushRejectedNoteIds();
+  }
+  getTranscriptPreviews(noteIds: number[], maxLength: number): Map<number, string> {
+    return this.local.getTranscriptPreviews(noteIds, maxLength);
   }
   parkNoteConflict(localId: number, serverNote: RemoteNote): void {
     this.local.parkNoteConflict(localId, serverNote);
@@ -379,6 +406,10 @@ export class SyncedNotesRepository implements NotesRepository {
 
   setTranscriptionStatus(noteId: number, status: TranscriptionStatus): void {
     this.local.setTranscriptionStatus(noteId, status);
+  }
+
+  setSummaryStatus(noteId: number, status: SummaryStatus | null): void {
+    this.local.setSummaryStatus(noteId, status);
   }
 
   updateNoteMeta(noteId: number, updates: MeetingNoteUpdate): void {

@@ -19,6 +19,7 @@ const {
 } = require("./harness/browserGlobals.js");
 const { createElectronApi } = require("./harness/electronApiBridge.js");
 const { createFakeCloud } = require("./harness/fakeCloud.js");
+const { readSource } = require("./harness/sourceText.js");
 const { SyncService } = require("../../src/services/SyncService.ts");
 
 const PRIVATE_NOTE = {
@@ -83,7 +84,7 @@ for (const collision of collisions) {
 // Execute the exact production callback; only the native window broadcast is
 // replaced. Copying its truthiness guard here would hide the original leak.
 function cloudUpsertHandler(db, broadcast, notifyVectorChanges) {
-  const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
+  const source = readSource("src/helpers/ipcHandlers.js");
   const registration = source.match(
     /ipcMain\.handle\(\s*"db-upsert-note-from-cloud",\s*(\([\s\S]*?\n {6}\})\n {4}\);/
   );
@@ -283,6 +284,10 @@ test("startup cloud-note merging retains speaker names for safe legacy transcrip
       .run("shared-cloud-note", JSON.stringify(segments), note.id);
     assert.equal(db.setSpeakerMapping(note.id, "speaker_0", null, "Ada").success, true);
   }
+  // Keep the first copy by ID even if the saves cross a clock tick.
+  db.db
+    .prepare("UPDATE notes SET updated_at = ? WHERE cloud_id = ?")
+    .run(PRIVATE_NOTE.updated_at, "shared-cloud-note");
   const [, unchanged, edited] = copies.map((note) => db.getNote(note.id));
   assert.equal(unchanged.account_id, "account-a");
   const basePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-startup-note-files-"));

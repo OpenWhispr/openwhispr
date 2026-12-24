@@ -7,13 +7,14 @@ import {
   deleteNote,
   type NotePushInput,
 } from '@/data/remote/notesApi';
-import { serializeSegmentsForSync } from '@/lib/notes/remoteTranscript';
+import { recordingStartMsOf, serializeSegmentsForSync } from '@/lib/notes/remoteTranscript';
 import { isFolderAwaitingUpload } from '@/lib/notes/folderUpload';
 import { isPermissionDenialCode, isSpaceAccessCode } from './pushErrorCodes';
 import { createPushScopeResolver, createTeamSpaceFilter } from './pushScope';
 import { getPrivateWorkspacePlacement } from './teamSpacesCapability';
 import { resetTeamCursors } from './teamCursors';
 import { forgetNoteCreateAttempts, recordNoteCreateAttempts } from './noteCreateAttempts';
+import { MAX_RETRY_MS, retryDelayMs } from './retryBackoff';
 import type { Note, RemoteNote } from '@/data';
 
 // The server rejects POST /api/notes/batch-create bodies over 50 notes (zod
@@ -69,7 +70,7 @@ function noteVersionConflictServerNote(error: unknown): RemoteNote | undefined {
 // The org turned cloud backup off (see policyBlocked in syncEngine.ts). Every
 // row would fail identically, so bail out of the whole push immediately
 // instead of retry-counting each one — that would both mark pendingSync work
-// as a generic failure and bury the signal inside "N operation(s) failed".
+// as a generic failure and bury the signal inside the failed count.
 // Duck-typed (not `instanceof ApiError`) so this file stays decoupled from
 // the real apiClient module, matching isHttpStatus above.
 function isPolicyCloudBackupBlocked(error: unknown): boolean {
@@ -79,7 +80,7 @@ function isPolicyCloudBackupBlocked(error: unknown): boolean {
 }
 
 type PushNoteErrorAction =
-  | { type: 'retry' } // count as failure, retry on the next sync (default)
+  | { type: 'retry' } // count as failure, retry after a growing wait (default)
   | { type: 'terminal' } // server permanently rejected the row; give up on it
   | { type: 'resetRemoteId' } // target is gone server-side; re-create next sync
   | { type: 'spaceAccessLost' } // the row's space is gone/revoked/archived
@@ -100,9 +101,9 @@ type PushNoteErrorAction =
 // - 404 on update only: the target row is gone server-side — clear remoteId so the
 //   next sync re-creates it instead of retrying the update forever.
 // - Everything else (401/403, 5xx, network errors, and an untagged 409) retries
-//   on the next sync. A 409 coded `note_version_conflict` never reaches this
-//   function — noteVersionConflictServerNote intercepts it in the update catch
-//   block above and parks the row instead.
+//   once its wait is over (see deferRetry). A 409 coded `note_version_conflict`
+//   never reaches this function — noteVersionConflictServerNote intercepts it
+//   in the update catch block above and parks the row instead.
 function classifyPushError(error: unknown, operation: 'create' | 'update'): PushNoteErrorAction {
   const code = errorCode(error);
   if (isSpaceAccessCode(code)) return { type: 'spaceAccessLost' };
@@ -173,7 +174,7 @@ function transcriptForPush(
   if (notesRepository.hasDirtyTranscript(n.id)) {
     const segments = notesRepository.getSegments(n.id);
     const speakers = notesRepository.getSpeakers(n.id);
-    const raw = serializeSegmentsForSync(segments, speakers, n.transcript);
+    const raw = serializeSegmentsForSync(segments, speakers, n.transcript, recordingStartMsOf(n));
     return {
       field: raw,
       pushed: { raw, segmentIds: segments.map((s) => s.id), speakerIds: speakers.map((s) => s.id) },
@@ -231,10 +232,33 @@ function isStillUploadable(pushed: Note): boolean {
   );
 }
 
+// A row that failed for a reason that may pass waits before its next try, longer after each
+// failure, so one that keeps failing stops costing a request on every pass.
+function deferRetry(rows: Pick<PushedNoteRow, 'localId' | 'pushed'>[]): void {
+  for (const row of rows) {
+    const retryAt = Date.now() + retryDelayMs(row.pushed.pushAttempts + 1);
+    notesRepository.recordNotePushFailure(row.localId, new Date(retryAt).toISOString());
+  }
+}
+
+// A wait longer than the longest backoff was stored while the clock was wrong, so it is due.
+function isAwaitingRetry(n: Note, now: number): boolean {
+  if (n.pushRetryAt == null) return false;
+  const retryAt = Date.parse(n.pushRetryAt);
+  return retryAt > now && retryAt <= now + MAX_RETRY_MS;
+}
+
+export interface PushNotesResult {
+  /** Notes whose push failed this pass and will be tried again. */
+  failed: number;
+  /** Notes left out of this pass because their last failure's wait is not over. */
+  deferred: number;
+}
+
 export async function pushNotes(
   teamOnly = false,
   checkpoint: SyncCheckpoint = uncheckedSync,
-): Promise<void> {
+): Promise<PushNotesResult> {
   checkpoint();
   let pending = notesRepository.getPendingNotes().filter(assertNotPrivate);
   if (teamOnly) {
@@ -248,7 +272,11 @@ export async function pushNotes(
     // delete and silently hold it forever.
     pending = pending.filter((n) => n.deletedAt != null || isTeamRow(n.spaceId));
   }
-  if (pending.length === 0) return;
+  const now = Date.now();
+  const due = pending.filter((n) => !isAwaitingRetry(n, now));
+  const deferred = pending.length - due.length;
+  pending = due;
+  if (pending.length === 0) return { failed: 0, deferred };
 
   // Creates are bucketed by the scope their payload carries, never mixed into
   // one queue: batch-create is all-or-nothing with no per-row detail, so a
@@ -262,7 +290,7 @@ export async function pushNotes(
     payload: Omit<NotePushInput, 'client_note_id'>;
     pushedTranscript: PushedTranscript | null;
   })[] = [];
-  const deletes: { localId: number; remoteId: string }[] = [];
+  const deletes: (Pick<PushedNoteRow, 'localId' | 'pushed'> & { remoteId: string })[] = [];
   let failed = 0;
   let skippedPendingSpace = 0;
   let skippedPendingFolder = 0;
@@ -278,7 +306,7 @@ export async function pushNotes(
 
   for (const n of pending) {
     if (n.deletedAt) {
-      if (n.remoteId) deletes.push({ localId: n.id, remoteId: n.remoteId });
+      if (n.remoteId) deletes.push({ localId: n.id, pushed: n, remoteId: n.remoteId });
       else notesRepository.hardDeleteNote(n.id);
       continue;
     }
@@ -402,119 +430,129 @@ export async function pushNotes(
     });
   }
 
-  // One scope bucket at a time, chunked within the bucket (not a single
-  // `if (creates.length > 0)` guard) so a >50-note first sync doesn't send one
-  // oversized request — see PUSH_BATCH_SIZE above. Each chunk gets its own
-  // try/catch, mirroring pushDictionary.ts / pushSnippets.ts: a thrown chunk
+  // One request for the rows it is given, all of one scope. It catches its own
+  // failures, mirroring pushDictionary.ts / pushSnippets.ts: a failed chunk
   // (terminal or retryable) does not abort the remaining chunks or buckets.
-  for (const [scopeKey, scopedCreates] of createsByScope) {
-    const personalScope = scopeKey === PERSONAL_SCOPE_KEY;
-    for (let i = 0; i < scopedCreates.length; i += PUSH_BATCH_SIZE) {
-      const chunk = scopedCreates
-        .slice(i, i + PUSH_BATCH_SIZE)
-        .filter((row) => isStillUploadable(row.pushed));
-      if (chunk.length === 0) continue;
-      try {
-        checkpoint(true);
-        recordNoteCreateAttempts(chunk.map((create) => create.payload.client_note_id));
-        const { created, refused = [] } = await batchCreateNotes(chunk.map((c) => c.payload));
-        checkpoint();
-        const refusedByClientId = new Map(refused.map((row) => [row.client_note_id, row.code]));
-        const byClientId = new Map(
-          created
-            .filter((server) => server.client_note_id)
-            .map((server) => [server.client_note_id as string, server]),
+  const pushCreates = async (rows: NoteCreateRow[], personalScope: boolean): Promise<void> => {
+    const chunk = rows.filter((row) => isStillUploadable(row.pushed));
+    if (chunk.length === 0) return;
+    try {
+      checkpoint(true);
+      recordNoteCreateAttempts(chunk.map((create) => create.payload.client_note_id));
+      const { created, refused = [] } = await batchCreateNotes(chunk.map((c) => c.payload));
+      checkpoint();
+      const refusedByClientId = new Map(refused.map((row) => [row.client_note_id, row.code]));
+      const byClientId = new Map(
+        created
+          .filter((server) => server.client_note_id)
+          .map((server) => [server.client_note_id as string, server]),
+      );
+      let unmatched = 0;
+      for (let j = 0; j < chunk.length; j += 1) {
+        const create = chunk[j];
+        const refusal = refusedByClientId.get(create.payload.client_note_id);
+        if (refusal !== undefined && !byClientId.has(create.payload.client_note_id)) {
+          if (
+            personalScope &&
+            create.payload.private_workspace_id &&
+            refusal === 'private_workspace_not_found'
+          ) {
+            // Membership caches may be stale. Only the API's refusal authorizes a default retry.
+            notesRepository.resetRejectedNotePrivateWorkspace(create.pushed);
+          }
+          unmatched += 1;
+          continue;
+        }
+        const server =
+          byClientId.get(create.payload.client_note_id) ??
+          (refused.length === 0 && !created[j]?.client_note_id ? created[j] : undefined);
+        if (!server?.id) {
+          unmatched += 1;
+          continue;
+        }
+        notesRepository.markNotePushed(
+          create.pushed,
+          server.id,
+          // Local bookkeeping (updatedAt) can fall back to the local clock —
+          // but the 4th arg (cloudUpdatedAt, the sync base) must not: pass
+          // `null` explicitly rather than let it default to that same
+          // fallback, or an older backend omitting updated_at here would seed
+          // a base guaranteed to mismatch and false-409-park this row on its
+          // very next edit.
+          server.updated_at ?? create.fallbackUpdatedAt,
+          server.updated_at ?? null,
         );
-        let unmatched = 0;
-        for (let j = 0; j < chunk.length; j += 1) {
-          const create = chunk[j];
-          const refusal = refusedByClientId.get(create.payload.client_note_id);
-          if (refusal !== undefined && !byClientId.has(create.payload.client_note_id)) {
-            if (
-              personalScope &&
-              create.payload.private_workspace_id &&
-              refusal === 'private_workspace_not_found'
-            ) {
-              // Membership caches may be stale. Only the API's refusal authorizes a default retry.
-              notesRepository.resetRejectedNotePrivateWorkspace(create.pushed);
-            }
-            unmatched += 1;
-            continue;
-          }
-          const server =
-            byClientId.get(create.payload.client_note_id) ??
-            (refused.length === 0 && !created[j]?.client_note_id ? created[j] : undefined);
-          if (!server?.id) {
-            unmatched += 1;
-            continue;
-          }
-          notesRepository.markNotePushed(
-            create.pushed,
-            server.id,
-            // Local bookkeeping (updatedAt) can fall back to the local clock —
-            // but the 4th arg (cloudUpdatedAt, the sync base) must not: pass
-            // `null` explicitly rather than let it default to that same
-            // fallback, or an older backend omitting updated_at here would seed
-            // a base guaranteed to mismatch and false-409-park this row on its
-            // very next edit.
-            server.updated_at ?? create.fallbackUpdatedAt,
-            server.updated_at ?? null,
-          );
-          forgetNoteCreateAttempts([create.payload.client_note_id]);
-          if (create.pushedTranscript) {
-            const { raw, segmentIds, speakerIds } = create.pushedTranscript;
-            notesRepository.markTranscriptPushed(create.localId, raw, segmentIds, speakerIds);
-          }
-        }
-        if (unmatched > 0) {
-          Sentry.captureMessage(
-            `pushNotes: ${unmatched}/${chunk.length} create rows had no matching server response`,
-            'warning',
-          );
-        }
-      } catch (e) {
-        if (e instanceof SyncCancelledError) throw e;
-        checkpoint();
-        if (isPolicyCloudBackupBlocked(e)) throw e;
-        let action = classifyPushError(e, 'create');
-        // A chunk carries exactly one scope, so a space-access rejection maps
-        // to that space and nothing else. A personal-scope chunk can still
-        // draw one — batch-create also checks the SOURCE space of any existing
-        // row a client_note_id matches, so a note the server already files in
-        // a space we've lost trips it — but the target scope here is personal,
-        // so forking would re-home rows on evidence about a space they are not
-        // being pushed into. Retry instead and let the pull side (access
-        // stub/fork) settle the row it actually concerns.
-        if (action.type === 'spaceAccessLost' && personalScope) {
-          Sentry.addBreadcrumb({
-            category: 'sync',
-            message:
-              'pushNotes: personal-scope create chunk returned a space-access code; retrying instead of forking',
-            level: 'warning',
-          });
-          action = { type: 'retry' };
-        }
-        // batch-create is all-or-nothing and the response carries no per-row
-        // detail, so a terminal rejection settles every row in the chunk — the
-        // same blast radius the 400 path has always had, now bounded to a
-        // single scope. The loop keeps running either way, so later chunks and
-        // buckets still get their turn.
-        if (action.type === 'terminal') {
-          for (const c of chunk) notesRepository.markNoteTerminal(c.localId);
-          Sentry.addBreadcrumb({
-            category: 'sync',
-            message: `pushNotes: ${chunk.length} create row(s) permanently rejected (400); giving up`,
-            level: 'warning',
-          });
-        } else if (action.type === 'spaceAccessLost') {
-          recoverSpaceAccessLost(chunk, 'create');
-        } else if (action.type === 'permissionDenied') {
-          recoverPermissionDenied(chunk, 'create');
-        } else {
-          failed += 1;
-          Sentry.captureException(e, { tags: { sync: 'pushNotes.create' } });
+        forgetNoteCreateAttempts([create.payload.client_note_id]);
+        if (create.pushedTranscript) {
+          const { raw, segmentIds, speakerIds } = create.pushedTranscript;
+          notesRepository.markTranscriptPushed(create.localId, raw, segmentIds, speakerIds);
         }
       }
+      if (unmatched > 0) {
+        Sentry.captureMessage(
+          `pushNotes: ${unmatched}/${chunk.length} create rows had no matching server response`,
+          'warning',
+        );
+      }
+    } catch (e) {
+      if (e instanceof SyncCancelledError) throw e;
+      checkpoint();
+      if (isPolicyCloudBackupBlocked(e)) throw e;
+      let action = classifyPushError(e, 'create');
+      // A chunk carries exactly one scope, so a space-access rejection maps
+      // to that space and nothing else. A personal-scope chunk can still
+      // draw one — batch-create also checks the SOURCE space of any existing
+      // row a client_note_id matches, so a note the server already files in
+      // a space we've lost trips it — but the target scope here is personal,
+      // so forking would re-home rows on evidence about a space they are not
+      // being pushed into. Retry instead and let the pull side (access
+      // stub/fork) settle the row it actually concerns.
+      if (action.type === 'spaceAccessLost' && personalScope) {
+        Sentry.addBreadcrumb({
+          category: 'sync',
+          message:
+            'pushNotes: personal-scope create chunk returned a space-access code; retrying instead of forking',
+          level: 'warning',
+        });
+        action = { type: 'retry' };
+      }
+      // A 400 refuses the whole chunk without saying which row caused it. Halving the
+      // chunk until the refusal lands on a single row gives up on that row
+      // alone and lets the rest of the chunk through. A chunk too large to send (413) is
+      // halved the same way, since sending it whole again would fail again.
+      const tooLarge = isHttpStatus(e, 413);
+      if ((action.type === 'terminal' || tooLarge) && chunk.length > 1) {
+        const middle = Math.ceil(chunk.length / 2);
+        await pushCreates(chunk.slice(0, middle), personalScope);
+        await pushCreates(chunk.slice(middle), personalScope);
+      } else if (action.type === 'terminal') {
+        notesRepository.markNoteTerminal(chunk[0].localId);
+        Sentry.addBreadcrumb({
+          category: 'sync',
+          message: `pushNotes: create for note ${chunk[0].localId} permanently rejected (400); giving up`,
+          level: 'warning',
+        });
+      } else if (action.type === 'spaceAccessLost') {
+        recoverSpaceAccessLost(chunk, 'create');
+      } else if (action.type === 'permissionDenied') {
+        recoverPermissionDenied(chunk, 'create');
+      } else {
+        failed += chunk.length;
+        deferRetry(chunk);
+        Sentry.captureException(e, { tags: { sync: 'pushNotes.create' } });
+      }
+    }
+  };
+
+  // One scope bucket at a time, chunked within the bucket (not a single
+  // `if (creates.length > 0)` guard) so a >50-note first sync doesn't send one
+  // oversized request — see PUSH_BATCH_SIZE above.
+  for (const [scopeKey, scopedCreates] of createsByScope) {
+    for (let i = 0; i < scopedCreates.length; i += PUSH_BATCH_SIZE) {
+      await pushCreates(
+        scopedCreates.slice(i, i + PUSH_BATCH_SIZE),
+        scopeKey === PERSONAL_SCOPE_KEY,
+      );
     }
   }
 
@@ -572,6 +610,7 @@ export async function pushNotes(
         Sentry.captureException(e, { tags: { sync: 'pushNotes.update.404' } });
       } else {
         failed += 1;
+        deferRetry([u]);
         Sentry.captureException(e, { tags: { sync: 'pushNotes.update' } });
       }
     }
@@ -587,12 +626,16 @@ export async function pushNotes(
       if (e instanceof SyncCancelledError) throw e;
       checkpoint();
       if (isPolicyCloudBackupBlocked(e)) throw e;
+      // The server answers 404 for a note already deleted from another device.
+      if (isHttpStatus(e, 404)) {
+        notesRepository.hardDeleteNote(d.localId);
+        continue;
+      }
       failed += 1;
+      deferRetry([d]);
       Sentry.captureException(e, { tags: { sync: 'pushNotes.delete' } });
     }
   }
 
-  if (failed > 0) {
-    throw new Error(`pushNotes: ${failed} operation(s) failed`);
-  }
+  return { failed, deferred };
 }

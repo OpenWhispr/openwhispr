@@ -288,3 +288,25 @@ test("Gemini Smart mode requires Gemini LLM permission while Verbatim only requi
   assert.equal(allowed("gemini-streaming-start", [{ mode: "byok", geminiMode: "smart" }]), true);
   assert.equal(allowed("gemini-streaming-warmup", [{ mode: "byok", geminiMode: "smart" }]), true);
 });
+
+test("desktop Live requires screen context and both Gemini provider permissions", () => {
+  const policy = defaultDevicePolicy();
+  const allowed = () =>
+    productOperationAllowed(
+      { success: true, managed: true, policy },
+      "1.12.7",
+      "desktop-agent:start-live-session"
+    );
+  for (const section of [policy.transcription, policy.llm]) {
+    section.allowedModes = ["providers"];
+    section.allowedByokProviders = ["gemini"];
+  }
+  assert.equal(allowed(), true);
+  for (const section of [policy.transcription, policy.llm]) {
+    section.allowedByokProviders = ["openai"];
+    assert.equal(allowed(), false);
+    section.allowedByokProviders = ["gemini"];
+  }
+  policy.features.screenContextEnabled = false;
+  assert.equal(allowed(), false);
+});

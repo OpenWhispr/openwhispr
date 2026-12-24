@@ -41,6 +41,10 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       cloud_updated_at TEXT,
       conflict_server_note TEXT,
       left_team INTEGER NOT NULL DEFAULT 0,
+      push_attempts INTEGER NOT NULL DEFAULT 0,
+      push_retry_at TEXT,
+      recording_started_at INTEGER,
+      summary_status TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -153,6 +157,7 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       end_ms INTEGER NOT NULL,
       text TEXT NOT NULL DEFAULT '',
       speaker_label TEXT,
+      untimed INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       client_id TEXT,
       remote_id TEXT,
@@ -234,6 +239,9 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE VIRTUAL TABLE notes_fts
+      USING fts5(transcript_text, tokenize='trigram', detail=none);
 
     CREATE UNIQUE INDEX idx_speaker_profiles_owner
       ON speaker_profiles(is_owner)

@@ -47,6 +47,7 @@ const { getModelType, isCohereModelType, isSherpaLocalProvider } = require("./pa
 const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
 const { bufferToFloat32, normalizeEmbedding } = require("./speakerEmbeddings");
 const { broadcastToWindows } = require("./windowBroadcast");
+const { registerVoiceConversationIpc } = require("./voiceConversationIpc");
 const { isFromWindow } = require("./ipcSender");
 const { openExternalUrl } = require("./externalUrlOpener");
 const { hasLinuxMailtoHandler } = require("./connectors/emailConnector");
@@ -91,6 +92,7 @@ const {
   requiresParticipantNotification,
 } = require("./meetingRecordingPolicy");
 const { createEffectivePolicyManager } = require("./effectivePolicyManager");
+const { registerDesktopAgentIpc } = require("./desktop/desktopIpc");
 const { devicePolicyNetworkAllowed } = require("./devicePolicyNetwork");
 const {
   policyRefusalKey,
@@ -119,7 +121,12 @@ const {
   asCloudNetworkError,
   redactProviderBody,
 } = require("./providerHttpErrors");
-const { getLlmRequestTimeoutSeconds, llmRequestTimeoutError } = require("./llmRequestTimeout");
+const {
+  CLOUD_REASON_SERVER_LIMIT_SECONDS,
+  getCloudReasonTimeoutSeconds,
+  getLlmRequestTimeoutSeconds,
+  llmRequestTimeoutError,
+} = require("./llmRequestTimeout");
 const {
   isSettingsTarget,
   isPlansBillingTarget,
@@ -426,6 +433,8 @@ const {
   MEETING_MIC_SILENCE_RMS,
   MEETING_MIC_SILENCE_PEAK,
 } = require("./meetingMicGate");
+const { DEFAULT_VAD_MIN_SPEECH_FRAMES, createSileroVadSession } = require("./sileroVadSession");
+const { createRollingPreviewBuffer } = require("./rollingPreviewBuffer");
 const { deriveDetectorPreferences } = require("./meetingDetectionPreferencePolicy");
 const {
   resolveDiarizationInput,
@@ -616,6 +625,7 @@ const {
   mapVerboseSegments,
 } = require("./uploadTimestamps");
 const { listLocalTranscriptionModels } = require("./localTranscriptionModels");
+const { listLocalCleanupModels, cleanupLocalTranscript } = require("./localTranscriptCleanup");
 
 // Canonicalize allowed dirs so realpath'd inputs match on macOS (/var -> /private/var).
 // Deliberately narrow: user-picked paths anywhere else are approved individually via
@@ -1106,6 +1116,7 @@ class IPCHandlers {
       };
     }
     this.dictationCleanupPrewarm = createLocalCleanupPrewarm(localModelManager);
+    this._syncedLocalCleanup = { model: null, prompt: undefined };
     this.dictationSpeechPrewarm = createLocalSpeechPrewarm({
       parakeetManager: this.parakeetManager,
       whisperManager: this.whisperManager,
@@ -1190,8 +1201,11 @@ class IPCHandlers {
     this._retentionCleanupInterval = null;
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
+    this._captureRetentionDays = null;
     this._granolaImportPending = null;
     this._granolaImportRequest = 0;
+    this._unifiedImportPending = null;
+    this._unifiedImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
     this.speakerDiarizationEnabled = true;
     // Default for the saved process-detection toggle. The engine keeps both detectors
@@ -1500,6 +1514,10 @@ class IPCHandlers {
     // different account or workspace retires it once it is learned.
     if (!token) {
       if (!provenGuest) this._retireAccountProductStreams?.(this.databaseManager.activeAccountId);
+      if (!provenGuest) {
+        this.windowManager.annotateWindow?.dismiss();
+        this.windowManager.annotateWindow?.clearAttachedCapture();
+      }
       this._retireEnterpriseAudio?.(false, "accountChanged");
       this._enterpriseAudioOwner = null;
     }
@@ -1789,7 +1807,11 @@ class IPCHandlers {
       signal.throwIfAborted();
       const audioBuffer = fs.readFileSync(filePath);
       const result = isSherpaLocalProvider(options.provider)
-        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
+        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, {
+            includeTimings: false,
+            ...options,
+            signal,
+          })
         : await transcribeWithDictionary(
             this.whisperManager,
             audioBuffer,
@@ -1817,6 +1839,68 @@ class IPCHandlers {
       whisperManager: this.whisperManager,
       parakeetManager: this.parakeetManager,
     });
+  }
+
+  listLocalCleanupModels() {
+    const modelManager = require("./modelManagerBridge").default;
+    return listLocalCleanupModels({ modelManager });
+  }
+
+  async cleanupLocalTranscript(text, options = {}) {
+    void this.refreshEffectivePolicy();
+    if (
+      !productOperationAllowed(
+        this.effectivePolicyManager.getCurrent(),
+        app.getVersion(),
+        "process-local-reasoning"
+      )
+    )
+      throw Object.assign(
+        new Error(policyBlockedFailure(this.effectivePolicyManager.getCurrent()).error),
+        {
+          code: "DEVICE_POLICY_BLOCKED",
+        }
+      );
+    const controller = new AbortController();
+    this._productRequests.set(controller, {
+      channel: "process-local-reasoning",
+      args: [],
+      remote: false,
+    });
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, controller.signal])
+      : controller.signal;
+    try {
+      signal.throwIfAborted();
+      const LocalReasoningService = require("../services/localReasoningBridge").default;
+      const dictionaryWords = this.databaseManager?.getDictionary?.() ?? [];
+      const result = await cleanupLocalTranscript(text, {
+        model: options.model,
+        language: options.language,
+        dictionaryWords,
+        syncedModelId: this._syncedLocalCleanup?.model ?? null,
+        syncedPrompt: this._syncedLocalCleanup?.prompt,
+        reasoningService: LocalReasoningService,
+        signal,
+      });
+      if (controller.signal.aborted) {
+        throw Object.assign(
+          new Error(policyBlockedFailure(this.effectivePolicyManager.getCurrent()).error),
+          { code: "DEVICE_POLICY_BLOCKED" }
+        );
+      }
+      return result;
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw Object.assign(
+          new Error(policyBlockedFailure(this.effectivePolicyManager.getCurrent()).error),
+          { code: "DEVICE_POLICY_BLOCKED" }
+        );
+      }
+      throw error;
+    } finally {
+      this._productRequests.delete(controller);
+    }
   }
 
   _resolveWhisperVadOptions(context) {
@@ -2142,7 +2226,8 @@ class IPCHandlers {
     const { requestWorkspaceRemovalWipe } = require("./localDataWipe");
     if (!requestWorkspaceRemovalWipe(app.getPath("userData"), removal)) return false;
     this._workspaceRemovalWipeRequested = true;
-    void this.relaunchApp();
+    // The next launch wipes everything here, so unsaved work must not hold the restart up.
+    void this.relaunchApp(undefined, { discard: true });
     return true;
   }
 
@@ -2221,7 +2306,99 @@ class IPCHandlers {
     // sweep instead.
     this._retentionCleanupInterval = setInterval(() => {
       if (this._retentionSettingsSynced) this._runRetentionCleanup();
+      this._pruneExpiredCaptures();
     }, SIX_HOURS_MS);
+  }
+
+  // Null until the renderer syncs it, so nothing is pruned on a default (#1370).
+  _pruneExpiredCaptures() {
+    if (!(this._captureRetentionDays > 0)) return;
+    try {
+      const { deleted, files } = this.databaseManager.pruneExpiredCaptures(
+        this._captureRetentionDays
+      );
+      if (files.length > 0) require("./captureStorage").deleteCaptureFiles(files);
+      if (deleted > 0) broadcastToWindows("saved-captures-changed");
+    } catch (error) {
+      debugLogger.warn("Capture retention cleanup failed", { error: error.message }, "captures");
+    }
+  }
+
+  _retireAnnotateForPolicy() {
+    this._pendingAnnotatePolicyRestore = false;
+    this.windowManager.annotateWindow?.dismiss();
+    this.windowManager.annotateWindow?.destroy();
+    this.windowManager.setAnnotateContentProtection?.(false);
+    const hotkeyManager = this.windowManager.hotkeyManager;
+    if (!hotkeyManager) return;
+    void runHotkeyExclusive(hotkeyManager, async () => {
+      const current = this.effectivePolicyManager?.getCurrent?.();
+      if (current && current.status !== "error" && !isScreenContextBlocked(current)) return;
+      this.windowManager.setAnnotateContentProtection?.(false);
+      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) {
+        await hotkeyManager.unregisterSlot("annotate");
+        this.windowManager.reconcileNativeKeyListeners?.();
+        this._notifyHotkeyChanged?.("");
+      }
+    }).catch(() => {});
+  }
+
+  _restoreAnnotateForPolicy() {
+    const hotkeyManager = this.windowManager.hotkeyManager;
+    const savedKey = this.environmentManager?.getAnnotateKey?.() || "";
+    const annotateCallback = this.windowManager._annotateHotkeyCallback;
+    if (
+      !savedKey ||
+      !hotkeyManager ||
+      !annotateCallback ||
+      !screenContextCapture.getAccessResult().supported
+    ) {
+      return;
+    }
+    const isBlockedNow = () => {
+      const current = this.effectivePolicyManager?.getCurrent?.();
+      return (
+        !current ||
+        current.status === "loading" ||
+        current.status === "error" ||
+        isScreenContextBlocked(current)
+      );
+    };
+    void runHotkeyExclusive(hotkeyManager, async () => {
+      if (isBlockedNow()) return;
+      const currentSavedKey = this.environmentManager?.getAnnotateKey?.() || "";
+      if (!currentSavedKey) return;
+      if (hotkeyManager.isInListeningMode?.()) {
+        this._pendingAnnotatePolicyRestore = true;
+        return;
+      }
+      this._pendingAnnotatePolicyRestore = false;
+      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) {
+        this.windowManager.setAnnotateContentProtection?.(true);
+        this.windowManager.annotateWindow?.prewarm();
+        return;
+      }
+      const result = await hotkeyManager.registerSlot(
+        "annotate",
+        currentSavedKey,
+        annotateCallback,
+        {
+          atomic: true,
+        }
+      );
+      if (result?.success && isBlockedNow()) {
+        await hotkeyManager.unregisterSlot("annotate");
+        this.windowManager.setAnnotateContentProtection?.(false);
+        this.windowManager.reconcileNativeKeyListeners?.();
+        return;
+      }
+      this.windowManager.reconcileNativeKeyListeners?.();
+      if (result?.success) {
+        this.windowManager.setAnnotateContentProtection?.(true);
+        this.windowManager.annotateWindow?.prewarm();
+        this._notifyHotkeyChanged?.(currentSavedKey);
+      }
+    }).catch(() => {});
   }
 
   _runRetentionCleanup() {
@@ -2575,6 +2752,7 @@ class IPCHandlers {
       this.googleCalendarManager?.stop();
       this.microsoftCalendarManager?.stop();
       this._remoteCalendarsStarted = false;
+      this.desktopAgent?.resetSession?.({ reason: "account_changed" });
     }
   }
 
@@ -2609,7 +2787,70 @@ class IPCHandlers {
     if (snapshot.success && !snapshot.localOnly) this._startRemoteProductWork();
   }
 
+  attachGlobeKeyManager(globeKeyManager) {
+    this.desktopAgent?.attachGlobeKeyManager?.(globeKeyManager);
+  }
+
   setupHandlers() {
+    let meetingTranscriptionStartInProgress = false;
+    // A meeting still starting holds the mic as one recording does.
+    const isMeetingRecording = () =>
+      meetingTranscriptionStartInProgress ||
+      Boolean(this.meetingDetectionEngine?.isRecordingMeeting());
+
+    const localSpeechVad = createSileroVadSession({
+      getVadModelPath: () => {
+        const vadPath = this.diarizationManager?.getVadModelPath?.();
+        return typeof vadPath === "string" ? vadPath : null;
+      },
+    });
+    const dictationPreviewVadStream = localSpeechVad.createStream();
+    const meetingLocalVadStreams = {
+      mic: localSpeechVad.createStream(),
+      system: localSpeechVad.createStream(),
+    };
+    this._releaseLocalSpeechVad = () => localSpeechVad.release();
+
+    this.voiceConversation = registerVoiceConversationIpc({
+      parakeetManager: this.parakeetManager,
+      whisperManager: this.whisperManager,
+      isFromCallWindow: (event) => isFromWindow(event, this.windowManager.agentWindow?.window),
+      warmSemanticSearch: () => this.getSemanticSearch?.()?.warmUp(),
+      isMeetingRecording,
+    });
+
+    let screenContextEnabled = false;
+    const canStreamScreen = () =>
+      screenContextEnabled &&
+      !isScreenContextBlocked(this.effectivePolicyManager.getCurrent()) &&
+      screenContextCapture.getAccessResult().supported;
+    this.desktopAgent = registerDesktopAgentIpc({
+      isAllowedSender: (event) =>
+        isFromWindow(event, this.windowManager?.agentWindow?.window) ||
+        isFromWindow(event, this.windowManager?.controlPanelWindow) ||
+        isFromWindow(event, this.windowManager?.mainWindow),
+      getPolicySnapshot: () => this.effectivePolicyManager?.getCurrent?.(),
+      canStreamScreen,
+      isMeetingRecording,
+      canUseLive: () => {
+        const snapshot = this.effectivePolicyManager.getCurrent();
+        return (
+          snapshot.success &&
+          !snapshot.localOnly &&
+          productOperationAllowed(snapshot, app.getVersion(), "desktop-agent:start-live-session")
+        );
+      },
+      getAccountScope: () =>
+        accountScopeBinding.resolveActiveAccountScope({
+          ...tokenStore.getState(),
+          binding: accountScopeBinding.read(),
+        })?.accountId ??
+        this.databaseManager?.activeAccountId ??
+        null,
+      getGeminiApiKey: () => this.environmentManager?.getGeminiKey?.() || null,
+      windowsKeyManager: this.windowsKeyManager,
+    });
+
     ipcMain.handle("settings-document-id", (event) =>
       this.windowManager.getSettingsDocumentId(event)
     );
@@ -2732,6 +2973,7 @@ class IPCHandlers {
       this.googleCalendarManager?.stop();
       this.microsoftCalendarManager?.stop();
       this._remoteCalendarsStarted = false;
+      this.desktopAgent?.resetSession?.({ reason: "account_changed" });
       for (const [property, operation] of this._remoteStreamPolicies) {
         if (operation.accountId !== accountId) continue;
         if (operation.pending) {
@@ -2833,7 +3075,9 @@ class IPCHandlers {
           : controller.signal;
         operation.signal = signal;
         const interrupted = () =>
-          ["TRANSCRIPTION_CANCELLED", "AUTH_CONTEXT_CHANGED"].includes(signal.reason?.code)
+          ["TRANSCRIPTION_CANCELLED", "REASON_CANCELLED", "AUTH_CONTEXT_CHANGED"].includes(
+            signal.reason?.code
+          )
             ? { success: false, ...ipcErrorFields(signal.reason) }
             : policyBlockedFailure(this.effectivePolicyManager.getCurrent());
         this._productRequests.set(controller, operation);
@@ -3088,6 +3332,9 @@ class IPCHandlers {
 
     // The agent window's own channels; each checks that it is the sender.
     ipcMain.on("agent-window-ready", (event) => this.windowManager.agentWindow?.markReady(event));
+    ipcMain.on("agent-window-pointer", (event, over) =>
+      this.windowManager.agentWindow?.setPointerOverContent(event, over)
+    );
     ipcMain.on("agent-window-drag", (event, dragging) =>
       this.windowManager.agentWindow?.setDragging(event, dragging)
     );
@@ -3127,6 +3374,73 @@ class IPCHandlers {
       };
       if (!isCurrent()) return false;
       return this.windowManager.agentWindow?.deliverCommand(command, { isCurrent }) ?? false;
+    });
+
+    // The full-screen annotation overlay (`?annotate=true`) channels; each checks sender.
+    ipcMain.on("annotate-window-ready", (event) =>
+      this.windowManager.annotateWindow?.markReady(event)
+    );
+    ipcMain.on("annotate-window-frame-ready", (event, sessionId) =>
+      this.windowManager.annotateWindow?.markFrameReady(event, sessionId)
+    );
+    ipcMain.handle(
+      "annotate-window-voice-state",
+      (event, state, attempt) =>
+        this.windowManager.annotateWindow?.setVoiceState(event, state, attempt) ?? false
+    );
+    ipcMain.handle("annotate-window-cancel", (event) =>
+      Boolean(this.windowManager.annotateWindow?.cancel(event))
+    );
+    ipcMain.handle(
+      "annotate-window-submit",
+      (event, payload) =>
+        this.windowManager.annotateWindow?.submit(event, payload) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle(
+      "annotate-open-for-assistant",
+      (event) =>
+        this.windowManager.annotateWindow?.openForAssistantAttach(event) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle("annotate-clear-attached-capture", (event, captureId) =>
+      Boolean(this.windowManager.annotateWindow?.clearAttachedCaptureFromRenderer(event, captureId))
+    );
+    ipcMain.handle(
+      "annotate-send-to-app",
+      (event, payload) =>
+        this.windowManager.annotateWindow?.deliverAttachedCapture(event, payload) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle("get-saved-captures-count", (event) => {
+      if (!isFromWindow(event, this.windowManager.controlPanelWindow)) return 0;
+      try {
+        return this.databaseManager.getCapturesCount();
+      } catch {
+        return 0;
+      }
+    });
+    ipcMain.handle("delete-all-saved-captures", (event) => {
+      if (!isFromWindow(event, this.windowManager.controlPanelWindow)) {
+        return { success: false, deleted: 0 };
+      }
+      try {
+        const { deleteCaptureFiles, clearZoomTempFiles } = require("./captureStorage");
+        const { deleted, files } = this.databaseManager.deleteAllCaptures();
+        deleteCaptureFiles(files);
+        clearZoomTempFiles();
+        if (deleted > 0) broadcastToWindows("saved-captures-changed");
+        return { success: true, deleted };
+      } catch (error) {
+        debugLogger.warn("Failed to delete saved captures", { error: error.message }, "captures");
+        return { success: false, deleted: 0 };
+      }
     });
 
     // WindowManager owns every teardown path for a demo (id-matched end,
@@ -3600,23 +3914,30 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.on(
-      "retention-settings-changed",
-      createRetentionSettingsHandler({
-        getCurrentSettings: () => this._retentionSettings,
-        getOwner: () => this.windowManager.mainWindow?.webContents,
-        hasSynced: () => this._retentionSettingsSynced,
-        onSettingsChanged: (settings) => {
-          this._retentionSettings = settings;
-          this._retentionSettingsSynced = true;
-          this._runRetentionCleanup();
-          // First point at which the local-history switch is known to be real.
-          // After the sweep, so expired transcripts are gone before they can be
-          // reconstructed into counters the sweep would only have to purge.
-          void this._ensureAnalyticsHistoryBackfilled();
-        },
-      })
-    );
+    const handleRetentionSettings = createRetentionSettingsHandler({
+      getCurrentSettings: () => this._retentionSettings,
+      getOwner: () => this.windowManager.mainWindow?.webContents,
+      hasSynced: () => this._retentionSettingsSynced,
+      onSettingsChanged: (settings) => {
+        this._retentionSettings = settings;
+        this._retentionSettingsSynced = true;
+        this._runRetentionCleanup();
+        // First point at which the local-history switch is known to be real.
+        // After the sweep, so expired transcripts are gone before they can be
+        // reconstructed into counters the sweep would only have to purge.
+        void this._ensureAnalyticsHistoryBackfilled();
+      },
+    });
+    ipcMain.on("retention-settings-changed", (event, incoming) => {
+      handleRetentionSettings(event, incoming);
+      if (event.sender !== this.windowManager.mainWindow?.webContents) return;
+      const rawCaptureDays = incoming?.annotateCaptureRetentionDays;
+      if (typeof rawCaptureDays !== "number" || !Number.isFinite(rawCaptureDays)) return;
+      const days = Math.trunc(rawCaptureDays);
+      if (days < 0 || days === this._captureRetentionDays) return;
+      this._captureRetentionDays = days;
+      this._pruneExpiredCaptures();
+    });
 
     ipcMain.handle("delete-all-audio", async () => {
       // Another account's recordings stay, as with Clear history.
@@ -4069,7 +4390,8 @@ class IPCHandlers {
         transcript,
         writeGuard
       ) => {
-        if (isStaleNoteWrite(writeGuard)) return { success: false, error: "Account changed" };
+        if (isStaleNoteWrite(writeGuard))
+          return { success: false, code: "AUTH_CONTEXT_CHANGED", error: "Account changed" };
         const result = this.databaseManager.saveNote(
           title,
           content,
@@ -4121,7 +4443,7 @@ class IPCHandlers {
 
     ipcMain.handle("db-update-note", async (event, id, updates, options) => {
       if (isStaleNoteWrite(options?.writeGuard))
-        return { success: false, error: "Account changed" };
+        return { success: false, code: "AUTH_CONTEXT_CHANGED", error: "Account changed" };
       const result = this.databaseManager.updateNote(id, updates, options);
       if (result?.success && result?.note) {
         setImmediate(() => broadcastToWindows("note-updated", result.note));
@@ -4139,15 +4461,19 @@ class IPCHandlers {
       return this.deleteNoteInternal(id);
     });
 
-    ipcMain.handle("db-search-notes", async (event, query, limit, spaceId, folderId, spaceIds) => {
-      return this.databaseManager.searchNotes(
-        query,
-        limit,
-        spaceId,
-        folderId,
-        spaceIdsArgument(spaceIds)
-      );
-    });
+    ipcMain.handle(
+      "db-search-notes",
+      async (event, query, limit, spaceId, folderId, spaceIds, titleOnly) => {
+        return this.databaseManager.searchNotes(
+          query,
+          limit,
+          spaceId,
+          folderId,
+          spaceIdsArgument(spaceIds),
+          titleOnly === true
+        );
+      }
+    );
 
     ipcMain.handle(
       "db-semantic-search-notes",
@@ -4324,7 +4650,7 @@ class IPCHandlers {
         const noteIds = result.noteIds ?? [];
         setImmediate(() => {
           for (const folderId of result.folderIds ?? [id]) {
-            broadcastToWindows("folder-deleted", { id: folderId, noteIds });
+            broadcastToWindows("folder-deleted", { id: folderId, noteIds, deletedHere: true });
           }
         });
       }
@@ -4642,6 +4968,8 @@ class IPCHandlers {
           this._enterpriseAudioOwner = null;
         }
         this.windowManager.retireMeetingNotificationScope();
+        this.windowManager.annotateWindow?.dismiss();
+        this.windowManager.annotateWindow?.clearAttachedCapture();
         this._cancelCalendarAuthorizations();
       }
       if (accountChanged) {
@@ -4658,7 +4986,10 @@ class IPCHandlers {
       this.databaseManager.ensureAccountDefaultFolders();
       this._flushAccountRepairMirrors();
       // After the claims, so the new account's notes include the ones it took over.
-      if (accountChanged) this.noteFiles.accountChanged();
+      if (accountChanged) {
+        this.noteFiles.accountChanged();
+        if (this._captureRetentionDays > 0) this._pruneExpiredCaptures();
+      }
       if (accountChanged) {
         if (this._dictionaryHotwordHints?.accountId === accountId) {
           this.parakeetManager.refreshHotwordsSoon();
@@ -4780,8 +5111,28 @@ class IPCHandlers {
             productEventsFailure = error;
           }
           this._calendarAccountsChanged();
+          this.desktopAgent?.resetSession?.({ reason: "account_deleted" });
           this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
+          if (Array.isArray(result.deletedCaptureFiles) && result.deletedCaptureFiles.length > 0) {
+            const { deleteCaptureFiles } = require("./captureStorage");
+            deleteCaptureFiles(result.deletedCaptureFiles);
+          }
+          try {
+            const { annotateTempDirs } = require("./annotateDelivery");
+            for (const dir of annotateTempDirs()) {
+              fs.rmSync(dir, { recursive: true, force: true });
+            }
+          } catch {}
           this.metaActivation?.purge(accountId);
+          try {
+            this.desktopAgent?.deleteAccountRoutines?.(accountId, {
+              erasingDevice: options?.erasingDevice === true,
+            });
+          } catch (error) {
+            debugLogger.warn("Desktop routines account cleanup failed", {
+              error: error.message,
+            });
+          }
           this.notifyVectorChanges();
           for (const noteId of result.deletedNoteIds) {
             this._asyncMirrorDelete(noteId, snapshots);
@@ -4800,7 +5151,9 @@ class IPCHandlers {
             });
           }
           if (productEventsFailure) throw productEventsFailure;
-          return { success: true, ...withoutOtherAccountsNotes(result) };
+          const sanitized = withoutOtherAccountsNotes(result);
+          if (sanitized && typeof sanitized === "object") delete sanitized.deletedCaptureFiles;
+          return { success: true, ...sanitized };
         } catch (error) {
           return {
             success: false,
@@ -5485,6 +5838,42 @@ class IPCHandlers {
       return { success: true };
     });
 
+    // Sync passes often run in the dictation overlay window while the note
+    // editor lives in the control panel. Flush the control panel's pending
+    // saves for this note before pull decides whether local edits exist.
+    ipcMain.handle("settle-note-saves", async (_, noteId) => {
+      const page = this.windowManager?.controlPanelWindow;
+      if (
+        !page ||
+        page.isDestroyed() ||
+        page.webContents.isCrashed() ||
+        page.webContents.isLoadingMainFrame()
+      ) {
+        return { hasFailed: false };
+      }
+      const arg = Number.isSafeInteger(noteId) ? String(noteId) : "";
+      let timer;
+      try {
+        // Outer timeout exceeds the renderer's 5s settle limit so normal timeouts return
+        // exact renderer state; an unresponsive live page fails closed so pull won't overwrite.
+        const hasFailed = await Promise.race([
+          page.webContents.executeJavaScript(`window.settleNoteSaves?.(${arg})`).then(Boolean),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(true), 6000);
+          }),
+        ]);
+        return { hasFailed };
+      } catch {
+        const live =
+          !page.isDestroyed() &&
+          !page.webContents.isCrashed() &&
+          !page.webContents.isLoadingMainFrame();
+        return { hasFailed: live };
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+
     // Spaces sync
     ipcMain.handle("db-upsert-space-from-cloud", (_, cloudSpace) => {
       const space = this.databaseManager.upsertSpaceFromCloud(cloudSpace);
@@ -5929,6 +6318,20 @@ class IPCHandlers {
     ipcMain.handle("capture-selected-text", async (event, options = {}) => {
       if (!this.selectionManager) {
         return { status: "unavailable", code: "selection_manager_unavailable" };
+      }
+      // A voice call reads the app in front as each turn is spoken, not the one
+      // the window's hotkey was last pressed over; with the asking window
+      // focused there is no field of another app to read.
+      if (options.refreshTarget === true) {
+        if (event.sender.isFocused()) {
+          this.windowManager.agentWindow?._clearPressSlackTitle?.();
+          return { status: "none" };
+        }
+        const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+        void this.selectionManager.captureTarget({ force: true });
+        // As a press does: a Slack post the turn makes goes to the conversation open now.
+        this.windowManager.agentWindow?._readSlackTitle(targetPidPromise);
+        if (options.readSelection === false) return { status: "none" };
       }
       return this.selectionManager.captureSelectedText({
         probeEditable: options.probeEditable === true,
@@ -6633,8 +7036,39 @@ class IPCHandlers {
       });
 
       try {
+        const { speechGate, ...transcribeOptions } = options;
+        if (speechGate && !transcribeOptions.cacheOnly && localSpeechVad.canUseVad()) {
+          const vadBuffer = Buffer.isBuffer(audioBlob)
+            ? audioBlob
+            : ArrayBuffer.isView(audioBlob)
+              ? Buffer.from(audioBlob.buffer, audioBlob.byteOffset, audioBlob.byteLength)
+              : audioBlob instanceof ArrayBuffer
+                ? Buffer.from(audioBlob)
+                : null;
+          if (vadBuffer) {
+            const vadResult = await localSpeechVad.hasSpeechInWav(vadBuffer);
+            if (
+              (vadResult.mode === "silero-vad" || vadResult.mode === "rms") &&
+              !vadResult.hasSpeech
+            ) {
+              debugLogger.debug("Skipping non-speech local dictation via Silero VAD", {
+                model: transcribeOptions.model,
+                rms: vadResult.rms?.toFixed(6),
+                peak: vadResult.peak?.toFixed(5),
+                maxVadProb: vadResult.maxProb?.toFixed(3),
+              });
+              return {
+                success: false,
+                code: "NO_SPEECH_DETECTED",
+                message: "No audio detected",
+              };
+            }
+          }
+        }
+
         const result = await this.parakeetManager.transcribeLocalParakeet(audioBlob, {
-          ...options,
+          includeTimings: false,
+          ...transcribeOptions,
           signal: this._productRequestContext.getStore().signal,
         });
 
@@ -6976,12 +7410,8 @@ class IPCHandlers {
 
     // Under `npm run dev` the Vite server dies with Electron, so a relaunched dev
     // instance would have no renderer: just quit there.
-    this.relaunchApp = async (expectedGeneration) => {
-      if (
-        expectedGeneration !== undefined &&
-        (generationChanged(expectedGeneration) || tokenStore.get())
-      )
-        return;
+    const relaunch = async (expectedGeneration) => {
+      if (isStaleRelaunch(expectedGeneration)) return;
       if (process.env.NODE_ENV === "development") return app.quit();
       // Once Squirrel.Mac holds a downloaded update it installs it on this quit regardless
       // of any flag, so the updater owns that restart instead of racing app.relaunch().
@@ -6996,6 +7426,16 @@ class IPCHandlers {
       autoStart.scheduleRelaunch(this.oauthProtocol);
       app.quit();
     };
+    const isStaleRelaunch = (expectedGeneration) =>
+      expectedGeneration !== undefined &&
+      (generationChanged(expectedGeneration) || Boolean(tokenStore.get()));
+    // Unsaved work is asked about before a relaunch is scheduled, which a quit called off would
+    // leave behind.
+    this.relaunchApp = async (expectedGeneration, { discard = false } = {}) => {
+      if (isStaleRelaunch(expectedGeneration)) return;
+      const exit = () => relaunch(expectedGeneration);
+      await (this.saveBeforeRelaunch ? this.saveBeforeRelaunch(exit, { discard }) : exit());
+    };
     ipcMain.handle("relaunch-app", (_event, expectedGeneration) =>
       this.relaunchApp(expectedGeneration)
     );
@@ -7003,6 +7443,7 @@ class IPCHandlers {
     ipcMain.handle("cleanup-app", async (event, expectedGeneration) => {
       if (expectedGeneration !== undefined && !tokenStore.beginDeviceErase(expectedGeneration))
         return AUTH_CONTEXT_CHANGED;
+      this.isAppResetting = true;
       oauthDeepLinkGuard.clearPendingSignIn();
       const fs = require("fs");
       const os = require("os");
@@ -7051,6 +7492,11 @@ class IPCHandlers {
       } catch (e) {
         errors.push(`Embedding worker stop: ${e.message}`);
       }
+      try {
+        await require("./voiceWorkerClient").stop();
+      } catch (e) {
+        errors.push(`Voice worker stop: ${e.message}`);
+      }
 
       // Revoke Google OAuth tokens before DB is closed
       try {
@@ -7080,6 +7526,15 @@ class IPCHandlers {
           fs.rmSync(activationPath + suffix, { force: true });
       } catch (e) {
         errors.push(`Activation data cleanup: ${e.message}`);
+      }
+      try {
+        this.desktopAgent?.resetSession?.();
+        this.desktopAgent?.closeRoutinesStore?.();
+        const routinesPath = path.join(app.getPath("userData"), "desktop-routines.db");
+        for (const suffix of ["", "-wal", "-shm", "-journal"])
+          fs.rmSync(routinesPath + suffix, { force: true });
+      } catch (e) {
+        errors.push(`Desktop routines cleanup: ${e.message}`);
       }
       try {
         this.productEvents?.dispose();
@@ -7125,6 +7580,12 @@ class IPCHandlers {
         await this.diarizationManager?.deleteModels();
       } catch (e) {
         errors.push(`Diarization models: ${e.message}`);
+      }
+      try {
+        const { getVoiceModelsDir } = require("./voiceModels");
+        fs.rmSync(getVoiceModelsDir(), { recursive: true, force: true });
+      } catch (e) {
+        errors.push(`Voice models: ${e.message}`);
       }
       try {
         const modelManager = require("./modelManagerBridge").default;
@@ -7223,6 +7684,16 @@ class IPCHandlers {
         } catch (e) {
           errors.push(`${directoryName} runtime: ${e.message}`);
         }
+      }
+      try {
+        this.windowManager.annotateWindow?.destroy();
+        const { annotateTempDirs } = require("./annotateDelivery");
+        for (const dir of annotateTempDirs()) fs.rmSync(dir, { recursive: true, force: true });
+      } catch {}
+      try {
+        require("./captureStorage").removeCapturesDirectory();
+      } catch (e) {
+        errors.push(`Saved captures: ${e.message}`);
       }
       try {
         autoStart.setAutoStartEnabled(false);
@@ -7527,6 +7998,11 @@ class IPCHandlers {
               debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
             }
           }
+
+          if (this._pendingAnnotatePolicyRestore) {
+            this._pendingAnnotatePolicyRestore = false;
+            this._restoreAnnotateForPolicy();
+          }
         }
 
         return { success: true };
@@ -7600,6 +8076,10 @@ class IPCHandlers {
       this._cancelHotkeyOwner = owner;
       watchCancelOwner(owner);
       const result = await hotkeyManager.registerSlot("cancel", key, () => {
+        if (this.windowManager.annotateWindow?.isOpen?.()) {
+          this.windowManager.annotateWindow.dismiss();
+          return;
+        }
         if (!owner.isDestroyed()) owner.send("cancel-hotkey-pressed");
       });
       this.windowManager.reconcileNativeKeyListeners?.();
@@ -8895,10 +9375,12 @@ class IPCHandlers {
             (prefs.hasEligibleTransforms === true &&
               this.windowManager?.hotkeyManager?.isWaylandXWaylandOnly?.() === true),
         });
-        this.dictationCleanupPrewarm.setModel(
-          localServer.cleanup,
-          localServer.cleanup ? prefs.localCleanupPrompt : undefined
-        );
+        const syncedCleanupPrompt = localServer.cleanup ? prefs.localCleanupPrompt : undefined;
+        this._syncedLocalCleanup = {
+          model: localServer.cleanup || null,
+          prompt: syncedCleanupPrompt,
+        };
+        this.dictationCleanupPrewarm.setModel(localServer.cleanup, syncedCleanupPrompt);
 
         if (localServer.cleanup) {
           setVars.CLEANUP_PROVIDER = "local";
@@ -9201,6 +9683,28 @@ class IPCHandlers {
       }
     });
 
+    ipcMain.handle("llama-server-prewarm-control", async (event, modelId, requestId, prompt) => {
+      if (process.platform !== "win32" || !requestId || this.llamaServerStartAborts.has(requestId))
+        return false;
+      const session = this.desktopAgent.controlWarmupSignal(event);
+      if (!session) return false;
+      const controller = new AbortController();
+      this.llamaServerStartAborts.set(requestId, controller);
+      try {
+        const modelManager = require("./modelManagerBridge").default;
+        return await modelManager.prewarmControl(
+          modelId,
+          prompt,
+          AbortSignal.any([session, controller.signal])
+        );
+      } catch {
+        // An idle slot and an allowed local model are both optional for warmup.
+        return false;
+      } finally {
+        this.llamaServerStartAborts.delete(requestId);
+      }
+    });
+
     ipcMain.handle("llama-server-cancel-start", (event, requestId) => {
       this.llamaServerStartAborts.get(requestId)?.abort();
     });
@@ -9477,12 +9981,31 @@ class IPCHandlers {
         ...(urlHost ? { urlHost } : {}),
       };
     };
+    const preuploadedScreenContexts = new Map();
+    let screenRoute = new AbortController();
+    const invalidateScreenContext = () => {
+      screenRoute.abort();
+      screenRoute = new AbortController();
+      preuploadedScreenContexts.clear();
+    };
+    ipcMain.on("screen-context-invalidate", invalidateScreenContext);
     let beginScreenContextPreupload = null;
-
     ipcMain.handle("capture-screen-context", async (event, options) => {
+      const captureRoute = screenRoute.signal;
+      if (options?.preuploadCloud && !canStreamScreen()) return null;
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
+      const rawInitialMode = this.desktopAgent?.guideOverlay?.mode;
+      const initialDesktopMode = typeof rawInitialMode === "string" ? rawInitialMode : "assist";
+      if (
+        initialDesktopMode !== "assist" &&
+        this.desktopAgent?.observer?.framesHeld === true &&
+        this.desktopAgent?.observer?.client?.isRunning === true &&
+        (this.desktopAgent?.observer?._config?.fps ?? 0) > 0
+      ) {
+        return null;
+      }
       const panel = this.windowManager.controlPanelWindow;
       const panelVisible =
         Boolean(panel) && !panel.isDestroyed?.() && panel.isVisible() && !panel.isMinimized();
@@ -9502,25 +10025,63 @@ class IPCHandlers {
       }
       try {
         if (hidePanel) await new Promise((resolve) => setTimeout(resolve, 80));
-        // Wait for any in-flight frontmost-PID capture triggered by the hotkey
-        // press so lastTargetPid is populated rather than transiently null.
-        while (this.textEditMonitor?._captureTargetPromise) {
-          await this.textEditMonitor._captureTargetPromise.catch(() => {});
+        // Outside the Control Panel, capture immediately at the invocation moment;
+        // the policy verdict resolves concurrently and decides whether to
+        // return it. null matches capture's contract — a screenshot must never
+        // break the dictation it accompanies.
+        // The target's window rect picks the display it is on rather than the one
+        // under the cursor, and the panel reposition has normally cached it already.
+        // A failed rect read falls back to the cursor rather than rejecting: the
+        // policy branch below can abandon this promise, and capture's contract is
+        // to yield null, never to throw.
+        if (!options?.atCursor) {
+          // Wait for any in-flight frontmost-PID capture triggered by the hotkey
+          // press so lastTargetPid is populated rather than transiently null.
+          while (this.textEditMonitor?._captureTargetPromise) {
+            await this.textEditMonitor._captureTargetPromise.catch(() => {});
+          }
         }
-        const targetPid = this.textEditMonitor?.lastTargetPid;
-        const capturePromise = Promise.resolve(
-          panelBounds ??
-            (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)
-        )
-          .catch(() => null)
-          .then((targetBounds) => screenContextCapture.captureActiveDisplay(targetBounds));
-        const appContextPromise = panelBounds
-          ? Promise.resolve(null)
-          : Promise.resolve(
-              targetPid
-                ? this.textEditMonitor?.getAppContext?.(targetPid)
-                : this.selectionManager?.getTargetAppContext?.()
-            ).catch(() => null);
+        // A look the assistant takes mid-turn (atCursor) has no press of its own: the last
+        // press's target may be on another display by now, so the cursor's display is used.
+        const targetPid = options?.atCursor ? null : this.textEditMonitor?.lastTargetPid;
+        // Only Background needs the scoped helper. Ordinary captures must follow the
+        // press target or cursor, including on a second or ultrawide display.
+        const readScope = () => {
+          const scope = this.desktopAgent?.guideOverlay?.scopedApp;
+          return typeof scope === "string" && scope ? scope : null;
+        };
+        const scope = readScope();
+        const capturePromise = (async () => {
+          if (scope) {
+            if (!canStreamScreen()) return null;
+            const obs = await this.desktopAgent.observer
+              .getObservation({
+                forceFresh: true,
+                scopedApp: scope,
+              })
+              .catch(() => null);
+            if (!obs?.ok || obs.held || obs.frame?.scopedApp !== scope || !obs.frame.jpegBase64)
+              return null;
+            return {
+              mediaType: "image/jpeg",
+              data: obs.frame.jpegBase64,
+              ...(obs.elementSummary ? { elementSummary: obs.elementSummary } : {}),
+            };
+          }
+          const targetBounds = await Promise.resolve(
+            panelBounds ??
+              (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)
+          ).catch(() => null);
+          return screenContextCapture.captureActiveDisplay(targetBounds);
+        })();
+        const appContextPromise =
+          panelBounds || scope
+            ? Promise.resolve(null)
+            : Promise.resolve(
+                targetPid
+                  ? this.textEditMonitor?.getAppContext?.(targetPid)
+                  : this.selectionManager?.getTargetAppContext?.()
+              ).catch(() => null);
         let snapshot;
         let timer;
         try {
@@ -9538,7 +10099,13 @@ class IPCHandlers {
           clearTimeout(timer);
         }
         const [captured, rawAppContext] = await Promise.all([capturePromise, appContextPromise]);
-        if (!captured) return null;
+        if (
+          !captured ||
+          scope !== readScope() ||
+          ((scope || options?.preuploadCloud) && (captureRoute.aborted || !canStreamScreen())) ||
+          this.desktopAgent?.observer?.framesHeld === true
+        )
+          return null;
         if (options?.preuploadCloud === true) {
           beginScreenContextPreupload?.(event, captured, snapshot);
         }
@@ -9578,6 +10145,11 @@ class IPCHandlers {
     // temporarily disabled for screen recording.
     ipcMain.handle("screen-context-set-enabled", (event, enabled) => {
       this.windowManager?.setScreenContextProtection(enabled);
+      if (screenContextEnabled !== (enabled === true)) {
+        screenContextEnabled = enabled === true;
+        if (!screenContextEnabled) invalidateScreenContext();
+        this.desktopAgent?.refreshScreenConsent?.();
+      }
       return { success: true };
     });
 
@@ -9964,7 +10536,6 @@ class IPCHandlers {
     const withPolicyHeaders = (headers) =>
       withPolicyRequestHeaders(headers, app.getVersion(), this.databaseManager.activeWorkspaceId);
 
-    const preuploadedScreenContexts = new Map();
     const MAX_PREUPLOADED_SCREEN_CONTEXTS = 4;
     const PREUPLOAD_TTL_MS = 150_000;
     const PREUPLOAD_AWAIT_BUDGET_MS = 80;
@@ -9974,6 +10545,7 @@ class IPCHandlers {
       return `${accountId}:${screenContext.mediaType}:${hash}`;
     };
     beginScreenContextPreupload = (event, screenContext, snapshot) => {
+      const route = screenRoute.signal;
       const accountId = snapshot?.accountId;
       if (!accountId || snapshot?.localOnly || isScreenContextBlocked(snapshot)) return;
       const key = screenContextDigestKey(accountId, screenContext);
@@ -9997,7 +10569,7 @@ class IPCHandlers {
           const apiUrl = getApiUrl();
           if (!apiUrl) return null;
           const authHeader = await getAuthHeader(event);
-          if (!Object.keys(authHeader).length) return null;
+          if (!Object.keys(authHeader).length || route.aborted || !canStreamScreen()) return null;
           const response = await proxyFetch(`${apiUrl}/api/agent/screen-context`, {
             method: "POST",
             headers: withPolicyHeaders({
@@ -10010,7 +10582,7 @@ class IPCHandlers {
                 data: screenContext.data,
               },
             }),
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
+            signal: AbortSignal.any([controller.signal, route, AbortSignal.timeout(8_000)]),
           });
           if (!response.ok) return null;
           const payload = await response.json().catch(() => null);
@@ -10084,7 +10656,8 @@ class IPCHandlers {
       getAppVersion: () => app.getVersion(),
       getWorkspaceId: getActiveWorkspaceId,
       tokenStore,
-      proxyFetch: (url, init) => proxyFetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
+      proxyFetch,
+      timeoutMs: 10_000,
     });
     // Collectors have no renderer IPC operation to own their policy checks or
     // cancellation, but their uploads follow the same backup rules as sync.
@@ -10260,6 +10833,7 @@ class IPCHandlers {
         if (snapshot.status !== "loading" || !snapshot.deviceReady || snapshot.policy)
           this._audioFeaturePolicy?.update(snapshot);
         if (snapshot.success || snapshot.policy) this._meetingAdmission?.recheck();
+        this.desktopAgent?.refreshScreenConsent?.();
         if (snapshot.workspaceRequired || snapshot.authGeneration === credentialsGeneration)
           this._localModelPolicy?.update(snapshot);
         // The updater would take a verdict still loading for a failed lookup.
@@ -10273,6 +10847,12 @@ class IPCHandlers {
         else if (snapshot.success || snapshot.policy) {
           this._retireDisallowedProductWork(snapshot);
           if (snapshot.success) this._startRemoteProductWork();
+        }
+        if (snapshot.status === "error" || isScreenContextBlocked(snapshot)) {
+          invalidateScreenContext();
+          this._retireAnnotateForPolicy();
+        } else if (snapshot.status !== "loading") {
+          this._restoreAnnotateForPolicy();
         }
         broadcastToWindows("effective-policy-changed", snapshot);
       },
@@ -12034,7 +12614,6 @@ class IPCHandlers {
       }
     });
 
-    let meetingTranscriptionStartInProgress = false;
     // A start's remote connect (and its retries), before any stream is published.
     let meetingRemoteConnectInProgress = false;
     let meetingTranscriptionPrepareInProgress = false;
@@ -15223,6 +15802,31 @@ class IPCHandlers {
         return true;
       }
 
+      if (
+        typeof localSpeechVad !== "undefined" &&
+        typeof meetingLocalVadStreams !== "undefined" &&
+        localSpeechVad.canUseVad()
+      ) {
+        const vadStream = meetingLocalVadStreams[source];
+        const vadResult = await vadStream?.evaluateChunk(pcm16k, { earlyExit: true });
+        if (
+          (vadResult?.mode === "silero-vad" || vadResult?.mode === "rms") &&
+          !vadResult.hasSpeech
+        ) {
+          if (meetingLocalBuffers?.lastText) {
+            meetingLocalBuffers.lastText[source] = "";
+          }
+          debugLogger.debug("Skipping non-speech local meeting chunk via Silero VAD", {
+            source,
+            rms: rms.toFixed(4),
+            peak: peak.toFixed(4),
+            maxVadProb: vadResult.maxProb?.toFixed(3),
+            reason: vadResult.reason,
+          });
+          return true;
+        }
+      }
+
       const transcribeChunk = async () => {
         if (selfHosted) {
           const slices = slicePcm16kBuffers(pcm16k);
@@ -15802,6 +16406,10 @@ class IPCHandlers {
       meetingLocalMode = false;
       this.whisperManager?.serverManager?.setIdleHold?.("meeting", false);
       meetingLocalBuffers = { mic: [], system: [] };
+      if (typeof meetingLocalVadStreams !== "undefined") {
+        meetingLocalVadStreams.mic.reset();
+        meetingLocalVadStreams.system.reset();
+      }
       if (meetingDiarizationStream) {
         if (typeof meetingClockByPcm !== "undefined") {
           meetingClockByPcm.delete(meetingDiarizationStream);
@@ -15847,6 +16455,10 @@ class IPCHandlers {
 
     let dictationPreviewMode = false;
     let dictationPreviewBuffer = [];
+    let dictationPreviewRolling = null;
+    let dictationPreviewChunkHasSpeech = false;
+    let dictationPreviewChunkSpeechFrames = 0;
+    let dictationPreviewVadPending = null;
     let dictationPreviewTimer = null;
     let dictationPreviewTranscribing = false;
     let dictationPreviewProvider = null;
@@ -15854,7 +16466,7 @@ class IPCHandlers {
     let dictationPreviewLanguage = null;
     let dictationPreviewSessionActive = false;
     let dictationPreviewChunkCount = 0;
-    // Online-runtime models stream here instead of the 1.5s chunked path.
+    // Online-runtime models stream here instead of the local preview path.
     let dictationPreviewStream = null;
     let dictationPreviewPolicyError = null;
     // false = headless streaming session (commit-only, no preview window).
@@ -15878,6 +16490,14 @@ class IPCHandlers {
     const resetDictationPreviewState = ({ preserveSession = false } = {}) => {
       dictationPreviewPolicyError = null;
       dictationPreviewGen++;
+      dictationPreviewVadStream.reset();
+      dictationPreviewVadPending = null;
+      dictationPreviewChunkHasSpeech = false;
+      dictationPreviewChunkSpeechFrames = 0;
+      if (dictationPreviewRolling) {
+        dictationPreviewRolling.reset();
+        dictationPreviewRolling = null;
+      }
       if (dictationPreviewTimer) {
         clearInterval(dictationPreviewTimer);
         dictationPreviewTimer = null;
@@ -15911,34 +16531,182 @@ class IPCHandlers {
       return { success: false, error: error.message, code: error.code, streamed: false, text: "" };
     };
 
+    // Fast transducer models (Ribbon 1, Parakeet, Orukeet) decode rolling
+    // utterances up to 14 s well under real time; heavier autoregressive models
+    // (Whisper, Cohere, Qwen3-ASR) stay on VAD-gated 1.5 s chunks so stop never
+    // stalls behind a multi-second CPU preview decode.
+    const usesRollingTransducerPreview = () =>
+      isSherpaLocalProvider(dictationPreviewProvider) &&
+      getModelType(dictationPreviewModel) === "transducer";
+
+    const dispatchPreviewVad = (pcm, onSpeechInfo) => {
+      const gen = dictationPreviewGen;
+      const evalResult = dictationPreviewVadStream.evaluateChunk(pcm);
+      const deliver = (speechInfo) => {
+        if (gen === dictationPreviewGen) onSpeechInfo(speechInfo);
+      };
+      // Chain onto any in-flight async VAD task so a synchronous RMS-silence
+      // packet can never jump ahead of an earlier ONNX packet in FIFO order.
+      if (typeof evalResult?.then === "function" || dictationPreviewVadPending) {
+        const previous = dictationPreviewVadPending?.catch(() => {});
+        const pending = Promise.all([previous, evalResult]).then(([, speechInfo]) =>
+          deliver(speechInfo)
+        );
+        dictationPreviewVadPending = pending;
+        void pending.finally(() => {
+          if (dictationPreviewVadPending === pending) dictationPreviewVadPending = null;
+        });
+      } else {
+        deliver(evalResult);
+      }
+    };
+
+    const ingestDictationPreviewAudio = (pcm) => {
+      const rolling = dictationPreviewRolling;
+      if (rolling) {
+        dispatchPreviewVad(pcm, (speechInfo) => {
+          if (dictationPreviewRolling === rolling) rolling.pushPcm(pcm, speechInfo);
+        });
+        return;
+      }
+
+      dictationPreviewBuffer.push(pcm);
+      if (dictationPreviewChunkHasSpeech) return;
+
+      dispatchPreviewVad(pcm, (speechInfo) => {
+        if (dictationPreviewRolling) return;
+        if (speechInfo.mode === "silero-vad") {
+          if (speechInfo.speechFrames > 0) {
+            dictationPreviewChunkSpeechFrames += speechInfo.speechFrames;
+            if (dictationPreviewChunkSpeechFrames >= DEFAULT_VAD_MIN_SPEECH_FRAMES) {
+              dictationPreviewChunkHasSpeech = true;
+            }
+          } else if (speechInfo.totalFrames > 0) {
+            dictationPreviewChunkSpeechFrames = 0;
+          }
+        } else if (speechInfo.hasSpeech) {
+          dictationPreviewChunkHasSpeech = true;
+        }
+      });
+    };
+
+    const handlePreviewFailure = (failure, provider, { thrown = false } = {}) => {
+      if (isLocalModelPolicyRefusal(failure)) {
+        const policyError =
+          failure instanceof Error
+            ? failure
+            : Object.assign(new Error(failure.error), { code: failure.code });
+        stopDictationPreviewForPolicy(policyError);
+        return;
+      }
+      if (thrown) {
+        debugLogger.error("Dictation preview transcription chunk failed", {
+          error: failure.message,
+          provider,
+        });
+      } else {
+        debugLogger.warn("Dictation preview chunk returned failure", {
+          error: failure.error || failure.message,
+          provider,
+        });
+      }
+    };
+
     const startDictationPreviewTimer = () => {
+      const queued = !dictationPreviewTimer ? dictationPreviewBuffer : [];
+      if (queued.length) dictationPreviewBuffer = [];
+      if (usesRollingTransducerPreview() && !dictationPreviewRolling) {
+        dictationPreviewRolling = createRollingPreviewBuffer();
+      }
       if (!dictationPreviewTimer) {
-        dictationPreviewTimer = setInterval(() => transcribeDictationPreviewChunk(), 1500);
+        const intervalMs = dictationPreviewRolling ? 800 : 1500;
+        dictationPreviewTimer = setInterval(() => transcribeDictationPreviewChunk(), intervalMs);
+      }
+      for (const chunk of queued) {
+        ingestDictationPreviewAudio(chunk);
       }
     };
 
     const transcribeDictationPreviewChunk = async () => {
-      // The chunked path only feeds the preview window.
+      // The local chunked/rolling path only feeds the preview window.
       if (!dictationPreviewDisplay) return;
       if (dictationPreviewTranscribing) return;
-      if (!dictationPreviewBuffer.length) return;
 
       const gen = dictationPreviewGen;
       const provider = dictationPreviewProvider;
       const model = dictationPreviewModel;
       const language = dictationPreviewLanguage;
+      const rolling = dictationPreviewRolling;
+
+      if (rolling) {
+        dictationPreviewTranscribing = true;
+        try {
+          while (dictationPreviewVadPending) {
+            await dictationPreviewVadPending;
+            if (gen !== dictationPreviewGen || dictationPreviewRolling !== rolling) return;
+          }
+          // If a natural pause settled after the last active decode with no new
+          // speech, commit in place without paying for a redundant ASR call.
+          if (rolling.commitSettledIfReady()) return;
+
+          const snapshot = rolling.takeDecodeSnapshot();
+          if (!snapshot) return;
+
+          const wav = pcm16ToWav(snapshot.pcm);
+          const result = await this.parakeetManager.transcribeLocalParakeet(wav, {
+            model,
+            language,
+          });
+          if (gen !== dictationPreviewGen || dictationPreviewRolling !== rolling) return;
+          if (
+            result?.success ||
+            result?.code === "NO_SPEECH_DETECTED" ||
+            result?.message === "No audio detected"
+          ) {
+            const update = rolling.applyDecodeResult(snapshot, result?.success ? result.text : "");
+            if (update.fullText && update.changed) {
+              this.windowManager.showTranscriptionPreview(update.fullText);
+            }
+          } else if (result && !result.success) {
+            handlePreviewFailure(result, provider);
+          }
+        } catch (error) {
+          if (gen !== dictationPreviewGen) return;
+          handlePreviewFailure(error, provider, { thrown: true });
+        } finally {
+          if (gen === dictationPreviewGen) dictationPreviewTranscribing = false;
+        }
+        return;
+      }
+
+      if (!dictationPreviewBuffer.length) return;
+
       dictationPreviewTranscribing = true;
       try {
+        while (!dictationPreviewChunkHasSpeech && dictationPreviewVadPending) {
+          await dictationPreviewVadPending;
+          if (gen !== dictationPreviewGen) return;
+        }
+
         const pcm = Buffer.concat(dictationPreviewBuffer);
         dictationPreviewBuffer = [];
+        const chunkHasSpeech = dictationPreviewChunkHasSpeech;
+        dictationPreviewChunkHasSpeech = false;
+        dictationPreviewChunkSpeechFrames = 0;
+        if (chunkHasSpeech) {
+          // Tail frames of this chunk skipped VAD via early exit; reset before next chunk.
+          dictationPreviewVadStream.reset();
+        }
 
-        const { rms, sampleCount } = computeChunkStats(pcm);
+        const { rms, peak, sampleCount } = computeChunkStats(pcm);
         debugLogger.debug("Dictation preview chunk", {
           pcmBytes: pcm.length,
           rms: rms.toFixed(6),
+          peak: peak.toFixed(6),
           samples: sampleCount,
+          hasSpeech: chunkHasSpeech,
         });
-        if (rms < 0.002) return;
+        if (!chunkHasSpeech) return;
 
         const wav = pcm16ToWav(pcm);
 
@@ -15963,27 +16731,11 @@ class IPCHandlers {
         if (result?.success && result.text?.trim()) {
           this.windowManager.appendTranscriptionPreview(result.text.trim());
         } else if (result && !result.success) {
-          if (isLocalModelPolicyRefusal(result)) {
-            stopDictationPreviewForPolicy(
-              Object.assign(new Error(result.error), { code: result.code })
-            );
-            return;
-          }
-          debugLogger.warn("Dictation preview chunk returned failure", {
-            error: result.error || result.message,
-            provider,
-          });
+          handlePreviewFailure(result, provider);
         }
       } catch (error) {
         if (gen !== dictationPreviewGen) return;
-        if (isLocalModelPolicyRefusal(error)) {
-          stopDictationPreviewForPolicy(error);
-          return;
-        }
-        debugLogger.error("Dictation preview transcription chunk failed", {
-          error: error.message,
-          provider,
-        });
+        handlePreviewFailure(error, provider, { thrown: true });
       } finally {
         if (gen === dictationPreviewGen) dictationPreviewTranscribing = false;
       }
@@ -16733,6 +17485,7 @@ class IPCHandlers {
 
       if (typeof clearMeetingPreparedIdleTimer === "function") clearMeetingPreparedIdleTimer();
       meetingTranscriptionStartInProgress = true;
+      this.desktopAgent?.endLiveSessionForMeeting();
       let selfHostedRoute = null;
       if (options.provider === "local" || options.provider === "self-hosted") {
         try {
@@ -16760,6 +17513,7 @@ class IPCHandlers {
       meetingReconnectedAt = 0;
       meetingFatalErrorSent = false;
       this.meetingDetectionEngine?.endRecordingSession();
+      this.voiceConversation?.endSessionForMeeting();
       this.meetingDetectionEngine?.setUserRecording(true);
 
       const completeStart = async (result) => {
@@ -16925,6 +17679,10 @@ class IPCHandlers {
             : null;
           meetingLocalWin = BrowserWindow.fromWebContents(event.sender);
           meetingLocalBuffers = { mic: [], system: [] };
+          if (typeof meetingLocalVadStreams !== "undefined") {
+            meetingLocalVadStreams.mic.reset();
+            meetingLocalVadStreams.system.reset();
+          }
           meetingLocalTranscript = "";
 
           await startLiveSpeakerIdentification(meetingLocalWin, systemAudioMode);
@@ -18223,7 +18981,12 @@ class IPCHandlers {
         }
         return;
       }
-      dictationPreviewBuffer.push(pcm);
+      if (dictationPreviewTimer || dictationPreviewRolling) {
+        ingestDictationPreviewAudio(pcm);
+      } else {
+        // Online stream startup may still be resolving; queue until stream or timer takes over.
+        dictationPreviewBuffer.push(pcm);
+      }
     });
 
     ipcMain.handle("dismiss-dictation-preview", () =>
@@ -18349,27 +19112,50 @@ class IPCHandlers {
       }
     });
 
-    handleRemoteProduct("cloud-reason", async (event, text, opts = {}) => {
-      const sender = event.sender;
-      const senderId = sender.id;
-      const requestId = crypto.randomUUID();
-      const controller = this._cloudReasonRequests.begin(senderId, requestId);
-      const cancelSenderRequests = () => this._cloudReasonRequests.cancelSender(senderId);
-      sender.once("destroyed", cancelSenderRequests);
+    // Authentication and preupload lookup can both outlive a change of consent.
+    // Only send the image fields, never renderer-only provenance or control labels.
+    const screenPayload = (screen, route, cachedId) => {
+      if (!screen) return {};
+      const policy = this.effectivePolicyManager.getCurrent();
+      if (
+        policy.status === "error" ||
+        isScreenContextBlocked(policy) ||
+        (screen.manual !== true && (route.aborted || !canStreamScreen()))
+      ) {
+        throw Object.assign(new Error("Screen sharing stopped"), {
+          code: "SCREEN_CONTEXT_REVOKED",
+        });
+      }
+      return cachedId
+        ? { screenContextId: cachedId }
+        : { screenContext: { mediaType: screen.mediaType, data: screen.data } };
+    };
+
+    const cloudReasonCancelledError = () =>
+      Object.assign(new Error("Cancelled"), { code: "REASON_CANCELLED" });
+
+    const executeCloudReason = async (event, text, opts = {}, controller, route) => {
+      const timeoutSeconds = opts.timeoutSeconds ?? getCloudReasonTimeoutSeconds(opts.purpose);
+      const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
+      const startTime = Date.now();
       try {
+        controller.signal.throwIfAborted();
         const apiUrl = getApiUrl();
         if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
 
         const authHeader = await getAuthHeader(event);
         if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
+        controller.signal.throwIfAborted();
 
         debugLogger.debug(
           "Cloud reason request",
           {
             model: opts.model || "(default)",
             agentName: opts.agentName || "(none)",
+            purpose: opts.purpose,
             textLength: text?.length || 0,
             hasScreenContext: !!opts.screenContext,
+            timeoutSeconds,
           },
           "cloud-api"
         );
@@ -18378,13 +19164,19 @@ class IPCHandlers {
         let cachedScreenContextId = opts.screenContext
           ? await resolvePreuploadedScreenContextId(accountId, opts.screenContext)
           : null;
+        controller.signal.throwIfAborted();
         const sendReasonFetch = (usePreuploadedId) =>
           proxyFetch(`${apiUrl}/api/reason`, {
             method: "POST",
-            signal: controller.signal,
+            signal: AbortSignal.any([timeoutSignal, controller.signal]),
             headers: withPolicyHeaders({
               "Content-Type": "application/json",
               ...authHeader,
+              // Has the server leave its fallback model part of the wait. Past the
+              // server's own limit it splits the time better without it.
+              ...(timeoutSeconds < CLOUD_REASON_SERVER_LIMIT_SECONDS
+                ? { "X-OpenWhispr-Client-Timeout-Ms": String(timeoutSeconds * 1000) }
+                : {}),
             }),
             body: JSON.stringify({
               text,
@@ -18400,9 +19192,7 @@ class IPCHandlers {
               purpose: opts.purpose,
               cleanupScript: opts.cleanupScript,
               cleanupEnglishVariant: opts.cleanupEnglishVariant,
-              ...(usePreuploadedId
-                ? { screenContextId: usePreuploadedId }
-                : { screenContext: opts.screenContext }),
+              ...screenPayload(opts.screenContext, route, usePreuploadedId),
               tone: opts.tone,
               appCategory: opts.appCategory,
               language: opts.language,
@@ -18441,10 +19231,30 @@ class IPCHandlers {
           if (response.status === 401) {
             return { success: false, error: "Session expired", code: "AUTH_EXPIRED" };
           }
-          if (response.status === 503) {
-            return { success: false, error: "Request timed out", code: "SERVER_ERROR" };
+          const serverError = await readPolicyResponseError(response, "");
+          // A gateway answers these with its own page, which says nothing to the user.
+          if (
+            [503, 504, 524].includes(response.status) ||
+            (response.status >= 500 && !serverError.message)
+          ) {
+            debugLogger.warn(
+              "Cloud reason gateway timeout or unavailable",
+              {
+                status: response.status,
+                purpose: opts.purpose,
+                elapsedMs: Date.now() - startTime,
+              },
+              "cloud-api"
+            );
+            throw providerHttpError({
+              provider: "OpenWhispr",
+              surface: "llm",
+              status: response.status,
+              headers: response.headers,
+            });
           }
-          throw await readPolicyResponseError(response, `API error: ${response.status}`);
+          serverError.message ||= `API error: ${response.status}`;
+          throw serverError;
         }
 
         const data = await response.json();
@@ -18457,6 +19267,7 @@ class IPCHandlers {
             promptMode: data.promptMode,
             matchType: data.matchType,
             screenContextApplied: data.screenContextApplied,
+            elapsedMs: Date.now() - startTime,
           },
           "cloud-api"
         );
@@ -18472,21 +19283,86 @@ class IPCHandlers {
         };
       } catch (error) {
         if (controller.signal.aborted) {
-          return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
+          debugLogger.debug(
+            "Cloud reason cancelled",
+            { purpose: opts.purpose, elapsedMs: Date.now() - startTime },
+            "cloud-api"
+          );
+          return { success: false, ...ipcErrorFields(cloudReasonCancelledError()) };
         }
-        debugLogger.error("Cloud reasoning error:", error);
+        if (timeoutSignal.aborted) {
+          const failure = asProviderError(llmRequestTimeoutError(timeoutSeconds), {
+            provider: "OpenWhispr",
+            surface: "llm",
+          });
+          debugLogger.warn(
+            "Cloud reason timed out",
+            { timeoutSeconds, purpose: opts.purpose, elapsedMs: Date.now() - startTime },
+            "cloud-api"
+          );
+          return { success: false, ...ipcErrorFields(failure) };
+        }
+        if (error.surface === "llm") return { success: false, ...ipcErrorFields(error) };
+        debugLogger.error("Cloud reasoning error:", {
+          error: error.message,
+          stack: error.stack,
+          code: error.code,
+          status: error.status,
+          purpose: opts.purpose,
+          elapsedMs: Date.now() - startTime,
+        });
+        if (!error.code && error.status === undefined) {
+          const classified = asProviderError(error, { provider: "OpenWhispr", surface: "llm" });
+          if (classified !== error) return { success: false, ...ipcErrorFields(classified) };
+        }
         return toPolicyFailure(error);
+      }
+    };
+
+    // Register before the product-policy check can await a verdict so cancelling
+    // during policy loading never dispatches a billed /api/reason request.
+    ipcMain.handle("cloud-reason", async (event, text, opts = {}) => {
+      // Capture consent before the policy check, even if the user opts back in during it.
+      const route = screenRoute.signal;
+      const sender = event.sender;
+      const senderId = sender.id;
+      const requestId =
+        typeof opts?.requestId === "string" && opts.requestId.trim()
+          ? opts.requestId.trim()
+          : crypto.randomUUID();
+      // Otherwise the registry ends a reused id without a reason, which reads as a policy stop.
+      this._cloudReasonRequests.cancel(senderId, requestId, cloudReasonCancelledError());
+      const controller = this._cloudReasonRequests.begin(senderId, requestId);
+      const cancelOnDestroy = () => controller.abort(cloudReasonCancelledError());
+      sender.once("destroyed", cancelOnDestroy);
+      try {
+        if (sender.isDestroyed?.()) cancelOnDestroy();
+        if (controller.signal.aborted)
+          return { success: false, ...ipcErrorFields(cloudReasonCancelledError()) };
+        const runCloudReason = createProductHandler(
+          "cloud-reason",
+          (ev, txt, options) => executeCloudReason(ev, txt, options, controller, route),
+          true,
+          controller.signal
+        );
+        return await runCloudReason(event, text, opts);
       } finally {
-        sender.removeListener("destroyed", cancelSenderRequests);
+        sender.removeListener("destroyed", cancelOnDestroy);
         this._cloudReasonRequests.complete(senderId, requestId, controller);
       }
     });
 
-    ipcMain.on("cloud-reason-cancel", (event) => {
-      this._cloudReasonRequests.cancelSender(event.sender.id);
+    ipcMain.on("cloud-reason-cancel", (event, requestId) => {
+      const reason = cloudReasonCancelledError();
+      if (requestId === undefined) {
+        this._cloudReasonRequests.cancelSender(event.sender.id, reason);
+      } else if (typeof requestId === "string" && requestId.trim()) {
+        this._cloudReasonRequests.cancel(event.sender.id, requestId.trim(), reason);
+      }
     });
 
     ipcMain.on("cloud-agent-stream-start", async (event, requestId, messages, opts = {}) => {
+      const route = screenRoute.signal;
       if (typeof requestId !== "string" || !requestId.trim()) return;
 
       const sender = event.sender;
@@ -18549,11 +19425,7 @@ class IPCHandlers {
               messages,
               systemPrompt: opts.systemPrompt,
               tools: opts.tools,
-              ...(usePreuploadedId
-                ? { screenContextId: usePreuploadedId }
-                : opts.screenContext
-                  ? { screenContext: opts.screenContext }
-                  : {}),
+              ...screenPayload(opts.screenContext, route, usePreuploadedId),
               sessionId: this.sessionId,
               clientType: "desktop",
               appVersion: app.getVersion(),
@@ -18953,7 +19825,8 @@ class IPCHandlers {
         // handleCloudApiRequest checks the credential generation before and after dispatch.
         operation.preserveReceipt = true;
         operation.deletionGeneration = state.generation;
-        const result = await handleCloudApiRequest(opts);
+        // Giving up early would report a failure for an account that is then deleted.
+        const result = await handleCloudApiRequest(opts, { timeoutMs: 300_000, statusOnly: true });
         if (result.success) completedDeletion = { generation: state.generation, binding };
         return result;
       }
@@ -21174,6 +22047,68 @@ class IPCHandlers {
       return this.environmentManager.getTranslationKey?.() || "";
     });
 
+    ipcMain.handle("update-annotate-hotkey", async (event, hotkey) => {
+      if (
+        !isFromWindow(event, this.windowManager.controlPanelWindow) &&
+        !isFromWindow(event, this.windowManager.mainWindow)
+      ) {
+        return { success: false };
+      }
+      return runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+        const hotkeyManager = this.windowManager.hotkeyManager;
+        const annotateCallback = this.windowManager._annotateHotkeyCallback;
+        if (!annotateCallback) {
+          return { success: false };
+        }
+
+        if (!hotkey) {
+          const removed = await hotkeyManager.unregisterSlot("annotate");
+          if (removed === false) return { success: false };
+          this.environmentManager.saveAnnotateKey?.("");
+          this.windowManager.annotateWindow?.destroy();
+          this.windowManager.setAnnotateContentProtection?.(false);
+          this.windowManager.reconcileNativeKeyListeners();
+          this._notifyHotkeyChanged("");
+          return { success: true, message: "Annotate hotkey cleared" };
+        }
+
+        if (!screenContextCapture.getAccessResult().supported) {
+          return { success: false, message: i18nMain.t("annotate.errors.unsupportedPlatform") };
+        }
+
+        const heldPolicy = this.effectivePolicyManager?.getCurrent?.();
+        if (
+          !heldPolicy ||
+          heldPolicy.status === "error" ||
+          heldPolicy.status === "loading" ||
+          isScreenContextBlocked(heldPolicy)
+        ) {
+          return {
+            success: false,
+            message: i18nMain.t("settingsPage.general.annotateHotkey.policyBlocked"),
+          };
+        }
+
+        const result = await hotkeyManager.registerSlot("annotate", hotkey, annotateCallback, {
+          atomic: true,
+        });
+        this.windowManager.reconcileNativeKeyListeners();
+        if (result.success) {
+          this.environmentManager.saveAnnotateKey?.(hotkey);
+          this.windowManager.setAnnotateContentProtection?.(true);
+          this.windowManager.annotateWindow?.prewarm();
+          this._notifyHotkeyChanged(hotkey);
+          return { success: true, message: `Annotate hotkey updated to: ${hotkey}` };
+        }
+
+        return { success: false, message: result.error };
+      });
+    });
+
+    ipcMain.handle("get-annotate-key", async () => {
+      return this.environmentManager.getAnnotateKey?.() || "";
+    });
+
     ipcMain.handle("update-transform-hotkey", async (_event, transformId, hotkey, label, options) =>
       runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
         if (!isValidTransformId(transformId)) {
@@ -21407,9 +22342,12 @@ class IPCHandlers {
     });
 
     // Microsoft Calendar
-    handleRemoteProduct("mcal-start-oauth", (event, requestId) =>
+    handleRemoteProduct("mcal-start-oauth", (event, requestId, options) =>
       authorizeCalendar(event, requestId, (signal) =>
-        this.microsoftCalendarManager.startOAuth({ signal })
+        this.microsoftCalendarManager.startOAuth({
+          signal,
+          loginHint: typeof options?.loginHint === "string" ? options.loginHint : undefined,
+        })
       )
     );
 
@@ -22025,6 +22963,353 @@ class IPCHandlers {
       } catch (error) {
         debugLogger.error("Dragon import failed", { error: error.message }, "dragon-import");
         return { canceled: false, success: false, error: "READ_FAILED" };
+      }
+    });
+
+    const clearUnifiedImportPending = () => {
+      const existing = this._unifiedImportPending;
+      if (!existing) return;
+      this._unifiedImportPending = null;
+      existing.dispose?.();
+    };
+
+    ipcMain.handle("importer-detect-installed", async () => {
+      try {
+        const { detectInstalledApps } = await import("./importers/detectInstalledApps.js");
+        return { success: true, detected: await detectInstalledApps() };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor detection failed",
+          { error: error.message },
+          "competitor-import"
+        );
+        return { success: false, detected: [] };
+      }
+    });
+
+    ipcMain.handle("importer-cancel", async (event) => {
+      // Bump request counter so any slow in-flight preview (e.g. Apple Notes JXA)
+      // discards its result instead of re-installing a pending bundle after cancel.
+      this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1;
+      if (this._unifiedImportPending?.sender === event.sender) {
+        clearUnifiedImportPending();
+      }
+      return { success: true };
+    });
+
+    ipcMain.handle("importer-preview", async (event, options = {}) => {
+      const sourceId = typeof options?.sourceId === "string" ? options.sourceId : "";
+      const mode = options?.mode === "auto" ? "auto" : "pick";
+      const request = (this._unifiedImportRequest = (this._unifiedImportRequest || 0) + 1);
+      clearUnifiedImportPending();
+      const isStale = () =>
+        request !== this._unifiedImportRequest || Boolean(event.sender?.isDestroyed?.());
+
+      try {
+        const [
+          { getImportSourceMeta, isBundleEmpty },
+          { detectInstalledApps },
+          { runAutoImporter, runImporterForPaths },
+        ] = await Promise.all([
+          import("./importers/types.js"),
+          import("./importers/detectInstalledApps.js"),
+          import("./importers/registry.js"),
+        ]);
+        if (isStale()) return { canceled: true };
+
+        const meta = getImportSourceMeta(sourceId);
+        if (!meta) {
+          return { canceled: false, success: false, error: "UNSUPPORTED_SOURCE" };
+        }
+
+        let selectedPaths = [];
+        let directAutoLabel = null;
+        if (mode === "auto") {
+          if (meta.directAutoImport) {
+            directAutoLabel = meta.defaultFolderName || sourceId;
+          } else {
+            const detected = await detectInstalledApps();
+            if (isStale()) return { canceled: true };
+            const hit = detected.find((item) => item.sourceId === sourceId);
+            if (!hit) {
+              return { canceled: false, success: false, needsPicker: true, error: "NOT_DETECTED" };
+            }
+            selectedPaths = [hit.detectedPath];
+          }
+        } else {
+          const { dialog } = require("electron");
+          const parentWindow = BrowserWindow.fromWebContents(event.sender);
+          const properties = [];
+          if (meta.pickerMode === "directory" || options?.pickDirectory) {
+            properties.push("openDirectory");
+          } else if (meta.pickerMode === "fileOrDir") {
+            properties.push("openFile", "multiSelections");
+            // macOS supports selecting either files or folders in one dialog; Windows/Linux do not.
+            if (process.platform === "darwin") {
+              properties.push("openDirectory");
+            }
+          } else if (meta.pickerMode === "multiFile") {
+            properties.push("openFile", "multiSelections");
+          } else {
+            properties.push("openFile");
+          }
+
+          const filterLabel = meta.defaultFolderName || sourceId;
+          const dialogOptions = {
+            properties,
+            ...(meta.extensions.length > 0 && !properties.includes("openDirectory")
+              ? { filters: [{ name: filterLabel, extensions: meta.extensions }] }
+              : {}),
+          };
+          const result = parentWindow
+            ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+            : await dialog.showOpenDialog(dialogOptions);
+          if (isStale()) return { canceled: true };
+          if (result.canceled || !result.filePaths.length) {
+            return { canceled: true };
+          }
+          selectedPaths = [...result.filePaths].sort();
+        }
+
+        let bundle;
+        try {
+          bundle =
+            mode === "auto"
+              ? await runAutoImporter(sourceId, selectedPaths[0] ?? null)
+              : await runImporterForPaths(sourceId, selectedPaths);
+        } catch (parseError) {
+          if (isStale()) return { canceled: true };
+          if (mode === "auto" && (parseError?.code === "EACCES" || parseError?.code === "EPERM")) {
+            return { canceled: false, success: false, error: "ACCESS_DENIED" };
+          }
+          const knownCodes = new Set([
+            "EMPTY_FILE",
+            "FILE_TOO_LARGE",
+            "TOO_MANY_FILES",
+            "INVALID_JSON",
+            "INVALID_YAML",
+            "HEADERS_UNRECOGNIZED",
+            "NO_DATA_ROWS",
+            "UNSUPPORTED_XML",
+            "UNRECOGNIZED_FORMAT",
+            "UNSUPPORTED_SOURCE",
+          ]);
+          const code = knownCodes.has(parseError?.code) ? parseError.code : "READ_FAILED";
+          debugLogger.error(
+            "Competitor import preview failed",
+            { sourceId, error: parseError?.message },
+            "competitor-import"
+          );
+          return { canceled: false, success: false, error: code };
+        }
+
+        if (isStale()) return { canceled: true };
+        const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
+        const effectiveTranscriptions = localHistoryDisabled ? [] : bundle.transcriptions;
+
+        const effectiveBundle = { ...bundle, transcriptions: effectiveTranscriptions };
+        if (isBundleEmpty(effectiveBundle)) {
+          if (localHistoryDisabled && bundle.transcriptions.length > 0) {
+            return { canceled: false, success: false, error: "LOCAL_HISTORY_DISABLED" };
+          }
+          return { canceled: false, success: false, error: "EMPTY_FILE" };
+        }
+
+        const existingNoteIds =
+          bundle.notes.length > 0
+            ? new Set(this.databaseManager.getImportedClientNoteIds(bundle.notes))
+            : new Set();
+        const freshNotes = bundle.notes.filter((n) => !existingNoteIds.has(n.clientNoteId));
+
+        const existingTxIds =
+          effectiveTranscriptions.length > 0
+            ? new Set(
+                this.databaseManager.getImportedClientTranscriptionIds(effectiveTranscriptions)
+              )
+            : new Set();
+        const freshTranscriptions = effectiveTranscriptions.filter(
+          (tx) => !existingTxIds.has(tx.clientTranscriptionId)
+        );
+
+        const sender = event.sender;
+        const onDestroyed = () => {
+          if (this._unifiedImportPending?.sender === sender) {
+            this._unifiedImportPending = null;
+          }
+        };
+        sender?.once?.("destroyed", onDestroyed);
+        this._unifiedImportPending = {
+          sourceId,
+          bundle,
+          accountId: this.databaseManager.activeAccountId ?? null,
+          sender,
+          dispose: () => sender?.removeListener?.("destroyed", onDestroyed),
+        };
+
+        const formattedSourceLabel =
+          directAutoLabel ||
+          (selectedPaths.length > 3
+            ? `${selectedPaths
+                .slice(0, 2)
+                .map((p) => path.basename(p))
+                .join(", ")} (+${selectedPaths.length - 2})`
+            : selectedPaths.map((p) => path.basename(p)).join(", "));
+
+        return {
+          canceled: false,
+          success: true,
+          sourceId,
+          sourceLabel: formattedSourceLabel,
+          counts: {
+            dictionary: {
+              total: bundle.dictionary.length,
+              samples: bundle.dictionary.slice(0, 5),
+            },
+            snippets: {
+              total: bundle.snippets.length,
+              samples: bundle.snippets.slice(0, 5).map((s) => s.trigger),
+            },
+            transcriptions: {
+              total: effectiveTranscriptions.length,
+              newCount: freshTranscriptions.length,
+              duplicateCount: effectiveTranscriptions.length - freshTranscriptions.length,
+              samples: freshTranscriptions.slice(0, 3).map((tx) => tx.text.slice(0, 80)),
+            },
+            notes: {
+              total: bundle.notes.length,
+              newCount: freshNotes.length,
+              duplicateCount: bundle.notes.length - freshNotes.length,
+              samples: freshNotes.slice(0, 5).map((n) => n.title),
+            },
+            appRules: {
+              total: bundle.appRules.length,
+              samples: bundle.appRules.slice(0, 5).map((r) => r.name),
+            },
+            customTransforms: {
+              total: bundle.customTransforms.length,
+              samples: bundle.customTransforms.slice(0, 5).map((tr) => tr.name),
+            },
+          },
+          // Send lightweight keys (omit full 4KB snippet replacement bodies) for live preview dedup.
+          rendererItems: {
+            dictionary: bundle.dictionary,
+            snippets: bundle.snippets.map((s) => ({ trigger: s.trigger, replacement: "" })),
+            appRules: bundle.appRules,
+            customTransforms: bundle.customTransforms,
+          },
+          warningCount: bundle.warnings.length,
+        };
+      } catch (error) {
+        if (isStale()) return { canceled: true };
+        debugLogger.error(
+          "Competitor import preview failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { canceled: false, success: false, error: "READ_FAILED" };
+      }
+    });
+
+    ipcMain.handle("importer-commit", async (event, selection = {}) => {
+      const pending = this._unifiedImportPending;
+      if (!pending || pending.sender !== event.sender) {
+        return { success: false, error: "NO_PENDING_IMPORT" };
+      }
+      clearUnifiedImportPending();
+
+      const currentAccountId = this.databaseManager.activeAccountId ?? null;
+      if (pending.accountId !== currentAccountId) {
+        return { success: false, error: "ACCOUNT_CHANGED" };
+      }
+
+      const { bundle, sourceId } = pending;
+      const include = (key) => selection?.[key] !== false;
+      const localHistoryDisabled = this._retentionSettings?.dataRetentionEnabled === false;
+
+      try {
+        let notesResult = { imported: 0, skipped: 0, errors: [] };
+        if (include("notes") && bundle.notes.length > 0) {
+          notesResult = this.databaseManager.importNotes(bundle.notes, {
+            folderName: bundle.folderName || "Imported",
+          });
+          if (notesResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some notes failed during competitor import",
+              { sourceId, errorCount: notesResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (notesResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                this.notifyVectorChanges();
+                if (this.noteFiles?.enabled) {
+                  this.noteFiles.rebuild().catch((rebuildError) => {
+                    debugLogger.error(
+                      "Note file rebuild failed after competitor import",
+                      { sourceId, error: rebuildError.message },
+                      "competitor-import"
+                    );
+                  });
+                }
+              } catch (sideEffectError) {
+                debugLogger.error(
+                  "Competitor import side effects failed",
+                  { sourceId, error: sideEffectError.message },
+                  "competitor-import"
+                );
+              }
+            });
+          }
+        }
+
+        let txResult = { imported: 0, skipped: 0, errors: [] };
+        if (
+          !localHistoryDisabled &&
+          include("transcriptions") &&
+          bundle.transcriptions.length > 0
+        ) {
+          txResult = this.databaseManager.importTranscriptions(bundle.transcriptions);
+          if (txResult.errors?.length > 0) {
+            debugLogger.warn(
+              "Some transcriptions failed during competitor import",
+              { sourceId, errorCount: txResult.errors.length },
+              "competitor-import"
+            );
+          }
+          if (txResult.imported > 0) {
+            setImmediate(() => {
+              try {
+                broadcastToWindows("transcriptions-changed", {
+                  imported: txResult.imported,
+                  sourceId,
+                });
+              } catch {
+                // Best-effort refresh broadcast.
+              }
+            });
+          }
+        }
+
+        return {
+          success: true,
+          sourceId,
+          notes: { imported: notesResult.imported, skipped: notesResult.skipped },
+          transcriptions: { imported: txResult.imported, skipped: txResult.skipped },
+          rendererPayload: {
+            dictionary: include("dictionary") ? bundle.dictionary : [],
+            snippets: include("snippets") ? bundle.snippets : [],
+            appRules: include("appRules") ? bundle.appRules : [],
+            customTransforms: include("customTransforms") ? bundle.customTransforms : [],
+          },
+        };
+      } catch (error) {
+        debugLogger.error(
+          "Competitor import commit failed",
+          { sourceId, error: error.message },
+          "competitor-import"
+        );
+        return { success: false, error: "IMPORT_FAILED" };
       }
     });
 
@@ -23750,7 +25035,7 @@ class IPCHandlers {
     const result = this.databaseManager.deleteNote(id);
     if (result?.success) {
       this._diarizationClusterDurationsByNote?.delete(id);
-      setImmediate(() => broadcastToWindows("note-deleted", { id }));
+      setImmediate(() => broadcastToWindows("note-deleted", { id, deletedHere: true }));
       this.notifyVectorChanges();
       this._asyncMirrorDelete(id, snapshots);
     }

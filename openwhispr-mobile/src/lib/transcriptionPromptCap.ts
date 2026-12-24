@@ -213,3 +213,14 @@ export function cloudDictationPrompt(tiers: string[][]): string {
     totalTerms: PROMPT_HEAD_TERMS,
   });
 }
+
+// The initial prompt on-device Whisper gets for these tiers (dictation and meetings; Parakeet
+// has no prompt input). Shared words fill at most the decoder window, within the same caps as
+// OpenWhispr Cloud (as on desktop); personal words are never cut.
+export function localWhisperPrompt(tiers: string[][]): string {
+  return formatDictionaryPrompt(tiers, promptLimitKeepingPersonal(tiers, WHISPER_PROMPT_CHARS), {
+    sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS),
+    sharedWords: MAX_SHARED_KEYTERMS,
+    totalTerms: PROMPT_HEAD_TERMS,
+  });
+}

@@ -426,6 +426,43 @@ describe('useCloudMeeting', () => {
     expect(result.current.startFailure).toBeNull();
   });
 
+  it.each([true, false])(
+    'reports a stream the plan limit ended once, whether or not capture goes on (%s)',
+    async (capturing) => {
+      const onPlanLimitReached = jest.fn();
+      renderHook(() => useCloudMeeting({ enabled: true, onPlanLimitReached }));
+      const fake = latest();
+      await goLive(fake);
+
+      act(() => {
+        fake.callbacks.onStreamEnded?.({
+          error: Object.assign(new Error('Limit'), { status: 429, code: 'MEETING_LIMIT_REACHED' }),
+          capturing,
+          refusedStart: false,
+        });
+      });
+
+      expect(onPlanLimitReached).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('does not report the plan limit for any other end', async () => {
+    const onPlanLimitReached = jest.fn();
+    renderHook(() => useCloudMeeting({ enabled: true, onPlanLimitReached }));
+    const fake = latest();
+    await goLive(fake);
+
+    act(() => {
+      fake.callbacks.onStreamEnded?.({
+        error: Object.assign(new Error('Weekly word limit reached'), { status: 429 }),
+        capturing: true,
+        refusedStart: false,
+      });
+    });
+
+    expect(onPlanLimitReached).not.toHaveBeenCalled();
+  });
+
   it('a meeting the org refused before any token is a start failure', async () => {
     const { result } = setup(true, 'file:///docs/meeting-7.wav');
     const fake = latest();
@@ -824,6 +861,44 @@ describe('useCloudMeeting', () => {
     ]);
   });
 
+  it('marks a turn the guard trimmed as timed by estimate, since its times span the cut words', async () => {
+    const { result } = setup();
+    await goLive();
+    const fake = latest();
+    const loop = `We agreed on the launch date. ${'Thank you. '.repeat(12).trim()}`;
+
+    act(() => {
+      fake.deliver('Actual meeting decision.');
+      fake.deliver(loop);
+    });
+    const kept = result.current.utterances.map((u) => u.text);
+    expect(kept).toHaveLength(2);
+    expect(kept[1]).not.toBe(loop);
+
+    let stopped: Promise<CloudMeetingResult> = Promise.resolve({
+      utterances: [],
+      droppedWindows: [],
+      recordingUri: null,
+    });
+    act(() => {
+      stopped = result.current.stop();
+    });
+    let value: CloudMeetingResult | null = null;
+    await act(async () => {
+      fake.drain.resolve();
+      value = await stopped;
+    });
+    expect(
+      (value as unknown as CloudMeetingResult).utterances.map((u) => [
+        u.text,
+        u.timingEstimated ?? false,
+      ]),
+    ).toEqual([
+      ['Actual meeting decision.', false],
+      [kept[1], true],
+    ]);
+  });
+
   it('passes keyterms into hallucinationGuard so dictionary words survive in non-Latin meetings', async () => {
     const hook = renderHook(() =>
       useCloudMeeting({
@@ -896,5 +971,31 @@ describe('useCloudMeeting', () => {
       expect.objectContaining({ keyterms: [] }),
       expect.any(Object),
     );
+  });
+
+  it("checks a short fragment's script against the spoken languages when no single one is set", async () => {
+    const deliver = async (spokenLanguages?: string[]): Promise<string[]> => {
+      const hook = renderHook(() =>
+        useCloudMeeting({ enabled: true, keyterms: [], spokenLanguages }),
+      );
+      await goLive();
+      const fake = latest();
+      act(() => {
+        for (const [itemId, text] of [
+          ['item-speech', 'We agreed on the launch date.'],
+          ['item-blip', 'Да.'],
+        ]) {
+          const heard: RealtimeUtterance = { itemId, text, startMs: 0, endMs: 500 };
+          fake.delivered.push(heard);
+          fake.callbacks.onUtterance?.(heard);
+        }
+      });
+      const texts = hook.result.current.utterances.map((u) => u.text);
+      hook.unmount();
+      return texts;
+    };
+
+    expect(await deliver(['en', 'es'])).toEqual(['We agreed on the launch date.']);
+    expect(await deliver()).toEqual(['We agreed on the launch date.', 'Да.']);
   });
 });

@@ -15,6 +15,7 @@ const {
   removeClaimedBootstraps,
 } = require("../../src/helpers/enterpriseAudioBootstrap");
 const { parseEnterpriseAudioDeepLink } = require("../../src/helpers/enterpriseAudioDeepLink");
+const { ownByCurrentUser } = require("./harness/windowsOwner.js");
 
 function encryption() {
   const key = crypto.randomBytes(32);
@@ -111,6 +112,7 @@ test("the production vault rejects Linux basic_text before provisioning or impor
       }),
       { mode: 0o600 }
     );
+    ownByCurrentUser(source);
     await assert.rejects(
       importEnterpriseAudioBootstrap({
         directory,
@@ -222,7 +224,10 @@ test("protected MDM imports bind the signed-in account and configured slots and 
     allowedSlots: ["http", "realtime"],
     credentials: vault,
   };
-  const deliver = (data) => fs.writeFile(source, JSON.stringify(data), { mode: 0o600 });
+  const deliver = async (data) => {
+    await fs.writeFile(source, JSON.stringify(data), { mode: 0o600 });
+    ownByCurrentUser(source);
+  };
   try {
     const data = {
       version: 1,
@@ -288,7 +293,12 @@ test("deleting an account removes every workspace vault it owns and no other acc
 
 test(
   "an unreadable bootstrap is rejected with its own code before it is claimed",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "Windows has no POSIX file modes"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ow-audio-bootstrap-"));
     const source = path.join(directory, "enterprise-audio-bootstrap.json");
@@ -333,6 +343,7 @@ test("a failed import that can't be restored deletes its claimed plaintext", asy
   };
   try {
     await fs.writeFile(source, JSON.stringify(data), { mode: 0o600 });
+    ownByCurrentUser(source);
     await assert.rejects(
       importEnterpriseAudioBootstrap({
         directory,
