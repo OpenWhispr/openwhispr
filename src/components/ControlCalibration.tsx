@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isDesktopControlReleaseEnabled } from "../config/desktopControlRelease";
 import { subscribeAuthBoundary } from "../lib/authRequestContext";
 import { getLocalModel } from "../models/ModelRegistry";
 import { localServerFetch } from "../services/ai/localServerFetch";
@@ -71,17 +72,24 @@ async function timeSample(model: string, signal: AbortSignal): Promise<Result> {
   };
 }
 
-export function ControlCalibration({
-  model,
-  scope,
-  menu = false,
-  onRatingChange,
-}: {
+interface ControlCalibrationProps {
   model: string;
   scope: "dictationAgent" | "chatIntelligence";
   menu?: boolean;
   onRatingChange?: (sample: ControlSample | null) => void;
-}) {
+}
+
+export function ControlCalibration(props: ControlCalibrationProps) {
+  if (!isDesktopControlReleaseEnabled()) return null;
+  return <ControlCalibrationInner {...props} />;
+}
+
+function ControlCalibrationInner({
+  model,
+  scope,
+  menu = false,
+  onRatingChange,
+}: ControlCalibrationProps) {
   const { t } = useTranslation();
   const statusId = useId();
   const [state, setState] = useState<"idle" | "running" | Result>("idle");

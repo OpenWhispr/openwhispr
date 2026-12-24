@@ -8,6 +8,7 @@ const {
   ipcMain: electronIpcMain,
   screen: electronScreen,
 } = require("electron");
+const { isDesktopControlReleaseEnabled } = require("../../config/desktopControlRelease");
 const { isAnnotationStep, parseDesktopStep, resolveStepElement } = require("./actionSchema");
 const { DesktopAppLauncher } = require("./appLauncher");
 const { DecisionService } = require("./decisionService");
@@ -244,9 +245,14 @@ function registerDesktopAgentIpc({
   completeJson = null,
   warmCatalogOnStart = Boolean(process.versions.electron),
   autoStartObserver = warmCatalogOnStart,
+  featureEnabled = undefined,
   executeStep = null,
   now = () => Date.now(),
 } = {}) {
+  const isFeatureEnabled = () =>
+    typeof featureEnabled === "boolean" ? featureEnabled : isDesktopControlReleaseEnabled();
+  const activePolicyRefusal = () =>
+    isFeatureEnabled() ? desktopPolicyRefusal(getPolicySnapshot()) : "feature_disabled";
   const killswitch = new KillswitchMonitor();
   const scrollRepeat = new ScrollRepeatState();
   const inputBuffer = new RollingInputBuffer();
@@ -296,7 +302,7 @@ function registerDesktopAgentIpc({
       observer: desktopObserver,
       killswitch,
     });
-  if (desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked") {
+  if (!isFeatureEnabled() || desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked") {
     guideOverlay.setMode("assist", { scopedApp: null });
   }
   const decisionService = injectedDecisionService || new DecisionService({ completeJson, now });
@@ -321,9 +327,7 @@ function registerDesktopAgentIpc({
   let execution = new AbortController();
   let controlWarmup = null;
   const canObserve = () =>
-    guideOverlay.mode !== "assist" &&
-    canStreamScreen() &&
-    !desktopPolicyRefusal(getPolicySnapshot());
+    guideOverlay.mode !== "assist" && canStreamScreen() && !activePolicyRefusal();
   const canStreamLive = () =>
     canObserve() && canUseLive() && !killswitch.stopped && !isMeetingRecording();
   let modeRevision = 0;
@@ -373,7 +377,7 @@ function registerDesktopAgentIpc({
     }
   };
 
-  if (warmCatalogOnStart) {
+  if (warmCatalogOnStart && isFeatureEnabled()) {
     launcher.warmUp().catch(() => {});
   }
 
@@ -487,12 +491,15 @@ function registerDesktopAgentIpc({
   );
 
   const enforceActivePolicyOrReset = () => {
-    const refusal = desktopPolicyRefusal(getPolicySnapshot());
+    const refusal = activePolicyRefusal();
     if (refusal) {
       forceDisconnectLiveTransport();
-      void abortWork("policy_revoked");
+      void abortWork(refusal === "feature_disabled" ? "feature_disabled" : "policy_revoked");
       void desktopObserver.stop().catch(() => {});
-      if (refusal === "policy_blocked" && guideOverlay.mode !== "assist") {
+      if (
+        (refusal === "policy_blocked" || refusal === "feature_disabled") &&
+        guideOverlay.mode !== "assist"
+      ) {
         const resetState = guideOverlay.setMode("assist", { scopedApp: null });
         broadcastToWindows("desktop-agent:mode-changed", {
           ...resetState,
@@ -590,7 +597,7 @@ function registerDesktopAgentIpc({
     if (attachedGlobeKeyManager && typeof attachedGlobeKeyManager.removeListener === "function") {
       attachedGlobeKeyManager.removeListener("escape-down", onNativeEscape);
     }
-    attachedGlobeKeyManager = manager || null;
+    attachedGlobeKeyManager = isFeatureEnabled() ? manager || null : null;
     if (attachedGlobeKeyManager && typeof attachedGlobeKeyManager.on === "function") {
       attachedGlobeKeyManager.on("escape-down", onNativeEscape);
     }
@@ -603,7 +610,7 @@ function registerDesktopAgentIpc({
     ) {
       attachedWindowsKeyManager.removeListener("escape-down", onNativeEscape);
     }
-    attachedWindowsKeyManager = manager || null;
+    attachedWindowsKeyManager = isFeatureEnabled() ? manager || null : null;
     if (attachedWindowsKeyManager && typeof attachedWindowsKeyManager.on === "function") {
       attachedWindowsKeyManager.on("escape-down", onNativeEscape);
     }
@@ -660,18 +667,22 @@ function registerDesktopAgentIpc({
   };
 
   registerChannel("desktop-agent:report-escape", async (event) => {
-    if (!isAllowedSender(event)) return { triggered: false, stopped: killswitch.stopped };
+    if (!isAllowedSender(event) || !isFeatureEnabled()) {
+      return { triggered: false, stopped: isFeatureEnabled() ? killswitch.stopped : false };
+    }
     const triggered = killswitch.onEscape(now(), { source: "renderer" });
     return { triggered, stopped: killswitch.stopped };
   });
 
   registerChannel("desktop-agent:get-killswitch-state", async (event) => {
     if (!isAllowedSender(event)) return { stopped: true, reason: "unauthorized" };
+    if (!isFeatureEnabled()) return { stopped: false, reason: null };
     return { stopped: killswitch.stopped, reason: killswitch.reason };
   });
 
   registerChannel("desktop-agent:reset-killswitch", async (event) => {
     if (!isAllowedSender(event)) return { stopped: killswitch.stopped };
+    if (!isFeatureEnabled()) return { stopped: false };
     const wasStopped = killswitch.stopped;
     killswitch.reset();
     desktopExecutor.clearHumanTakeover();
@@ -687,6 +698,9 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event) && !guideOverlay.isOverlaySender(event)) {
       return { mode: "assist", scopedApp: null };
     }
+    if (!isFeatureEnabled()) {
+      return { mode: "assist", scopedApp: null, modeRevision };
+    }
     return { ...guideOverlay.getModeState(), modeRevision };
   });
 
@@ -696,6 +710,13 @@ function registerDesktopAgentIpc({
     }
     if (request?.mode !== undefined && !VALID_MODES.has(request.mode)) {
       return { ok: false, reason: "invalid_mode" };
+    }
+    if (!isFeatureEnabled()) {
+      const requestedScope = typeof request?.scopedApp === "string" ? request.scopedApp.trim() : "";
+      if ((request?.mode && request.mode !== "assist") || requestedScope) {
+        return { ok: false, reason: "feature_disabled" };
+      }
+      return { ok: true, mode: "assist", scopedApp: null, modeRevision };
     }
     const targetMode = request?.mode ?? guideOverlay.mode;
     const policyRefusal = enforceActivePolicyOrReset();
@@ -725,6 +746,9 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { ok: false, apps: [], reason: "unauthorized" };
     }
+    if (!isFeatureEnabled()) {
+      return { ok: false, apps: [], reason: "feature_disabled" };
+    }
     const apps = await listApps({
       observedFrontmostApp: desktopObserver.elements.latest()?.frontmostApp || null,
     });
@@ -734,6 +758,9 @@ function registerDesktopAgentIpc({
   registerChannel("desktop-agent:set-window-active", async (event, request = {}) => {
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
+    }
+    if (!isFeatureEnabled()) {
+      return { ok: true, active: false, streaming: false };
     }
     if (request?.active) bindOwner(event.sender);
     else if (owner && owner !== event.sender) return { ok: false, reason: "not_owner" };
@@ -750,7 +777,7 @@ function registerDesktopAgentIpc({
   });
 
   registerChannel("desktop-agent:get-guide-state", async (event) => {
-    if (!isAllowedSender(event) && !guideOverlay.isOverlaySender(event)) {
+    if ((!isAllowedSender(event) && !guideOverlay.isOverlaySender(event)) || !isFeatureEnabled()) {
       return null;
     }
     return guideOverlay.buildSnapshot();
@@ -760,12 +787,18 @@ function registerDesktopAgentIpc({
     if (!guideOverlay.isOverlaySender(event) && !isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
     }
+    if (!isFeatureEnabled()) {
+      return { ok: false, reason: "feature_disabled" };
+    }
     return guideOverlay.setInteractive(Boolean(request?.interactive));
   });
 
   registerChannel("desktop-agent:dismiss-guide-annotation", async (event, request = {}) => {
     if (!guideOverlay.isOverlaySender(event) && !isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
+    }
+    if (!isFeatureEnabled()) {
+      return { ok: false, reason: "feature_disabled" };
     }
     const result = guideOverlay.dismissAnnotation(request?.id);
     if (!windowActive && !guideOverlay.budget.size) await syncObserver();
@@ -776,6 +809,9 @@ function registerDesktopAgentIpc({
     if (!guideOverlay.isOverlaySender(event) && !isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
     }
+    if (!isFeatureEnabled()) {
+      return { ok: false, reason: "feature_disabled" };
+    }
     const result = guideOverlay.clearAll();
     if (!windowActive) await syncObserver();
     return result;
@@ -785,7 +821,7 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
     }
-    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    const policyRefusal = activePolicyRefusal();
     if (policyRefusal) {
       return { ok: false, reason: policyRefusal };
     }
@@ -810,7 +846,7 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
     }
-    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    const policyRefusal = activePolicyRefusal();
     if (policyRefusal) {
       return { ok: false, reason: policyRefusal };
     }
@@ -996,6 +1032,9 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { ok: false, status: "failed", reason: "unauthorized" };
     }
+    if (!isFeatureEnabled()) {
+      return { ok: false, status: "failed", reason: "feature_disabled" };
+    }
     return approvals.waitForResolution(request?.approvalId, {
       timeoutMs: typeof request?.timeoutMs === "number" ? request.timeoutMs : undefined,
     });
@@ -1004,6 +1043,9 @@ function registerDesktopAgentIpc({
   registerChannel("desktop-agent:cancel-approval", async (event, request = {}) => {
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
+    }
+    if (!isFeatureEnabled()) {
+      return { ok: false, reason: "feature_disabled" };
     }
     const res = approvals.cancel(request?.approvalId);
     broadcastToWindows("desktop-agent:approval-resolved", {
@@ -1016,6 +1058,9 @@ function registerDesktopAgentIpc({
   registerChannel("desktop-agent:abort-execution", async (event, request = {}) => {
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
+    }
+    if (!isFeatureEnabled()) {
+      return { ok: false, reason: "feature_disabled" };
     }
     const reason = request?.reason || "aborted";
     if ((liveTransport.connected || liveTransport.resuming) && liveTransport.interruptTurn) {
@@ -1056,7 +1101,8 @@ function registerDesktopAgentIpc({
     }
     const policyRefusal = enforceActivePolicyOrReset();
     if (policyRefusal) {
-      return { ok: false, status: "policy_blocked", reason: policyRefusal, executedSteps: [] };
+      const status = policyRefusal === "feature_disabled" ? "feature_disabled" : "policy_blocked";
+      return { ok: false, status, reason: policyRefusal, executedSteps: [] };
     }
     if (killswitch.stopped) {
       return {
@@ -1200,7 +1246,7 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized", routines: [] };
     }
-    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    const policyRefusal = activePolicyRefusal();
     if (policyRefusal) {
       return { ok: false, reason: policyRefusal, routines: [] };
     }
@@ -1285,7 +1331,7 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
     }
-    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    const policyRefusal = activePolicyRefusal();
     if (policyRefusal) {
       return { ok: false, reason: policyRefusal };
     }
@@ -1309,9 +1355,10 @@ function registerDesktopAgentIpc({
     }
     const policyRefusal = enforceActivePolicyOrReset();
     if (policyRefusal) {
+      const status = policyRefusal === "feature_disabled" ? "feature_disabled" : "policy_blocked";
       return {
         ok: false,
-        status: "policy_blocked",
+        status,
         reason: policyRefusal,
         executedSteps: [],
       };
@@ -1514,6 +1561,9 @@ function registerDesktopAgentIpc({
     if (!isAllowedSender(event)) {
       return { connected: false, rotationDue: false };
     }
+    if (!isFeatureEnabled()) {
+      return { connected: false, rotationDue: false, mode: "assist", scopedApp: null };
+    }
     return {
       connected: liveTransport.connected,
       rotationDue: liveTransport.isSessionRotationDue,
@@ -1648,7 +1698,7 @@ function registerDesktopAgentIpc({
   });
 
   registerChannel("desktop-agent:evaluate-instant", async (event, request = {}) => {
-    if (!isAllowedSender(event)) {
+    if (!isAllowedSender(event) || !isFeatureEnabled()) {
       return { matched: false, isStop: false };
     }
 
@@ -1919,7 +1969,9 @@ function registerDesktopAgentIpc({
     closeRoutinesStore();
     decisionService.clearCache();
     const defaultMode =
-      desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked" ? "assist" : "control";
+      !isFeatureEnabled() || desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked"
+        ? "assist"
+        : "control";
     const resetState = guideOverlay.setMode(defaultMode, { scopedApp: null });
     guideOverlay.destroy();
     broadcastToWindows("desktop-agent:mode-changed", {

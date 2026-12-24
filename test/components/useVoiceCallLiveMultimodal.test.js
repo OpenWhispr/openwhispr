@@ -498,6 +498,10 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
 });
 
 test("DesktopModeSelector renders Saved routines with 1-click Run and Delete actions", async (t) => {
+  const {
+    setDesktopControlReleaseOverrideForTests,
+  } = require("../../src/config/desktopControlRelease");
+  setDesktopControlReleaseOverrideForTests(true);
   let root = null;
   let useDesktopModeStore = null;
   t.after(async () => {
@@ -505,7 +509,8 @@ test("DesktopModeSelector renders Saved routines with 1-click Run and Delete act
       act(() => root.unmount());
       await new Promise((r) => setTimeout(r, 15));
     }
-    useDesktopModeStore?.setState({ mode: "control", scopedApp: null, hydrated: false });
+    setDesktopControlReleaseOverrideForTests(null);
+    useDesktopModeStore?.setState({ mode: "assist", scopedApp: null, hydrated: false });
   });
   const { happyWindow } = installHappyDomAndWebAudio(t);
   const { createRoot } = require("react-dom/client");

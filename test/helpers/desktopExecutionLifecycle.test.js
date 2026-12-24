@@ -1,7 +1,14 @@
 const assert = require("node:assert/strict");
 const EventEmitter = require("node:events");
 const test = require("node:test");
+const { before, after } = require("node:test");
 const { setImmediate } = require("node:timers/promises");
+const {
+  setDesktopControlReleaseOverrideForTests,
+} = require("../../src/config/desktopControlRelease");
+
+before(() => setDesktopControlReleaseOverrideForTests(true));
+after(() => setDesktopControlReleaseOverrideForTests(null));
 const { registerDesktopAgentIpc } = require("../../src/helpers/desktop/desktopIpc");
 const { DesktopAppLauncher } = require("../../src/helpers/desktop/appLauncher");
 const { DesktopObserver } = require("../../src/helpers/desktop/desktopObserver");

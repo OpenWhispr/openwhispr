@@ -24,6 +24,9 @@ async function setup(t, { menu = false } = {}) {
     },
   };
   const vite = await createRendererServer(t);
+  const release = await vite.ssrLoadModule("/config/desktopControlRelease.js");
+  release.setDesktopControlReleaseOverrideForTests(true);
+  t.after(() => release.setDesktopControlReleaseOverrideForTests(null));
   const { ControlCalibration } = await vite.ssrLoadModule("/components/ControlCalibration.tsx");
   const { useSettingsStore: settings } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { usePolicyStore: policy } = await vite.ssrLoadModule("/stores/policyStore.ts");

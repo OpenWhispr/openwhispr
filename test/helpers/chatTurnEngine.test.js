@@ -1167,6 +1167,23 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
 });
 
+async function enableDesktopControl(t, fixture, mode = "control") {
+  const release = await fixture.vite.ssrLoadModule("/config/desktopControlRelease.js");
+  release.setDesktopControlReleaseOverrideForTests(true);
+  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  useDesktopModeStore.setState({ mode, scopedApp: null, hydrated: true });
+  t.after(() => {
+    release.setDesktopControlReleaseOverrideForTests(null);
+    useDesktopModeStore.setState({
+      mode: "assist",
+      scopedApp: null,
+      hydrated: false,
+      modeRevision: 0,
+    });
+  });
+  return useDesktopModeStore;
+}
+
 test("local SDK ends at verified button clicks without a misleading follow-up reply", async (t) => {
   let first = "Review";
   let second = "Publish";
@@ -1209,7 +1226,7 @@ test("local SDK ends at verified button clicks without a misleading follow-up re
     dictationAgentModel: "qwen3.5-4b-q4_k_m",
     voiceAgentScreenContext: true,
   });
-  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const useDesktopModeStore = await enableDesktopControl(t, fixture, "background");
   useDesktopModeStore.setState({ mode: "background", scopedApp: "Editor", hydrated: true });
   let failure = "I couldn't complete the task.";
   const toolCalls = [];
@@ -1418,7 +1435,7 @@ test("sequential click replies require receipts before display, persistence or s
     dictationAgentModel: "qwen3.5-4b-q4_k_m",
     voiceAgentScreenContext: true,
   });
-  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const useDesktopModeStore = await enableDesktopControl(t, fixture);
   const claim = "✅ I clicked “Continue” and then “Confirm”.";
   const partial = "I clicked Continue, but I couldn't find Confirm.";
   const warning =
@@ -1505,7 +1522,7 @@ test("a local background command uses only the selected app tools and keeps live
     dictationAgentModel: "qwen3.5-4b-q4_k_m",
     voiceAgentScreenContext: true,
   });
-  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const useDesktopModeStore = await enableDesktopControl(t, fixture, "background");
   useDesktopModeStore.setState({ mode: "background", scopedApp: "Editor", hydrated: true });
   const { SCOPED_DESKTOP_DEFINITIONS } = await fixture.vite.ssrLoadModule(
     "/components/chat/localDesktopTools.ts"
@@ -1665,6 +1682,7 @@ test("local desktop requests use the selected model's tools without disrupting o
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
     electronAPI: { desktopAgent: { openTarget() {}, runPlan() {} } },
   });
+  await enableDesktopControl(t, fixture);
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({
     useDictationAgent: true,
@@ -1810,6 +1828,7 @@ for (const sharing of ["off", "cloud", "override", "revoked"]) {
         },
       },
     });
+    await enableDesktopControl(t, fixture);
     const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
     useSettingsStore.setState({
       useDictationAgent: true,
@@ -1895,6 +1914,7 @@ test("BYOK chat sends desktop crops only to the selected Cloud vision service an
     },
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
   });
+  await enableDesktopControl(t, fixture);
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({
     useDictationAgent: true,
@@ -2327,6 +2347,7 @@ test("an initial Cloud vision attachment cannot authorize a crop after switching
     },
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
   });
+  await enableDesktopControl(t, fixture);
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({
     useDictationAgent: true,
@@ -2409,7 +2430,7 @@ test("questions and drafts cannot launch, type or hand a prompt to another app",
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
   });
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const useDesktopModeStore = await enableDesktopControl(t, fixture);
   useSettingsStore.setState({
     useDictationAgent: true,
     dictationAgentMode: "openwhispr",
@@ -2531,14 +2552,13 @@ test("Guide mode can observe and draw annotations on how-to questions while bloc
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
   });
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  await enableDesktopControl(t, fixture, "guide");
   useSettingsStore.setState({
     useDictationAgent: true,
     dictationAgentMode: "openwhispr",
     isSignedIn: true,
     voiceAgentScreenContext: true,
   });
-  useDesktopModeStore.setState({ mode: "guide", hydrated: true });
 
   let ringResult;
   const blockedResults = [];
@@ -2784,7 +2804,7 @@ test("Control mode Q&A does not inject unconnected OAuth connector stubs and pre
     },
   });
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  await enableDesktopControl(t, fixture, "control");
   const { useConnectorStatusStore } = await fixture.vite.ssrLoadModule(
     "/stores/connectorStatusStore.ts"
   );
@@ -2794,7 +2814,6 @@ test("Control mode Q&A does not inject unconnected OAuth connector stubs and pre
     isSignedIn: true,
     voiceAgentScreenContext: true,
   });
-  useDesktopModeStore.setState({ mode: "control", hydrated: true });
   useConnectorStatusStore.setState({
     statuses: {
       gmail: { connected: false, configured: true, needsReconnect: false },
@@ -2889,7 +2908,7 @@ test("a delayed model response cannot cross a mode change or an app round trip",
     options: { inferenceScope: "dictationAgent", screenOnRequest: true },
   });
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { useDesktopModeStore } = await fixture.vite.ssrLoadModule("/stores/desktopModeStore.ts");
+  const useDesktopModeStore = await enableDesktopControl(t, fixture);
   useSettingsStore.setState({
     useDictationAgent: true,
     dictationAgentMode: "openwhispr",
@@ -2931,4 +2950,500 @@ test("a delayed model response cannot cross a mode change or an app round trip",
   assert.equal(results.length, 6);
   assert.ok(results.every((result) => result.isError));
   assert.deepEqual(dispatches, []);
+});
+
+test("release gate omits desktop control tools and prompt guidance while preserving look_at_screen and send_capture_to_app", async (t) => {
+  const captured = [];
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+    electronAPI: {
+      annotateSendToApp: async () => ({ success: true }),
+      desktopAgent: {
+        openTarget: async () => ({ ok: true }),
+        runPlan: async () => ({ ok: true }),
+        getObservation: async () => ({ ok: true }),
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+  });
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, opts) {
+    captured.push({
+      tools: opts.tools?.map((tool) => tool.name) ?? [],
+      systemPrompt: opts.systemPrompt ?? "",
+    });
+    yield { type: "content", text: "Answered" };
+  });
+
+  await fixture.engine.send("Open Slack", [{ id: "u1", role: "user", content: "Open Slack" }]);
+  assert.equal(captured.length, 1);
+  assert.ok(!captured[0].tools.includes("open_desktop_target"));
+  assert.ok(!captured[0].tools.includes("desktop_action"));
+  assert.ok(!captured[0].tools.includes("send_capture_to_app"));
+  assert.ok(captured[0].tools.includes("look_at_screen"));
+  assert.doesNotMatch(
+    captured[0].systemPrompt,
+    /Desktop UI control|Guide annotations|Assist mode|turned off by the user's organization|still checking workspace policy/i
+  );
+
+  await fixture.engine.send("Send this to Slack", [
+    { id: "u1b", role: "user", content: "Send this to Slack" },
+  ]);
+  assert.equal(captured.length, 2);
+  assert.ok(!captured[1].tools.includes("open_desktop_target"));
+  assert.ok(!captured[1].tools.includes("desktop_action"));
+  assert.ok(captured[1].tools.includes("send_capture_to_app"));
+  assert.ok(captured[1].tools.includes("look_at_screen"));
+
+  // Tool-free local model is not interrupted with computer-control modelUnsupported refusal.
+  const localRequests = [];
+  useSettingsStore.setState({
+    dictationAgentMode: "local",
+    dictationAgentProvider: "qwen",
+    dictationAgentModel: "qwen3.5-0.8b-q4_k_m",
+  });
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_messages, _model, _provider, config, tools) {
+      localRequests.push({
+        tools: Object.keys(tools ?? {}),
+        systemPrompt: config.systemPrompt ?? "",
+      });
+      yield { type: "content", text: "Ordinary answer" };
+      yield { type: "done", finishReason: "stop" };
+    }
+  );
+  await fixture.engine.send("Open Calculator", [
+    { id: "u2", role: "user", content: "Open Calculator" },
+  ]);
+  assert.equal(localRequests.length, 1);
+  assert.equal(fixture.messages().at(-1).content, "Ordinary answer");
+  assert.equal(fixture.messages().at(-1).error, undefined);
+  assert.doesNotMatch(localRequests[0].systemPrompt, /computer control/i);
+});
+
+for (const sharing of ["off", "cloud", "override", "revoked"]) {
+  test(`ordinary look_at_screen follows consent and vision routing with computer control gated off (${sharing})`, async (t) => {
+    const uploads = [];
+    const results = [];
+    let offered = [];
+    let streamCompleted = false;
+    let completedCalls;
+    const fixture = await setup(t, {
+      options: {
+        inferenceScope: "dictationAgent",
+        screenOnRequest: true,
+        onStreamComplete: (_id, _content, c) => {
+          streamCompleted = true;
+          completedCalls = c;
+        },
+      },
+      electronAPI: {
+        captureScreenContext: async () => {
+          if (sharing === "revoked") {
+            useSettingsStore.setState({ voiceAgentScreenContext: false });
+          }
+          return {
+            data: "ORDINARY_SCREEN_JPEG",
+            mediaType: "image/jpeg",
+          };
+        },
+        annotateSendToApp: async () => ({ success: true, status: "pasted" }),
+        desktopAgent: {
+          openTarget: async () => {
+            throw new Error("openTarget must not be called while gated off");
+          },
+          runPlan: async () => {
+            throw new Error("runPlan must not be called while gated off");
+          },
+          getObservation: async () => {
+            throw new Error("getObservation must not be called while gated off");
+          },
+        },
+      },
+    });
+    const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+    useSettingsStore.setState({
+      useDictationAgent: true,
+      dictationAgentMode: "openwhispr",
+      isSignedIn: true,
+      voiceAgentScreenContext: sharing !== "off",
+      useDictationAgentVisionModel: sharing === "override",
+      dictationAgentVisionMode: "providers",
+      dictationAgentVisionProvider: "gemini",
+      dictationAgentVisionModel: "gemini-3.6-flash",
+    });
+    t.mock.method(fixture.service, "askAboutScreen", async (_q, image) => {
+      uploads.push(["cloud", image.data]);
+      return "Cloud vision summary";
+    });
+    t.mock.method(fixture.service, "askAboutScreenWithModel", async (_q, image, _p, _m, config) => {
+      uploads.push([config.provider, image.data]);
+      return "Gemini vision summary";
+    });
+    t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_m, opts) {
+      offered = opts.tools?.map((tool) => tool.name) ?? [];
+      if (offered.includes("look_at_screen")) {
+        const raw = JSON.stringify({ question: "What is on screen?" });
+        yield {
+          type: "tool_calls",
+          calls: [{ id: "look1", name: "look_at_screen", arguments: raw }],
+        };
+        const result = await opts.executeToolCall("look_at_screen", raw, "look1");
+        results.push(result);
+        yield { type: "tool_result", callId: "look1", ...result };
+      }
+      yield { type: "content", text: "Done" };
+    });
+
+    await fixture.engine.send("What am I looking at?", [
+      { id: "u1", role: "user", content: "What am I looking at?" },
+    ]);
+
+    assert.equal(offered.includes("open_desktop_target"), false);
+    assert.equal(offered.includes("desktop_action"), false);
+    assert.equal(offered.includes("send_capture_to_app"), false);
+    assert.equal(offered.includes("look_at_screen"), sharing !== "off");
+    assert.deepEqual(
+      uploads,
+      sharing === "cloud"
+        ? [["cloud", "ORDINARY_SCREEN_JPEG"]]
+        : sharing === "override"
+          ? [["gemini", "ORDINARY_SCREEN_JPEG"]]
+          : []
+    );
+    const { replyMetadata } = await fixture.vite.ssrLoadModule(
+      "/components/chat/chatPersistence.ts"
+    );
+    if (sharing === "revoked") {
+      assert.equal(streamCompleted, false, "revocation stops the stream before completing");
+      assert.equal(completedCalls, undefined);
+      assert.doesNotMatch(JSON.stringify(fixture.messages()), /ORDINARY_SCREEN_JPEG/);
+    } else if (sharing === "off") {
+      assert.equal(streamCompleted, true, "turn must complete without look_at_screen");
+      assert.equal(completedCalls, undefined);
+      assert.equal(results.length, 0);
+      assert.equal(fixture.messages().at(-1).content, "Done");
+      assert.equal(fixture.messages().at(-1).error, undefined);
+    } else {
+      assert.equal(streamCompleted, true, "turn must complete instead of aborting");
+      assert.equal(Array.isArray(completedCalls), true);
+      assert.equal(completedCalls.length, 1);
+      assert.equal(results.length, 1);
+      assert.equal(results[0].isError, false);
+      assert.match(
+        results[0].data,
+        sharing === "cloud" ? /Cloud vision summary/ : /Gemini vision summary/
+      );
+      assert.equal(fixture.messages().at(-1).content, "Done");
+      assert.equal(fixture.messages().at(-1).error, undefined);
+      assert.doesNotMatch(
+        JSON.stringify(replyMetadata(completedCalls) ?? null),
+        /ORDINARY_SCREEN_JPEG/
+      );
+    }
+  });
+}
+
+test("gate-off BYOK look_at_screen attaches direct step images and enforces mid-turn revocation and vision provider switch", async (t) => {
+  let captureCalls = 0;
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+    electronAPI: {
+      captureScreenContext: async () => {
+        captureCalls += 1;
+        return {
+          data: "BYOK_DIRECT_SCREEN_JPEG",
+          mediaType: "image/jpeg",
+        };
+      },
+      desktopAgent: {
+        openTarget: async () => {
+          throw new Error("openTarget must not be called while gated off");
+        },
+        runPlan: async () => {
+          throw new Error("runPlan must not be called while gated off");
+        },
+        getObservation: async () => {
+          throw new Error("getObservation must not be called while gated off");
+        },
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5-mini",
+    isSignedIn: false,
+    voiceAgentScreenContext: true,
+    useDictationAgentVisionModel: false,
+  });
+
+  const visionDescribeCalls = [];
+  t.mock.method(fixture.service, "askAboutScreen", async () => {
+    visionDescribeCalls.push("cloud");
+    return "unexpected";
+  });
+  t.mock.method(fixture.service, "askAboutScreenWithModel", async () => {
+    visionDescribeCalls.push("override");
+    return "unexpected";
+  });
+
+  // 1) Normal BYOK direct image path attaches image via stepImages and allows step images.
+  let directOffered = [];
+  let directResult = null;
+  let directStepImages = null;
+  let allowBeforeRevoke = null;
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_messages, _model, _provider, config, tools) {
+      directOffered = Object.keys(tools ?? {});
+      directResult = await tools.look_at_screen.execute(
+        { question: "What is on screen?" },
+        { toolCallId: "byok-look-1", messages: [] }
+      );
+      directStepImages = [...(config.stepImages ?? [])];
+      allowBeforeRevoke = config.allowStepImages();
+      yield { type: "content", text: "Direct vision answer" };
+      yield { type: "done", finishReason: "stop" };
+    }
+  );
+  await fixture.engine.send("Describe my screen", [
+    { id: "u1", role: "user", content: "Describe my screen" },
+  ]);
+  assert.equal(directOffered.includes("look_at_screen"), true);
+  assert.equal(directOffered.includes("desktop_action"), false);
+  assert.equal(directOffered.includes("open_desktop_target"), false);
+  assert.equal(typeof directResult, "string");
+  assert.match(directResult, /screenshot of the user's screen/i);
+  assert.equal(captureCalls, 1);
+  assert.equal(directStepImages.length, 1);
+  assert.equal(directStepImages[0].image, "BYOK_DIRECT_SCREEN_JPEG");
+  assert.equal(allowBeforeRevoke, true);
+  assert.deepEqual(visionDescribeCalls, []);
+  assert.equal(fixture.messages().at(-1).content, "Direct vision answer");
+
+  // 2) Mid-turn consent revocation aborts the turn, prevents screen capture, attaches no step images,
+  // and settles post-abort tool calls with ToolRegistry's documented ABORTED_RESULT ({ error: "" }).
+  let revokedAborted = false;
+  let allowAfterRevoke = true;
+  let revokedResult = null;
+  let revokedStepImages = null;
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_messages, _model, _provider, config, tools, signal) {
+      useSettingsStore.setState({ voiceAgentScreenContext: false });
+      revokedAborted = Boolean(signal?.aborted);
+      allowAfterRevoke = config.allowStepImages();
+      revokedResult = await tools.look_at_screen.execute(
+        { question: "Still visible?" },
+        { toolCallId: "byok-look-2", messages: [] }
+      );
+      revokedStepImages = [...(config.stepImages ?? [])];
+      yield { type: "content", text: "Should not finish" };
+    }
+  );
+  await fixture.engine.send("Check again", [{ id: "u2", role: "user", content: "Check again" }]);
+  assert.equal(revokedAborted, true);
+  assert.equal(allowAfterRevoke, false);
+  assert.equal(captureCalls, 1, "post-abort look_at_screen must not capture the screen");
+  assert.deepEqual(revokedStepImages, []);
+  assert.deepEqual(revokedResult, { error: "" });
+
+  // 3) Mid-turn vision provider switch aborts the turn, prevents screen capture, and blocks step images.
+  useSettingsStore.setState({
+    voiceAgentScreenContext: true,
+    useDictationAgentVisionModel: false,
+  });
+  let switchAborted = false;
+  let allowAfterSwitch = true;
+  let switchResult = null;
+  let switchStepImages = null;
+  t.mock.method(
+    fixture.service,
+    "processTextStreamingAI",
+    async function* (_messages, _model, _provider, config, tools, signal) {
+      useSettingsStore.setState({
+        useDictationAgentVisionModel: true,
+        dictationAgentVisionMode: "providers",
+        dictationAgentVisionProvider: "gemini",
+        dictationAgentVisionModel: "gemini-3.6-flash",
+      });
+      switchAborted = Boolean(signal?.aborted);
+      allowAfterSwitch = config.allowStepImages();
+      switchResult = await tools.look_at_screen.execute(
+        { question: "Read after provider switch?" },
+        { toolCallId: "byok-look-3", messages: [] }
+      );
+      switchStepImages = [...(config.stepImages ?? [])];
+      yield { type: "content", text: "Should not cross providers" };
+    }
+  );
+  await fixture.engine.send("Switch vision mid-turn", [
+    { id: "u3", role: "user", content: "Switch vision mid-turn" },
+  ]);
+  assert.equal(switchAborted, true);
+  assert.equal(allowAfterSwitch, false);
+  assert.equal(captureCalls, 1, "post-switch look_at_screen must not capture the screen");
+  assert.deepEqual(switchStepImages, []);
+  assert.deepEqual(switchResult, { error: "" });
+});
+
+test("gate-off managed policy screenContextEnabled:false denies look_at_screen, send_capture_to_app, and screen attachments", async (t) => {
+  let captureCalls = 0;
+  let handoffCalls = 0;
+  const fixture = await setup(t, {
+    options: { inferenceScope: "dictationAgent", screenOnRequest: true },
+    electronAPI: {
+      captureScreenContext: async () => {
+        captureCalls += 1;
+        return { data: "BLOCKED_SCREEN_JPEG", mediaType: "image/jpeg" };
+      },
+      annotateSendToApp: async () => {
+        handoffCalls += 1;
+        return { success: true };
+      },
+    },
+  });
+  const { usePolicyStore } = await fixture.vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { managedPolicy } = require("./harness/policyFixtures");
+  const policy = managedPolicy({ llm: { allowedModes: ["openwhispr"] } });
+  policy.features.agentEnabled = true;
+  policy.features.screenContextEnabled = false;
+  usePolicyStore.setState({ status: "managed", policy });
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+  });
+
+  let captured = null;
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, opts) {
+    captured = {
+      tools: opts.tools?.map((tool) => tool.name) ?? [],
+      screenContext: opts.screenContext ?? null,
+    };
+    yield { type: "content", text: "Text only" };
+  });
+
+  await fixture.engine.send(
+    "Send my screen to Cursor",
+    [{ id: "u1", role: "user", content: "Send my screen to Cursor" }],
+    {
+      attachment: {
+        mediaType: "image/jpeg",
+        image: "BLOCKED_SCREEN_JPEG",
+        manual: false,
+      },
+    }
+  );
+  assert.ok(captured);
+  assert.equal(captured.tools.includes("look_at_screen"), false);
+  assert.equal(captured.tools.includes("send_capture_to_app"), false);
+  assert.equal(captured.tools.includes("desktop_action"), false);
+  assert.equal(captured.tools.includes("open_desktop_target"), false);
+  assert.equal(captured.screenContext, null);
+  assert.equal(captureCalls, 0);
+  assert.equal(handoffCalls, 0);
+});
+
+test("gate-off actual send_capture_to_app execution invokes annotateSendToApp without desktopAgent IPC", async (t) => {
+  const handoffRequests = [];
+  const results = [];
+  let completedCalls;
+  const fixture = await setup(t, {
+    options: {
+      inferenceScope: "dictationAgent",
+      screenOnRequest: true,
+      getActiveCaptureId: () => "cap-42",
+      hasCurrentTurnCapture: () => true,
+      onStreamComplete: (_id, _content, calls) => {
+        completedCalls = calls;
+      },
+    },
+    electronAPI: {
+      annotateSendToApp: async (req) => {
+        handoffRequests.push(req);
+        return {
+          success: true,
+          targetLabel: "Cursor",
+          mode: "image-then-text",
+          autoSubmitted: false,
+        };
+      },
+      desktopAgent: {
+        openTarget: async () => {
+          throw new Error("openTarget must not be called while gated off");
+        },
+        runPlan: async () => {
+          throw new Error("runPlan must not be called while gated off");
+        },
+      },
+    },
+  });
+  const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
+  useSettingsStore.setState({
+    useDictationAgent: true,
+    dictationAgentMode: "openwhispr",
+    isSignedIn: true,
+    voiceAgentScreenContext: true,
+    annotateAutoSubmit: false,
+    annotateNewChat: false,
+  });
+
+  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, opts) {
+    const offered = opts.tools?.map((tool) => tool.name) ?? [];
+    assert.equal(offered.includes("send_capture_to_app"), true);
+    assert.equal(offered.includes("desktop_action"), false);
+    assert.equal(offered.includes("open_desktop_target"), false);
+    const raw = JSON.stringify({
+      target: "Cursor",
+      prompt: "Fix the failing test",
+      include_screenshot: true,
+    });
+    yield {
+      type: "tool_calls",
+      calls: [{ id: "handoff1", name: "send_capture_to_app", arguments: raw }],
+    };
+    const res = await opts.executeToolCall("send_capture_to_app", raw, "handoff1");
+    results.push(res);
+    yield { type: "tool_result", callId: "handoff1", ...res };
+    yield { type: "content", text: "Pasted it into Cursor." };
+  });
+
+  await fixture.engine.send("Send this screenshot to Cursor and ask it to fix the failing test", [
+    {
+      id: "u1",
+      role: "user",
+      content: "Send this screenshot to Cursor and ask it to fix the failing test",
+    },
+  ]);
+
+  assert.equal(handoffRequests.length, 1);
+  assert.deepEqual(handoffRequests[0], {
+    captureId: "cap-42",
+    target: "Cursor",
+    prompt: "Fix the failing test",
+    autoSubmit: false,
+    includeScreenshot: true,
+  });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].isError, false);
+  assert.match(results[0].displayText, /Cursor/);
+  assert.match(results[0].data, /Cursor/);
+  assert.equal(Array.isArray(completedCalls), true);
+  assert.equal(completedCalls.length, 1);
+  assert.equal(fixture.messages().at(-1).content, "Pasted it into Cursor.");
 });

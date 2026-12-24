@@ -106,6 +106,9 @@ test("browsing a computer control choice opens its provider without changing the
       "/i18n": 'export const normalizeUiLanguage = v => v || "en"; export default {language:"en"};',
     },
   });
+  const release = await vite.ssrLoadModule("/config/desktopControlRelease.js");
+  release.setDesktopControlReleaseOverrideForTests(true);
+  t.after(() => release.setDesktopControlReleaseOverrideForTests(null));
   const { default: Picker } = await vite.ssrLoadModule("/components/LocalModelPicker.tsx");
   const { usePolicyStore: policy } = await vite.ssrLoadModule("/stores/policyStore.ts");
   policy.setState({ status: "unmanaged", policy: null });
@@ -217,6 +220,9 @@ for (const platform of ["win32", "linux", "darwin"]) {
         "../ui/PromptStudio": "export default () => null;",
       },
     });
+    const release = await vite.ssrLoadModule("/config/desktopControlRelease.js");
+    release.setDesktopControlReleaseOverrideForTests(true);
+    t.after(() => release.setDesktopControlReleaseOverrideForTests(null));
     const { default: AgentSettings } = await vite.ssrLoadModule(
       "/components/settings/DictationAgentSettings.tsx"
     );

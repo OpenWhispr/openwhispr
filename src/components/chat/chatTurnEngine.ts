@@ -4,6 +4,7 @@ import {
   refreshEnterpriseIdentityForUse,
   subscribeInferenceRouteChange,
 } from "../../stores/enterpriseIdentityStore";
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
@@ -1078,7 +1079,9 @@ export function createChatTurnEngine(
         window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
       );
       const intent = assistantIntent(userText);
+      const desktopReleaseEnabled = isDesktopControlReleaseEnabled();
       const desktopAvailable =
+        desktopReleaseEnabled &&
         inferenceScope === "dictationAgent" &&
         isDesktopControlAllowed(policy) &&
         Boolean(window.electronAPI?.desktopAgent?.openTarget);
@@ -1413,7 +1416,7 @@ export function createChatTurnEngine(
           models: `${t("sidebar.settings")} → ${t("settingsModal.sections.llms.label")}`,
         },
         connectionTargets: showConnectableUnavailable ? interactions?.connectionTargets : undefined,
-        ...(inferenceScope === "dictationAgent" && hasDesktopActionBridge
+        ...(desktopReleaseEnabled && inferenceScope === "dictationAgent" && hasDesktopActionBridge
           ? {
               desktopControl: {
                 allowed: isDesktopControlAllowed(policy),

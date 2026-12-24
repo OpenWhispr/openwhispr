@@ -116,6 +116,9 @@ async function replay(
   };
   installBrowserGlobals(t, { window: { electronAPI } });
   const vite = await createRendererServer(t);
+  const release = await vite.ssrLoadModule("/config/desktopControlRelease.js");
+  release.setDesktopControlReleaseOverrideForTests(true);
+  t.after(() => release.setDesktopControlReleaseOverrideForTests(null));
   const { createChatTurnEngine } = await vite.ssrLoadModule("/components/chat/chatTurnEngine.ts");
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());

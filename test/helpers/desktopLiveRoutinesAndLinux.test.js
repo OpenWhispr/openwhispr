@@ -4,6 +4,13 @@ const EventEmitter = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { before, after } = require("node:test");
+const {
+  setDesktopControlReleaseOverrideForTests,
+} = require("../../src/config/desktopControlRelease");
+
+before(() => setDesktopControlReleaseOverrideForTests(true));
+after(() => setDesktopControlReleaseOverrideForTests(null));
 
 const { DesktopActionRunner } = require("../../src/helpers/desktop/desktopActionRunner");
 const {

@@ -1,3 +1,4 @@
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import { getDefaultPromptText, getScopedDesktopPrompt } from "../../config/prompts";
 import { getLocalModel } from "../../models/ModelRegistry";
 import { localToolSupport } from "../../models/localToolSupport";
@@ -15,7 +16,9 @@ export async function prewarmDesktopControl(
   signal: AbortSignal,
   disableThinking?: boolean
 ): Promise<boolean> {
-  if (signal.aborted || getCachedPlatform() !== "win32") return false;
+  if (!isDesktopControlReleaseEnabled() || signal.aborted || getCachedPlatform() !== "win32") {
+    return false;
+  }
   const api = window.electronAPI;
   const entry = getLocalModel(model);
   if (!entry || entry.legacy || !localToolSupport(model, entry.supportsTools).supportsTools)
