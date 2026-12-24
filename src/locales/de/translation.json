@@ -6523,6 +6523,8 @@
       "type": "Tippen",
       "stop": "Stopp",
       "close": "Schließen",
+      "insert": "Einfügen",
+      "insertFailed": "Einfügen fehlgeschlagen. Bitte kopieren.",
       "regenerate": "Neu generieren",
       "readAloud": "Vorlesen",
       "stopReading": "Vorlesen beenden",

@@ -6153,6 +6153,8 @@
       "type": "入力",
       "stop": "停止",
       "close": "閉じる",
+      "insert": "挿入",
+      "insertFailed": "挿入できませんでした。コピーをお使いください。",
       "regenerate": "再生成",
       "readAloud": "読み上げ",
       "stopReading": "読み上げを停止",

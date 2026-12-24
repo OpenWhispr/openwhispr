@@ -6523,6 +6523,8 @@
       "type": "Type",
       "stop": "Stop",
       "close": "Close",
+      "insert": "Insert",
+      "insertFailed": "Couldn’t insert. Use Copy instead.",
       "regenerate": "Regenerate",
       "readAloud": "Read aloud",
       "stopReading": "Stop reading",

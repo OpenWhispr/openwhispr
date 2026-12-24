@@ -117,6 +117,12 @@ import {
   OPEN_DESKTOP_TARGET_TOOL,
 } from "../../services/tools/openDesktopTargetTool";
 import { getCachedPlatform } from "../../utils/platform";
+import {
+  assistantIntent,
+  isGuideGuidanceRequest,
+  isHandoffFollowUpReply,
+  requestedAppHandoff,
+} from "../agent/assistantDelivery";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
 import {
   directVoiceNoteQuery,
@@ -531,6 +537,8 @@ export interface SendToAIOptions {
   onSkillPicked?: (skill: { name: string; displayName: string }) => void;
   /** The answer is typed at the user's caret in another app: ask for plain prose. */
   plainTextResponse?: boolean;
+  /** Keep desktop typing/launching tools withheld for this turn (e.g. bare "type ..." over a captured caret). */
+  suppressDesktopActions?: boolean;
   /** Per-request completion hook used to deliver a finished voice response. */
   onComplete?: (result: {
     assistantId: string;
@@ -542,6 +550,8 @@ export interface SendToAIOptions {
      */
     onlyRead: boolean;
   }) => void | Promise<void>;
+  /** Called when a turn finishes without invoking `onComplete` (error, abort, or empty reply). */
+  onSettled?: () => void;
   /**
    * Regenerates this reply in place (same message, same saved row) instead of
    * adding one. Sends and completed note writes stay with the reply.
@@ -653,6 +663,13 @@ export function createChatTurnEngine(
     cancel({ explicit: true });
     const speech = options?.voice?.speech;
     let speechOutcome: TurnSpeechOutcome = "stopped";
+    let completedDelivered = false;
+    const settleIfUndelivered = () => {
+      if (!completedDelivered) {
+        completedDelivered = true;
+        options?.onSettled?.();
+      }
+    };
     const turnOptions = getOptions();
     const desktopMode = useDesktopModeStore.getState();
     const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
@@ -668,6 +685,7 @@ export function createChatTurnEngine(
         : undefined;
     if (claim === false) {
       if (ownerCurrent()) options?.onReplaceFailed?.();
+      settleIfUndelivered();
       speech?.onEnd("refused");
       return;
     }
@@ -681,6 +699,7 @@ export function createChatTurnEngine(
     ) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
+      settleIfUndelivered();
       speech?.onEnd("stopped");
       return;
     }
@@ -690,6 +709,7 @@ export function createChatTurnEngine(
         const latest = claim.messages.at(-1);
         if (latest?.dbId !== options.replaceMessage.dbId || latest?.role !== "assistant") {
           options.onReplaceFailed?.();
+          settleIfUndelivered();
           speech?.onEnd("refused");
           await claim.release();
           return;
@@ -827,6 +847,7 @@ export function createChatTurnEngine(
       if (!cancelled() && speechOutcome === "stopped") speechOutcome = "error";
       throw error;
     } finally {
+      settleIfUndelivered();
       speech?.onEnd(speechOutcome);
       offScreenChange?.();
       offRouteChange();
@@ -1057,14 +1078,58 @@ export function createChatTurnEngine(
       const hasDesktopActionBridge = Boolean(
         window.electronAPI?.desktopAgent?.runPlan || window.electronAPI?.desktopAgent?.executeStep
       );
+      const intent = assistantIntent(userText);
       const desktopReleaseEnabled = isDesktopControlReleaseEnabled();
       const desktopAvailable =
         desktopReleaseEnabled &&
         inferenceScope === "dictationAgent" &&
         isDesktopControlAllowed(policy) &&
         Boolean(window.electronAPI?.desktopAgent?.openTarget);
+      // A model cannot open a window or type around the captured target
+      // checks. Keep launch/typing/handoff tools out of answers and drafts;
+      // Guide mode stays available for read-only observation & visual callouts.
+      const allowAppActions =
+        intent === "other" && !options?.plainTextResponse && !options?.suppressDesktopActions;
+      const allowDesktopActions = desktopAvailable && allowAppActions;
+      const directHandoff = allowAppActions ? requestedAppHandoff(userText) : undefined;
+      const canContinueHandoff =
+        !options?.plainTextResponse &&
+        !options?.suppressDesktopActions &&
+        !directHandoff &&
+        isHandoffFollowUpReply(userText);
+      const priorAskUserHandoff = (() => {
+        if (!canContinueHandoff) {
+          return undefined;
+        }
+        let idx = allMessages.length - 1;
+        if (idx >= 0 && allMessages[idx]?.role === "user") idx -= 1;
+        // Walk back across consecutive ask_user confirmation turns (e.g. screenshot?
+        // -> "Yes" -> auto-submit? -> "Yes"), stopping at any non-ask_user turn or
+        // cancelled/unrelated user reply.
+        while (idx >= 0) {
+          const assistantMsg = allMessages[idx];
+          if (
+            assistantMsg?.role !== "assistant" ||
+            !assistantMsg.toolCalls?.some((call) => call.name === "ask_user")
+          ) {
+            return undefined;
+          }
+          let userIdx = idx - 1;
+          while (userIdx >= 0 && allMessages[userIdx]?.role === "tool") userIdx -= 1;
+          const userMsg = userIdx >= 0 ? allMessages[userIdx] : undefined;
+          if (userMsg?.role !== "user") return undefined;
+          const matched = requestedAppHandoff(userMsg.content);
+          if (matched) return matched;
+          if (!isHandoffFollowUpReply(userMsg.content)) return undefined;
+          idx = userIdx - 1;
+        }
+        return undefined;
+      })();
+      const handoffTarget = directHandoff ?? priorAskUserHandoff;
       if (
         desktopAvailable &&
+        intent !== "panel" &&
+        intent !== "draft" &&
         llmMode === "local" &&
         !supportsTools &&
         !options?.selectedContext &&
@@ -1077,19 +1142,26 @@ export function createChatTurnEngine(
         });
         return;
       }
-      const desktopControlActive =
+      const desktopControlModeActive =
         desktopAvailable &&
         supportsTools &&
         canShareScreen() &&
         desktopMode.mode !== "assist" &&
         hasDesktopActionBridge;
+      const allowGuideAnnotations =
+        desktopControlModeActive &&
+        desktopMode.mode === "guide" &&
+        !options?.plainTextResponse &&
+        !options?.suppressDesktopActions &&
+        isGuideGuidanceRequest(userText);
+      const desktopControlActive =
+        desktopControlModeActive && (allowAppActions || allowGuideAnnotations);
       const localControl =
         desktopControlActive &&
         llmMode === "local" &&
         (desktopMode.mode === "control" || desktopMode.mode === "background") &&
         !scope &&
         !options?.requestText &&
-        !options?.plainTextResponse &&
         !options?.voice?.interrupts &&
         !options?.attachedSkill &&
         !NOTE_OR_MEETING_VOICE_RE.test(userText);
@@ -1148,7 +1220,7 @@ export function createChatTurnEngine(
               inferenceScope,
             }
           : undefined;
-        const offerConnectableStubs = !desktopControlActive || CONNECT_INTENT_RE.test(userText);
+        const offerConnectableStubs = !desktopControlModeActive || CONNECT_INTENT_RE.test(userText);
         const connectors = connectorsAvailable
           ? {
               emailDraftTarget: currentEmailDraftTarget(),
@@ -1201,10 +1273,12 @@ export function createChatTurnEngine(
           interactions,
           screenHandoff:
             inferenceScope === "dictationAgent" &&
+            handoffTarget &&
             isScreenContextAllowed(policy) &&
             typeof window !== "undefined" &&
             typeof window.electronAPI?.annotateSendToApp === "function"
               ? {
+                  allowsTarget: handoffTarget,
                   getActiveCaptureId: () => turnOptions.getActiveCaptureId?.() ?? null,
                   hasCurrentTurnCapture: turnOptions.hasCurrentTurnCapture
                     ? () => Boolean(turnOptions.hasCurrentTurnCapture?.())
@@ -1247,7 +1321,7 @@ export function createChatTurnEngine(
             })
           );
         }
-        if (desktopAvailable) {
+        if (allowDesktopActions || desktopControlActive) {
           const desktopSession: { observationId?: string } = {};
           const desktopOptions = {
             desktopMode,
@@ -1255,7 +1329,9 @@ export function createChatTurnEngine(
             isAllowed: () => isDesktopControlAllowed(usePolicyStore.getState()),
             canSendScreenImage: canShareScreen,
           };
-          registry.register(createOpenDesktopTargetTool(desktopOptions));
+          if (allowDesktopActions) {
+            registry.register(createOpenDesktopTargetTool(desktopOptions));
+          }
           if (desktopControlActive) {
             registry.register(
               createDesktopActionTool({
@@ -1316,7 +1392,8 @@ export function createChatTurnEngine(
 
       // Named in the prompt so the model says how to turn a capability on
       // instead of claiming it can't; built for this send.
-      const showConnectableUnavailable = !desktopControlActive || CONNECT_INTENT_RE.test(userText);
+      const showConnectableUnavailable =
+        !desktopControlModeActive || CONNECT_INTENT_RE.test(userText);
       const unavailable = resolveUnavailableCapabilities({
         supportsTools,
         isSignedIn: settings.isSignedIn,
@@ -1655,7 +1732,12 @@ export function createChatTurnEngine(
         settings.uiLanguage
       );
       if (options?.voice) {
-        systemPrompt += `\n\n${getSpokenReplyRule(options.voice.replyLanguage, Boolean(options.plainTextResponse), Boolean(offeredTools?.length))}`;
+        const includeDraft =
+          Boolean(options.plainTextResponse) ||
+          intent === "draft" ||
+          intent === "edit" ||
+          intent === "insert";
+        systemPrompt += `\n\n${getSpokenReplyRule(options.voice.replyLanguage, includeDraft, Boolean(offeredTools?.length))}`;
       }
 
       // A whole-note action asks with its own text in place of the saved
@@ -2528,6 +2610,7 @@ export function createChatTurnEngine(
         saveReply();
         if (hasDeliverableContent) {
           const calls = currentToolCalls();
+          completedDelivered = true;
           await options?.onComplete?.({
             assistantId,
             content: fullContent,

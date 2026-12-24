@@ -104,6 +104,7 @@ import {
 import { useAgentSurface } from "./useAgentSurface";
 import { usePointerOverContent } from "./usePointerOverContent";
 import { useAgentVoice, type AgentVoiceIntent } from "./useAgentVoice";
+import { assistantIntent, isLiteralTypingRequest, type AssistantIntent } from "./assistantDelivery";
 import { useAgentChat } from "./useAgentChat";
 import { useVoiceCall, type VoiceCallEndReason, type VoiceCallTurn } from "./useVoiceCall";
 import {
@@ -128,7 +129,7 @@ import { useAnswerNudge } from "./useAnswerNudge";
 import { AgentPill } from "./AgentPill";
 import { AgentComposer } from "./AgentComposer";
 import { AgentModal, type AgentModalGlow } from "./AgentModal";
-import { AgentMessageList } from "./AgentMessages";
+import { type InsertAction, AgentMessageList } from "./AgentMessages";
 import { ToolCallCard } from "../chat/ChatMessage";
 import { CallCardContext } from "../chat/callCardContext";
 import { SkillChip } from "../chat/SkillChip";
@@ -167,7 +168,7 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 interface RequestExtras {
   selectedContext?: AgentSelectionContext | null;
   attachment?: ChatImageAttachment | null;
-  /** Another app's writable field from the press, with nothing selected: the answer is typed there. */
+  /** An optional insertion target from the original press. */
   caretSessionId?: string;
   /** Carries on a turn that paused at the step cap, which keeps that turn's press. */
   continues?: boolean;
@@ -277,11 +278,17 @@ const releaseCapture = (sessionId: string | null | undefined) => {
   if (sessionId) void window.electronAPI?.cancelSelectionEdit?.(sessionId).catch(() => {});
 };
 
-// A call's turn refreshes the app in front as the user speaks (for Slack
-// channel targeting, and when auto-paste is on, a writable field to type into).
-// A selection there is left alone.
-async function captureCallCaret(): Promise<string | null> {
-  const probeEditable = getSettings().autoPasteEnabled;
+type DeliveryTarget =
+  | { status: "editable"; sessionId: string }
+  | {
+      status: "selected";
+      sessionId: string;
+      text: string;
+    };
+
+// A call refreshes the foreground app for Slack targeting on each turn.
+// Keep the selection local until the transcript explicitly requests an edit.
+async function captureCallTarget(probeEditable: boolean): Promise<DeliveryTarget | null> {
   const capture = await window.electronAPI
     ?.captureSelectedText?.(
       probeEditable
@@ -289,9 +296,9 @@ async function captureCallCaret(): Promise<string | null> {
         : { probeEditable: false, refreshTarget: true, readSelection: false }
     )
     .catch(() => null);
-  if (!probeEditable) return null;
-  if (capture?.status === "editable") return capture.sessionId;
-  if (capture?.status === "selected") releaseCapture(capture.sessionId);
+  if (capture?.status !== "editable" && capture?.status !== "selected") return null;
+  if (probeEditable) return capture;
+  releaseCapture(capture.sessionId);
   return null;
 }
 
@@ -462,11 +469,19 @@ export default function AgentWindow() {
   chatBusyRef.current = chatBusy;
   const editTargetRef = useRef<SelectionEditTarget | null>(null);
   const caretRef = useRef<{ press: number; sessionId: string } | null>(null);
-  const caretDeliveryRef = useRef<string | null>(null);
-  const cancelCaretDelivery = useCallback((): void => {
-    const sessionIds = new Set([caretRef.current?.sessionId, caretDeliveryRef.current]);
+  const caretDeliveryRef = useRef<{
+    sessionId: string;
+    automatic: boolean;
+    showPendingAnswer?: () => void;
+  } | null>(null);
+  const [insertAction, setInsertAction] = useState<InsertAction | null>(null);
+  const cancelCaretDelivery = useCallback(({ showPending = false } = {}): void => {
+    const pending = caretDeliveryRef.current;
+    const sessionIds = new Set([caretRef.current?.sessionId, pending?.sessionId]);
+    setInsertAction(null);
     caretRef.current = null;
     caretDeliveryRef.current = null;
+    if (showPending) pending?.showPendingAnswer?.();
     for (const sessionId of sessionIds) releaseCapture(sessionId);
   }, []);
   // Set once the surface exists, below: a pasted answer hides the window and keeps the chat.
@@ -629,7 +644,7 @@ export default function AgentWindow() {
   // inside itself (InteractionCard's useCardFocus).
   const keyboardWanted =
     state.layout !== "pill" &&
-    (state.input === "keyboard" ||
+    ((state.input === "keyboard" && !state.call) ||
       Boolean(state.call?.settings) ||
       previewAttachmentOpen ||
       ((state.layout === "modal" || standalone) &&
@@ -676,7 +691,7 @@ export default function AgentWindow() {
     else dispatch({ type: "showCard", asks });
   }, [activeDesktopApproval, dispatch, moveOnItsOwn, pendingCard, standalone]);
 
-  // Outside a call, a reply opens the modal once it has something to show: text, an error, or
+  // A reply opens the modal once it has something to show: text, an error, or
   // a step that is doing more than asking the user (D2). A spoken request that
   // asks first keeps its card above the pill, a connector's step that asks to
   // connect included; such a step reports its card just after it starts, so a
@@ -703,12 +718,14 @@ export default function AgentWindow() {
   useEffect(() => {
     if (replyId === null || expandedRepliesRef.current.has(replyId)) return;
     if (!replyShows && !replyWorks) return;
-    // A call speaks its replies: its transcript opens only when the user asks.
-    if (stateRef.current.call) {
-      expandedRepliesRef.current.add(replyId);
+    // Calls keep controls and cards in the pill. An ordinary spoken answer
+    // also opens the transcript, without taking the keyboard from the user.
+    if (stateRef.current.call && (!replyShows || cardWaits)) return;
+    if (
+      caretDeliveryRef.current?.automatic &&
+      (chatBusy || (stateRef.current.call && !latest?.error))
+    )
       return;
-    }
-    if (chatBusy && caretDeliveryRef.current) return;
     const expand = () => {
       expandedRepliesRef.current.add(replyId);
       if (stateRef.current.layout !== "modal") dispatch({ type: "expand" });
@@ -719,7 +736,7 @@ export default function AgentWindow() {
     }
     const timer = setTimeout(expand, STEP_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [cardWaits, chatBusy, dispatch, replyId, replyShows, replyWorks]);
+  }, [cardWaits, chatBusy, dispatch, latest?.error, replyId, replyShows, replyWorks]);
   useEffect(() => {
     if (state.layout === "modal" && replyId !== null) expandedRepliesRef.current.add(replyId);
   }, [replyId, state.layout]);
@@ -748,38 +765,128 @@ export default function AgentWindow() {
     return true;
   }, [agentAllowed, dispatch, policyResolved]);
 
-  // An answer that only read is typed into the field its request was spoken
-  // over; one that asked or acted, or that a newer request overtook, stays
-  // here. Once it is in, the window hides and keeps the chat (`hides`); a
-  // call goes on in its pill.
-  const deliverToCaret = useCallback(
-    (sessionId: string, press: number, hides: boolean) =>
-      async ({
-        assistantId,
-        content,
-        onlyRead,
-      }: {
-        assistantId: string;
-        content: string;
-        onlyRead: boolean;
-      }): Promise<void> => {
-        if (caretDeliveryRef.current !== sessionId) return;
-        if (!onlyRead || press !== pressRef.current) {
+  // Both voice paths bind the reply to the original capture. Only an explicit
+  // placement or selection edit holds the panel closed while delivery runs.
+  const responseDelivery = useCallback(
+    (
+      target: DeliveryTarget | null,
+      intent: AssistantIntent,
+      call?: Pick<VoiceCallTurn, "heard" | "isCurrent">
+    ): Pick<SendToAIOptions, "plainTextResponse" | "onComplete" | "onSettled"> => {
+      if (!target) return {};
+      const { sessionId } = target;
+      const automatic = target.status === "selected" ? intent === "edit" : intent === "insert";
+      const delivery: {
+        sessionId: string;
+        automatic: boolean;
+        showPendingAnswer?: () => void;
+      } = { sessionId, automatic };
+      caretDeliveryRef.current = delivery;
+      const press = pressRef.current;
+      const current = () => caretDeliveryRef.current === delivery && press === pressRef.current;
+      let completed = false;
+      let started = false;
+      return {
+        ...(automatic ? { plainTextResponse: true } : {}),
+        onComplete: ({ assistantId, content, onlyRead }) => {
+          completed = true;
+          if (!current()) return;
+          const showAnswer = () => {
+            delivery.showPendingAnswer = undefined;
+            if (call && !expandedRepliesRef.current.has(assistantId)) {
+              expandedRepliesRef.current.add(assistantId);
+              dispatch({ type: "expand" });
+            }
+          };
+          if (
+            !onlyRead ||
+            !content.trim() ||
+            (call && !call.isCurrent()) ||
+            !getSettings().autoPasteEnabled
+          ) {
+            cancelCaretDelivery();
+            showAnswer();
+            return;
+          }
+          const insert = async () => {
+            if (started || !current()) return;
+            if (!getSettings().autoPasteEnabled) {
+              cancelCaretDelivery();
+              showAnswer();
+              return;
+            }
+            started = true;
+            if (!automatic) {
+              // Sync renderer focus state with main's forced focus release on manual Insert
+              // so Windows/Linux never desync surfaceFocus from agentWindow.keyboardFocus.
+              setCardClicked(false);
+              setMovedAway(true);
+              setInsertAction((prev) =>
+                prev?.assistantId === assistantId ? { ...prev, inserting: true } : prev
+              );
+            }
+            const text = markdownToPlainText(content) || content;
+            const api = window.electronAPI;
+            const result = await (
+              target.status === "selected"
+                ? api?.replaceSelectedText?.(sessionId, text, {
+                    restoreClipboard: true,
+                    allowClipboardFallback: false,
+                  })
+                : automatic
+                  ? api?.pasteAtCapturedTarget?.(sessionId, text)
+                  : api?.pasteAtCapturedTarget?.(sessionId, text, { manual: true })
+            )?.catch(() => null);
+            if (!current()) return;
+            if (!result?.success) {
+              if (!automatic && target.status === "editable" && result?.code === "modifiers_held") {
+                started = false;
+                setInsertAction({ assistantId, insert });
+                return;
+              }
+              delivery.showPendingAnswer = undefined;
+              caretDeliveryRef.current = null;
+              releaseCapture(sessionId);
+              setInsertAction({ assistantId });
+              showAnswer();
+              return;
+            }
+            delivery.showPendingAnswer = undefined;
+            caretDeliveryRef.current = null;
+            setInsertAction(null);
+            if (automatic && call && /^\s*subject:/im.test(text)) {
+              showAnswer();
+              return;
+            }
+            expandedRepliesRef.current.add(assistantId);
+            if (automatic && !call) hideKeepingChatRef.current();
+          };
+          if (!automatic) {
+            setInsertAction({ assistantId, insert });
+            return;
+          }
+          if (!call) return insert();
+          delivery.showPendingAnswer = showAnswer;
+          // Do not block speech completion on its own playback.
+          void call.heard.then((played) => {
+            if (!current()) return;
+            if (played && call.isCurrent()) void insert();
+            else {
+              cancelCaretDelivery();
+              showAnswer();
+            }
+          });
+        },
+        onSettled: () => {
+          if (completed || !current()) return;
           cancelCaretDelivery();
-          return;
-        }
-        const result = await window.electronAPI
-          ?.pasteAtCapturedTarget?.(sessionId, markdownToPlainText(content) || content)
-          .catch(() => null);
-        if (caretDeliveryRef.current !== sessionId) return;
-        caretDeliveryRef.current = null;
-        if (hides && result?.success && press === pressRef.current) {
-          // Typed where it was asked for: the hidden window never expands it.
-          expandedRepliesRef.current.add(assistantId);
-          hideKeepingChatRef.current();
-        }
-      },
-    [cancelCaretDelivery]
+          if (call && automatic && stateRef.current.layout !== "modal") {
+            dispatch({ type: "expand" });
+          }
+        },
+      };
+    },
+    [cancelCaretDelivery, dispatch]
   );
 
   const instantStopped = useCallback(
@@ -796,7 +903,10 @@ export default function AgentWindow() {
 
   const submit = useCallback(
     (text: string, typed: boolean, extras?: RequestExtras) => {
-      if (refuseIfRestricted()) return;
+      if (refuseIfRestricted()) {
+        releaseCapture(extras?.caretSessionId);
+        return;
+      }
       cancelCaretDelivery();
       pressRef.current += 1;
       pressCaptureRef.current = null;
@@ -808,6 +918,7 @@ export default function AgentWindow() {
       // meanwhile is answered on its card, never with the command, as with
       // a message written before the question came.
       if (busyRef.current) {
+        releaseCapture(extras?.caretSessionId);
         const waiting = pendingCardRef.current;
         if (waiting?.interaction === "questions") setDraftHeldCard(waiting.key);
         dispatch({
@@ -865,16 +976,28 @@ export default function AgentWindow() {
       };
       // Explicit screenshot Q&A must stay in the assistant rather than pasting
       // into a background field captured before the prompt was spoken.
-      if (attachment?.manual && extras?.caretSessionId) {
-        void window.electronAPI?.cancelSelectionEdit?.(extras.caretSessionId).catch(() => {});
-      }
-      const caretSessionId = attachment?.manual ? undefined : extras?.caretSessionId;
-      caretDeliveryRef.current = caretSessionId ?? null;
+      if (!typed) setCardClicked(false);
+      const intent = assistantIntent(text);
+      const literalTyping = isLiteralTypingRequest(text);
+      const caretSessionId =
+        attachment?.manual || selectedContext || !getSettings().autoPasteEnabled
+          ? undefined
+          : extras?.caretSessionId;
+      if (!caretSessionId) releaseCapture(extras?.caretSessionId);
+      const deliveryIntent: AssistantIntent =
+        caretSessionId && intent === "other" && literalTyping ? "insert" : intent;
       void (async () => {
-        if (!typed && !selectedContext && !attachment && !caretSessionId && !extras?.continues) {
+        if (
+          !typed &&
+          !selectedContext &&
+          !attachment &&
+          deliveryIntent === "other" &&
+          !extras?.continues
+        ) {
           if (!isDesktopControlReleaseEnabled()) {
             if (isVoiceStopCommand(text)) {
               if (chatBusyRef.current) cancelTurn();
+              releaseCapture(caretSessionId);
               cancelCaretDelivery();
               busyRef.current = chatBusyRef.current;
               return true;
@@ -889,11 +1012,15 @@ export default function AgentWindow() {
                 scopedApp: modeState.scopedApp,
               })
               .catch(() => null);
-            if (!isCurrent()) return true;
+            if (!isCurrent()) {
+              releaseCapture(caretSessionId);
+              return true;
+            }
             if (
               (modeState !== useDesktopModeStore.getState() && !instant?.isStop) ||
               instantStopped(instant)
             ) {
+              releaseCapture(caretSessionId);
               busyRef.current = chatBusyRef.current;
               return true;
             }
@@ -903,6 +1030,7 @@ export default function AgentWindow() {
                 .catch(() => {});
               clearDesktopApprovals();
               if (chatBusyRef.current) cancelTurn();
+              releaseCapture(caretSessionId);
               cancelCaretDelivery();
               busyRef.current = chatBusyRef.current;
               return true;
@@ -916,6 +1044,7 @@ export default function AgentWindow() {
                 },
               };
               if (instant.pendingApproval) {
+                releaseCapture(caretSessionId);
                 upsertDesktopApproval(instant.pendingApproval);
                 dispatch({
                   type: "submitted",
@@ -934,6 +1063,7 @@ export default function AgentWindow() {
               }
               const outcome = instantOutcome(instant);
               if (outcome) {
+                releaseCapture(caretSessionId);
                 const replyText =
                   outcome === "preview"
                     ? t("agentWindow.previewInstantAction")
@@ -958,6 +1088,7 @@ export default function AgentWindow() {
                 return saved;
               }
               if (instant.blockedReason) {
+                releaseCapture(caretSessionId);
                 busyRef.current = chatBusyRef.current;
                 return true;
               }
@@ -975,9 +1106,11 @@ export default function AgentWindow() {
         return sendRef.current(text, {
           ...(selectedContext ? { selectedContext } : {}),
           ...(attachment ? { attachment } : {}),
-          ...(caretSessionId
-            ? { plainTextResponse: true, onComplete: deliverToCaret(caretSessionId, press, true) }
-            : {}),
+          ...(caretSessionId && literalTyping ? { suppressDesktopActions: true } : {}),
+          ...responseDelivery(
+            caretSessionId ? { status: "editable", sessionId: caretSessionId } : null,
+            deliveryIntent
+          ),
         });
       })().then((sent) => {
         if (!sent) restoreUnsent();
@@ -986,7 +1119,7 @@ export default function AgentWindow() {
     [
       cancelCaretDelivery,
       cancelTurn,
-      deliverToCaret,
+      responseDelivery,
       dispatch,
       instantStopped,
       refuseIfRestricted,
@@ -1002,6 +1135,7 @@ export default function AgentWindow() {
       const dropped = () => take <= droppedTakeRef.current;
       if (dropped()) return;
       if (intent === "draft") {
+        cancelCaretDelivery();
         dispatch({ type: "appendDraft", text });
         return;
       }
@@ -1047,11 +1181,14 @@ export default function AgentWindow() {
       if (
         !target ||
         (target.kind === "external" &&
-          (extras.selectedContext?.text !== target.text ||
+          (assistantIntent(text) !== "edit" ||
+            extras.attachment?.manual ||
+            extras.selectedContext?.text !== target.text ||
             !resolveDictationAgentInference(getSettings(), {
               isCloudAgent: isCloudDictationAgentMode(),
             }).reachable))
       ) {
+        if (target?.kind === "external") releaseCapture(target.sessionId);
         submit(text, false, caret ? { ...extras, caretSessionId: caret.sessionId } : extras);
         return;
       }
@@ -1074,6 +1211,7 @@ export default function AgentWindow() {
         });
         if (!current()) return;
         if (replacement === null) {
+          cancelReplacement();
           busyRef.current = chatBusyRef.current;
           submit(text, false, {
             ...extras,
@@ -1156,7 +1294,7 @@ export default function AgentWindow() {
         }
       }
     },
-    [dispatch, submit]
+    [cancelCaretDelivery, dispatch, submit]
   );
 
   const voiceErrorDetail = useRef("");
@@ -1182,11 +1320,8 @@ export default function AgentWindow() {
   // While a turn runs, Mic only answers the card it waits on.
   const micBlocked = (busy && (!replyCard || editingSelection)) || transcribing;
 
-  // A call reads the caret as the user starts to speak, so the read (a copy
-  // that can wait a second on Windows and Linux) runs while they talk. One
-  // read at a time: a speech start while one runs reads nothing new, so the
-  // next turn takes the last read started; one it never takes is let go.
-  const callCaretRef = useRef<{ sessionId: Promise<string | null>; done: boolean } | null>(null);
+  // Only the utterance whose speech-start read the target may consume it.
+  const callCaretRef = useRef<Promise<DeliveryTarget | null> | null>(null);
   // The question card a call's words were spoken to, read when the speech began.
   // "none" means speech began before any question card was shown; null means no speech-start seen.
   const callQuestionRef = useRef<
@@ -1195,18 +1330,10 @@ export default function AgentWindow() {
   // Latest spoken turn ID that actually passed the dangling-clause hold and dispatched.
   const dispatchedCallTurnIdRef = useRef<string | null>(null);
   const releaseCallCaret = useCallback(() => {
-    void callCaretRef.current?.sessionId.then(releaseCapture);
+    void callCaretRef.current?.then((target) => releaseCapture(target?.sessionId));
     callCaretRef.current = null;
   }, []);
-  const readCallCaret = useCallback(() => {
-    if (callCaretRef.current?.done === false) return;
-    releaseCallCaret();
-    const read = { sessionId: captureCallCaret(), done: false };
-    void read.sessionId.then(() => {
-      read.done = true;
-    });
-    callCaretRef.current = read;
-  }, [releaseCallCaret]);
+  useEffect(() => releaseCallCaret, [releaseCallCaret]);
 
   const harnessNotes = useRef<VoiceHarnessNotes | undefined>(undefined);
 
@@ -1218,6 +1345,7 @@ export default function AgentWindow() {
       id,
       replacesTurnId,
       isDangling,
+      speakingAgain,
       text,
       speech,
       replyLanguage,
@@ -1228,18 +1356,20 @@ export default function AgentWindow() {
       waitForSpeechIdle,
     }: VoiceCallTurn) => {
       if (refuseIfRestricted()) {
+        releaseCallCaret();
         speech.onEnd("refused");
         return;
       }
       const interrupts = chatBusyRef.current;
       if (interrupts) cancelTurn();
       cancelCaretDelivery();
-      // A request whose read the turn before took (spoken before that turn's
-      // transcript: finished after a pause, or talked over) reads again.
+      // A late transcript can still refresh Slack context. A fresh probe at
+      // this point cannot establish where the request began.
       const caretRead =
-        callCaretRef.current?.sessionId ?? (dryRunWrites ? null : captureCallCaret());
-      callCaretRef.current = null;
-      const [caretSessionId] = await Promise.all([caretRead, chatSettled()]);
+        speakingAgain || dryRunWrites ? null : (callCaretRef.current ?? captureCallTarget(false));
+      if (!speakingAgain) callCaretRef.current = null;
+      const [capture] = await Promise.all([caretRead, chatSettled()]);
+      const caretSessionId = capture?.sessionId;
       let current = stateRef.current;
       // Dropped while the old turn stopped (a stop word, another request, New chat): never sent.
       if (!isCurrent() || !current.call || current.call.stopped) {
@@ -1280,24 +1410,44 @@ export default function AgentWindow() {
       if (id) dispatchedCallTurnIdRef.current = id;
       const activeJoinedRequest = replacesDispatchedTurn ? joinedRequest : null;
       const turnText = replacesDispatchedTurn ? text : effectiveRequest;
-      caretDeliveryRef.current = caretSessionId;
-      const press = pressRef.current;
+      const intent = assistantIntent(effectiveRequest);
+      const attachment = currentAgentAttachment(current.attachment);
+      // A continuation may have started over a different field. Never transfer
+      // permission to write from its first half to a newly captured target.
+      const target =
+        !dryRunWrites &&
+        !joinedRequest &&
+        !current.selectedContext &&
+        !attachment?.manual &&
+        getSettings().autoPasteEnabled &&
+        (capture?.status === "editable" || intent === "edit")
+          ? capture
+          : null;
       // Main points this request's Slack posts at the window it was spoken over.
       window.electronAPI?.agentWindowRequestStarted?.();
       if (!activeJoinedRequest && isDesktopControlReleaseEnabled()) {
         void window.electronAPI?.desktopAgent?.resetKillswitch?.().catch(() => {});
       }
 
+      const literalTyping = isLiteralTypingRequest(turnText);
+      const deliveryIntent: AssistantIntent =
+        target?.status === "editable" && intent === "other" && literalTyping ? "insert" : intent;
       if (!current.selectedContext && !activeJoinedRequest) {
         if (!isDesktopControlReleaseEnabled()) {
           if (isVoiceStopCommand(turnText)) {
             if (chatBusyRef.current) cancelTurn();
             releaseCapture(caretSessionId);
-            caretDeliveryRef.current = null;
             speech.onEnd("stopped");
             return;
           }
-        } else if (window.electronAPI?.desktopAgent?.evaluateInstant) {
+        } else if (
+          // Keep unrelated instant commands (including Stop) working over a
+          // field. Literal typing must use the captured target too.
+          !speakingAgain &&
+          deliveryIntent === "other" &&
+          !attachment?.manual &&
+          window.electronAPI?.desktopAgent?.evaluateInstant
+        ) {
           const modeState = useDesktopModeStore.getState();
           const instant = await window.electronAPI.desktopAgent
             .evaluateInstant({
@@ -1316,7 +1466,6 @@ export default function AgentWindow() {
             instantStopped(instant)
           ) {
             releaseCapture(caretSessionId);
-            caretDeliveryRef.current = null;
             speech.onEnd("stopped");
             return;
           }
@@ -1327,7 +1476,6 @@ export default function AgentWindow() {
             clearDesktopApprovals();
             if (chatBusyRef.current) cancelTurn();
             releaseCapture(caretSessionId);
-            caretDeliveryRef.current = null;
             speech.onEnd("stopped");
             return;
           }
@@ -1342,7 +1490,6 @@ export default function AgentWindow() {
               announcedCardRef.current = `desktop:${instant.pendingApproval.approvalId}`;
               upsertDesktopApproval(instant.pendingApproval);
               releaseCapture(caretSessionId);
-              caretDeliveryRef.current = null;
               const spokenReply = onScreenLine(spokenLang, { awaitsApprove: true });
               dispatch({
                 type: "submitted",
@@ -1364,7 +1511,6 @@ export default function AgentWindow() {
             const outcome = instantOutcome(instant);
             if (outcome) {
               releaseCapture(caretSessionId);
-              caretDeliveryRef.current = null;
               const spokenReply =
                 outcome === "preview"
                   ? previewInstantActionLine(spokenLang)
@@ -1399,7 +1545,6 @@ export default function AgentWindow() {
 
             if (instant.blockedReason) {
               releaseCapture(caretSessionId);
-              caretDeliveryRef.current = null;
               speech.onEnd("refused");
               return;
             }
@@ -1414,21 +1559,16 @@ export default function AgentWindow() {
         attachment: current.attachment,
       });
       try {
+        if (!target) releaseCapture(caretSessionId);
+        const selectedContext =
+          target?.status === "selected"
+            ? { text: target.text, sourceMessageId: "", source: "external" as const }
+            : current.selectedContext;
         const options: SendToAIOptions = {
-          ...(current.selectedContext ? { selectedContext: current.selectedContext } : {}),
-          attachment: currentAgentAttachment(current.attachment) ?? undefined,
-          ...(caretSessionId
-            ? {
-                plainTextResponse: true,
-                // Not awaited: the turn ends, and its last sentence is spoken, while the answer is typed.
-                // Typed once playback actually starts: never on a silent failure or cut-short first half.
-                onComplete: (result) =>
-                  void heard.then((played) => {
-                    if (played) deliverToCaret(caretSessionId, press, false)(result);
-                    else if (caretDeliveryRef.current === caretSessionId) cancelCaretDelivery();
-                  }),
-              }
-            : {}),
+          ...(selectedContext ? { selectedContext } : {}),
+          attachment: attachment ?? undefined,
+          ...(target && literalTyping ? { suppressDesktopActions: true } : {}),
+          ...responseDelivery(target, deliveryIntent, { heard, isCurrent }),
           voice: {
             replyLanguage,
             speech,
@@ -1444,11 +1584,15 @@ export default function AgentWindow() {
           : sendRef.current(turnText, options));
         // Never sent: the engine never heard of it, so it never ends it.
         if (!sent) {
+          if (target && caretDeliveryRef.current?.sessionId === target.sessionId)
+            cancelCaretDelivery();
           const stillCurrent = isCurrent();
           speech.onEnd(stillCurrent ? "refused" : "stopped");
           if (stillCurrent) dispatch({ type: "notice", notice: "chat.sendNotStarted" });
         }
       } catch {
+        if (target && caretDeliveryRef.current?.sessionId === target.sessionId)
+          cancelCaretDelivery();
         speech.onEnd("error");
       }
     },
@@ -1456,7 +1600,8 @@ export default function AgentWindow() {
       cancelCaretDelivery,
       cancelTurn,
       chatSettled,
-      deliverToCaret,
+      releaseCallCaret,
+      responseDelivery,
       dispatch,
       i18n.language,
       instantStopped,
@@ -1516,12 +1661,15 @@ export default function AgentWindow() {
       return true;
     },
     onSpeechStart: (overQuestion) => {
+      setCardClicked(false);
+      cancelCaretDelivery({ showPending: true });
       const card = pendingCardRef.current;
       callQuestionRef.current =
         card?.interaction === "questions"
           ? { key: card.key, step: questionStep(card.key), overQuestion }
           : "none";
-      readCallCaret();
+      releaseCallCaret();
+      callCaretRef.current = captureCallTarget(getSettings().autoPasteEnabled);
     },
     onUserTurn: (turn) => void sendSpokenTurn(turn),
     onReplyDropped: (source) => {
@@ -1709,6 +1857,7 @@ export default function AgentWindow() {
         setCallAfterTake(true);
         return;
       }
+      cancelCaretDelivery();
       stopReading();
       setCallEnter(agentPillRef.current?.getBoundingClientRect().width || null);
       dispatch({ type: "startCall" });
@@ -1986,6 +2135,8 @@ export default function AgentWindow() {
                 target.matchedRuleId = resolved.matchedRuleId ?? null;
               }
             }
+          } else if (capture?.status === "selected") {
+            releaseCapture(capture.sessionId);
           } else if (capture?.status === "editable") {
             if (isCurrent() && !stateRef.current.attachment?.manual) {
               caretRef.current = { press, sessionId: capture.sessionId };
@@ -2116,6 +2267,7 @@ export default function AgentWindow() {
     ({ clearChat = true }: { clearChat?: boolean } = {}) => {
       cancelCaretDelivery();
       setCallAfterTake(false);
+      releaseCallCaret();
       selectionEditRef.current?.abort();
       selectionEditRef.current = null;
       editTargetRef.current = null;
@@ -2132,11 +2284,11 @@ export default function AgentWindow() {
       dispatch({ type: "setContext", context: null });
       cancelTake();
     },
-    [cancelCaretDelivery, cancelTake, clearChatCapture, dispatch]
+    [cancelCaretDelivery, cancelTake, clearChatCapture, dispatch, releaseCallCaret]
   );
   const stopRequest = useCallback(() => {
     // An answer stopped on its way to the caret stays in the pill.
-    if (caretDeliveryRef.current && replyId) expandedRepliesRef.current.add(replyId);
+    if (caretDeliveryRef.current?.automatic && replyId) expandedRepliesRef.current.add(replyId);
     cancelCaretDelivery();
     if (selectionEditRef.current) dropTake({ clearChat: false });
     else cancelTurn();
@@ -2505,11 +2657,12 @@ export default function AgentWindow() {
   const regenerate = useCallback(
     (message: Message) => {
       if (refuseIfRestricted()) return;
+      cancelCaretDelivery();
       stopReading();
       stopCallReply();
       regenerateReply(message);
     },
-    [refuseIfRestricted, regenerateReply, stopCallReply, stopReading]
+    [cancelCaretDelivery, refuseIfRestricted, regenerateReply, stopCallReply, stopReading]
   );
 
   const followUp = useCallback(
@@ -2687,6 +2840,9 @@ export default function AgentWindow() {
         text={state.selectedContext.text}
         source={state.selectedContext.source}
         onRemove={() => {
+          if (editTargetRef.current?.kind === "external") {
+            releaseCapture(editTargetRef.current.sessionId);
+          }
           editTargetRef.current = null;
           dispatch({ type: "setContext", context: null });
         }}
@@ -3062,6 +3218,7 @@ export default function AgentWindow() {
                 onOpenParent={switchChat}
                 busy={busy}
                 readAloud={readAloudState}
+                insertAction={insertAction}
                 onRegenerate={regenerate}
                 onFork={forkMessage}
                 onFollowUp={state.call ? undefined : followUp}

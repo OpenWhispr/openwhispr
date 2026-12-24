@@ -6334,6 +6334,7 @@ class IPCHandlers {
         if (options.readSelection === false) return { status: "none" };
       }
       return this.selectionManager.captureSelectedText({
+        assistant: isFromWindow(event, this.windowManager.agentWindow?.window),
         probeEditable: options.probeEditable === true,
       });
     });
@@ -6353,9 +6354,70 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.handle("paste-at-captured-target", async (event, sessionId, text) => {
+    ipcMain.handle("paste-at-captured-target", async (event, sessionId, text, options) => {
       if (!this.selectionManager) {
         return { success: false, code: "selection_manager_unavailable" };
+      }
+      // Clicking Insert can focus the panel. Give up panel focus without
+      // activating or recapturing another app, and let focus settle before
+      // target revalidation checks webContents.isFocused().
+      const agentWindow = this.windowManager?.agentWindow;
+      const panel = agentWindow?.window;
+      const canBlur =
+        options?.manual &&
+        typeof text === "string" &&
+        text.length > 0 &&
+        (this.selectionManager.hasCaretSession?.(sessionId) ?? true) &&
+        isFromWindow(event, panel) &&
+        (panel.isFocused() || event.sender?.isFocused?.());
+      if (canBlur) {
+        let onBlur = null;
+        let wake = null;
+        if (typeof panel.once === "function" && typeof event.sender?.isFocused === "function") {
+          onBlur = () => wake?.();
+          panel.once("blur", onBlur);
+        }
+        if (process.platform === "darwin") {
+          panel.blur();
+        } else if (typeof agentWindow?._setKeyboardFocus === "function") {
+          agentWindow._setKeyboardFocus(false, { force: true });
+        } else {
+          panel.blur();
+          if (
+            process.platform === "linux" &&
+            typeof panel.hide === "function" &&
+            typeof panel.showInactive === "function"
+          ) {
+            panel.hide();
+            panel.showInactive();
+          }
+        }
+        if (typeof event.sender?.isFocused === "function") {
+          const deadline = Date.now() + 240;
+          try {
+            while (
+              !event.sender.isDestroyed?.() &&
+              event.sender.isFocused() &&
+              Date.now() < deadline
+            ) {
+              const remaining = Math.min(20, deadline - Date.now());
+              if (remaining <= 0) break;
+              await new Promise((resolve) => {
+                const timer = setTimeout(() => {
+                  wake = null;
+                  resolve();
+                }, remaining);
+                wake = () => {
+                  clearTimeout(timer);
+                  wake = null;
+                  resolve();
+                };
+              });
+            }
+          } finally {
+            if (onBlur) panel.removeListener?.("blur", onBlur);
+          }
+        }
       }
       return this.selectionManager.pasteAtCapturedTarget(sessionId, text, {
         webContents: event.sender,

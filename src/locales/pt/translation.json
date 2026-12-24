@@ -6183,6 +6183,8 @@
       "type": "Digitar",
       "stop": "Parar",
       "close": "Fechar",
+      "insert": "Inserir",
+      "insertFailed": "Não foi possível inserir. Use Copiar.",
       "regenerate": "Gerar novamente",
       "readAloud": "Ler em voz alta",
       "stopReading": "Parar leitura",

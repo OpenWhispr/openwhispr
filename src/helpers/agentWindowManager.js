@@ -627,7 +627,7 @@ class AgentWindowManager {
   // Keyboard mode asks for focus; voice mode hands it back to the app the user
   // was in. macOS never focuses: focus() activates the app (and can slide to
   // another Space), while a click makes the non-activating panel key.
-  _setKeyboardFocus(requested) {
+  _setKeyboardFocus(requested, { force = false } = {}) {
     const win = this.window;
     if (!win || this.platform === "darwin") {
       this.keyboardFocus = requested;
@@ -655,7 +655,7 @@ class AgentWindowManager {
       }
       return;
     }
-    if (!this.keyboardFocus) return;
+    if (!this.keyboardFocus && !force) return;
     this.keyboardFocus = false;
     clearTimeout(this.linuxFocusRetry);
     if (this.platform === "win32") {

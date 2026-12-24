@@ -6177,6 +6177,8 @@
       "type": "Scrivi",
       "stop": "Interrompi",
       "close": "Chiudi",
+      "insert": "Inserisci",
+      "insertFailed": "Impossibile inserire. Usa Copia.",
       "regenerate": "Rigenera",
       "readAloud": "Leggi ad alta voce",
       "stopReading": "Interrompi la lettura",
