@@ -326,6 +326,9 @@ class TextEditMonitor extends EventEmitter {
     if (process.platform === "darwin") {
       if (!target?.pid) return "not_editable";
       args = [...resolved.args, "--editable-target", String(target.pid)];
+      if (this._nativeSelectionUnsupportedPids.has(target.pid)) {
+        args.push("--once");
+      }
     } else if (process.platform === "linux") {
       // The probe answers only for the target process's active window, so a
       // target whose process can't be resolved is never a caret.

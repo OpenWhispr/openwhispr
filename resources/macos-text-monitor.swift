@@ -268,6 +268,7 @@ let windowBoundsMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--window-bounds"
 let appContextMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--app-context"
+let singleAttempt = CommandLine.arguments.contains("--once")
 let pidArgumentIndex =
     selectionReadMode || editableTargetMode || windowBoundsMode || appContextMode ? 2 : 1
 
@@ -394,13 +395,21 @@ if !selectionReadMode && !editableTargetMode, let line = readLine(strippingNewli
     originalText = line
 }
 
+// Secure input is a session-global flag set while a password field holds
+// keyboard focus, covering fields a dormant tree hides from AXSecureTextField.
+// Check it before the AX retry ladder so password fields fail closed at once.
+if editableTargetMode && IsSecureEventInputEnabled() {
+    writeOutput("NOT_EDITABLE")
+    exit(0)
+}
+
 // Target the specific application by PID (passed from the Electron host
 // which captures it BEFORE the overlay steals focus).
 let appElement = AXUIElementCreateApplication(monitoredPid)
 if selectionReadMode || editableTargetMode {
     AXUIElementSetMessagingTimeout(appElement, 0.5)
 }
-let maxRetries = 5
+let maxRetries = singleAttempt ? 1 : 5
 var focusedElement: AXUIElement? = nil
 
 for attempt in 1...maxRetries {

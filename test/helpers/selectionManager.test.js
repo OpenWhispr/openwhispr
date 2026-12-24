@@ -2299,3 +2299,98 @@ test("transient modifiers_held preserves an unexpired caret session for retry (b
     success: true,
   });
 });
+
+test("assistant capture on a dormant macOS Chromium/Electron app delivers explicit pastes while preserving window, terminal, password, selection, and notRead guards", async () => {
+  // 1. Happy path: Slack/Antigravity/Chrome with dormant AX ("unknown") captures
+  // an assistant caret session and pastes when app + window title still match.
+  const { manager } = makeMacClipboardHarness({ copyOutput: "COPY_OK 42 Slack", copied: null });
+  const pastes = [];
+  let title = "#general - Slack";
+  let verdict = "unknown";
+  let frontmostPid = 42;
+  manager.textEditMonitor._readFrontmostPid = async () => frontmostPid;
+  manager.textEditMonitor.getAppContext = async () => ({ windowTitle: title });
+  manager.textEditMonitor.isFocusedEditable = async () => verdict;
+  manager.clipboardManager._pasteText = async (text, options) => {
+    const valid = await options.validateTarget();
+    if (!valid) return { pasted: false, reason: "target-changed" };
+    pastes.push(text);
+    return { restoreComplete: Promise.resolve(), pasted: true };
+  };
+
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(capture.status, "editable");
+  assert.ok(capture.sessionId);
+  assert.equal("unverifiedEditable" in capture, false);
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Hello Slack"), {
+    success: true,
+  });
+  assert.deepEqual(pastes, ["Hello Slack"]);
+
+  // 2. Switching channels/tabs (windowTitle change) declines the paste.
+  const capTab = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  title = "#random - Slack";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capTab.sessionId, "Wrong channel"), {
+    success: false,
+    code: "target_changed",
+  });
+  title = "#general - Slack";
+
+  // 3. Focusing a password field or non-editable element ("not_editable") declines.
+  const capSecure = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  verdict = "not_editable";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capSecure.sessionId, "Secret"), {
+    success: false,
+    code: "target_changed",
+  });
+  verdict = "unknown";
+
+  // 4. Switching apps declines.
+  const capApp = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  frontmostPid = 99;
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capApp.sessionId, "Wrong app"), {
+    success: false,
+    code: "target_changed",
+  });
+  frontmostPid = 42;
+
+  // 5. Focused assistant panel declines.
+  const capPanel = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(
+    await manager.pasteAtCapturedTarget(capPanel.sessionId, "Into panel", {
+      webContents: { isDestroyed: () => false, isFocused: () => true },
+    }),
+    { success: false, code: "target_changed" }
+  );
+
+  // 6. Blank webpage with no cursor (PASTE_NOT_READ) reports paste_failed so panel keeps answer.
+  const capBlank = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  manager.clipboardManager._pasteText = async () => ({
+    restoreComplete: Promise.resolve(),
+    notRead: Promise.resolve(true),
+  });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capBlank.sessionId, "No input"), {
+    success: false,
+    code: "paste_failed",
+  });
+
+  // 7. Standalone terminals are still refused even for assistant captures.
+  const { manager: termManager } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Ghostty",
+    copied: null,
+  });
+  termManager.textEditMonitor.isFocusedEditable = async () => "unknown";
+  assert.equal(
+    (await termManager.captureSelectedText({ assistant: true, probeEditable: true })).status,
+    "none"
+  );
+  assert.deepEqual(pastes, ["Hello Slack"]);
+});
+
+test("a macOS line copy in Antigravity reads as no selection", async () => {
+  const { manager } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Antigravity",
+    copied: "const x = 1;\n",
+  });
+  assert.equal((await manager.captureSelectedText()).status, "none");
+});
