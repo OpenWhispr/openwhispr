@@ -1231,6 +1231,10 @@ export default function AgentWindow() {
         if (!current()) return;
         if (replacement === null) {
           cancelReplacement();
+          if (selectionEditRef.current === controller) {
+            selectionEditRef.current = null;
+            setEditingSelection(false);
+          }
           busyRef.current = chatBusyRef.current;
           submit(text, false, {
             ...extras,
@@ -1291,6 +1295,7 @@ export default function AgentWindow() {
         dispatch({ type: "setContext", context: null });
         dispatch({ type: "setAttachment", attachment: null });
       } catch {
+        cancelReplacement();
         if (current()) {
           // The request waits in the composer, so a failed edit loses nothing.
           dispatch({

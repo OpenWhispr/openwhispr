@@ -1,3 +1,5 @@
+import { isVoiceStopCommand } from "../../helpers/desktop/voiceStop.mjs";
+
 // "other" leaves ordinary command handling available (e.g. Open Calculator).
 // Both "other" and "panel" keep the answer in the panel.
 export type AssistantIntent = "panel" | "draft" | "insert" | "edit" | "other";
@@ -7,28 +9,98 @@ const GREETING_PREFIX =
 const POLITE_PREFIX = /^(?:please,? )?(?:(?:can|could|would|will) you )?(?:please,? )?/;
 const TRAILING_PLEASE = /(?:,?\s+please)+$/;
 
-const EDIT_TARGET =
-  "(?:this|that|it|(?:the |this |that |my )?(?:selection|selected text|highlighted text|text|message|email|reply|paragraph|sentence|sentences|note|draft|line|lines|copy|typos|grammar|spelling|punctuation|tone))";
-const SELECTION_EDIT_NOUN =
-  "(?:(?:the |this |that |my )?(?:selection|selected text|highlighted text)|of (?:this|that|it))";
+const EDIT_OPTIONAL_PREFIX = "(?:just |go ahead and )?";
+const EDIT_PRONOUN_TARGET =
+  "(?:(?:this|that)(?=$|[.,;:!?]| (?:to|into|in|as|for|with|without|up|down|out|more|less|so|and|but|please|now|better|shorter|longer|simpler|cleaner|clearer|concise|formal|casual|polite|friendly|professional|brief|plain|sound|[a-z]+ly)\\b)|it\\b)";
+const EDIT_NOUN =
+  "(?:selection|selected text|highlighted text|text|message|email|reply|paragraph|sentence|sentences|draft|line|lines|copy|intro|introduction|section|excerpt|snippet|writing|typos|grammar|spelling|punctuation|tone)";
+const EDIT_NOUN_TARGET = `(?:(?:the |this |that |my )?${EDIT_NOUN}\\b)`;
+const EDIT_TARGET = `(?:${EDIT_PRONOUN_TARGET}|${EDIT_NOUN_TARGET})`;
+const EDIT_VERBS =
+  "(?:rewrite|rephrase|revise|edit|replace|correct|fix|polish|improve|shorten|lengthen|expand|elaborate|translate|format|reformat|simplify|proofread|reword|change|summarize|tighten|trim|condense|refine|paraphrase|reorganize|restructure|capitalize|clean up|tidy up|fix up|touch up|spruce up|tighten up|grammar[- ]check|spell[- ]check)";
+const BARE_EDIT_VERBS =
+  "(?:rewrite|rephrase|revise|proofread|polish|summarize|shorten|simplify|condense|tighten|refine|paraphrase|reformat|clean up|tidy up|fix up|touch up|spruce up|tighten up)";
+const EDITED_VERSION_ADJ =
+  "(?:cleaned[- ]?up|cleaner|clean|edited|revised|updated|rewritten|rephrased|polished|improved|fixed|corrected|shortened|shorter|longer|expanded|condensed|tightened|refined|simplified|formatted|reformatted|translated|proofread|paraphrased|summarized)";
+const NON_SELECTION_ITEM_QUALIFIER = /\b(?:note|email|message|draft|reply) (?:from|about)\b/;
+const COMPOUND_DESKTOP_ACTION =
+  /\band (?:open|launch|click|press|scroll|switch to|focus|close|quit)\b/;
+
 const EDIT_COMMAND = new RegExp(
-  `^(?:(?:rewrite|rephrase|revise|edit|replace|correct|fix|polish|improve|shorten|lengthen|expand|elaborate|translate|format|reformat|simplify|proofread|reword|change|summarize|tighten|trim|condense|refine|paraphrase|reorganize|restructure|capitalize|clean up|tidy up|fix up|touch up|spruce up|tighten up|grammar[- ]check|spell[- ]check) ${EDIT_TARGET}\\b|(?:clean|tidy|fix|touch|spruce|tighten) (?:this|that|it) up\\b|(?:paste|insert|put|swap|use) .+\\b${SELECTION_EDIT_NOUN}\\b|(?:summarize|shorten|simplify|proofread|polish|rephrase|rewrite|tighten|trim|condense|refine|paraphrase|reformat) (?:this|that|it)\\b|translate (?:${EDIT_TARGET} )?(?:to|into) \\S+|(?:turn|convert) ${EDIT_TARGET} (?:to|into) \\S+)`
+  `^${EDIT_OPTIONAL_PREFIX}(?:${EDIT_VERBS} ${EDIT_TARGET}|(?:clean|tidy|fix|touch|spruce|tighten) (?:this|that|it) up\\b|${BARE_EDIT_VERBS}(?:$| (?:in|into|as|to|more|less|without|with|for|better|shorter|longer|everything|all(?: the)? (?:typos|grammar|spelling|mistakes|errors)|[a-z]+ly)\\b)|(?:paste|insert|put) (?:the |a )?${EDITED_VERSION_ADJ} (?:version|copy|text|draft|reply|message|paragraph|sentence)(?: of (?:this|that|it|${EDIT_NOUN_TARGET}))?\\b|write (?:the |a )?${EDITED_VERSION_ADJ} (?:version|copy) of (?:this|that|it|${EDIT_NOUN_TARGET})\\b|translate (?:${EDIT_TARGET} )?(?:to|into) \\S+|(?:turn|convert) (?:${EDIT_TARGET} )?(?:to|into) \\S+|put ${EDIT_TARGET} (?:to|into|in) (?:bullet points|a (?:bulleted |numbered )?list|title case|uppercase|lowercase|plain text|markdown|a table)\\b)`
 );
+const STYLE_DEGREE = "(?:(?:a (?:bit|little|tad)|slightly|much|way|far|even) )?(?:more |less )?";
 const STYLE_ADJECTIVES =
-  "(?:formal|casual|professional|concise|polite|friendly|clear|shorter|longer|clearer|friendlier|warmer|punchier|simpler|brief|briefer|direct|stronger|softer|natural|readable|crisp|clean|cleaner|tighter|smoother|polished|better|short|long|simple|plain|uppercase|lowercase|title case|bulleted|a list|bullet points)";
+  "(?:formal|casual|professional|concise|polite|friendly|clear|shorter|longer|clearer|friendlier|warmer|punchier|simpler|brief|briefer|direct|stronger|softer|natural|readable|crisp|clean|cleaner|tighter|smoother|polished|better|short|long|simple|plain|wordy|uppercase|lowercase|title case|bulleted|a (?:bulleted |numbered )?list|bullet points)";
+const STYLE_TARGET = `(?:this|that|it|${EDIT_NOUN_TARGET})`;
 const STYLE_COMMAND = new RegExp(
-  `^(?:make ${EDIT_TARGET} (?:sound )?(?:more |less )?${STYLE_ADJECTIVES}|sound (?:more |less )?${STYLE_ADJECTIVES})\\b`
+  `^${EDIT_OPTIONAL_PREFIX}(?:make ${STYLE_TARGET} (?:(?:sound )?${STYLE_DEGREE}${STYLE_ADJECTIVES}|sound like (?:an? )?\\S+)|sound ${STYLE_DEGREE}${STYLE_ADJECTIVES})\\b`
 );
-const LOCALIZED_EDIT_POLITE =
-  "(?:(?:por favor|per favore|bitte|пожалуйста|будь ласка|s['’]il (?:vous|te) pla[iî]t|من فضلك|لو سمحت)[،,]?\\s+|(?:puedes|podr[ií]as|peux-tu|pouvez-vous|pourrais-tu|pourriez-vous|puoi|potresti|pode|podes|poderia|voc[eê] pode|можешь|можете|можеш|هل يمكنك|ممكن)\\s+)*";
-const LOCALIZED_DE_MODAL_EDIT =
-  "(?:kannst du|können sie|könntest du|könnten sie) (?:bitte )?(?:das|dies|es|(?:den |diesen |meinen )?(?:markierten |ausgewählten )?(?:text|absatz|satz|entwurf|nachricht|e-mail)) .{0,40}(?:bereinigen|säubern|aufräumen|korrigieren|verbessern|überarbeiten|umschreiben|umformulieren|übersetzen|zusammenfassen|kürzen|vereinfachen|formatieren|polieren|glätten|machen)$";
-const LOCALIZED_JA_PREFIX =
-  "(?:(?:お願いします[、,]?|ちょっと)\\s*)?(?:(?:これを|それを|この(?:テキスト|文章|メッセージ|メール)?を|(?:選択|ハイライト)した(?:テキスト|部分|文章)を)\\s*)?";
-const LOCALIZED_ZH_PREFIX =
-  "(?:(?:请|請|麻烦|麻煩)?(?:帮我|幫我)?(?:把(?:这|這|那|选中|選中|高亮|上述).{0,12})?)";
+
+const ES_POLITE =
+  "(?:por favor,?\\s+)?¿?(?:(?:me\\s+)?(?:puedes|podr[ií]as)\\s+)?(?:por favor,?\\s+)?";
+const ES_TARGET =
+  "(?:esto|eso|(?:el |este |ese |mi |la |esta |esa )?(?:texto|mensaje|correo|p[aá]rrafo|frase|oraci[oó]n|borrador|selecci[oó]n))";
+const ES_EDIT = `${ES_POLITE}(?:(?:reescribe|reescribir|reformula(?:r)?|pule|pulir|corrige|corregir|traduce|traducir|acorta(?:r|lo|la)?|simplifica(?:r|lo|la)?|formatea(?:r|lo|la)?|refina(?:r|lo|la)?|edita(?:r|lo|la)?|mejora(?:r|lo|la)?|haz(?:lo|la| esto| eso)|(?:l[ií]mpia|arr[eé]gla|c[aá]mbia|rev[ií]sa|ord[eé]na|res[uú]me)(?:lo|la))(?!\\p{L})|(?:limpia(?:r)?|arregla(?:r)?|revisa(?:r)?|ordena(?:r)?|cambia(?:r)?|resume|resumir|convierte|convertir) ${ES_TARGET}(?!\\p{L}))`;
+
+const FR_POLITE =
+  "(?:s['’]il (?:vous|te) pla[iî]t,?\\s+)?(?:(?:est-ce que (?:tu peux|vous pouvez)|peux[- ]tu|pouvez[- ]vous|pourrais[- ]tu|pourriez[- ]vous|tu peux|vous pouvez)\\s+)?(?:s['’]il (?:vous|te) pla[iî]t,?\\s+)?";
+const FR_TARGET =
+  "(?:ça|ceci|cela|(?:le |ce |cette |mon |ma |la )?(?:texte|message|e-mail|mail|paragraphe|phrase|brouillon|s[eé]lection))";
+const FR_EDIT = `${FR_POLITE}(?:(?:corrige(?:z|r)?|reformule(?:z|r)?|réécris|réécrivez|réécrire|résume(?:z|r)?|traduis(?:ez)?|traduire|rend(?:s|ez)[- ](?:le|la|ça|ce|cette|le texte)|améliore(?:z|r)?|peaufine(?:z|r)?|raccourcis(?:sez)?|raccourcir|simplifie(?:z|r)?|formate(?:z|r)?|édite(?:z|r)?|mets[- ](?:le|la|ça) en forme|remets en forme)(?!\\p{L})|(?:netto(?:ie|yez|yer)|modifie(?:z|r)?) ${FR_TARGET}(?!\\p{L}))`;
+
+const DE_TARGET =
+  "(?:das|dies|es|(?:den |diesen |meinen |die |diese |meine |das |dieses |mein )(?:markierten? |ausgewählten? )?(?:text|absatz|satz|entwurf|nachricht|e-mail))";
+const DE_STYLE =
+  "(?:kürzer|länger|formeller|lockerer|freundlicher|klarer|einfacher|professioneller|höflicher|prägnanter|besser|sauberer|ordentlicher|verständlicher)";
+const DE_EDIT = `(?:(?:bitte,?\\s+)?(?:(?:bereinige(?:n)?|säubere(?:n)?|korrigiere(?:n)?|verbessere(?:n)?|überarbeite(?:n)?|übersetze(?:n)?|kürze(?:n)?|vereinfache(?:n)?|formatiere(?:n)?|poliere(?:n)?|glätte(?:n)?)(?!\\p{L})|(?:räume?|schreib(?:e|en)?|formuliere?|fasse?) ${DE_TARGET} (?:auf|um|zusammen)(?!\\p{L})|mach(?:e|en)? ${DE_TARGET} (?:bitte )?(?:etwas |ein bisschen |viel )?${DE_STYLE}(?!\\p{L}))|(?:kannst du|können sie|könntest du|könnten sie) (?:bitte )?${DE_TARGET} (?:(?:(?!\\bnicht\\b).){0,40}\\s)?(?:bereinigen|säubern|aufräumen|korrigieren|verbessern|überarbeiten|umschreiben|umformulieren|übersetzen|zusammenfassen|kürzen|vereinfachen|formatieren|polieren|glätten|${DE_STYLE} machen)(?:,?\\s+bitte)?$)`;
+
+const IT_POLITE = "(?:per favore,?\\s+)?(?:(?:puoi|potresti)\\s+)?(?:per favore,?\\s+)?";
+const IT_TARGET =
+  "(?:questo|quello|questa|quella|(?:il |questo |quel |mio |la |questa |quella |mia )?(?:testo|messaggio|e-mail|paragrafo|frase|bozza|selezione))";
+const IT_EDIT = `${IT_POLITE}(?:(?:correggi|correggere|migliora(?:re)?|riscrivi|riscrivere|riformula(?:re)?|riassumi|riassumere|traduci|tradurre|accorcia(?:re)?|semplifica(?:re)?|formatta(?:re)?|rifinisci|rendi(?:lo|la)?)(?!\\p{L})|(?:pulisci|pulire|sistema(?:re)?) ${IT_TARGET}(?!\\p{L}))`;
+
+const PT_POLITE =
+  "(?:por favor,?\\s+)?(?:(?:voc[eê] pode|voc[eê] poderia|pode|podes|poderia)\\s+)?(?:por favor,?\\s+)?";
+const PT_TARGET =
+  "(?:isto|isso|(?:o |este |esse |meu |a |esta |essa |minha )?(?:texto|mensagem|e-mail|par[aá]grafo|frase|rascunho|sele[cç][aã]o))";
+const PT_STYLE =
+  "(?:formal|informal|casual|curt[oa]|long[oa]|clar[oa]|simples|diret[oa]|educad[oa]|profissional|concis[oa]|natural|limp[oa]|melhor)";
+const PT_EDIT = `${PT_POLITE}(?:(?:corrija|corrigir|melhore|melhora|melhorar|reescreva|reescreve|reescrever|reformule|reformular|resuma|resumir|traduza|traduz|traduzir|encurte|encurta|simplifique|simplifica|formate|formata|edite|edita)(?!\\p{L})|(?:limpe|limpa|limpar|revise|revisa|revisar) ${PT_TARGET}(?!\\p{L})|(?:deixe|deixa|deixar|torne|torna|tornar) ${PT_TARGET} (?:mais |menos )?${PT_STYLE}(?!\\p{L}))`;
+
+const RU_POLITE = "(?:пожалуйста,?\\s+)?(?:(?:можешь|можете)\\s+)?(?:пожалуйста,?\\s+)?";
+const RU_TARGET =
+  "(?:это|этот|эту|(?:этот |выделенный )?(?:текст|абзац|сообщение|письмо|фрагмент|предложение))";
+const RU_STYLE =
+  "(?:короче|длиннее|проще|формальнее|вежливее|лучше|яснее|чище|понятнее|более |менее )";
+const RU_EDIT = `${RU_POLITE}(?:(?:почисти(?:ть)?|причеши|поправь|поправить|исправь(?:те)?|исправить|улучши(?:те|ть)?|перепиши(?:те)?|переписать|переформулируй(?:те)?|переформулировать|переведи(?:те)?|перевести|сократи(?:те|ть)?|упрости(?:те|ть)?|отредактируй(?:те)?|отредактировать|отформатируй(?:те)?|отформатировать)(?!\\p{L})|очисти(?:ть)? ${RU_TARGET}(?!\\p{L})|(?:сделай(?:те)?|сделать) ${RU_TARGET} ${RU_STYLE})`;
+
+const UK_POLITE = "(?:будь ласка,?\\s+)?(?:(?:можеш|можете)\\s+)?(?:будь ласка,?\\s+)?";
+const UK_TARGET =
+  "(?:це|цей|цю|(?:цей |виділений )?(?:текст|абзац|повідомлення|лист|фрагмент|речення))";
+const UK_STYLE =
+  "(?:коротше|коротшим|довше|довшим|простіше|формальніше|ввічливіше|краще|ясніше|чистіше|зрозуміліше|більш |менш )";
+const UK_EDIT = `${UK_POLITE}(?:(?:почисть(?:те)?|почистити|виправ(?:те)?|виправити|покращ(?:те|ити)?|поліпш(?:те|ити)?|перепиш(?:и|іть|ати)|переформулюй(?:те)?|переформулювати|переклад(?:и|іть|ати)|скорот(?:и|іть|ити)|спрост(?:и|іть|ити)|відредагуй(?:те)?|відредагувати|відформатуй(?:те)?|відформатувати)(?!\\p{L})|(?:очисть(?:те)?|очистити) ${UK_TARGET}(?!\\p{L})|(?:зроб(?:и|іть)|зробити) ${UK_TARGET} ${UK_STYLE})`;
+
+const AR_TARGET = "(?:هذا|هذه|(?:هذا |هذه )?(?:النص|الفقرة|الجملة|الرسالة|المكتوب|المحدد))";
+const AR_EDIT = `(?:(?:(?:من فضلك|لو سمحت)[،,]?\\s+)?(?:(?:نقح|نسق|صحح|أعد صياغة|اعد صياغة|أعد كتابة|اعد كتابة|ترجم|لخّص|لخص|اختصر|بسّط|بسط|اجعل ${AR_TARGET})(?!\\p{L})|(?:نظف|رتب|حسّن|حسن|عدّل|عدل) ${AR_TARGET}(?!\\p{L}))|(?:هل يمكنك(?:\\s+أن)?|ممكن)\\s+(?:تنظيف|تصحيح|تحسين|تعديل|تلخيص|ترجمة|اختصار|تبسيط|تنسيق|تنقيح|إعادة صياغة|اعادة صياغة|إعادة كتابة|اعادة كتابة|تنظف|تصحح|تحسن|تعدل|تلخص|تترجم|تختصر|تبسط|ترتب|تعيد صياغة|تعيد كتابة|نظف|صحح|حسن|ترجم|لخص|اختصر)(?!\\p{L}))`;
+
+const JA_PREFIX =
+  "(?:(?:お願いします[、,]?|ちょっと)\\s*)?(?:(?:これを|それを|この(?:テキスト|文章|メッセージ|メール)?を|(?:選択|ハイライト)(?:した|された)(?:テキスト|部分|文章)を|誤字を|文法を|英語に|日本語に|もっと)\\s*)?";
+const JA_REQUEST_END = "(?:(?:て)?(?:ください|くれますか|もらえますか|いただけますか))?";
+const JA_EDIT = `(?!.*(?:説明|解説|教えて|とは何|いいですか|でしょうか))${JA_PREFIX}(?:きれいにして|綺麗にして|整えて|整形して|ブラッシュアップして?|校正して|修正して|直して|書き直して|言い換えて|リライトして?|短くして|簡潔にして|わかりやすくして|分かりやすくして|丁寧にして|カジュアルにして|翻訳して|訳して|要約して|まとめて)${JA_REQUEST_END}$`;
+
+const ZH_POLITE = "(?:请|請|麻烦|麻煩|能不能|可以)?(?:帮我|幫我)?";
+const ZH_TARGET =
+  "(?:这|這|那|选中|選中|高亮|上述|文字|文本|句子|段落|内容|內容|话|話|邮件|郵件|消息)";
+const ZH_BA_PREFIX = `把${ZH_TARGET}.{0,12}`;
+const ZH_UNAMBIGUOUS =
+  "(?:润色|潤色|修饰|修飾|校对|校對|精简|精簡|缩短|縮短|简化|簡化|排版|改写|改寫|重写|重寫|改得更|变得更|變得更|改短|改长|改長)";
+const ZH_SCOPED = "(?:清理|整理|优化|優化|修改|修正|格式化|翻译|翻譯|总结|總結)";
+const ZH_EDIT = `(?!.*(?:什么|什麼|怎么|怎麼|如何))${ZH_POLITE}(?:(?:${ZH_BA_PREFIX})?(?:${ZH_UNAMBIGUOUS}|${ZH_SCOPED}(?=.*${ZH_TARGET}))|${ZH_BA_PREFIX}${ZH_SCOPED})`;
+
 const LOCALIZED_EDIT_COMMAND = new RegExp(
-  `^(?:${LOCALIZED_EDIT_POLITE}(?:(?:limpia(?:r|lo|la)?|arregla(?:r|lo|la)?|pule|pulir|corrige|corregir|reescribe|reescribir|reformula(?:r)?|resume|resumir|traduce|traducir|haz(?:lo|la| esto| eso)|mejora(?:r|lo|la)?|acorta(?:r|lo|la)?|simplifica(?:r|lo|la)?|formatea(?:r|lo|la)?|ordena(?:r|lo|la)?|refina(?:r|lo|la)?|edita(?:r|lo|la)?|revisa(?:r|lo|la)?|cambia(?:r|lo|la)?|convierte|netto(?:ie|yez|yer)|corrige(?:z|r)?|reformule(?:z|r)?|réécris|réécrivez|réécrire|résume(?:z|r)?|traduis(?:ez)?|traduire|rend(?:s|ez)[- ](?:le|la|ça|ce|cette|le texte)|améliore(?:z|r)?|peaufine(?:z|r)?|raccourcis(?:sez)?|raccourcir|simplifie(?:z|r)?|formate(?:z|r)?|édite(?:z|r)?|modifie(?:z|r)?|mets[- ](?:le|la|ça) en forme|remets en forme|bereinige(?:n)?|säubere(?:n)?|räume? (?:das|dies|es|den .{0,30}text) auf|korrigiere(?:n)?|verbessere(?:n)?|überarbeite(?:n)?|schreib(?:e|en)? (?:das|dies|es|den .{0,30}text) um|formuliere? (?:das|dies|es|den .{0,30}text) um|übersetze(?:n)?|fasse? (?:das|dies|es|den .{0,30}text) zusammen|kürze(?:n)?|vereinfache(?:n)?|formatiere(?:n)?|poliere(?:n)?|glätte(?:n)?|mach(?:e|en)? (?:das|dies|es|den .{0,30}text)|pulisci|pulire|sistema(?:re)?|correggi|correggere|migliora(?:re)?|riscrivi|riscrivere|riformula(?:re)?|riassumi|riassumere|traduci|tradurre|accorcia(?:re)?|semplifica(?:re)?|formatta(?:re)?|rifinisci|rendi(?:lo|la)?|limpe|limpa|limpar|corrija|corrigir|melhore|melhora|melhorar|reescreva|reescreve|reescrever|reformule|reformular|resuma|resumir|traduza|traduz|traduzir|encurte|encurta|simplifique|simplifica|formate|formata|edite|edita|revise|revisa|deixe|deixa|torne|torna|почисти(?:ть)?|очисти(?:ть)?|причеши|поправь|исправь(?:те)?|исправить|улучши(?:те|ть)?|перепиши(?:те)?|переписать|переформулируй(?:те)?|переведи(?:те)?|перевести|сократи(?:те|ть)?|упрости(?:те|ть)?|отредактируй(?:те)?|отформатируй(?:те)?|сделай(?:те)? (?:это|текст|выделенный)|почисть(?:те)?|очисть(?:те)?|виправ(?:те)?|виправити|покращ(?:те|ити)?|поліпш(?:те|ити)?|перепиш(?:и|іть|ати)|переформулюй(?:те)?|переклад(?:и|іть|ати)|скорот(?:и|іть|ити)|спрост(?:и|іть|ити)|відредагуй(?:те)?|відформатуй(?:те)?|зроб(?:и|іть) (?:це|текст|виділений)|نظف|نقح|رتب|نسق|صحح|حسّن|حسن|عدّل|عدل|أعد صياغة|اعد صياغة|أعد كتابة|اعد كتابة|ترجم|لخّص|لخص|اختصر|بسّط|بسط|اجعل)(?!\\p{L})|${LOCALIZED_DE_MODAL_EDIT})|${LOCALIZED_JA_PREFIX}(?:きれいにして|綺麗にして|整えて|整形して|ブラッシュアップ|校正して|修正して|直して|書き直して|言い換えて|リライト|短くして|簡潔にして|わかりやすく|分かりやすく|丁寧に|カジュアルに|翻訳して|訳して|要約して|まとめて)|${LOCALIZED_ZH_PREFIX}(?:清理|整理|润色|潤色|优化|優化|修饰|修飾|校对|校對|精简|精簡|缩短|縮短|简化|簡化|格式化|排版|修改|修正|改写|改寫|重写|重寫|翻译|翻譯|总结|總結|改得更|变得更|變得更))`,
+  `^(?:${[ES_EDIT, FR_EDIT, DE_EDIT, IT_EDIT, PT_EDIT, RU_EDIT, UK_EDIT, AR_EDIT, JA_EDIT, ZH_EDIT].join("|")})`,
   "u"
 );
 
@@ -57,11 +129,11 @@ const ENGLISH_INFO_LEAD =
 const ENGLISH_AUX_QUESTION =
   /^(?:is|are|was|were|do|does|did|has|have (?:i|we|you|they)|had|will|can|could|would|may|am|should)\b/;
 const LOCALIZED_QUESTION_LEAD = new RegExp(
-  `^(?:(?:cómo|como|qué|que|dónde|donde|cuándo|cuando|por qué|por que|quién|quien|cuál|cual|explica|dime|gracias|quoi|qu['’]est-ce|où|ou|quand|pourquoi|qui|quel(?:le)?s?|explique|dis[- ]moi|merci|wie|was|wo|wann|warum|wer|welche[rsmn]?|erklär(?:e|en)?|danke|cosa|che cosa|dove|perché|perche|chi|quale|spiega|grazie|o que|onde|obrigad[oa]|как|что|где|когда|почему|кто|какой|объясни|спасибо|як|що|де|коли|чому|хто|дякую|كيف|ماذا|أين|متى|لماذا|شكرا|شكراً)(?!\\p{L})|${FRENCH_COMMENT_QUESTION}|怎么|怎麼|如何|什么|什麼|为什么|為什麼|哪里|哪裡|谢谢|謝謝|どう|何|なぜ|どこ|ありがとう)`,
+  `^(?:(?:cómo|como|qué|que|dónde|donde|cuándo|cuando|por qué|por que|quién|quien|cuál|cual|explica|dime|gracias|quoi|qu['’]est-ce|est-ce que|où|ou|quand|pourquoi|qui|quel(?:le)?s?|explique|dis[- ]moi|merci|wie|was|wo|wann|warum|wer|welche[rsmn]?|ist das|erklär(?:e|en)?|danke|come|cosa|che cosa|dove|perché|perche|chi|quale|spiega|grazie|o que|onde|obrigad[oa]|как|что|где|когда|почему|кто|какой|это правильно|объясни|спасибо|як|що|де|коли|чому|хто|це правильно|дякую|كيف|ماذا|أين|متى|لماذا|هل|شكرا|شكراً|wat betekent)(?!\\p{L})|${FRENCH_COMMENT_QUESTION}|怎么|怎麼|如何|什么|什麼|为什么|為什麼|哪里|哪裡|谢谢|謝謝|どう|何|なぜ|どこ|ありがとう)|(?:什么|什麼|무슨 뜻|뭐야|क्या मतलब)|ですか$`,
   "u"
 );
 const LOCALIZED_DRAFT_LEAD =
-  /^(?:(?:escribe|redacta|borrador|rédigez?|écris|écrivez|schreib(?:e|en)?|verfasse?|scrivi|escreva|напиши|составь|اكتب)(?!\p{L})|書いて|下書き|写一|寫一)/u;
+  /^(?:(?:escribe|redacta|borrador|rédigez?|écris|écrivez|schreib(?:e|en)?|verfasse?|scrivi|escreva|напиши|составь|склади|اكتب)(?!\p{L})|書いて|下書き|写一|寫一)|を書いて$/u;
 const LOCALIZED_INSERT_COMMAND =
   /^(?:(?:pon(?:lo|la)?|pega(?:lo|la)?|inserta(?:lo|la)?|escribe)(?:\s+.+)?\s+(?:aqu[ií]|en el cursor)(?:,?\s+por favor)?|(?:mets|colle|ins[eè]re|[eé]cris)(?:\s+.+)?\s+ici(?:,?\s+s['’]il (?:vous|te) pla[iî]t)?|(?:f[uü]g(?:e|en)?|setz(?:e|en)?|schreib(?:e|en)?)(?:\s+.+)?\s+hier(?:\s+(?:ein|hin))?(?:,?\s+bitte)?|(?:(?:これを|それを|答えを|返事を)\s*)?ここに(?:入力|貼|挿入|書).*|(?:把.+?)?(?:粘贴|粘貼|插入|输入|輸入|写|寫|放)(?:到|在)(?:这里|這裡|这儿|這兒).*)$/u;
 
@@ -78,7 +150,9 @@ const UNRELATED_ACTION_LEAD =
 const PLACEMENT_AMBIGUOUS =
   /\b(?:if|maybe|perhaps|whether|instead|unless|not|never|don['’]t|do not|without|or)\b|[.!?] |\b(?:and|then) (?:send|submit|post|publish|press)\b/;
 const EDIT_AMBIGUOUS =
-  /^(?:maybe|perhaps|if)\b|\b(?:maybe|perhaps|whether)\b|\b(?:don['’]t|do not|never) (?:edit|replace|rewrite|change|paste|insert)\b|\bor (?:show|keep|leave|just)\b|\b(?:and|then) (?:send|submit|post|publish|press)\b/;
+  /^(?:maybe|perhaps|if|quiz[aá]s|peut-être|vielleicht)\b|\b(?:maybe|perhaps|whether|quiz[aá]s|peut-être|vielleicht)\b|\b(?:don['’]t|do not|never) (?:edit|replace|overwrite|apply|rewrite|change|paste|insert)\b|\bwithout (?:replacing|overwriting|editing|changing|pasting|inserting)\b|\b(?:and |just )?show me\b|\bshow me first\b|\bor (?:show|keep|leave|just)\b|\b(?:and|then) (?:send|submit|post|publish|press|open|launch|click|close|quit)\b/u;
+const NON_EDIT_ASSISTANT_COMMAND =
+  /^(?:(?:check|list|schedule|book|remind me|play|connect|disconnect|define|count|critique|review|suggest)\b|create (?:a |an )?(?:note|issue|ticket|task|event|meeting|reminder|folder|pr|pull request)\b|set (?:a |an )?(?:timer|alarm|reminder)\b|take a screenshot\b|look (?:at|up)\b|read (?:(?:this|that|it) )?aloud\b|comment on\b|show me\b|give me (?:feedback|suggestions|a review)\b|good (?:morning|afternoon|evening|night)\b|looks good\b|hold on\b|no,? wait\b|(?:abre|ouvre|öffne|apri|abra|открой|відкрий|افتح|no importa|déjalo|dejalo|laisse tomber|vergiss es|lascia stare|esquece|deix[ea] (?:para|pra) l[aá]|неважно|забудь)(?!\p{L})|打开|打開|いいや|算了|不用了)|開いて$/u;
 const EXTERNAL_REFUSAL_OR_HEDGE =
   /\b(?:maybe|perhaps|whether|if|or (?:show|wait|keep|leave|just)|(?:don['’]t|do not|never) (?:paste|put|insert|write|type|send))\b/;
 
@@ -146,7 +220,7 @@ function normalizeBase(transcript: string): { request: string; hadPolitePrefix: 
   const cleaned = transcript.trim().toLowerCase().replace(/\s+/g, " ").replace(GREETING_PREFIX, "");
   const withoutPolite = cleaned.replace(POLITE_PREFIX, "");
   return {
-    request: withoutPolite.replace(/\s*[.!?？؟。]+$/u, ""),
+    request: withoutPolite.replace(/\s*[.!?？؟。！]+$/u, ""),
     hadPolitePrefix: withoutPolite !== cleaned,
   };
 }
@@ -159,15 +233,19 @@ function stripQuotedOrColonPayload(request: string): string {
 
 function extractCjkHandoffDestination(request: string): string | null {
   // Japanese SOV: "これをCodexに送って", "Codexに送信して"
-  const ja = request.match(
-    /(?:これを|それを|あれを|スクリーンショットを)?\s*([a-z0-9][a-z0-9 ._-]*?)\s*[にへ]\s*(?:送っ|送信|共有)/u
-  );
-  if (ja) return ja[1].trim();
+  if (/(?:送っ|送信|共有)/u.test(request)) {
+    const ja = request.match(
+      /(?:これを|それを|あれを|スクリーンショットを)?\s*([a-z0-9][a-z0-9 ._-]{0,40}?)\s*[にへ]\s*(?:送っ|送信|共有)/u
+    );
+    if (ja) return ja[1].trim();
+  }
   // Chinese: "把这个发给Codex", "发送这个给Codex", "把截图分享给Claude"
-  const zh = request.match(
-    /(?:发送|發送|发|發|分享|转发|轉發).*?(?:给|給)\s*([a-z0-9][a-z0-9 ._-]*)/u
-  );
-  if (zh) return zh[1].trim();
+  if (/(?:给|給)/u.test(request)) {
+    const zh = request.match(
+      /(?:发送|發送|发|發|分享|转发|轉發).{0,40}?(?:给|給)\s*([a-z0-9][a-z0-9 ._-]{0,40})/u
+    );
+    if (zh) return zh[1].trim();
+  }
   return null;
 }
 
@@ -320,8 +398,10 @@ export function isHandoffFollowUpCancelled(transcript: string): boolean {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ")
-    .replace(/[.!?？؟。]+$/u, "");
-  if (/^wait(?: a (?:sec|second|moment|minute))?$/.test(rawLower)) return true;
+    .replace(/\s*[.!?？؟。！]+$/u, "");
+  if (/^(?:wait(?: a (?:sec|second|moment|minute))?|no,? wait|hold on)$/.test(rawLower)) {
+    return true;
+  }
   const { request } = normalizeBase(transcript);
   return HANDOFF_FOLLOWUP_CANCEL.test(request) || UNRELATED_ACTION_LEAD.test(request);
 }
@@ -349,17 +429,21 @@ export function isHandoffFollowUpReply(transcript: string): boolean {
  * actions, and hedged/refused edit requests.
  */
 export function canEditHighlightedSelection(transcript: string): boolean {
+  if (isVoiceStopCommand(transcript)) return false;
+  if (requestedAppHandoff(transcript)) return false;
   const intent = assistantIntent(transcript);
   if (intent === "edit") return true;
   if (intent !== "other") return false;
-  if (requestedAppHandoff(transcript)) return false;
+  if (isHandoffFollowUpCancelled(transcript)) return false;
   const { request } = normalizeBase(transcript);
   if (
     !request ||
     DIRECT_ACTION_LEAD.test(request) ||
+    UNRELATED_ACTION_LEAD.test(request) ||
     SCREEN_OR_ROUTINE_QUERY.test(request) ||
     COMPOUND_DESKTOP_COMMAND.test(request) ||
-    HANDOFF_FOLLOWUP_CANCEL.test(request)
+    COMPOUND_DESKTOP_ACTION.test(request) ||
+    NON_EDIT_ASSISTANT_COMMAND.test(request)
   ) {
     return false;
   }
@@ -386,10 +470,21 @@ export function assistantIntent(transcript: string): AssistantIntent {
   // (e.g. "Ask Claude how do I fix this?", "Open Chrome and search how do I...").
   const directHandoff = requestedAppHandoff(raw);
   const startsWithDirectAction = DIRECT_ACTION_LEAD.test(request);
+  const frame = stripQuotedOrColonPayload(request);
+  const hasExternalTarget =
+    EXTERNAL_TARGET_CLAUSE.test(frame) && !DESTINATION.test(frame.replace(TRAILING_PLEASE, ""));
+  const editAmbiguous = EDIT_AMBIGUOUS.test(frame);
+  const isLocalizedEdit =
+    !directHandoff &&
+    !hasExternalTarget &&
+    !NON_SELECTION_ITEM_QUALIFIER.test(frame) &&
+    !COMPOUND_DESKTOP_ACTION.test(frame) &&
+    LOCALIZED_EDIT_COMMAND.test(request);
 
   if (
     !startsWithDirectAction &&
     !directHandoff &&
+    !isLocalizedEdit &&
     (ENGLISH_QUESTION_LEAD.test(request) ||
       ENGLISH_INFO_LEAD.test(request) ||
       LOCALIZED_QUESTION_LEAD.test(request) ||
@@ -406,9 +501,7 @@ export function assistantIntent(transcript: string): AssistantIntent {
     ) || LOCALIZED_DRAFT_LEAD.test(request);
   const fallback: AssistantIntent = isDraftLead ? "draft" : "panel";
 
-  const frame = stripQuotedOrColonPayload(request);
   const placementAmbiguous = PLACEMENT_AMBIGUOUS.test(frame);
-  const editAmbiguous = EDIT_AMBIGUOUS.test(frame);
 
   // Explicit "write/draft ... and insert/paste/type/put <destination>" must be
   // checked before write-content guards ("Write an email about Q3 and paste it here").
@@ -419,9 +512,9 @@ export function assistantIntent(transcript: string): AssistantIntent {
     return placementAmbiguous ? fallback : "insert";
   }
 
-  // Compound draft + app handoff ("Write a prompt and send it to Codex") needs
-  // app handoff tools, not panel-only draft mode.
-  if (directHandoff && /\band (?:send|share|forward|pass|hand off)\b/.test(request)) {
+  // Direct app handoffs (including compound draft/edit + handoff in any language)
+  // need app handoff tools rather than edit or panel-only draft mode.
+  if (directHandoff) {
     return "other";
   }
 
@@ -429,11 +522,7 @@ export function assistantIntent(transcript: string): AssistantIntent {
   // "Paste this in Slack", 'Type "Blue" into the Subject field in Editor. Do not submit it.')
   // belong to desktop control — unless refused/hedged or ordinary draft prose.
   const externalLead = request.match(/^(write|draft|compose|insert|paste|put|type)\b/);
-  if (
-    externalLead &&
-    EXTERNAL_TARGET_CLAUSE.test(frame) &&
-    !DESTINATION.test(frame.replace(TRAILING_PLEASE, ""))
-  ) {
+  if (externalLead && hasExternalTarget) {
     const verb = externalLead[1];
     const postVerbFrame = frame.replace(/^(?:write|draft|compose)\s+/, "");
     const isProseDraft =
@@ -446,9 +535,10 @@ export function assistantIntent(transcript: string): AssistantIntent {
   }
 
   if (
-    EDIT_COMMAND.test(request) ||
-    STYLE_COMMAND.test(request) ||
-    LOCALIZED_EDIT_COMMAND.test(request)
+    !hasExternalTarget &&
+    !NON_SELECTION_ITEM_QUALIFIER.test(frame) &&
+    !COMPOUND_DESKTOP_ACTION.test(frame) &&
+    (EDIT_COMMAND.test(request) || STYLE_COMMAND.test(request) || isLocalizedEdit)
   ) {
     return editAmbiguous ? fallback : "edit";
   }
