@@ -1,5 +1,6 @@
 const { VAD_FRAME_MS, DEFAULT_VAD_MIN_SPEECH_FRAMES } = require("./sileroVadSession");
 const { findQuietestEnergyWindow } = require("./parakeetSegmentation");
+const { toInt16Samples } = require("../utils/audioUtils");
 const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const SAMPLE_RATE = 16000;
@@ -26,8 +27,9 @@ function alignEvenBytes(bytes) {
 // Finds the quietest 100 ms energy valley in the trailing search window so a
 // max-utterance rollover avoids cutting mid-syllable during continuous speech.
 function findMaxUtteranceCutBytes(fullPcm, { valleySearchMs, valleyWindowMs }) {
-  const frameBytes = alignEvenBytes(Math.round((VALLEY_FRAME_MS / 1000) * BYTES_PER_SECOND));
-  const totalFrames = Math.floor(fullPcm.length / frameBytes);
+  const samples = toInt16Samples(fullPcm);
+  const frameSamples = Math.round((VALLEY_FRAME_MS / 1000) * SAMPLE_RATE);
+  const totalFrames = Math.floor(samples.length / frameSamples);
   const valleyFrames = Math.max(1, Math.round(valleyWindowMs / VALLEY_FRAME_MS));
   const searchFrames = Math.max(valleyFrames, Math.round(valleySearchMs / VALLEY_FRAME_MS));
   if (totalFrames <= valleyFrames * 2) return fullPcm.length;
@@ -35,11 +37,11 @@ function findMaxUtteranceCutBytes(fullPcm, { valleySearchMs, valleyWindowMs }) {
   const fromFrame = Math.max(1, totalFrames - searchFrames);
   const energies = new Float64Array(totalFrames - fromFrame);
   for (let i = 0; i < energies.length; i += 1) {
-    const start = (fromFrame + i) * frameBytes;
-    const end = start + frameBytes;
+    const start = (fromFrame + i) * frameSamples;
+    const end = start + frameSamples;
     let sumSq = 0;
-    for (let off = start; off < end; off += BYTES_PER_SAMPLE) {
-      const sample = fullPcm.readInt16LE(off) / 32768;
+    for (let s = start; s < end; s += 1) {
+      const sample = samples[s] / 32768;
       sumSq += sample * sample;
     }
     energies[i] = sumSq;
@@ -47,7 +49,7 @@ function findMaxUtteranceCutBytes(fullPcm, { valleySearchMs, valleyWindowMs }) {
 
   const found = findQuietestEnergyWindow(energies, valleyFrames);
   if (!found) return fullPcm.length;
-  return alignEvenBytes((fromFrame + found.midFrame) * frameBytes);
+  return alignEvenBytes((fromFrame + found.midFrame) * frameSamples * BYTES_PER_SAMPLE);
 }
 
 function dropLeadingBytes(entries, byteCount) {
@@ -142,12 +144,37 @@ function createRollingPreviewBuffer(options = {}) {
     return joinTranscriptSegments([committedText, activeText]);
   }
 
+  function pushNonSpeech(pcm, silenceDeltaMs) {
+    if (hasSpeech) {
+      const previousSilence = trailingSilenceMs;
+      trailingSilenceMs += silenceDeltaMs;
+      if (previousSilence < trailingSilenceCapMs) {
+        entries.push({
+          pcm,
+          speechFrames: 0,
+          countsAsNonSpeech: true,
+          trailingSilenceMs: silenceDeltaMs,
+        });
+        totalBytes += pcm.length;
+        dirty = true;
+      }
+      if (trailingSilenceMs >= pauseCommitMs && !pauseReached) {
+        pauseReached = true;
+        dirty = true;
+      }
+      return;
+    }
+
+    onsetSpeechFrames = 0;
+    entries.push({ pcm, speechFrames: 0, countsAsNonSpeech: true, trailingSilenceMs: 0 });
+    totalBytes += pcm.length;
+    trimPreRoll();
+  }
+
   function pushPcm(pcm, speechInfo = null) {
     if (!pcm || pcm.length < BYTES_PER_SAMPLE) return;
-    const durationMs = pcmDurationMs(pcm.length);
-    const isVad = speechInfo?.mode === "silero-vad";
 
-    if (isVad) {
+    if (speechInfo?.mode === "silero-vad") {
       const totalFrames = speechInfo.totalFrames || 0;
       const speechFrames = speechInfo.speechFrames || 0;
 
@@ -185,38 +212,12 @@ function createRollingPreviewBuffer(options = {}) {
         return;
       }
 
-      // VAD saw 0 speech frames across >= 1 window.
-      if (hasSpeech) {
-        const silenceDeltaMs = totalFrames * VAD_FRAME_MS;
-        const previousSilence = trailingSilenceMs;
-        trailingSilenceMs += silenceDeltaMs;
-        if (previousSilence < trailingSilenceCapMs) {
-          entries.push({
-            pcm,
-            speechFrames: 0,
-            countsAsNonSpeech: true,
-            trailingSilenceMs: silenceDeltaMs,
-          });
-          totalBytes += pcm.length;
-          dirty = true;
-        }
-        if (trailingSilenceMs >= pauseCommitMs && !pauseReached) {
-          pauseReached = true;
-          dirty = true;
-        }
-        return;
-      }
-
-      onsetSpeechFrames = 0;
-      entries.push({ pcm, speechFrames: 0, countsAsNonSpeech: true, trailingSilenceMs: 0 });
-      totalBytes += pcm.length;
-      trimPreRoll();
+      pushNonSpeech(pcm, totalFrames * VAD_FRAME_MS);
       return;
     }
 
     // RMS silence or synchronous acoustic fallback.
-    const packetHasSpeech = Boolean(speechInfo?.hasSpeech);
-    if (packetHasSpeech) {
+    if (speechInfo?.hasSpeech) {
       hasSpeech = true;
       onsetSpeechFrames = minOnsetSpeechFrames;
       trailingSilenceMs = 0;
@@ -233,30 +234,7 @@ function createRollingPreviewBuffer(options = {}) {
       return;
     }
 
-    if (hasSpeech) {
-      const previousSilence = trailingSilenceMs;
-      trailingSilenceMs += durationMs;
-      if (previousSilence < trailingSilenceCapMs) {
-        entries.push({
-          pcm,
-          speechFrames: 0,
-          countsAsNonSpeech: true,
-          trailingSilenceMs: durationMs,
-        });
-        totalBytes += pcm.length;
-        dirty = true;
-      }
-      if (trailingSilenceMs >= pauseCommitMs && !pauseReached) {
-        pauseReached = true;
-        dirty = true;
-      }
-      return;
-    }
-
-    onsetSpeechFrames = 0;
-    entries.push({ pcm, speechFrames: 0, countsAsNonSpeech: true, trailingSilenceMs: 0 });
-    totalBytes += pcm.length;
-    trimPreRoll();
+    pushNonSpeech(pcm, pcmDurationMs(pcm.length));
   }
 
   // If a natural pause was reached and no new speech arrived since the last
@@ -365,9 +343,5 @@ function createRollingPreviewBuffer(options = {}) {
 
 module.exports = {
   BYTES_PER_SECOND,
-  DEFAULT_PRE_ROLL_MS,
-  DEFAULT_PAUSE_COMMIT_MS,
-  DEFAULT_TRAILING_SILENCE_CAP_MS,
-  DEFAULT_MAX_UTTERANCE_MS,
   createRollingPreviewBuffer,
 };

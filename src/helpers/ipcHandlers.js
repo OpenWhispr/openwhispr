@@ -6954,8 +6954,7 @@ class IPCHandlers {
                 ? Buffer.from(audioBlob)
                 : null;
           if (vadBuffer) {
-            const vadEval = localSpeechVad.hasSpeechInWav(vadBuffer);
-            const vadResult = typeof vadEval?.then === "function" ? await vadEval : vadEval;
+            const vadResult = await localSpeechVad.hasSpeechInWav(vadBuffer);
             if (
               (vadResult.mode === "silero-vad" || vadResult.mode === "rms") &&
               !vadResult.hasSpeech
@@ -15617,8 +15616,7 @@ class IPCHandlers {
         localSpeechVad.canUseVad()
       ) {
         const vadStream = meetingLocalVadStreams[source];
-        const vadEval = vadStream?.evaluateChunk(pcm16k, { earlyExit: true });
-        const vadResult = typeof vadEval?.then === "function" ? await vadEval : vadEval;
+        const vadResult = await vadStream?.evaluateChunk(pcm16k, { earlyExit: true });
         if (
           (vadResult?.mode === "silero-vad" || vadResult?.mode === "rms") &&
           !vadResult.hasSpeech
@@ -16349,32 +16347,42 @@ class IPCHandlers {
       isSherpaLocalProvider(dictationPreviewProvider) &&
       getModelType(dictationPreviewModel) === "transducer";
 
-    const ingestDictationPreviewAudio = (pcm) => {
+    const dispatchPreviewVad = (pcm, onSpeechInfo) => {
       const gen = dictationPreviewGen;
+      const evalResult = dictationPreviewVadStream.evaluateChunk(pcm);
+      const deliver = (speechInfo) => {
+        if (gen === dictationPreviewGen) onSpeechInfo(speechInfo);
+      };
+      // Chain onto any in-flight async VAD task so a synchronous RMS-silence
+      // packet can never jump ahead of an earlier ONNX packet in FIFO order.
+      if (typeof evalResult?.then === "function" || dictationPreviewVadPending) {
+        const previous = dictationPreviewVadPending?.catch(() => {});
+        const pending = Promise.all([previous, evalResult]).then(([, speechInfo]) =>
+          deliver(speechInfo)
+        );
+        dictationPreviewVadPending = pending;
+        void pending.finally(() => {
+          if (dictationPreviewVadPending === pending) dictationPreviewVadPending = null;
+        });
+      } else {
+        deliver(evalResult);
+      }
+    };
+
+    const ingestDictationPreviewAudio = (pcm) => {
       const rolling = dictationPreviewRolling;
       if (rolling) {
-        const evalResult = dictationPreviewVadStream.evaluateChunk(pcm);
-        if (typeof evalResult?.then === "function") {
-          const pending = evalResult.then((speechInfo) => {
-            if (gen === dictationPreviewGen && dictationPreviewRolling === rolling) {
-              rolling.pushPcm(pcm, speechInfo);
-            }
-          });
-          dictationPreviewVadPending = pending;
-          void pending.finally(() => {
-            if (dictationPreviewVadPending === pending) dictationPreviewVadPending = null;
-          });
-        } else {
-          rolling.pushPcm(pcm, evalResult);
-        }
+        dispatchPreviewVad(pcm, (speechInfo) => {
+          if (dictationPreviewRolling === rolling) rolling.pushPcm(pcm, speechInfo);
+        });
         return;
       }
 
       dictationPreviewBuffer.push(pcm);
       if (dictationPreviewChunkHasSpeech) return;
 
-      const recordChunkSpeech = (speechInfo) => {
-        if (gen !== dictationPreviewGen || dictationPreviewRolling) return;
+      dispatchPreviewVad(pcm, (speechInfo) => {
+        if (dictationPreviewRolling) return;
         if (speechInfo.mode === "silero-vad") {
           if (speechInfo.speechFrames > 0) {
             dictationPreviewChunkSpeechFrames += speechInfo.speechFrames;
@@ -16387,17 +16395,28 @@ class IPCHandlers {
         } else if (speechInfo.hasSpeech) {
           dictationPreviewChunkHasSpeech = true;
         }
-      };
+      });
+    };
 
-      const evalResult = dictationPreviewVadStream.evaluateChunk(pcm);
-      if (typeof evalResult?.then === "function") {
-        const pending = evalResult.then(recordChunkSpeech);
-        dictationPreviewVadPending = pending;
-        void pending.finally(() => {
-          if (dictationPreviewVadPending === pending) dictationPreviewVadPending = null;
+    const handlePreviewFailure = (failure, provider, { thrown = false } = {}) => {
+      if (isLocalModelPolicyRefusal(failure)) {
+        const policyError =
+          failure instanceof Error
+            ? failure
+            : Object.assign(new Error(failure.error), { code: failure.code });
+        stopDictationPreviewForPolicy(policyError);
+        return;
+      }
+      if (thrown) {
+        debugLogger.error("Dictation preview transcription chunk failed", {
+          error: failure.message,
+          provider,
         });
       } else {
-        recordChunkSpeech(evalResult);
+        debugLogger.warn("Dictation preview chunk returned failure", {
+          error: failure.error || failure.message,
+          provider,
+        });
       }
     };
 
@@ -16428,19 +16447,19 @@ class IPCHandlers {
       const rolling = dictationPreviewRolling;
 
       if (rolling) {
-        while (dictationPreviewVadPending) {
-          await dictationPreviewVadPending;
-          if (gen !== dictationPreviewGen || dictationPreviewRolling !== rolling) return;
-        }
-        // If a natural pause settled after the last active decode with no new
-        // speech, commit in place without paying for a redundant ASR call.
-        if (rolling.commitSettledIfReady()) return;
-
-        const snapshot = rolling.takeDecodeSnapshot();
-        if (!snapshot) return;
-
         dictationPreviewTranscribing = true;
         try {
+          while (dictationPreviewVadPending) {
+            await dictationPreviewVadPending;
+            if (gen !== dictationPreviewGen || dictationPreviewRolling !== rolling) return;
+          }
+          // If a natural pause settled after the last active decode with no new
+          // speech, commit in place without paying for a redundant ASR call.
+          if (rolling.commitSettledIfReady()) return;
+
+          const snapshot = rolling.takeDecodeSnapshot();
+          if (!snapshot) return;
+
           const wav = pcm16ToWav(snapshot.pcm);
           const result = await this.parakeetManager.transcribeLocalParakeet(wav, {
             model,
@@ -16457,27 +16476,11 @@ class IPCHandlers {
               this.windowManager.showTranscriptionPreview(update.fullText);
             }
           } else if (result && !result.success) {
-            if (isLocalModelPolicyRefusal(result)) {
-              stopDictationPreviewForPolicy(
-                Object.assign(new Error(result.error), { code: result.code })
-              );
-              return;
-            }
-            debugLogger.warn("Dictation preview chunk returned failure", {
-              error: result.error || result.message,
-              provider,
-            });
+            handlePreviewFailure(result, provider);
           }
         } catch (error) {
           if (gen !== dictationPreviewGen) return;
-          if (isLocalModelPolicyRefusal(error)) {
-            stopDictationPreviewForPolicy(error);
-            return;
-          }
-          debugLogger.error("Dictation preview transcription chunk failed", {
-            error: error.message,
-            provider,
-          });
+          handlePreviewFailure(error, provider, { thrown: true });
         } finally {
           if (gen === dictationPreviewGen) dictationPreviewTranscribing = false;
         }
@@ -16536,27 +16539,11 @@ class IPCHandlers {
         if (result?.success && result.text?.trim()) {
           this.windowManager.appendTranscriptionPreview(result.text.trim());
         } else if (result && !result.success) {
-          if (isLocalModelPolicyRefusal(result)) {
-            stopDictationPreviewForPolicy(
-              Object.assign(new Error(result.error), { code: result.code })
-            );
-            return;
-          }
-          debugLogger.warn("Dictation preview chunk returned failure", {
-            error: result.error || result.message,
-            provider,
-          });
+          handlePreviewFailure(result, provider);
         }
       } catch (error) {
         if (gen !== dictationPreviewGen) return;
-        if (isLocalModelPolicyRefusal(error)) {
-          stopDictationPreviewForPolicy(error);
-          return;
-        }
-        debugLogger.error("Dictation preview transcription chunk failed", {
-          error: error.message,
-          provider,
-        });
+        handlePreviewFailure(error, provider, { thrown: true });
       } finally {
         if (gen === dictationPreviewGen) dictationPreviewTranscribing = false;
       }
@@ -16598,10 +16585,6 @@ class IPCHandlers {
       resetPendingMicFinals();
       meetingAecEnabled = false;
       meetingEchoLeakDetector.reset();
-      if (typeof meetingLocalVadStreams !== "undefined") {
-        meetingLocalVadStreams.mic.reset();
-        meetingLocalVadStreams.system.reset();
-      }
       this._meetingHallucinationGuard?.reset();
       meetingReconnectPromise = null;
       meetingFatalErrorSent = false;

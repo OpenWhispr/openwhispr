@@ -90,18 +90,22 @@ function hasAcousticSpeech({ rms, peak }) {
   );
 }
 
+function makeEmptyResult(mode, reason, stats, maxProb = 0) {
+  return {
+    hasSpeech: false,
+    reason,
+    mode,
+    speechFrames: 0,
+    totalFrames: 0,
+    trailingNonSpeechFrames: 0,
+    maxProb,
+    ...stats,
+  };
+}
+
 function buildAcousticResult(stats) {
   if (stats.rms < ACOUSTIC_SILENCE_RMS_THRESHOLD) {
-    return {
-      hasSpeech: false,
-      reason: "silence",
-      mode: "acoustic",
-      speechFrames: 0,
-      totalFrames: 0,
-      trailingNonSpeechFrames: 0,
-      maxProb: null,
-      ...stats,
-    };
+    return makeEmptyResult("acoustic", "silence", stats, null);
   }
   const hasSpeech = hasAcousticSpeech(stats);
   return {
@@ -280,32 +284,10 @@ function createSileroVadSession({
       const isStale = () =>
         taskStreamGen !== streamGeneration || taskSessionGen !== sessionGeneration;
 
-      if (isStale()) {
-        return {
-          hasSpeech: false,
-          reason: "stale",
-          mode: "silero-vad",
-          speechFrames: 0,
-          totalFrames: 0,
-          trailingNonSpeechFrames: 0,
-          maxProb: 0,
-          ...stats,
-        };
-      }
+      if (isStale()) return makeEmptyResult("silero-vad", "stale", stats);
 
       const activeSession = await ensureSession(modelPath, ort);
-      if (isStale()) {
-        return {
-          hasSpeech: false,
-          reason: "stale",
-          mode: "silero-vad",
-          speechFrames: 0,
-          totalFrames: 0,
-          trailingNonSpeechFrames: 0,
-          maxProb: 0,
-          ...stats,
-        };
-      }
+      if (isStale()) return makeEmptyResult("silero-vad", "stale", stats);
       if (!activeSession) {
         return buildAcousticResult(stats);
       }
@@ -328,16 +310,7 @@ function createSileroVadSession({
       const totalWindows = Math.floor(combined.length / VAD_WINDOW_SIZE);
       if (totalWindows === 0) {
         audioRemainder = new Float32Array(combined);
-        return {
-          hasSpeech: false,
-          reason: "insufficient_audio",
-          mode: "silero-vad",
-          speechFrames: 0,
-          totalFrames: 0,
-          trailingNonSpeechFrames: 0,
-          maxProb: 0,
-          ...stats,
-        };
+        return makeEmptyResult("silero-vad", "insufficient_audio", stats);
       }
 
       let maxProb = 0;
@@ -348,18 +321,7 @@ function createSileroVadSession({
 
       try {
         for (let i = 0; i < totalWindows; i += 1) {
-          if (isStale()) {
-            return {
-              hasSpeech: false,
-              reason: "stale",
-              mode: "silero-vad",
-              speechFrames: 0,
-              totalFrames: 0,
-              trailingNonSpeechFrames: 0,
-              maxProb: 0,
-              ...stats,
-            };
-          }
+          if (isStale()) return makeEmptyResult("silero-vad", "stale", stats);
           const offset = i * VAD_WINDOW_SIZE;
           const prob = await runWindow(
             activeSession,
@@ -388,18 +350,7 @@ function createSileroVadSession({
         return buildAcousticResult(stats);
       }
 
-      if (isStale()) {
-        return {
-          hasSpeech: false,
-          reason: "stale",
-          mode: "silero-vad",
-          speechFrames: 0,
-          totalFrames: 0,
-          trailingNonSpeechFrames: 0,
-          maxProb: 0,
-          ...stats,
-        };
-      }
+      if (isStale()) return makeEmptyResult("silero-vad", "stale", stats);
 
       if (exitedEarly) {
         // Tail frames were intentionally skipped for latency; reset before next call.
@@ -435,16 +386,7 @@ function createSileroVadSession({
         if (consecutiveSilenceSamples >= DIGITAL_SILENCE_RESET_SAMPLES) {
           needsStateReset = true;
         }
-        return {
-          hasSpeech: false,
-          reason: "silence",
-          mode: "rms",
-          speechFrames: 0,
-          totalFrames: 0,
-          trailingNonSpeechFrames: 0,
-          maxProb: 0,
-          ...stats,
-        };
+        return makeEmptyResult("rms", "silence", stats);
       }
       consecutiveSilenceSamples = 0;
 
@@ -467,6 +409,11 @@ function createSileroVadSession({
     };
   };
 
+  const failOpenIfAcoustic = (result) =>
+    result.mode === "acoustic"
+      ? { ...result, hasSpeech: true, reason: "vad_unavailable", mode: "unavailable" }
+      : result;
+
   // One-shot early-exit Silero VAD check for 16 kHz mono PCM16 WAV buffers
   // (e.g. final local dictation recordings). Fails open when VAD is unavailable
   // or when the input is not a 16 kHz PCM16 WAV (such as WebM fallback blobs).
@@ -480,16 +427,9 @@ function createSileroVadSession({
     }
     const oneShot = createStream(options);
     const result = oneShot.evaluateChunk(pcm, { earlyExit: true });
-    if (typeof result?.then !== "function") {
-      return result.mode === "acoustic"
-        ? { ...result, hasSpeech: true, reason: "vad_unavailable", mode: "unavailable" }
-        : result;
-    }
-    return result.then((resolved) =>
-      resolved.mode === "acoustic"
-        ? { ...resolved, hasSpeech: true, reason: "vad_unavailable", mode: "unavailable" }
-        : resolved
-    );
+    return typeof result?.then === "function"
+      ? result.then(failOpenIfAcoustic)
+      : failOpenIfAcoustic(result);
   };
 
   const release = () => {
@@ -513,16 +453,9 @@ function createSileroVadSession({
 }
 
 module.exports = {
-  VAD_SAMPLE_RATE,
   VAD_WINDOW_SIZE,
   VAD_FRAME_MS,
-  DIGITAL_SILENCE_RMS_THRESHOLD,
-  DEFAULT_VAD_SPEECH_THRESHOLD,
   DEFAULT_VAD_MIN_SPEECH_FRAMES,
-  ACOUSTIC_SILENCE_RMS_THRESHOLD,
-  ACOUSTIC_SPEECH_RMS_THRESHOLD,
-  ACOUSTIC_SPEECH_PEAK_THRESHOLD,
-  ACOUSTIC_STRONG_SPEECH_RMS_THRESHOLD,
   hasAcousticSpeech,
   createSileroVadSession,
 };
