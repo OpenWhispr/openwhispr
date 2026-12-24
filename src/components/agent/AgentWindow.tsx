@@ -810,6 +810,10 @@ export default function AgentWindow() {
             }
             started = true;
             if (!automatic) {
+              // Sync renderer focus state with main's forced focus release on manual Insert
+              // so Windows/Linux never desync surfaceFocus from agentWindow.keyboardFocus.
+              setCardClicked(false);
+              setMovedAway(true);
               setInsertAction((prev) =>
                 prev?.assistantId === assistantId ? { ...prev, inserting: true } : prev
               );
@@ -827,14 +831,21 @@ export default function AgentWindow() {
                   : api?.pasteAtCapturedTarget?.(sessionId, text, { manual: true })
             )?.catch(() => null);
             if (!current()) return;
-            delivery.showPendingAnswer = undefined;
-            caretDeliveryRef.current = null;
             if (!result?.success) {
+              if (!automatic && target.status === "editable" && result?.code === "modifiers_held") {
+                started = false;
+                setInsertAction({ assistantId, insert });
+                return;
+              }
+              delivery.showPendingAnswer = undefined;
+              caretDeliveryRef.current = null;
               releaseCapture(sessionId);
               setInsertAction({ assistantId });
               showAnswer();
               return;
             }
+            delivery.showPendingAnswer = undefined;
+            caretDeliveryRef.current = null;
             setInsertAction(null);
             if (automatic && call && /^\s*subject:/im.test(text)) {
               showAnswer();
@@ -964,13 +975,14 @@ export default function AgentWindow() {
           ? undefined
           : extras?.caretSessionId;
       if (!caretSessionId) releaseCapture(extras?.caretSessionId);
+      const deliveryIntent: AssistantIntent =
+        caretSessionId && intent === "other" && literalTyping ? "insert" : intent;
       void (async () => {
         if (
           !typed &&
           !selectedContext &&
           !attachment &&
-          !(caretSessionId && literalTyping) &&
-          intent === "other" &&
+          deliveryIntent === "other" &&
           !extras?.continues &&
           window.electronAPI?.desktopAgent?.evaluateInstant
         ) {
@@ -1079,7 +1091,7 @@ export default function AgentWindow() {
           ...(caretSessionId && literalTyping ? { suppressDesktopActions: true } : {}),
           ...responseDelivery(
             caretSessionId ? { status: "editable", sessionId: caretSessionId } : null,
-            intent
+            deliveryIntent
           ),
         });
       })().then((sent) => {
@@ -1400,13 +1412,14 @@ export default function AgentWindow() {
       }
 
       const literalTyping = isLiteralTypingRequest(turnText);
+      const deliveryIntent: AssistantIntent =
+        target?.status === "editable" && intent === "other" && literalTyping ? "insert" : intent;
       if (
         !current.selectedContext &&
         // Keep unrelated instant commands (including Stop) working over a
         // field. Literal typing must use the captured target too.
         !speakingAgain &&
-        intent === "other" &&
-        !(capture && literalTyping) &&
+        deliveryIntent === "other" &&
         !attachment?.manual &&
         !activeJoinedRequest &&
         window.electronAPI?.desktopAgent?.evaluateInstant
@@ -1530,7 +1543,7 @@ export default function AgentWindow() {
           ...(selectedContext ? { selectedContext } : {}),
           attachment: attachment ?? undefined,
           ...(target && literalTyping ? { suppressDesktopActions: true } : {}),
-          ...responseDelivery(target, intent, { heard, isCurrent }),
+          ...responseDelivery(target, deliveryIntent, { heard, isCurrent }),
           voice: {
             replyLanguage,
             speech,

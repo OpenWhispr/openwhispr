@@ -160,6 +160,15 @@ test("cross-platform field-key parsing handles Linux/Windows formats, empty keys
     );
     assert.deepEqual(linuxKeys, ["10,20,300,40,5"]);
 
+    // Linux AT-SPI accessible-identity fallback format when AtspiComponent extents are absent
+    withStdout("EDITABLE:id:MjU6MDpNZXNzYWdl\n");
+    const linuxFallbackKeys = [];
+    assert.equal(
+      await m.isFocusedEditable({ kind: "x11-window", pid: 42 }, (k) => linuxFallbackKeys.push(k)),
+      "editable"
+    );
+    assert.deepEqual(linuxFallbackKeys, ["id:MjU6MDpNZXNzYWdl"]);
+
     // Windows UIA runtime-id format
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     withStdout("EDITABLE:42.1234.567\n");

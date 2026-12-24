@@ -119,7 +119,7 @@ import { getCachedPlatform } from "../../utils/platform";
 import {
   assistantIntent,
   isGuideGuidanceRequest,
-  isHandoffFollowUpCancelled,
+  isHandoffFollowUpReply,
   requestedAppHandoff,
 } from "../agent/assistantDelivery";
 import { useDesktopModeStore } from "../../stores/desktopModeStore";
@@ -1089,23 +1089,36 @@ export function createChatTurnEngine(
         intent === "other" && !options?.plainTextResponse && !options?.suppressDesktopActions;
       const allowDesktopActions = desktopAvailable && allowAppActions;
       const directHandoff = allowAppActions ? requestedAppHandoff(userText) : undefined;
+      const canContinueHandoff =
+        !options?.plainTextResponse &&
+        !options?.suppressDesktopActions &&
+        !directHandoff &&
+        isHandoffFollowUpReply(userText);
       const priorAskUserHandoff = (() => {
-        if (!allowAppActions || directHandoff || isHandoffFollowUpCancelled(userText)) {
+        if (!canContinueHandoff) {
           return undefined;
         }
         let idx = allMessages.length - 1;
         if (idx >= 0 && allMessages[idx]?.role === "user") idx -= 1;
-        const prevAssistant = idx >= 0 ? allMessages[idx] : undefined;
-        if (
-          prevAssistant?.role !== "assistant" ||
-          !prevAssistant.toolCalls?.some((call) => call.name === "ask_user")
-        ) {
-          return undefined;
-        }
-        for (let i = idx - 1; i >= 0; i--) {
-          if (allMessages[i]?.role === "user") {
-            return requestedAppHandoff(allMessages[i].content);
+        // Walk back across consecutive ask_user confirmation turns (e.g. screenshot?
+        // -> "Yes" -> auto-submit? -> "Yes"), stopping at any non-ask_user turn or
+        // cancelled/unrelated user reply.
+        while (idx >= 0) {
+          const assistantMsg = allMessages[idx];
+          if (
+            assistantMsg?.role !== "assistant" ||
+            !assistantMsg.toolCalls?.some((call) => call.name === "ask_user")
+          ) {
+            return undefined;
           }
+          let userIdx = idx - 1;
+          while (userIdx >= 0 && allMessages[userIdx]?.role === "tool") userIdx -= 1;
+          const userMsg = userIdx >= 0 ? allMessages[userIdx] : undefined;
+          if (userMsg?.role !== "user") return undefined;
+          const matched = requestedAppHandoff(userMsg.content);
+          if (matched) return matched;
+          if (!isHandoffFollowUpReply(userMsg.content)) return undefined;
+          idx = userIdx - 1;
         }
         return undefined;
       })();

@@ -2199,3 +2199,103 @@ test("a dormant browser with no readable input is never a caret, so nothing is p
   });
   assert.deepEqual(pastes, []);
 });
+
+test("missing fieldKey on assistant caret capture logs a one-time warning", async (t) => {
+  const warnings = [];
+  t.mock.method(debugLoggerStub, "warn", (...args) => warnings.push(args));
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true },
+      { state: "none", editable: true },
+    ],
+  });
+
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  assert.equal(warnings.length, 1, "missing fieldKey warning must log once");
+  assert.match(warnings[0][0], /field identity key/i);
+});
+
+test("normalizeWindowTitle strips leading dirty/unread markers and trailing unread counters while keeping core titles", () => {
+  const { normalizeWindowTitle } = SelectionManager;
+  assert.equal(normalizeWindowTitle("(2) Slack"), "Slack");
+  assert.equal(normalizeWindowTitle("• app.ts - Visual Studio Code"), "app.ts - Visual Studio Code");
+  assert.equal(normalizeWindowTitle("* Notes.txt - Notepad"), "Notes.txt - Notepad");
+  assert.equal(normalizeWindowTitle("● draft.md - Editor"), "draft.md - Editor");
+  assert.equal(normalizeWindowTitle("Slack - 2 new items"), "Slack");
+  assert.equal(normalizeWindowTitle("Slack - 1 new item"), "Slack");
+  assert.equal(normalizeWindowTitle("Slack (3)"), "Slack");
+  assert.equal(normalizeWindowTitle("#general - Slack (99+)"), "#general - Slack");
+  assert.equal(normalizeWindowTitle("(2) • #general - Slack - 2 new items"), "#general - Slack");
+  assert.notEqual(
+    normalizeWindowTitle("fileA.ts - Visual Studio Code"),
+    normalizeWindowTitle("fileB.ts - Visual Studio Code")
+  );
+  assert.equal(normalizeWindowTitle(undefined), undefined);
+  assert.equal(normalizeWindowTitle(null), null);
+});
+
+test("transient modifiers_held preserves an unexpired caret session for retry (both re-read and dispatch)", async () => {
+  // Path 1: _pasteText held back by modifiers-held, then succeeds on retry.
+  let now = 1000;
+  let pasteAttempt = 0;
+  const { manager } = makeHarness({
+    now: () => now,
+    selections: [
+      { state: "none", editable: true, fieldKey: "k1" },
+      { state: "none", editable: true, fieldKey: "k1" },
+      { state: "none", editable: true, fieldKey: "k1" },
+    ],
+  });
+  manager.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+    onField?.("k1");
+    return "editable";
+  };
+  manager.clipboardManager._pasteText = async () => {
+    pasteAttempt += 1;
+    return pasteAttempt === 1
+      ? { restoreComplete: Promise.resolve(), pasted: false, reason: "modifiers-held" }
+      : { restoreComplete: Promise.resolve(), pasted: true };
+  };
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(capture.status, "editable");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Hello"), {
+    success: false,
+    code: "modifiers_held",
+  });
+  assert.equal(manager.hasCaretSession(capture.sessionId), true, "session survives modifiers_held");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Hello"), {
+    success: true,
+  });
+  assert.equal(manager.hasCaretSession(capture.sessionId), false, "session consumed on success");
+
+  // Path 2: _readCurrentSelection held back by modifiers_held, then succeeds on retry.
+  const { manager: m2 } = makeHarness({
+    now: () => now,
+    selections: [{ state: "none", editable: true, fieldKey: "k2" }],
+  });
+  m2.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+    onField?.("k2");
+    return "editable";
+  };
+  const cap2 = await m2.captureSelectedText({ assistant: true, probeEditable: true });
+  let readAttempt = 0;
+  m2._readCurrentSelection = async () => {
+    readAttempt += 1;
+    return readAttempt === 1
+      ? { status: "unavailable", code: "modifiers_held" }
+      : { status: "editable", fieldKey: "k2", target: { kind: "mac-pid", pid: 42 } };
+  };
+  assert.deepEqual(await m2.pasteAtCapturedTarget(cap2.sessionId, "Hello"), {
+    success: false,
+    code: "modifiers_held",
+  });
+  assert.equal(m2.hasCaretSession(cap2.sessionId), true);
+  assert.deepEqual(await m2.pasteAtCapturedTarget(cap2.sessionId, "Hello"), {
+    success: true,
+  });
+});

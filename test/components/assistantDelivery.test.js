@@ -2,7 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   assistantIntent,
+  isGuideGuidanceRequest,
   isHandoffFollowUpCancelled,
+  isHandoffFollowUpReply,
+  isLiteralTypingRequest,
   requestedAppHandoff,
 } = require("../../src/components/agent/assistantDelivery.ts");
 
@@ -267,6 +270,10 @@ test("ask_user handoff confirmations with handoff verbs are not treated as cance
     "Send both",
     "Share the screenshot",
     "Send it with the screenshot",
+    "No, just the text",
+    "Don't include the screenshot",
+    "Do not include the screenshot",
+    "Skip the screenshot",
   ]) {
     assert.equal(
       isHandoffFollowUpCancelled(confirm),
@@ -274,9 +281,128 @@ test("ask_user handoff confirmations with handoff verbs are not treated as cance
       `${confirm} must not cancel a pending ask_user handoff`
     );
     assert.equal(
+      isHandoffFollowUpReply(confirm),
+      true,
+      `${confirm} must be accepted as a valid ask_user handoff follow-up`
+    );
+    assert.equal(
       requestedAppHandoff(confirm),
       undefined,
       `${confirm} should inherit the prior ask_user target instead of binding a fake destination`
     );
   }
+  for (const cancel of [
+    "No",
+    "No thanks",
+    "Cancel",
+    "Never mind",
+    "Don't send it",
+    "Forget it",
+    "Wait",
+    "Wait a second",
+    "Open Calculator",
+  ]) {
+    assert.equal(
+      isHandoffFollowUpCancelled(cancel),
+      true,
+      `${cancel} must cancel a pending ask_user handoff`
+    );
+    assert.equal(isHandoffFollowUpReply(cancel), false, `${cancel} must not continue a handoff`);
+  }
+  assert.equal(isHandoffFollowUpReply("What is the weather in Tokyo?"), false);
+});
+
+test("literal typing detection scopes unquoted caret typing without capturing external or compound commands", () => {
+  for (const literal of [
+    "Type hello",
+    "Please type hello",
+    "Type hello world",
+    'Type "Are you free?"',
+  ]) {
+    assert.equal(isLiteralTypingRequest(literal), true, literal);
+  }
+  for (const nonLiteral of [
+    "Type hello and submit",
+    "Type hello and press Enter",
+    "Type hello or show me first",
+    'Type "Blue" into the Subject field in Editor. Do not submit it.',
+    "Type hello in TextEdit",
+    "Type a reply to Sarah",
+    "Type of coffee available here?",
+    "Open Calculator",
+  ]) {
+    assert.equal(isLiteralTypingRequest(nonLiteral), false, nonLiteral);
+  }
+});
+
+test("STT fillers, everyday info/draft leads, non-English placement, demonstrative write, open-and-send, and Guide quirks", () => {
+  for (const [intent, requests] of Object.entries({
+    panel: [
+      "Um, what is the weather in Tokyo",
+      "Uh what time is it",
+      "Oh, thanks",
+      "Ah, explain quantum computing",
+      "Wait, what is the weather in Tokyo",
+      "I'm curious about dark matter",
+      "Let me know the best coffee shops nearby",
+      "Give me a summary of this article",
+      "Compare React and Vue",
+      "List 5 ideas for a team offsite",
+      "Check the weather",
+      "Check the weather in Tokyo",
+    ],
+    draft: [
+      "Hmm, write a thank-you note",
+      "Alright, draft an email to Sarah",
+      "Brainstorm names for my podcast",
+      "Write an email saying I'll be late",
+      "Write a message asking about Friday",
+      "Write a note that mentions Slack",
+    ],
+    insert: [
+      "Pon esto aquí",
+      "Pega la respuesta aquí",
+      "Mets ça ici",
+      "Colle ici",
+      "Füge das hier ein",
+      "ここに入力して",
+      "粘贴到这里",
+      "Write that here",
+    ],
+    other: [
+      "Write that in TextEdit",
+      "Check Slack",
+      "List running apps",
+      "List open windows",
+      "List my routines",
+      "Open Codex and send this",
+      "Comment on this PR",
+    ],
+  })) {
+    for (const request of requests) {
+      assert.equal(assistantIntent(request), intent, request);
+    }
+  }
+
+  const openAndSend = requestedAppHandoff("Open Codex and send this");
+  assert.ok(openAndSend, "Open Codex and send this must match Codex handoff");
+  assert.equal(openAndSend("Codex"), true);
+  assert.equal(openAndSend("Terminal"), false);
+
+  const openClaudeCode = requestedAppHandoff("Open Claude Code and share this screenshot");
+  assert.ok(openClaudeCode);
+  assert.equal(openClaudeCode("Claude Code"), true);
+  assert.equal(openClaudeCode("Claude"), false);
+
+  const openChromeToCodex = requestedAppHandoff("Open Chrome and send this to Codex");
+  assert.ok(openChromeToCodex);
+  assert.equal(openChromeToCodex("Codex"), true);
+  assert.equal(openChromeToCodex("Chrome"), false);
+
+  assert.equal(isGuideGuidanceRequest("Comment on this PR"), false);
+  assert.equal(isGuideGuidanceRequest("Comment out this line"), false);
+  assert.equal(isGuideGuidanceRequest("Comment créer un chat cloud dans Codex ?"), true);
+  assert.equal(isGuideGuidanceRequest("Comment on fait pour ouvrir les paramètres ?"), true);
+  assert.equal(isGuideGuidanceRequest("In Google Chrome how do I open DevTools?"), true);
+  assert.equal(isGuideGuidanceRequest("In Visual Studio Code, how do I format a file?"), true);
 });

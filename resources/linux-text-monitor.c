@@ -435,9 +435,10 @@ int main(int argc, char **argv) {
          * execute. VTE and Qt terminals expose ATSPI_ROLE_TERMINAL; the
          * caller separately refuses terminals by executable name. A role
          * that cannot be read could be either, so it is not editable. */
+        AtspiRole role = ATSPI_ROLE_INVALID;
         if (editable) {
             GError *role_error = NULL;
-            AtspiRole role = atspi_accessible_get_role(focused, &role_error);
+            role = atspi_accessible_get_role(focused, &role_error);
             if (role_error) {
                 g_error_free(role_error);
                 editable = 0;
@@ -499,10 +500,39 @@ int main(int argc, char **argv) {
             g_free(rect);
             rect = NULL;
         }
-        if (rect && rect->width > 0 && rect->height > 0 && caret >= 0)
+        if (editable && rect && rect->width > 0 && rect->height > 0 && caret >= 0) {
             printf("EDITABLE:%d,%d,%d,%d,%d\n", rect->x, rect->y, rect->width, rect->height, caret);
-        else
+        } else if (editable && caret >= 0) {
+            /* Fall back to a deterministic accessible identity when the toolkit
+             * omits AtspiComponent or reports zero screen extents (e.g. Wayland). */
+            GError *index_error = NULL;
+            gint index_in_parent = atspi_accessible_get_index_in_parent(focused, &index_error);
+            if (index_error) {
+                g_error_free(index_error);
+                index_in_parent = -1;
+            }
+            GError *name_error = NULL;
+            gchar *name = atspi_accessible_get_name(focused, &name_error);
+            if (name_error) {
+                g_error_free(name_error);
+                g_free(name);
+                name = NULL;
+            }
+            gchar *identity =
+                g_strdup_printf("%d:%d:%s", (int)role, (int)index_in_parent, name ? name : "");
+            char *encoded =
+                identity ? base64_encode((const unsigned char *)identity, strlen(identity)) : NULL;
+            if (encoded) {
+                printf("EDITABLE:id:%s\n", encoded);
+                free(encoded);
+            } else {
+                printf("EDITABLE:id:%d,%d\n", (int)role, (int)index_in_parent);
+            }
+            g_free(identity);
+            g_free(name);
+        } else {
             printf("NOT_EDITABLE\n");
+        }
         g_free(rect);
         if (component) g_object_unref(component);
         fflush(stdout);

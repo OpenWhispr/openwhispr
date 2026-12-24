@@ -42,30 +42,31 @@ func elementRole(_ element: AXUIElement) -> String? {
     return roleValue as? String
 }
 
-// An app and window can contain several writable fields. Compare the AX
-// geometry and selection range as well, without reading the field's value.
+// An app and window can contain several writable fields. Prefer a stable AX
+// identifier when present so layout shifts or composer auto-growth do not
+// invalidate the field; fall back to AX geometry only when absent.
 func fieldKey(_ element: AXUIElement, role: String? = nil) -> String? {
     func attribute(_ name: String) -> AnyObject? {
         var value: AnyObject?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
             ? value : nil
     }
+    let resolvedRole = role ?? elementRole(element) ?? ""
+    let subrole = attribute(kAXSubroleAttribute) as? String ?? ""
+    if let identifier = attribute(kAXIdentifierAttribute) as? String, !identifier.isEmpty {
+        let fields = ["id", resolvedRole, subrole, identifier]
+        return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
+    }
     var point = CGPoint.zero
     var size = CGSize.zero
-    var range = CFRange()
     guard let position = attribute(kAXPositionAttribute),
           let dimensions = attribute(kAXSizeAttribute),
-          let selected = attribute(kAXSelectedTextRangeAttribute),
           CFGetTypeID(position) == AXValueGetTypeID(),
           CFGetTypeID(dimensions) == AXValueGetTypeID(),
-          CFGetTypeID(selected) == AXValueGetTypeID(),
           AXValueGetValue(position as! AXValue, .cgPoint, &point),
-          AXValueGetValue(dimensions as! AXValue, .cgSize, &size),
-          AXValueGetValue(selected as! AXValue, .cfRange, &range)
+          AXValueGetValue(dimensions as! AXValue, .cgSize, &size)
     else { return nil }
-    let identifier = attribute(kAXIdentifierAttribute) as? String ?? ""
-    let fields = [role ?? elementRole(element) ?? "", identifier, NSStringFromPoint(point),
-                  NSStringFromSize(size), "\(range.location)", "\(range.length)"]
+    let fields = ["geom", resolvedRole, subrole, NSStringFromPoint(point), NSStringFromSize(size)]
     return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
 }
 
@@ -423,6 +424,10 @@ for attempt in 1...maxRetries {
     if attempt < maxRetries {
         Thread.sleep(forTimeInterval: 0.3)
     }
+}
+
+if let element = focusedElement, selectionReadMode || editableTargetMode {
+    AXUIElementSetMessagingTimeout(element, 0.5)
 }
 
 // The editable probe answers in three states: UNKNOWN is the dormant-tree

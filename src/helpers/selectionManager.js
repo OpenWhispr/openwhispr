@@ -106,9 +106,16 @@ const HELD_BACK_CODES = {
 
 function normalizeWindowTitle(title) {
   if (typeof title !== "string") return title;
-  // Strip leading unread-count badges like "(2) Slack" so an incoming message
-  // during a response turn does not spuriously invalidate the captured target.
-  return title.trim().replace(/^\(\d+\)\s*/, "");
+  // Strip leading unread badges / dirty markers and trailing unread counters so
+  // incoming notifications or unsaved-file indicators do not invalidate the target.
+  return title
+    .trim()
+    .replace(/^(?:\(\d+\+?\)\s*|[•●*]\s+)+/, "")
+    .replace(
+      /(?:\s+[-–—]\s+\d+\s+(?:new\s+(?:items?|messages?|notifications?)|unread(?:\s+(?:items?|messages?))?)|\s+\(\d+\+?\))+$/i,
+      ""
+    )
+    .trim();
 }
 
 function heldBackCode(fallback, { code, reason } = {}) {
@@ -136,6 +143,7 @@ class SelectionManager {
     this._lastTargetCaptureAt = 0;
     this._atspiCooldownUntil = 0;
     this._atspiProbeGeneration = 0;
+    this._warnedMissingFieldKey = false;
   }
 
   async captureTarget({ force = false } = {}) {
@@ -303,7 +311,17 @@ class SelectionManager {
       const capture = await this._readCurrentSelection(expectedTarget, { probeEditable });
       if (capture.status === "editable") {
         // Older native helpers only confirmed that *some* field was editable.
-        if (options.assistant && !capture.fieldKey) return { status: "none" };
+        if (options.assistant && !capture.fieldKey) {
+          if (!this._warnedMissingFieldKey) {
+            this._warnedMissingFieldKey = true;
+            debugLogger.warn(
+              "Text edit monitor reported an editable field without a field identity key; assistant caret insertion requires an updated native helper",
+              { platform: this.platform, targetKind: capture.target?.kind ?? null },
+              "clipboard"
+            );
+          }
+          return { status: "none" };
+        }
         const sessionId = crypto.randomUUID();
         this.sessions.set(sessionId, {
           kind: "caret",
@@ -474,8 +492,11 @@ class SelectionManager {
         return this._declineAssistantPaste("cancelled");
       }
       if (current.status !== "editable") {
-        this.sessions.delete(sessionId);
-        return this._declineAssistantPaste(heldBackCode("target_changed", current), {
+        const code = heldBackCode("target_changed", current);
+        if (code !== "modifiers_held" || session.expiresAt <= this.now()) {
+          this.sessions.delete(sessionId);
+        }
+        return this._declineAssistantPaste(code, {
           probeStatus: current.status,
           probeCode: current.code ?? null,
         });
@@ -505,6 +526,7 @@ class SelectionManager {
     session.deliveryController = new AbortController();
     // AutoLearn would read an assistant paste as edits to the last dictation.
     this.textEditMonitor?.stopMonitoring?.();
+    let keepSession = false;
     try {
       const pasteResult = await this.clipboardManager._pasteText(text, {
         ...options,
@@ -519,14 +541,29 @@ class SelectionManager {
       });
       await pasteResult?.restoreComplete;
       if (pasteResult?.pasted === false || (await pasteResult?.notRead)) {
-        return this._declineAssistantPaste(heldBackCode("paste_failed", pasteResult));
+        const code = heldBackCode("paste_failed", pasteResult);
+        if (
+          code === "modifiers_held" &&
+          session.kind === "caret" &&
+          session.expiresAt > this.now()
+        ) {
+          keepSession = true;
+        }
+        return this._declineAssistantPaste(code);
       }
       return { success: true };
     } catch (error) {
       debugLogger.warn("Assistant response paste failed", { error: error.message }, "clipboard");
       return { success: false, code: "paste_failed", error: error.message };
     } finally {
-      if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId);
+      if (this.sessions.get(sessionId) === session) {
+        if (keepSession && session.expiresAt > this.now()) {
+          session.delivering = false;
+          session.deliveryController = null;
+        } else {
+          this.sessions.delete(sessionId);
+        }
+      }
     }
   }
 
@@ -1127,3 +1164,4 @@ class SelectionManager {
 
 module.exports = SelectionManager;
 module.exports.SESSION_TTL_MS = SESSION_TTL_MS;
+module.exports.normalizeWindowTitle = normalizeWindowTitle;

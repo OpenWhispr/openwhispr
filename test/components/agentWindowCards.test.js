@@ -4055,13 +4055,18 @@ test("onSettled releases captured caret on stream error or empty reply and expan
   assert.equal(view.layout(), "modal");
 });
 
-test("shortcut mode allows instant Open Calculator over a writable field while suppressing desktop typing for bare Type", async (t) => {
+test("shortcut mode allows instant Open Calculator over a writable field while typing bare Type hello at the captured caret", async (t) => {
   const view = await mountWindow(t, { platform: "darwin" });
   const instantCalls = [];
   const released = [];
+  const pastes = [];
   Object.assign(view.happyWindow.electronAPI, {
     captureSelectedText: async () => ({ status: "editable", sessionId: "field-1" }),
     cancelSelectionEdit: async (id) => released.push(id),
+    pasteAtCapturedTarget: async (...args) => {
+      pastes.push(args);
+      return { success: true };
+    },
     desktopAgent: {
       evaluateInstant: async ({ text }) => {
         instantCalls.push(text);
@@ -4077,12 +4082,144 @@ test("shortcut mode allows instant Open Calculator over a writable field while s
   assert.deepEqual(instantCalls, ["Open Calculator"]);
   assert.ok(released.includes("field-1"));
 
-  // Bare "Type hello" over a captured caret skips evaluateInstant and sets suppressDesktopActions.
+  // Bare "Type hello" over a captured caret skips evaluateInstant, suppresses desktop tools,
+  // asks for a plain-text reply, and automatically pastes into the captured caret session.
   await React.act(async () => view.main.handlers.hotkey({ external: true }));
   await React.act(async () => globalThis.__voice.callbacks.onTranscript("Type hello", "submit"));
   await view.settle();
   assert.deepEqual(instantCalls, ["Open Calculator"]);
-  assert.equal(globalThis.__chat.sentOptions.at(-1)?.suppressDesktopActions, true);
+  const typeOpts = globalThis.__chat.sentOptions.at(-1);
+  assert.equal(typeOpts?.suppressDesktopActions, true);
+  assert.equal(typeOpts?.plainTextResponse, true);
+  await React.act(async () =>
+    typeOpts?.onComplete?.({ assistantId: "a-type", content: "hello", onlyRead: true })
+  );
+  await view.settle();
+  assert.deepEqual(pastes, [["field-1", "hello"]]);
+
+  // "Type hello and submit" over a captured caret still routes to desktop control.
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Type hello and submit", "submit")
+  );
+  await view.settle();
+  assert.deepEqual(instantCalls, ["Open Calculator", "Type hello and submit"]);
+
+  // Without a captured caret, "Type hello" routes to desktop control and never claims caret insertion.
+  view.happyWindow.electronAPI.captureSelectedText = async () => ({ status: "none" });
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () => globalThis.__voice.callbacks.onTranscript("Type hello", "submit"));
+  await view.settle();
+  assert.deepEqual(instantCalls, ["Open Calculator", "Type hello and submit", "Type hello"]);
+});
+
+test("voice call automatically pastes unquoted Type hello into the captured caret", async (t) => {
+  const view = await mountWindow(t, { platform: "darwin" });
+  const pastes = [];
+  const instantCalls = [];
+  Object.assign(view.happyWindow.electronAPI, {
+    captureSelectedText: async () => ({ status: "editable", sessionId: "call-type-1" }),
+    pasteAtCapturedTarget: async (...args) => {
+      pastes.push(args);
+      return { success: true };
+    },
+    cancelSelectionEdit: async () => {},
+    desktopAgent: {
+      evaluateInstant: async ({ text }) => {
+        instantCalls.push(text);
+        return { matched: true, executed: true, action: { kind: "type", text: "hello" } };
+      },
+    },
+  });
+  await callTurn(view, "Type hello");
+  const options = globalThis.__chat.sentOptions[0];
+  assert.deepEqual(instantCalls, []);
+  assert.equal(options?.suppressDesktopActions, true);
+  assert.equal(options?.plainTextResponse, true);
+  await React.act(async () =>
+    options?.onComplete?.({ assistantId: "a-call-type", content: "hello", onlyRead: true })
+  );
+  await view.settle();
+  assert.deepEqual(pastes, [["call-type-1", "hello"]]);
+});
+
+test("manual Insert syncs surfaceFocus back to false after panel interaction and preserves retry on modifiers_held", async (t) => {
+  const view = await mountWindow(t, { platform: "win32" });
+  const focusCalls = [];
+  const released = [];
+  let pasteAttempt = 0;
+  Object.assign(view.happyWindow.electronAPI, {
+    agentWindowSetLayout: async (payload) => {
+      focusCalls.push(payload?.focus);
+      return true;
+    },
+    captureSelectedText: async () => ({ status: "editable", sessionId: "caret-retry" }),
+    pasteAtCapturedTarget: async () => {
+      pasteAttempt += 1;
+      return pasteAttempt === 1
+        ? { success: false, code: "modifiers_held" }
+        : { success: true };
+    },
+    cancelSelectionEdit: async (id) => released.push(id),
+  });
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Write a thank-you note to my team", "submit")
+  );
+  const options = globalThis.__chat.sentOptions[0];
+  const answer = reply([], "Thanks everyone!");
+  await view.chat({
+    busy: true,
+    messages: [{ ...user, content: "Write a thank-you note to my team" }, answer],
+  });
+  await React.act(async () =>
+    options.onComplete?.({
+      assistantId: answer.id,
+      content: answer.content,
+      toolCalls: [],
+      onlyRead: true,
+    })
+  );
+  await view.chat({
+    busy: false,
+    messages: [
+      { ...user, content: "Write a thank-you note to my team" },
+      { ...answer, isStreaming: false },
+    ],
+  });
+  await view.settle();
+
+  // Clicking inside the modal turns surfaceFocus on (cardClicked = true).
+  const contentRoot = view.host.querySelector(".agent-window-content");
+  await React.act(async () => {
+    contentRoot.dispatchEvent(new view.happyWindow.Event("pointerdown", { bubbles: true }));
+  });
+  await view.settle();
+  assert.equal(focusCalls.at(-1), true, "clicking modal requests keyboard focus");
+  focusCalls.length = 0;
+
+  // First Insert hits transient modifiers_held: releases focus in React and keeps Insert retryable.
+  await React.act(async () => view.button("Insert").click());
+  await view.settle();
+  assert.equal(focusCalls.at(-1), false, "manual Insert syncs surfaceFocus back to false");
+  assert.deepEqual(released, [], "transient modifiers_held must not release the captured session");
+  const retryBtn = view.button("Insert");
+  assert.ok(retryBtn, "Insert button stays available for retry after modifiers_held");
+  assert.equal(retryBtn.disabled, false);
+
+  // Clicking Insert again retries and succeeds.
+  await React.act(async () => retryBtn.click());
+  await view.settle();
+  assert.equal(pasteAttempt, 2);
+  assert.equal(view.button("Insert"), undefined);
+
+  // Clicking the modal afterwards re-requests focus=true cleanly (no focus desync).
+  focusCalls.length = 0;
+  await React.act(async () => {
+    contentRoot.dispatchEvent(new view.happyWindow.Event("pointerdown", { bubbles: true }));
+  });
+  await view.settle();
+  assert.equal(focusCalls.at(-1), true, "subsequent modal click re-requests keyboard focus");
 });
 
 test("removing an external selection context chip releases its captured session", async (t) => {

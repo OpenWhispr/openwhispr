@@ -2646,6 +2646,9 @@ test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated 
     "Please send the screenshot",
     "Send it with the screenshot",
     "Share the screenshot",
+    "No, just the text",
+    "Don't include the screenshot",
+    "Skip the screenshot",
   ]) {
     offeredTools = null;
     await fixture.engine.send(confirmText, [
@@ -2663,6 +2666,99 @@ test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated 
       offeredTools.includes("send_capture_to_app"),
       true,
       `${confirmText} must preserve prior ask_user handoff`
+    );
+  }
+
+  // Multi-step ask_user confirmation chains (screenshot? -> Yes -> auto-submit? -> Yes)
+  // preserve the original handoff target, while an intermediate cancellation or non-ask_user
+  // assistant turn breaks the chain.
+  offeredTools = null;
+  await fixture.engine.send("Yes", [
+    { id: "u1", role: "user", content: "Send this to Claude" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "Should I include the screenshot?",
+      toolCalls: [{ id: "tc1", name: "ask_user", arguments: "{}", status: "completed" }],
+    },
+    { id: "u2", role: "user", content: "Yes" },
+    {
+      id: "a2",
+      role: "assistant",
+      content: "Should I auto-submit?",
+      toolCalls: [{ id: "tc2", name: "ask_user", arguments: "{}", status: "completed" }],
+    },
+    { id: "u3", role: "user", content: "Yes" },
+  ]);
+  assert.equal(
+    offeredTools.includes("send_capture_to_app"),
+    true,
+    "2-step ask_user chain must preserve original handoff target"
+  );
+
+  for (const [label, history] of [
+    [
+      "intermediate cancellation",
+      [
+        { id: "u1", role: "user", content: "Send this to Claude" },
+        {
+          id: "a1",
+          role: "assistant",
+          content: "Should I include the screenshot?",
+          toolCalls: [{ id: "tc1", name: "ask_user", arguments: "{}", status: "completed" }],
+        },
+        { id: "u2", role: "user", content: "No thanks" },
+        {
+          id: "a2",
+          role: "assistant",
+          content: "Want me to do something else?",
+          toolCalls: [{ id: "tc2", name: "ask_user", arguments: "{}", status: "completed" }],
+        },
+        { id: "u3", role: "user", content: "Yes" },
+      ],
+    ],
+    [
+      "intermediate non-ask_user turn",
+      [
+        { id: "u1", role: "user", content: "Send this to Claude" },
+        { id: "a1", role: "assistant", content: "Sent." },
+        { id: "u2", role: "user", content: "Check something else" },
+        {
+          id: "a2",
+          role: "assistant",
+          content: "Which one?",
+          toolCalls: [{ id: "tc2", name: "ask_user", arguments: "{}", status: "completed" }],
+        },
+        { id: "u3", role: "user", content: "The first one" },
+      ],
+    ],
+    [
+      "intermediate unrelated question",
+      [
+        { id: "u1", role: "user", content: "Send this to Claude" },
+        {
+          id: "a1",
+          role: "assistant",
+          content: "Should I include the screenshot?",
+          toolCalls: [{ id: "tc1", name: "ask_user", arguments: "{}", status: "completed" }],
+        },
+        { id: "u2", role: "user", content: "What is the weather?" },
+        {
+          id: "a2",
+          role: "assistant",
+          content: "Which city?",
+          toolCalls: [{ id: "tc2", name: "ask_user", arguments: "{}", status: "completed" }],
+        },
+        { id: "u3", role: "user", content: "Tokyo" },
+      ],
+    ],
+  ]) {
+    offeredTools = null;
+    await fixture.engine.send(history.at(-1).content, history);
+    assert.equal(
+      offeredTools.includes("send_capture_to_app"),
+      false,
+      `${label} must break the ask_user handoff chain`
     );
   }
 });

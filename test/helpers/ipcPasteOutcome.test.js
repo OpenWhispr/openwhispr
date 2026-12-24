@@ -568,3 +568,55 @@ test("AgentWindowManager._setKeyboardFocus(false, { force: true }) releases focu
     }
   }
 });
+
+test("manual Insert polls webContents.isFocused() until focus drops on darwin and linux without waiting for a blur event", async () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    for (const platform of ["darwin", "linux"]) {
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+      let focused = true;
+      const sender = {
+        mainFrame: {},
+        isDestroyed: () => false,
+        isFocused: () => focused,
+      };
+      const event = { sender, senderFrame: sender.mainFrame };
+      const dropFocusLater = () => {
+        setTimeout(() => {
+          focused = false;
+        }, 35);
+      };
+      target.windowManager = {
+        agentWindow: {
+          window: {
+            webContents: sender,
+            isDestroyed: () => false,
+            isFocused: () => focused,
+            blur: dropFocusLater,
+          },
+          _setKeyboardFocus: dropFocusLater,
+        },
+      };
+      let focusedAtPaste = null;
+      target.selectionManager = {
+        hasCaretSession: () => true,
+        pasteAtCapturedTarget: async (_id, _text, { webContents }) => {
+          focusedAtPaste = webContents.isFocused();
+          return { success: !focusedAtPaste };
+        },
+      };
+
+      const start = Date.now();
+      const result = await handlers.get("paste-at-captured-target")(event, "s-poll", "Hi", {
+        manual: true,
+      });
+      const elapsed = Date.now() - start;
+
+      assert.equal(focusedAtPaste, false, `${platform} must wait for webContents focus to settle`);
+      assert.deepEqual(result, { success: true }, platform);
+      assert.ok(elapsed < 220, `${platform} must exit polling promptly once unfocused (${elapsed}ms)`);
+    }
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+});

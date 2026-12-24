@@ -6371,18 +6371,12 @@ class IPCHandlers {
         isFromWindow(event, panel) &&
         (panel.isFocused() || event.sender?.isFocused?.());
       if (canBlur) {
-        const waitForBlur =
-          typeof panel.once === "function" && typeof event.sender?.isFocused === "function"
-            ? new Promise((resolve) => {
-                const done = () => {
-                  clearTimeout(timer);
-                  panel.removeListener?.("blur", done);
-                  resolve();
-                };
-                const timer = setTimeout(done, 80);
-                panel.once("blur", done);
-              })
-            : null;
+        let onBlur = null;
+        let wake = null;
+        if (typeof panel.once === "function" && typeof event.sender?.isFocused === "function") {
+          onBlur = () => wake?.();
+          panel.once("blur", onBlur);
+        }
         if (process.platform === "darwin") {
           panel.blur();
         } else if (typeof agentWindow?._setKeyboardFocus === "function") {
@@ -6398,9 +6392,31 @@ class IPCHandlers {
             panel.showInactive();
           }
         }
-        if (waitForBlur) await waitForBlur;
-        if (process.platform !== "darwin" && event.sender?.isFocused?.()) {
-          await new Promise((resolve) => setTimeout(resolve, 80));
+        if (typeof event.sender?.isFocused === "function") {
+          const deadline = Date.now() + 240;
+          try {
+            while (
+              !event.sender.isDestroyed?.() &&
+              event.sender.isFocused() &&
+              Date.now() < deadline
+            ) {
+              const remaining = Math.min(20, deadline - Date.now());
+              if (remaining <= 0) break;
+              await new Promise((resolve) => {
+                const timer = setTimeout(() => {
+                  wake = null;
+                  resolve();
+                }, remaining);
+                wake = () => {
+                  clearTimeout(timer);
+                  wake = null;
+                  resolve();
+                };
+              });
+            }
+          } finally {
+            if (onBlur) panel.removeListener?.("blur", onBlur);
+          }
         }
       }
       return this.selectionManager.pasteAtCapturedTarget(sessionId, text, {

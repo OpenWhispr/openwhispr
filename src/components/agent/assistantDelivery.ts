@@ -3,7 +3,7 @@
 export type AssistantIntent = "panel" | "draft" | "insert" | "edit" | "other";
 
 const GREETING_PREFIX =
-  /^(?:(?:hey|hi|hello|ok|okay|so|well|actually|sorry|excuse me|quick question|real quick)[,:\s]+)+(?=\S)/;
+  /^(?:(?:hey|hi|hello|ok|okay|alright|so|well|actually|sorry|excuse me|um|uh|hmm|oh|ah|wait|quick question|real quick)[,:\s]+)+(?=\S)/;
 const POLITE_PREFIX = /^(?:please,? )?(?:(?:can|could|would|will) you )?(?:please,? )?/;
 const TRAILING_PLEASE = /(?:,?\s+please)+$/;
 
@@ -19,7 +19,7 @@ const DESTINATION =
 const EXTERNAL_TARGET_CLAUSE =
   /\b(?:(?:in|into) (?:(?:a|the|my) )?(?:(?:search|subject|body|address|message|chat|comment|title|name|input) (?:field|box|bar|area)|textedit|slack|notion|chrome|google chrome|safari|notes|apple notes|cursor|codex|claude(?: code)?|chatgpt|gemini|terminal|iterm2?|ghostty|warp|vscode|vs code|visual studio code|editor|browser|finder|mail|outlook|messages|discord|teams|linear|window|app)|on (?:the )?(?:(?:search|address|message|input) (?:field|box|bar)|screen))\b/;
 const NON_PLACEMENT_WRITE_CONTEXT =
-  /\b(?:about|saying|asking|explaining|how|why|what|where|whether|that|which|who|using|living|working|happening|happened|the word|script|code|function|program|poem|story|essay|tutorial|article|post)\b/;
+  /\b(?:about|saying|asking|explaining|how|why|what|where|whether|which|who|using|living|working|happening|happened|the word|script|code|function|program|poem|story|essay|tutorial|article|post)\b|\S+\s+that\b/;
 const PHRASAL_PUT = /^(?:together|off|up|down|out|on|away|back|forth|forward)\b/;
 
 const DIRECT_ACTION_LEAD =
@@ -29,22 +29,31 @@ const SCREEN_OR_ROUTINE_QUERY =
 const COMPOUND_DESKTOP_COMMAND =
   /[.!?]\s+(?:please,? )?(?:open|launch|click|press|scroll|switch to|focus|send|share|forward|hand off)\b/;
 
+const FRENCH_COMMENT_QUESTION =
+  "comment (?:est-ce|puis-je|peux-tu|peut-on|fait-on|faut-il|dit-on|ça\\b|je |tu |nous |vous |se |s['’]|on (?:fait|peut|cr[eé]e|ouvre|trouve|active|d[eé]sactive|change|utilise|lance|met|va)\\b|(?:faire|cr[eé]er|ouvrir|trouver|activer|d[eé]sactiver|changer|utiliser|configurer|d[eé]marrer|lancer|ajouter|supprimer|modifier|envoyer|partager|aller|acc[eé]der|passer|fermer|mettre|voir|afficher|marche|fonctionne|va)\\b)";
+
 const ENGLISH_QUESTION_LEAD =
   /^(?:how|what|where|when|why|who|which|should|explain|describe|tell me|show me how|walk me through|thanks?|thank you)\b/;
 const ENGLISH_INFO_LEAD =
-  /^(?:i (?:want|need) to know|help me understand|give me instructions|any idea (?:how|what|where|when|why|whether|if))\b/;
+  /^(?:i (?:want|need) to know|i(?:'m|’m| am) curious\b|let me know\b|help me understand|give me (?:instructions|(?:a |an |some )?(?:summary|overview|explanation|breakdown|list|ideas?|examples?|tips|advice|quick (?:summary|overview|explanation|recap))\b)|compare\b|list (?!running |open |active |(?:my )?(?:saved )?(?:desktop )?routines?\b|(?:the )?(?:open |running |active )?(?:apps?|applications?|windows?|tabs?)\b)|check (?:the )?(?:weather|forecast|temperature|time|date|news|stock(?:s| price)?|scores?)\b|any idea (?:how|what|where|when|why|whether|if))/;
 const ENGLISH_AUX_QUESTION =
   /^(?:is|are|was|were|do|does|did|has|have (?:i|we|you|they)|had|will|can|could|would|may|am|should)\b/;
-const LOCALIZED_QUESTION_LEAD =
-  /^(?:(?:cómo|como|qué|que|dónde|donde|cuándo|cuando|por qué|por que|quién|quien|cuál|cual|explica|dime|gracias|comment|quoi|qu['’]est-ce|où|ou|quand|pourquoi|qui|quel(?:le)?s?|explique|dis[- ]moi|merci|wie|was|wo|wann|warum|wer|welche[rsmn]?|erklär(?:e|en)?|danke|cosa|che cosa|dove|perché|perche|chi|quale|spiega|grazie|o que|onde|obrigad[oa]|как|что|где|когда|почему|кто|какой|объясни|спасибо|як|що|де|коли|чому|хто|дякую|كيف|ماذا|أين|متى|لماذا|شكرا|شكراً)(?!\p{L})|怎么|怎麼|如何|什么|什麼|为什么|為什麼|哪里|哪裡|谢谢|謝謝|どう|何|なぜ|どこ|ありがとう)/u;
+const LOCALIZED_QUESTION_LEAD = new RegExp(
+  `^(?:(?:cómo|como|qué|que|dónde|donde|cuándo|cuando|por qué|por que|quién|quien|cuál|cual|explica|dime|gracias|quoi|qu['’]est-ce|où|ou|quand|pourquoi|qui|quel(?:le)?s?|explique|dis[- ]moi|merci|wie|was|wo|wann|warum|wer|welche[rsmn]?|erklär(?:e|en)?|danke|cosa|che cosa|dove|perché|perche|chi|quale|spiega|grazie|o que|onde|obrigad[oa]|как|что|где|когда|почему|кто|какой|объясни|спасибо|як|що|де|коли|чому|хто|дякую|كيف|ماذا|أين|متى|لماذا|شكرا|شكراً)(?!\\p{L})|${FRENCH_COMMENT_QUESTION}|怎么|怎麼|如何|什么|什麼|为什么|為什麼|哪里|哪裡|谢谢|謝謝|どう|何|なぜ|どこ|ありがとう)`,
+  "u"
+);
 const LOCALIZED_DRAFT_LEAD =
   /^(?:(?:escribe|redacta|borrador|rédigez?|écris|écrivez|schreib(?:e|en)?|verfasse?|scrivi|escreva|напиши|составь|اكتب)(?!\p{L})|書いて|下書き|写一|寫一)/u;
+const LOCALIZED_INSERT_COMMAND =
+  /^(?:(?:pon(?:lo|la)?|pega(?:lo|la)?|inserta(?:lo|la)?|escribe)(?:\s+.+)?\s+(?:aqu[ií]|en el cursor)(?:,?\s+por favor)?|(?:mets|colle|ins[eè]re|[eé]cris)(?:\s+.+)?\s+ici(?:,?\s+s['’]il (?:vous|te) pla[iî]t)?|(?:f[uü]g(?:e|en)?|setz(?:e|en)?|schreib(?:e|en)?)(?:\s+.+)?\s+hier(?:\s+(?:ein|hin))?(?:,?\s+bitte)?|(?:(?:これを|それを|答えを|返事を)\s*)?ここに(?:入力|貼|挿入|書).*|(?:把.+?)?(?:粘贴|粘貼|插入|输入|輸入|写|寫|放)(?:到|在)(?:这里|這裡|这儿|這兒).*)$/u;
 
-const GUIDE_GUIDANCE_REQUEST =
-  /^(?:how (?:do|can|could|should|would) (?:i|we)|show me how|walk me through|where (?:is|are|do i find)|help me find|which (?:button|menu|tab|icon|option|setting)|what button|give me instructions|in \S+ how (?:do|can|could|should|would) (?:i|we)|(?:can|could) i (?:start|create|open|find|change|enable|disable|switch|toggle)|¿?cómo |comment |wie |come |como |как |як |怎么|怎麼|どう|كيف )/u;
+const GUIDE_GUIDANCE_REQUEST = new RegExp(
+  `^(?:how (?:do|can|could|should|would) (?:i|we)|show me how|walk me through|where (?:is|are|do i find)|help me find|which (?:button|menu|tab|icon|option|setting)|what button|give me instructions|in (?:\\S+,?\\s+){1,4}how (?:do|can|could|should|would) (?:i|we)\\b|(?:can|could) i (?:start|create|open|find|change|enable|disable|switch|toggle)|¿?cómo |${FRENCH_COMMENT_QUESTION}|wie |come |como |как |як |怎么|怎麼|どう|كيف )`,
+  "u"
+);
 
 const HANDOFF_FOLLOWUP_CANCEL =
-  /^(?:no|nope|nah|cancel|stop|never|forget|skip|abort|don['’]t|do not|wait|just answer|keep it|stay here)\b|\b(?:don['’]t|do not|never) (?:send|share|forward|pass|hand off)\b/;
+  /^(?:(?:(?:no|nope|nah)[,:\s]+)?(?:cancel|stop|abort|never ?mind|forget (?:it|that|this)|skip (?:it|that|this)|just answer|keep it|stay here)\b|(?:no|nope|nah)(?:,?\s+(?:thanks?|thank you|please|i['’]m good|it['’]s (?:ok|okay|fine)|that['’]s (?:ok|okay|fine|all)))?$|(?:don['’]t|do not)$|wait(?: a (?:sec|second|moment|minute))?$)|\b(?:don['’]t|do not|never) (?:send|share|forward|pass|hand off|paste|bother|do (?:it|that))\b/;
 const UNRELATED_ACTION_LEAD =
   /^(?:open|launch|click|double[- ]click|right[- ]click|tap|scroll|press|switch to|focus|close|quit|minimize|maximize|search|find|run|type|paste|insert|write|draft|compose|rewrite|edit)\b/;
 
@@ -157,12 +166,6 @@ function extractHandoffDestination(request: string): string | null {
   const cjk = extractCjkHandoffDestination(request);
   if (cjk) return cjk;
 
-  // "Open a new chat in Codex and send this"
-  const openAndSend = request.match(
-    /^open (?:a )?(?:new )?(?:chat|conversation|tab|window) in (?:the |my )?(.+?) and (?:send|share|forward|pass|hand off)\b/
-  );
-  if (openAndSend) return openAndSend[1];
-
   // "Have Claude review this"
   const haveApp = request.match(
     /^have (?:the |my )?(.+?) (?:review|check|fix|explain|summarize|write|draft|answer|look at)\b/
@@ -200,6 +203,12 @@ function extractHandoffDestination(request: string): string | null {
       }
     }
   }
+
+  // "Open a new chat in Codex and send this" / "Open Codex and send this"
+  const openAndSend = request.match(
+    /^(?:open|launch|switch to) (?:(?:a )?(?:new )?(?:chat|conversation|tab|window) in )?(?:the |my )?(.+?) and (?:send|share|forward|pass|hand off)\b/
+  );
+  if (openAndSend) return openAndSend[1];
 
   const askTarget = request.match(new RegExp(`^${HANDOFF_ASK_VERBS} (?!me\\b)(.+)$`, "u"))?.[1];
   if (askTarget) return askTarget;
@@ -259,11 +268,19 @@ export function requestedAppHandoff(transcript: string): ((target: string) => bo
   };
 }
 
-/** True when the user asked to type literal text without naming an external app. */
+/** True when the user asked to type literal text directly without naming an external app or compound action. */
 export function isLiteralTypingRequest(transcript: string): boolean {
   const { request } = normalizeBase(transcript);
+  const match = request.match(/^type (.+)$/);
+  if (!match) return false;
+  const rest = match[1].replace(TRAILING_PLEASE, "");
   const frame = stripQuotedOrColonPayload(request);
-  return /^type /.test(request) && !EXTERNAL_TARGET_CLAUSE.test(frame);
+  return (
+    !EXTERNAL_TARGET_CLAUSE.test(frame) &&
+    !PLACEMENT_AMBIGUOUS.test(frame) &&
+    !/^(?:about|of|why|how|what|where|whether)\b/.test(rest) &&
+    !/^(?:a |an |the |my )?(?:reply|message|email|note|letter|response)\b/.test(rest)
+  );
 }
 
 /**
@@ -281,8 +298,30 @@ export function isGuideGuidanceRequest(transcript: string): boolean {
  * to an unrelated command rather than confirming a prior app handoff.
  */
 export function isHandoffFollowUpCancelled(transcript: string): boolean {
+  const rawLower = transcript
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[.!?？؟。]+$/u, "");
+  if (/^wait(?: a (?:sec|second|moment|minute))?$/.test(rawLower)) return true;
   const { request } = normalizeBase(transcript);
   return HANDOFF_FOLLOWUP_CANCEL.test(request) || UNRELATED_ACTION_LEAD.test(request);
+}
+
+/**
+ * True when a user reply to an `ask_user` prompt can continue a prior app handoff
+ * (confirmations or negative option answers like "Don't include the screenshot",
+ * never cancellations or unrelated questions).
+ */
+export function isHandoffFollowUpReply(transcript: string): boolean {
+  if (isHandoffFollowUpCancelled(transcript)) return false;
+  const intent = assistantIntent(transcript);
+  if (intent === "other") return true;
+  if (intent === "panel") {
+    const { request } = normalizeBase(transcript);
+    return /^(?:don['’]t|do not)\b/.test(request) && !/[?？؟]$/.test(transcript.trim());
+  }
+  return false;
 }
 
 // Only a direct instruction in the transcript can authorize a write. In
@@ -316,7 +355,7 @@ export function assistantIntent(transcript: string): AssistantIntent {
   }
 
   const isDraftLead =
-    /^(?:write|draft|compose|rewrite|rephrase|help me (?:write|draft|with a reply))\b/.test(
+    /^(?:write|draft|compose|brainstorm|rewrite|rephrase|help me (?:write|draft|brainstorm|with a reply))\b/.test(
       request
     ) || LOCALIZED_DRAFT_LEAD.test(request);
   const fallback: AssistantIntent = isDraftLead ? "draft" : "panel";
@@ -328,7 +367,7 @@ export function assistantIntent(transcript: string): AssistantIntent {
   // Explicit "write/draft ... and insert/paste/type/put <destination>" must be
   // checked before write-content guards ("Write an email about Q3 and paste it here").
   const draftAndPlace = request.match(
-    /^(?:write|draft|compose|generate|help me (?:write|draft)) .+ and (?:insert|paste|type|put) (.+)$/
+    /^(?:write|draft|compose|brainstorm|generate|help me (?:write|draft|brainstorm)) .+ and (?:insert|paste|type|put) (.+)$/
   );
   if (draftAndPlace && DESTINATION.test(draftAndPlace[1].replace(TRAILING_PLEASE, ""))) {
     return placementAmbiguous ? fallback : "insert";
@@ -350,9 +389,10 @@ export function assistantIntent(transcript: string): AssistantIntent {
     !DESTINATION.test(frame.replace(TRAILING_PLEASE, ""))
   ) {
     const verb = externalLead[1];
+    const postVerbFrame = frame.replace(/^(?:write|draft|compose)\s+/, "");
     const isProseDraft =
       (verb === "write" || verb === "draft" || verb === "compose") &&
-      NON_PLACEMENT_WRITE_CONTEXT.test(frame);
+      NON_PLACEMENT_WRITE_CONTEXT.test(postVerbFrame);
     if (isProseDraft || EXTERNAL_REFUSAL_OR_HEDGE.test(frame)) {
       return fallback;
     }
@@ -365,6 +405,10 @@ export function assistantIntent(transcript: string): AssistantIntent {
     LOCALIZED_EDIT_COMMAND.test(request)
   ) {
     return editAmbiguous ? fallback : "edit";
+  }
+
+  if (LOCALIZED_INSERT_COMMAND.test(request)) {
+    return placementAmbiguous ? fallback : "insert";
   }
 
   const placement = request.match(/^(insert|paste|type|put|write) (.+)$/);
