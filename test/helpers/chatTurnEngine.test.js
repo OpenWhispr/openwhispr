@@ -2605,7 +2605,7 @@ test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated 
     voiceAgentScreenContext: true,
   });
 
-  let offeredTools = [];
+  let offeredTools;
   t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, config) {
     offeredTools = config.tools.map((tool) => tool.name);
     yield { type: "content", text: "Okay." };
@@ -2620,7 +2620,7 @@ test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated 
     "Just answer here",
     "Open Calculator",
   ]) {
-    offeredTools = [];
+    offeredTools = null;
     await fixture.engine.send(replyText, [
       { id: "u1", role: "user", content: "Send this to Claude" },
       {
@@ -2631,6 +2631,7 @@ test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated 
       },
       { id: "u2", role: "user", content: replyText },
     ]);
+    assert.ok(Array.isArray(offeredTools), `${replyText} should invoke cloud turn`);
     assert.equal(
       offeredTools.includes("send_capture_to_app"),
       false,
@@ -2646,7 +2647,7 @@ test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated 
     "Send it with the screenshot",
     "Share the screenshot",
   ]) {
-    offeredTools = [];
+    offeredTools = null;
     await fixture.engine.send(confirmText, [
       { id: "u1", role: "user", content: "Send this to Claude" },
       {
@@ -2657,6 +2658,7 @@ test("stale ask_user app handoff never leaks onto cancel, decline, or unrelated 
       },
       { id: "u2", role: "user", content: confirmText },
     ]);
+    assert.ok(Array.isArray(offeredTools), `${confirmText} should invoke cloud turn`);
     assert.equal(
       offeredTools.includes("send_capture_to_app"),
       true,
