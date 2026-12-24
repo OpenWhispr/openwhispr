@@ -669,6 +669,28 @@ test("CoreML WAV fast-path sends <=300s PCM16 WAV directly without JS float conv
   };
 
   const wav20s = wavFromSeconds([{ seconds: 20 }]);
+  const unifiedSkipped = await manager.transcribe(wav20s, {
+    modelName: "parakeet-unified-en-0.6b",
+    cacheOnly: true,
+    session: "sess-unified",
+  });
+  assert.deepEqual(unifiedSkipped, { text: "", elapsed: 0, skipped: true });
+  assert.equal(wavCalls.length, 0);
+
+  const tdt110mCache = await manager.transcribe(wav20s, {
+    modelName: "parakeet-tdt-110m-en",
+    cacheOnly: true,
+    session: "sess-110m",
+  });
+  assert.deepEqual(tdt110mCache, {
+    text: "",
+    elapsed: 14,
+    tokenTimings: [{ token: " Direct", startTime: 0.1, endTime: 0.9 }],
+  });
+  assert.equal(wavCalls.length, 1);
+  assert.equal(wavCalls[0].opts.cacheOnly, true);
+  assert.equal(wavCalls[0].opts.session, "sess-110m");
+
   const fastResult = await manager.transcribe(wav20s, {
     modelName: "openwhispr-ribbon-1",
     language: "en",
@@ -678,11 +700,11 @@ test("CoreML WAV fast-path sends <=300s PCM16 WAV directly without JS float conv
   });
   assert.equal(fastResult.text, "Direct WAV decode.");
   assert.equal("sentenceTimings" in fastResult, false);
-  assert.equal(wavCalls.length, 1);
-  assert.equal(wavCalls[0].bytes, wav20s.length);
-  assert.equal(wavCalls[0].opts.includeTimings, false);
-  assert.equal(wavCalls[0].opts.session, "sess-1");
-  assert.equal(wavCalls[0].opts.closeSession, true);
+  assert.equal(wavCalls.length, 2);
+  assert.equal(wavCalls[1].bytes, wav20s.length);
+  assert.equal(wavCalls[1].opts.includeTimings, false);
+  assert.equal(wavCalls[1].opts.session, "sess-1");
+  assert.equal(wavCalls[1].opts.closeSession, true);
   assert.equal(floatCalls.length, 0);
 
   const wav360s = wavFromSeconds([{ seconds: 360 }]);

@@ -325,8 +325,8 @@ private actor TranscriberEngine {
             defer { ProcessInfo.processInfo.endActivity(activity) }
             let silence = [Float](repeating: 0, count: minimumDecodeSamples)
             switch backend {
-            case .tdt(let manager, _, _):
-                var state = TdtDecoderState.make()
+            case .tdt(let manager, let version, _):
+                var state = TdtDecoderState.make(decoderLayers: version.decoderLayers)
                 _ = try? await manager.transcribe(silence, decoderState: &state, language: nil)
             case .unified(let manager):
                 _ = try? await manager.transcribe(silence)
@@ -356,6 +356,11 @@ private actor TranscriberEngine {
             }
         }
 
+        let backend = self.backend
+        if cacheOnly, case .unified = backend {
+            return Self.emptyTranscriptBody
+        }
+
         let rawSamples = isWavInput ? try extractSamplesFromWav(body) : extractSamplesFromFloat32(body)
         guard !rawSamples.isEmpty else {
             return Self.emptyTranscriptBody
@@ -371,8 +376,12 @@ private actor TranscriberEngine {
             ? rawSamples
             : rawSamples + [Float](repeating: 0, count: minimumDecodeSamples - rawSamples.count)
 
-        let reuseContext = sessionContext(for: sessionId)
-        let backend = self.backend
+        let reuseContext: BatchWindowReuseContext?
+        if case .tdt = backend {
+            reuseContext = sessionContext(for: sessionId)
+        } else {
+            reuseContext = nil
+        }
 
         activeRequests += 1
         defer { activeRequests -= 1 }
@@ -388,7 +397,7 @@ private actor TranscriberEngine {
             func decodeOnce() async throws -> (text: String, timings: [TokenTiming]?) {
                 switch backend {
                 case .tdt(let manager, let version, let supportsLanguageFilter):
-                    var state = TdtDecoderState.make()
+                    var state = TdtDecoderState.make(decoderLayers: version.decoderLayers)
                     let language: Language? =
                         (version == .v3 && supportsLanguageFilter)
                         ? languageHint.flatMap { Language(rawValue: $0) }
@@ -401,6 +410,10 @@ private actor TranscriberEngine {
                     )
                     return (result.text, includeTimings ? result.tokenTimings : nil)
                 case .unified(let manager):
+                    if includeTimings {
+                        let result = try await manager.transcribeWithTimings(samples)
+                        return (result.text, result.tokenTimings)
+                    }
                     let text = try await manager.transcribe(samples)
                     return (text, nil)
                 }
