@@ -458,3 +458,74 @@ test("registerDesktopAgentIpc switches modes with policy checks, renders Guide a
   );
   assert.equal(ipcMain.handlers.size, 0, "zero leaked IPC handlers after dispose()");
 });
+
+test("the picked mode comes back after a restart and an account reset, unless policy blocks it", async () => {
+  let savedMode;
+  let policyBlocked = false;
+  const launch = () => {
+    const ipcMain = createFakeIpcMain();
+    const observer = new DesktopObserver({ platform: "darwin" });
+    const BrowserWindowClass = createFakeOverlayBrowserWindowClass([]);
+    const desktop = registerDesktopAgentIpc({
+      ipcMain,
+      BrowserWindowClass,
+      observer,
+      warmCatalogOnStart: false,
+      getSavedMode: () => savedMode,
+      saveMode: (mode) => {
+        savedMode = mode;
+      },
+      getPolicySnapshot: () => ({
+        success: true,
+        status: "managed",
+        managed: true,
+        policy: {
+          features: {
+            agentEnabled: true,
+            screenContextEnabled: true,
+            desktopControlEnabled: !policyBlocked,
+          },
+        },
+      }),
+    });
+    return {
+      desktop,
+      mode: async () => (await ipcMain.invoke("desktop-agent:get-mode")).mode,
+      pick: (request) => ipcMain.invoke("desktop-agent:set-mode", request),
+    };
+  };
+
+  let app = launch();
+  assert.equal(await app.mode(), "control");
+  for (const mode of ["assist", "guide", "preview", "background", "control"]) {
+    await app.pick({ mode });
+    app.desktop.resetSession();
+    assert.equal(await app.mode(), mode, `${mode} after an account reset`);
+    app.desktop.dispose();
+    app = launch();
+    assert.equal(await app.mode(), mode, `${mode} after a restart`);
+  }
+
+  await app.pick({ mode: "preview", scopedApp: "Notes" });
+  await app.pick({ mode: "bogus" });
+  assert.equal(savedMode, "preview");
+
+  policyBlocked = true;
+  assert.equal((await app.pick({ mode: "control" })).ok, false);
+  assert.equal(await app.mode(), "assist");
+  app.desktop.dispose();
+  app = launch();
+  assert.equal(await app.mode(), "assist");
+  assert.equal(savedMode, "preview", "a policy block doesn't replace the user's choice");
+
+  policyBlocked = false;
+  app.desktop.dispose();
+  app = launch();
+  assert.equal(await app.mode(), "preview");
+  assert.equal(app.desktop.guideOverlay.scopedApp, null);
+
+  savedMode = "not-a-mode";
+  app.desktop.resetSession();
+  assert.equal(await app.mode(), "control");
+  app.desktop.dispose();
+});

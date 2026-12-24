@@ -228,6 +228,8 @@ function registerDesktopAgentIpc({
   isMeetingRecording = () => false,
   getAccountScope = undefined,
   getGeminiApiKey = () => null,
+  getSavedMode = () => null,
+  saveMode = () => {},
   listApps = listRunningUserApps,
   globeKeyManager = null,
   windowsKeyManager = null,
@@ -296,9 +298,17 @@ function registerDesktopAgentIpc({
       observer: desktopObserver,
       killswitch,
     });
-  if (desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked") {
-    guideOverlay.setMode("assist", { scopedApp: null });
-  }
+  // A launch or an account reset must not put someone who picked a hands-off mode
+  // back in Control.
+  const restoreMode = () => {
+    const savedMode = getSavedMode();
+    const mode = VALID_MODES.has(savedMode) ? savedMode : "control";
+    return guideOverlay.setMode(
+      desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked" ? "assist" : mode,
+      { scopedApp: null }
+    );
+  };
+  restoreMode();
   const decisionService = injectedDecisionService || new DecisionService({ completeJson, now });
   const actionRunner =
     injectedActionRunner ||
@@ -706,6 +716,7 @@ function registerDesktopAgentIpc({
     const nextState = guideOverlay.setMode(request?.mode, {
       scopedApp: request?.scopedApp,
     });
+    if (request?.mode !== undefined) saveMode(nextState.mode);
     if (previous.mode !== nextState.mode || previous.scopedApp !== nextState.scopedApp) {
       modeRevision++;
       // Changing just the selected app invalidates pending actions, but the
@@ -1907,9 +1918,7 @@ function registerDesktopAgentIpc({
     forceDisconnectLiveTransport();
     closeRoutinesStore();
     decisionService.clearCache();
-    const defaultMode =
-      desktopPolicyRefusal(getPolicySnapshot()) === "policy_blocked" ? "assist" : "control";
-    const resetState = guideOverlay.setMode(defaultMode, { scopedApp: null });
+    const resetState = restoreMode();
     guideOverlay.destroy();
     broadcastToWindows("desktop-agent:mode-changed", {
       ...resetState,
