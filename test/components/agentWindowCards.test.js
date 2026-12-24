@@ -2065,6 +2065,43 @@ for (const result of ["A fuller introduction.", null]) {
   });
 }
 
+for (const instruction of [
+  "Clean up the highlighted text.",
+  "Paste the cleaned up version of the highlighted text.",
+  "Add emojis to this",
+]) {
+  test(`selected-text natural edit invokes editSelectedText: ${instruction}`, async (t) => {
+    const view = await mountWindow(t);
+    const replacements = [];
+    view.happyWindow.electronAPI.captureSelectedText = async () => ({
+      status: "selected",
+      sessionId: "selection-natural",
+      text: "rough draft text",
+      characterCount: 16,
+    });
+    view.happyWindow.electronAPI.replaceSelectedText = async (...args) => {
+      replacements.push(args);
+      return { success: true };
+    };
+    globalThis.__selectionEdits.result = "Cleaned up text.";
+    await React.act(async () => view.main.handlers.hotkey({ external: true }));
+    await React.act(async () => globalThis.__voice.callbacks.onTranscript(instruction, "submit"));
+    assert.equal(globalThis.__selectionEdits.calls.length, 1, instruction);
+    assert.deepEqual(
+      replacements,
+      [
+        [
+          "selection-natural",
+          "Cleaned up text.",
+          { restoreClipboard: true, allowClipboardFallback: false },
+        ],
+      ],
+      instruction
+    );
+    assert.deepEqual(globalThis.__chat.sent, [], instruction);
+  });
+}
+
 // Use the same final text across requests unless a case needs a specific reply.
 async function spokenResponse(
   t,

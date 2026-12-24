@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   assistantIntent,
+  canEditHighlightedSelection,
   isGuideGuidanceRequest,
   isHandoffFollowUpCancelled,
   isHandoffFollowUpReply,
@@ -405,4 +406,117 @@ test("STT fillers, everyday info/draft leads, non-English placement, demonstrati
   assert.equal(isGuideGuidanceRequest("Comment on fait pour ouvrir les paramètres ?"), true);
   assert.equal(isGuideGuidanceRequest("In Google Chrome how do I open DevTools?"), true);
   assert.equal(isGuideGuidanceRequest("In Visual Studio Code, how do I format a file?"), true);
+});
+
+test("natural English and multilingual selection-edit phrasings resolve to edit without hijacking questions or handoffs", () => {
+  for (const request of [
+    // English clean-up, tightening, paste-edited-selection, and broader target nouns
+    "Clean up the highlighted text.",
+    "Paste the cleaned up version of the highlighted text.",
+    "Insert a shorter version of the selected text",
+    "Please clean this up",
+    "Can you clean up this message?",
+    "Tidy up the selected text",
+    "Fix up this paragraph",
+    "Tighten this up",
+    "Condense this email",
+    "Refine this reply",
+    "Paraphrase this sentence",
+    "Make the highlighted text shorter",
+    "Make this message more casual",
+    "Sound more professional",
+    "Turn the highlighted text into bullet points",
+    // Spanish
+    "Limpia el texto resaltado",
+    "Por favor, limpia este texto",
+    "Puedes mejorar el texto seleccionado?",
+    "Arregla este mensaje",
+    // French
+    "Nettoie le texte surligné",
+    "Peux-tu nettoyer ce texte ?",
+    "S'il te plaît, améliore ce message",
+    "Raccourcis ça",
+    // German
+    "Bereinige den markierten Text",
+    "Bitte verbessere diesen Text",
+    "Kannst du den markierten Text bereinigen?",
+    "Kürze das",
+    // Italian
+    "Pulisci il testo selezionato",
+    "Per favore, migliora questo messaggio",
+    "Sistema questo testo",
+    // Portuguese
+    "Limpe o texto selecionado",
+    "Por favor, melhore esta mensagem",
+    "Deixe isso mais formal",
+    // Russian
+    "Почисти выделенный текст",
+    "Пожалуйста, улучши этот текст",
+    "Сделай это короче",
+    // Ukrainian
+    "Почисть виділений текст",
+    "Будь ласка, покращ цей текст",
+    "Зроби це коротше",
+    // Arabic
+    "نظف النص المحدد",
+    "من فضلك حسن هذا النص",
+    "اختصر هذا",
+    // Japanese (including SOV object-before-verb)
+    "ハイライトしたテキストをきれいにして",
+    "これを修正して",
+    "この文章を整えて",
+    "短くして",
+    // Simplified & Traditional Chinese (including 把-constructions & polite prefixes)
+    "清理一下选中的文本",
+    "请帮我把这段话润色一下",
+    "把這段文字整理一下",
+    "请优化这段内容",
+  ]) {
+    assert.equal(assistantIntent(request), "edit", request);
+  }
+
+  // Questions and app handoffs in those same languages still stay out of edit mode.
+  for (const question of [
+    "How do I clean up this text?",
+    "¿Cómo limpio este texto?",
+    "Comment nettoyer ce texte ?",
+    "Wie bereinige ich diesen Text?",
+    "Как почистить этот текст?",
+    "Як почистити цей текст?",
+    "كيف أنظف هذا النص؟",
+    "どうやってこれをきれいにしますか？",
+    "怎么润色这段话？",
+  ]) {
+    assert.equal(assistantIntent(question), "panel", question);
+    assert.equal(canEditHighlightedSelection(question), false, question);
+  }
+
+  // Creative and other-language edit instructions pass through to editSelectedText
+  // (where the LLM returns null on non-edits), while questions, drafts, handoffs,
+  // desktop commands, and hedged requests stay blocked.
+  for (const allowed of [
+    "Clean up the highlighted text.",
+    "Paste the cleaned up version of the highlighted text.",
+    "Add emojis to this",
+    "Remove the passive voice",
+    "이 텍스트 좀 다듬어줘",
+  ]) {
+    assert.equal(canEditHighlightedSelection(allowed), true, allowed);
+  }
+  for (const blocked of [
+    "What does this mean?",
+    "How do I rewrite this?",
+    "Maybe rewrite this",
+    "Rewrite this or show me first",
+    "Write a thank-you note to my team",
+    "Send this to Slack",
+    "Paste this in Slack",
+    "Write hello in TextEdit",
+    "Open Calculator",
+    "Can you check this? Open Calculator.",
+    "Never mind",
+    "What's on my screen?",
+  ]) {
+    assert.equal(canEditHighlightedSelection(blocked), false, blocked);
+  }
 });

@@ -7,12 +7,30 @@ const GREETING_PREFIX =
 const POLITE_PREFIX = /^(?:please,? )?(?:(?:can|could|would|will) you )?(?:please,? )?/;
 const TRAILING_PLEASE = /(?:,?\s+please)+$/;
 
-const EDIT_COMMAND =
-  /^(?:(?:rewrite|rephrase|revise|edit|replace|correct|fix|polish|improve|shorten|lengthen|expand|elaborate|translate|format|simplify|proofread|reword|change|summarize) (?:this|that|it|(?:the |my )?(?:selection|selected text|highlighted text|typos|grammar|spelling))\b|(?:summarize|shorten|simplify|proofread|polish|rephrase|rewrite) (?:this|that|it)\b|translate (?:(?:this|that|it|the (?:selection|selected text)) )?(?:to|into) \S+|(?:turn|convert) (?:this|that|it|the (?:selection|selected text)) (?:to|into) \S+)/;
-const STYLE_COMMAND =
-  /^make (?:this|it|that|the (?:selection|selected text)) (?:sound )?(?:more |less )?(?:formal|casual|professional|concise|polite|friendly|clear|shorter|longer|clearer|friendlier|warmer|punchier|simpler|brief|briefer|direct|stronger|softer|natural|uppercase|lowercase|title case|bulleted|a list)\b/;
-const LOCALIZED_EDIT_COMMAND =
-  /^(?:(?:corrige|reescribe|reformula|resume|traduce|hazlo|hazla|haz esto|mejora|acorta|simplifica|corrigez|reformulez?|réécris|réécrivez|résumez?|traduisez?|traduis|rends[- ](?:le|la|ça)|korrigiere?|schreib(?:e)? (?:das|dies|es) um|formuliere? (?:das|dies|es) um|übersetze?|fasse? (?:das|dies|es) zusammen|mach(?:e)? (?:das|dies|es)|correggi|riscrivi|riformula|riassumi|traduci|corrija|reescreva|reformule|resuma|traduza|исправь|перепиши|переведи|сократи|виправ|переклади|скороти|صحح|أعد صياغة|ترجم|لخص)(?!\p{L})|修正して|書き直して|翻訳して|要約して|修改|重写|改写|翻译|總結|总结|翻譯)/u;
+const EDIT_TARGET =
+  "(?:this|that|it|(?:the |this |that |my )?(?:selection|selected text|highlighted text|text|message|email|reply|paragraph|sentence|sentences|note|draft|line|lines|copy|typos|grammar|spelling|punctuation|tone))";
+const SELECTION_EDIT_NOUN =
+  "(?:(?:the |this |that |my )?(?:selection|selected text|highlighted text)|of (?:this|that|it))";
+const EDIT_COMMAND = new RegExp(
+  `^(?:(?:rewrite|rephrase|revise|edit|replace|correct|fix|polish|improve|shorten|lengthen|expand|elaborate|translate|format|reformat|simplify|proofread|reword|change|summarize|tighten|trim|condense|refine|paraphrase|reorganize|restructure|capitalize|clean up|tidy up|fix up|touch up|spruce up|tighten up|grammar[- ]check|spell[- ]check) ${EDIT_TARGET}\\b|(?:clean|tidy|fix|touch|spruce|tighten) (?:this|that|it) up\\b|(?:paste|insert|put|swap|use) .+\\b${SELECTION_EDIT_NOUN}\\b|(?:summarize|shorten|simplify|proofread|polish|rephrase|rewrite|tighten|trim|condense|refine|paraphrase|reformat) (?:this|that|it)\\b|translate (?:${EDIT_TARGET} )?(?:to|into) \\S+|(?:turn|convert) ${EDIT_TARGET} (?:to|into) \\S+)`
+);
+const STYLE_ADJECTIVES =
+  "(?:formal|casual|professional|concise|polite|friendly|clear|shorter|longer|clearer|friendlier|warmer|punchier|simpler|brief|briefer|direct|stronger|softer|natural|readable|crisp|clean|cleaner|tighter|smoother|polished|better|short|long|simple|plain|uppercase|lowercase|title case|bulleted|a list|bullet points)";
+const STYLE_COMMAND = new RegExp(
+  `^(?:make ${EDIT_TARGET} (?:sound )?(?:more |less )?${STYLE_ADJECTIVES}|sound (?:more |less )?${STYLE_ADJECTIVES})\\b`
+);
+const LOCALIZED_EDIT_POLITE =
+  "(?:(?:por favor|per favore|bitte|пожалуйста|будь ласка|s['’]il (?:vous|te) pla[iî]t|من فضلك|لو سمحت)[،,]?\\s+|(?:puedes|podr[ií]as|peux-tu|pouvez-vous|pourrais-tu|pourriez-vous|puoi|potresti|pode|podes|poderia|voc[eê] pode|можешь|можете|можеш|هل يمكنك|ممكن)\\s+)*";
+const LOCALIZED_DE_MODAL_EDIT =
+  "(?:kannst du|können sie|könntest du|könnten sie) (?:bitte )?(?:das|dies|es|(?:den |diesen |meinen )?(?:markierten |ausgewählten )?(?:text|absatz|satz|entwurf|nachricht|e-mail)) .{0,40}(?:bereinigen|säubern|aufräumen|korrigieren|verbessern|überarbeiten|umschreiben|umformulieren|übersetzen|zusammenfassen|kürzen|vereinfachen|formatieren|polieren|glätten|machen)$";
+const LOCALIZED_JA_PREFIX =
+  "(?:(?:お願いします[、,]?|ちょっと)\\s*)?(?:(?:これを|それを|この(?:テキスト|文章|メッセージ|メール)?を|(?:選択|ハイライト)した(?:テキスト|部分|文章)を)\\s*)?";
+const LOCALIZED_ZH_PREFIX =
+  "(?:(?:请|請|麻烦|麻煩)?(?:帮我|幫我)?(?:把(?:这|這|那|选中|選中|高亮|上述).{0,12})?)";
+const LOCALIZED_EDIT_COMMAND = new RegExp(
+  `^(?:${LOCALIZED_EDIT_POLITE}(?:(?:limpia(?:r|lo|la)?|arregla(?:r|lo|la)?|pule|pulir|corrige|corregir|reescribe|reescribir|reformula(?:r)?|resume|resumir|traduce|traducir|haz(?:lo|la| esto| eso)|mejora(?:r|lo|la)?|acorta(?:r|lo|la)?|simplifica(?:r|lo|la)?|formatea(?:r|lo|la)?|ordena(?:r|lo|la)?|refina(?:r|lo|la)?|edita(?:r|lo|la)?|revisa(?:r|lo|la)?|cambia(?:r|lo|la)?|convierte|netto(?:ie|yez|yer)|corrige(?:z|r)?|reformule(?:z|r)?|réécris|réécrivez|réécrire|résume(?:z|r)?|traduis(?:ez)?|traduire|rend(?:s|ez)[- ](?:le|la|ça|ce|cette|le texte)|améliore(?:z|r)?|peaufine(?:z|r)?|raccourcis(?:sez)?|raccourcir|simplifie(?:z|r)?|formate(?:z|r)?|édite(?:z|r)?|modifie(?:z|r)?|mets[- ](?:le|la|ça) en forme|remets en forme|bereinige(?:n)?|säubere(?:n)?|räume? (?:das|dies|es|den .{0,30}text) auf|korrigiere(?:n)?|verbessere(?:n)?|überarbeite(?:n)?|schreib(?:e|en)? (?:das|dies|es|den .{0,30}text) um|formuliere? (?:das|dies|es|den .{0,30}text) um|übersetze(?:n)?|fasse? (?:das|dies|es|den .{0,30}text) zusammen|kürze(?:n)?|vereinfache(?:n)?|formatiere(?:n)?|poliere(?:n)?|glätte(?:n)?|mach(?:e|en)? (?:das|dies|es|den .{0,30}text)|pulisci|pulire|sistema(?:re)?|correggi|correggere|migliora(?:re)?|riscrivi|riscrivere|riformula(?:re)?|riassumi|riassumere|traduci|tradurre|accorcia(?:re)?|semplifica(?:re)?|formatta(?:re)?|rifinisci|rendi(?:lo|la)?|limpe|limpa|limpar|corrija|corrigir|melhore|melhora|melhorar|reescreva|reescreve|reescrever|reformule|reformular|resuma|resumir|traduza|traduz|traduzir|encurte|encurta|simplifique|simplifica|formate|formata|edite|edita|revise|revisa|deixe|deixa|torne|torna|почисти(?:ть)?|очисти(?:ть)?|причеши|поправь|исправь(?:те)?|исправить|улучши(?:те|ть)?|перепиши(?:те)?|переписать|переформулируй(?:те)?|переведи(?:те)?|перевести|сократи(?:те|ть)?|упрости(?:те|ть)?|отредактируй(?:те)?|отформатируй(?:те)?|сделай(?:те)? (?:это|текст|выделенный)|почисть(?:те)?|очисть(?:те)?|виправ(?:те)?|виправити|покращ(?:те|ити)?|поліпш(?:те|ити)?|перепиш(?:и|іть|ати)|переформулюй(?:те)?|переклад(?:и|іть|ати)|скорот(?:и|іть|ити)|спрост(?:и|іть|ити)|відредагуй(?:те)?|відформатуй(?:те)?|зроб(?:и|іть) (?:це|текст|виділений)|نظف|نقح|رتب|نسق|صحح|حسّن|حسن|عدّل|عدل|أعد صياغة|اعد صياغة|أعد كتابة|اعد كتابة|ترجم|لخّص|لخص|اختصر|بسّط|بسط|اجعل)(?!\\p{L})|${LOCALIZED_DE_MODAL_EDIT})|${LOCALIZED_JA_PREFIX}(?:きれいにして|綺麗にして|整えて|整形して|ブラッシュアップ|校正して|修正して|直して|書き直して|言い換えて|リライト|短くして|簡潔にして|わかりやすく|分かりやすく|丁寧に|カジュアルに|翻訳して|訳して|要約して|まとめて)|${LOCALIZED_ZH_PREFIX}(?:清理|整理|润色|潤色|优化|優化|修饰|修飾|校对|校對|精简|精簡|缩短|縮短|简化|簡化|格式化|排版|修改|修正|改写|改寫|重写|重寫|翻译|翻譯|总结|總結|改得更|变得更|變得更))`,
+  "u"
+);
 
 const DESTINATION =
   /(?:^| )(?:here|at (?:the |my |this )?(?:cursor|caret|insertion point)|(?:in|into) (?:this|the (?:current|focused|active)) (?:field|text box|box|document|input|composer|editor|email|message|note|chat))$/;
@@ -128,7 +146,7 @@ function normalizeBase(transcript: string): { request: string; hadPolitePrefix: 
   const cleaned = transcript.trim().toLowerCase().replace(/\s+/g, " ").replace(GREETING_PREFIX, "");
   const withoutPolite = cleaned.replace(POLITE_PREFIX, "");
   return {
-    request: withoutPolite.replace(/[.!?？؟。]+$/u, ""),
+    request: withoutPolite.replace(/\s*[.!?？؟。]+$/u, ""),
     hadPolitePrefix: withoutPolite !== cleaned,
   };
 }
@@ -322,6 +340,34 @@ export function isHandoffFollowUpReply(transcript: string): boolean {
     return /^(?:don['’]t|do not)\b/.test(request) && !/[?？؟]$/.test(transcript.trim());
   }
   return false;
+}
+
+/**
+ * True when an external highlighted selection may be sent to `editSelectedText`,
+ * letting the LLM decide whether to return replacement text or fall back (`null`)
+ * to the chat panel. Blocks clear questions, drafts, app handoffs, desktop
+ * actions, and hedged/refused edit requests.
+ */
+export function canEditHighlightedSelection(transcript: string): boolean {
+  const intent = assistantIntent(transcript);
+  if (intent === "edit") return true;
+  if (intent !== "other") return false;
+  if (requestedAppHandoff(transcript)) return false;
+  const { request } = normalizeBase(transcript);
+  if (
+    !request ||
+    DIRECT_ACTION_LEAD.test(request) ||
+    SCREEN_OR_ROUTINE_QUERY.test(request) ||
+    COMPOUND_DESKTOP_COMMAND.test(request) ||
+    HANDOFF_FOLLOWUP_CANCEL.test(request)
+  ) {
+    return false;
+  }
+  const frame = stripQuotedOrColonPayload(request);
+  if (EXTERNAL_TARGET_CLAUSE.test(frame) && !DESTINATION.test(frame.replace(TRAILING_PLEASE, ""))) {
+    return false;
+  }
+  return !EDIT_AMBIGUOUS.test(frame);
 }
 
 // Only a direct instruction in the transcript can authorize a write. In
