@@ -22,7 +22,7 @@ const FALLBACK_HOTKEYS = ["F8", "F9", "Control+Shift+Space"];
 const DEFAULT_HOTKEY = "Control+Super";
 
 // Dictation has a dedicated native path because it also supports push-to-talk.
-const LINUX_NATIVE_TAP_SLOTS = new Set(["meeting", "voiceAgent", "translation"]);
+const LINUX_NATIVE_TAP_SLOTS = new Set(["meeting", "voiceAgent", "translation", "annotate"]);
 function isLinuxNativeTapSlot(slotName) {
   return LINUX_NATIVE_TAP_SLOTS.has(slotName) || isTransformSlot(slotName);
 }
@@ -33,6 +33,7 @@ const SLOT_LABEL_KEYS = {
   voiceAgent: "settingsPage.general.voiceAgentHotkey.title",
   translation: "settingsPage.general.translationHotkey.title",
   meeting: "settingsPage.general.meetingHotkey.title",
+  annotate: "settingsPage.general.annotateHotkey.title",
 };
 
 // KDE registration failure reasons — reuse existing i18n keys
@@ -840,6 +841,24 @@ class HotkeyManager extends EventEmitter {
       this.notifyActiveHotkey(slot.hotkeys.join(","));
     }
     return slot.hotkeys.join(",") || null;
+  }
+
+  // Drop listener-only bindings from non-dictation slots when Windows blocks
+  // the key listener, keeping any globalShortcut alternates without overwriting
+  // saved settings. The consolidated listenerBlocked notice covers the session.
+  dropUnavailableWindowsListenerSlots() {
+    for (const [slotName, slot] of this.slots) {
+      if (slotName === "dictation" || slotName === "cancel") continue;
+      const unavailableHotkeys = slot.hotkeys.filter((_hotkey, index) => !slot.accelerators[index]);
+      if (unavailableHotkeys.length === 0) continue;
+
+      slot.hotkeys = slot.hotkeys.filter((_hotkey, index) => slot.accelerators[index]);
+      slot.accelerators = slot.accelerators.filter(Boolean);
+      debugLogger.warn(
+        `[HotkeyManager] Dropped Windows listener-only shortcuts for slot "${slotName}"`,
+        { dropped: unavailableHotkeys, remaining: slot.hotkeys }
+      );
+    }
   }
 
   async setActivationMode(mode) {

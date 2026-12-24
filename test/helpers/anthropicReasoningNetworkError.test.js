@@ -227,7 +227,10 @@ for (const [model, disableThinking, expected] of [
   ["claude-sonnet-5", true, { type: "disabled" }],
   ["claude-sonnet-5-5", false, undefined],
   ["claude-haiku-5-5", undefined, undefined],
-  // Opus 5.5 rejects any way of turning thinking off.
+  // Sonnet 5.6 rejects the "between_tools" that Sonnet 5.5 takes.
+  ["claude-sonnet-5-6", true, undefined],
+  // Opus 5.5 and 5.6 reject any way of turning thinking off.
+  ["claude-opus-5-6", true, undefined],
   ["claude-opus-5-5", true, undefined],
   // Older models don't think unless asked.
   ["claude-opus-4-8", true, undefined],

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "../lib/utils";
 
 function isKeyboardFocus(target: EventTarget): boolean {
   try {
@@ -13,9 +14,10 @@ function isKeyboardFocus(target: EventTarget): boolean {
 interface TooltipProps {
   children: React.ReactNode;
   content: string;
+  className?: string;
 }
 
-export const Tooltip = ({ children, content }: TooltipProps) => {
+export const Tooltip = ({ children, content, className }: TooltipProps) => {
   const [isVisible, setIsVisible] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -57,7 +59,7 @@ export const Tooltip = ({ children, content }: TooltipProps) => {
     <>
       <div
         ref={triggerRef}
-        className="relative inline-flex"
+        className={cn("relative inline-flex", className)}
         onMouseEnter={() => setIsVisible(true)}
         onMouseLeave={() => setIsVisible(false)}
         // Keyboard focus only: the focus a dialog or menu hands back when it

@@ -396,6 +396,11 @@ export function runMigrations(): void {
   addColumnIfMissing('notes', 'cloud_updated_at', 'TEXT');
   addColumnIfMissing('notes', 'conflict_server_note', 'TEXT');
   addColumnIfMissing('notes', 'left_team', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('notes', 'push_attempts', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('notes', 'push_retry_at', 'TEXT');
+  addColumnIfMissing('notes', 'recording_started_at', 'INTEGER');
+  addColumnIfMissing('notes', 'summary_status', 'TEXT');
+  addColumnIfMissing('transcript_segments', 'untimed', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('dictionary_entries', 'shared_at', 'TEXT');
   addColumnIfMissing('dictionary_entries', 'shared_at_cleared', 'INTEGER NOT NULL DEFAULT 0');
   // Coming up leaves out Focus time, Out of office and free blocks. Rows synced before these were
@@ -438,6 +443,12 @@ export function runMigrations(): void {
   );
   tryAlter('CREATE INDEX IF NOT EXISTS idx_segments_note ON transcript_segments(note_id)');
   tryAlter('CREATE INDEX IF NOT EXISTS idx_speakers_note ON speakers(note_id)');
+  // Each note's transcript as one text, for search. Trigrams let a LIKE find any part of a word,
+  // as search already does in titles and text, and detail=none keeps the index a fraction of the
+  // text's size. Not tryAlter: without this table every transcript write would fail.
+  rawDb.execSync(
+    "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(transcript_text, tokenize='trigram', detail=none)",
+  );
   tryAlter(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_speaker_profiles_owner ON speaker_profiles(is_owner) WHERE is_owner = 1',
   );

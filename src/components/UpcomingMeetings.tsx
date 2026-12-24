@@ -34,6 +34,7 @@ interface UpcomingMeetingsProps {
   events: CalendarEvent[];
   isLoading: boolean;
   isConnected: boolean;
+  mcalNeedsReconnect?: boolean;
   onConnectCalendar: () => void;
 }
 
@@ -403,6 +404,7 @@ export default function UpcomingMeetings({
   events,
   isLoading,
   isConnected,
+  mcalNeedsReconnect = false,
   onConnectCalendar,
 }: UpcomingMeetingsProps) {
   const { t } = useTranslation();
@@ -420,6 +422,27 @@ export default function UpcomingMeetings({
 
   return (
     <div>
+      {!isLoading && isConnected && mcalNeedsReconnect && (
+        <div
+          className={cn(
+            CARD_SURFACE_CLASS,
+            "mb-2.5 flex items-center justify-between gap-3 px-3.5 py-2.5"
+          )}
+        >
+          <p role="status" className="text-xs text-red min-w-0 flex-1" dir="auto">
+            {t("integrations.microsoftCalendar.needsReconnect")}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={onConnectCalendar}
+            className="h-7 shrink-0 px-2.5 text-xs"
+          >
+            {t("integrations.microsoftCalendar.reconnect")}
+          </Button>
+        </div>
+      )}
+
       {/* Loading state */}
       {isLoading && (
         <div className="flex items-center justify-center gap-2 py-6">

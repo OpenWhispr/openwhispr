@@ -470,15 +470,17 @@ test("a cancelled streaming recording ends its spool", async (t) => {
   assert.equal(spool.finished, true);
 });
 
-test("a streaming start cancelled while the mic opens, then failing, ends its spool", async (t) => {
+async function cancelDuringStartup(t, duringMicOpen) {
   const { createManager } = await load(t);
   const spool = fakeSpool("streaming");
-  globalThis.__interruptedSpools = { start: () => spool };
-  const micOpen = deferred();
-  let micOpenStarted = false;
+  const startSpool = t.mock.fn(() => spool);
+  globalThis.__interruptedSpools = { start: startSpool };
+  const pending = deferred();
+  const resume = deferred();
+  const stop = t.mock.fn();
   const stream = {
     getAudioTracks: () => [{ getSettings: () => ({}) }],
-    getTracks: () => [{ stop() {} }],
+    getTracks: () => [{ stop }],
   };
   const manager = createManager({
     isRecording: false,
@@ -503,11 +505,16 @@ test("a streaming start cancelled while the mic opens, then failing, ends its sp
     isRecordingAllowedByPolicy: () => true,
     getAudioConstraints: async () => ({}),
     _acquireCaptureStream: async () => {
-      micOpenStarted = true;
-      return micOpen.promise;
+      if (duringMicOpen) {
+        pending.resolve();
+        await resume.promise;
+      }
+      return stream;
     },
     startStreamingFallbackRecorder() {},
     getOrCreateAudioContext: async () => {
+      pending.resolve();
+      await resume.promise;
       throw new Error("audio device unavailable");
     },
     getStreamingProvider: () => ({ stop: async () => ({ success: true }) }),
@@ -519,13 +526,24 @@ test("a streaming start cancelled while the mic opens, then failing, ends its sp
   });
 
   const start = manager.startStreamingRecording();
-  while (!micOpenStarted) await tick();
+  await pending.promise;
   const cancel = manager.cancelStreamingRecording();
-  micOpen.resolve(stream);
+  resume.resolve();
 
   assert.deepEqual(await Promise.all([start, cancel]), [false, true]);
-  assert.equal(spool.finished, true);
+  assert.equal(stop.mock.callCount(), 1);
   assert.equal(manager._recordingSpool, null);
+  return { startSpool, spool };
+}
+
+test("a streaming start cancelled while the mic opens never starts a spool", async (t) => {
+  const { startSpool } = await cancelDuringStartup(t, true);
+  assert.equal(startSpool.mock.callCount(), 0);
+});
+
+test("a streaming start cancelled during audio setup ends its spool even if setup fails", async (t) => {
+  const { spool } = await cancelDuringStartup(t, false);
+  assert.equal(spool.finished, true);
 });
 
 test("cleanupStreaming, which ends every other failed streaming start, ends the spool", async (t) => {

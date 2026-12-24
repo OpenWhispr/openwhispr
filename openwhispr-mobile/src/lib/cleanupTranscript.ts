@@ -47,6 +47,10 @@ interface CleanupOptions
   requireProvider?: boolean;
   onSkipped?: (reason: string) => void;
   tone?: KeyboardTone;
+  customStyle?: string;
+  fromStyleRule?: boolean;
+  /** Optional language override from an active style rule; null forces auto-detect. */
+  language?: string | null;
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
 }
@@ -194,7 +198,8 @@ export async function cleanupTranscript(
   // which would then be inserted as a phantom transcript.
   if (!rawText.trim()) return rawText;
 
-  const preferred = cfg?.preferredLanguage;
+  const preferred =
+    options.language !== undefined ? (options.language ?? undefined) : cfg?.preferredLanguage;
   const lang = preferred && preferred !== 'auto' ? preferred : undefined;
   const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? false);
   let dictionary = splitLlmDictionary(hintTiers);
@@ -257,6 +262,8 @@ export async function cleanupTranscript(
     // so openwhispr-api uses the default English base prompt.
     language: lang,
     tone: options.tone,
+    ...(options.customStyle ? { customStyle: options.customStyle } : {}),
+    ...(options.fromStyleRule ? { fromStyleRule: true } : {}),
     agentName,
     customPrompt: getActiveCustomCleanupPrompt(),
   };

@@ -1,5 +1,6 @@
 import { DEFAULT_CLEANUP_PROMPT } from '@/config/prompts/registry';
 import languageRegistry from '@/config/languageRegistry.json';
+import { formatCustomStyleCleanupBlock } from '@/lib/keyboardStyleRules';
 import { TONE_INSTRUCTIONS, TONE_PRIORITY_INSTRUCTION } from '@/services/agent/composerPrompt';
 import { sharedDictionaryHint } from '@/lib/sharedDictionaryHints';
 import type { ReasoningRequest } from '@/types';
@@ -50,7 +51,10 @@ function languageInstruction(language: string | undefined): string | undefined {
 
 export function appendCleanupPromptSuffixes(
   basePrompt: string,
-  request: Pick<ReasoningRequest, 'language' | 'customDictionary' | 'sharedDictionary' | 'tone'>,
+  request: Pick<
+    ReasoningRequest,
+    'language' | 'customDictionary' | 'sharedDictionary' | 'tone' | 'customStyle'
+  >,
   hasCustomPrompt: boolean,
 ): string {
   const parts = [basePrompt];
@@ -60,17 +64,27 @@ export function appendCleanupPromptSuffixes(
   if (words.length) parts.push(DICTIONARY_PREFIX + words.join(', '));
   const shared = request.sharedDictionary?.map((word) => word.trim()).filter(Boolean) ?? [];
   if (shared.length) parts.push(sharedDictionaryHint(shared));
-  // A custom cleanup prompt is the user's own instruction, which the tone's
-  // priority sentence would override; the server skips the tone the same way.
-  const tone = !hasCustomPrompt && request.tone ? TONE_INSTRUCTIONS[request.tone] : undefined;
-  if (tone) parts.push(`${tone} ${TONE_PRIORITY_INSTRUCTION}`);
+  const customStyle = request.customStyle?.trim();
+  if (customStyle) {
+    parts.push(formatCustomStyleCleanupBlock(customStyle));
+  } else {
+    // A custom cleanup prompt is the user's own instruction, which the tone's
+    // priority sentence would override; the server skips the tone the same way.
+    const tone = !hasCustomPrompt && request.tone ? TONE_INSTRUCTIONS[request.tone] : undefined;
+    if (tone) parts.push(`${tone} ${TONE_PRIORITY_INSTRUCTION}`);
+  }
   return parts.join('\n\n');
 }
 
 export function buildProviderPrompt(request: ReasoningRequest): ProviderPrompt {
   if (request.systemPrompt) return { systemPrompt: request.systemPrompt, text: request.text };
   const agentName = request.agentName?.trim() ?? '';
-  const customPrompt = request.customPrompt?.trim() ? request.customPrompt : undefined;
+  const hasExplicitRuleStyle = Boolean(
+    request.customStyle?.trim() ||
+      (request.fromStyleRule && request.tone && request.tone !== 'default'),
+  );
+  const customPrompt =
+    !hasExplicitRuleStyle && request.customPrompt?.trim() ? request.customPrompt : undefined;
   const template = customPrompt ?? DEFAULT_CLEANUP_PROMPT;
   const basePrompt = template.replace(/\{\{agentName\}\}/g, (): string => agentName);
   return {

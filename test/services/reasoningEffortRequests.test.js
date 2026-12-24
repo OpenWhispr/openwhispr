@@ -23,6 +23,19 @@ test("picker: offered for a registry model even with the toggle at its default",
   assert.equal(selectableReasoningEffort("openai", "gpt-4.1", {}), null);
 });
 
+test("picker: GPT-6.3 Astra offers max on OpenAI Responses but not Custom chat", async () => {
+  const { selectableReasoningEffort } = await import("../../src/services/ai/chatRequestBody.ts");
+  const model = "gpt-6.3-astra";
+
+  assert.deepEqual(selectableReasoningEffort("openai", model, { disableThinking: true }), {
+    options: ["low", "medium", "high", "xhigh", "max"],
+    defaultValue: "medium",
+  });
+  assert.deepEqual(selectableReasoningEffort("custom", model, { disableThinking: false }), {
+    options: ["low", "medium", "high", "xhigh"],
+  });
+});
+
 test("picker: hidden for a Custom model while thinking is disabled", async () => {
   const { selectableReasoningEffort } = await import("../../src/services/ai/chatRequestBody.ts");
 

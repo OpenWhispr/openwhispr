@@ -6,6 +6,10 @@ const path = require("node:path");
 const Module = require("node:module");
 const { needsSymlinks } = require("./harness/symlinks");
 
+const needsPosixModes = {
+  skip: process.platform === "win32" ? "Windows has no POSIX file modes" : needsSymlinks.skip,
+};
+
 const load = Module._load;
 let Manager;
 Module._load = function (request, parent, isMain) {
@@ -90,7 +94,7 @@ for (const [name, staleLoader] of [
 
 test(
   "replaces the main config atomically through a symlink, preserving its target mode",
-  needsSymlinks,
+  needsPosixModes,
   () =>
     fixture((manager, config, dir) => {
       const target = path.join(dir, "chezmoi-source.lua");
@@ -205,7 +209,7 @@ test("does not break a hard-linked config when a load directive is missing", () 
 
 test(
   "repeating persistence leaves both an existing loader and unchanged managed binds untouched",
-  needsSymlinks,
+  needsPosixModes,
   () =>
     fixture((manager, config, dir) => {
       fs.writeFileSync(config.path, `pcall(dofile,${JSON.stringify(config.bindsPath)})\n`);

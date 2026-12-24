@@ -111,35 +111,70 @@ private enum AudioTranscoder {
     return ["uri": outputUrl.absoluteString, "durationMs": durationMs]
   }
 
+  // Each chunk is at most segmentSeconds long and ends in a pause where one is near (see
+  // SilenceChunker), so `bounds` reports where on the recording each chunk really starts.
   static func splitToChunks(inputUri: String, segmentSeconds: Int) throws -> [String: Any] {
     guard segmentSeconds > 0 else {
       throw AudioToolsError.conversionFailed("segmentSeconds must be positive")
     }
     let inputUrl = try resolveExistingFile(inputUri)
-    let segmentFrames = AVAudioFramePosition(Double(segmentSeconds) * targetSampleRate)
+    guard
+      let chunkFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: targetSampleRate,
+        channels: 1,
+        interleaved: false
+      )
+    else {
+      throw AudioToolsError.conversionFailed("could not create mono audio format")
+    }
 
     let batchId = UUID().uuidString
     var chunkUris: [String] = []
     var currentFile: AVAudioFile?
-    var framesInCurrent: AVAudioFramePosition = 0
-    var totalFrames: AVAudioFramePosition = 0
+    var chunker = SilenceChunker(
+      maxFrames: Int(Double(segmentSeconds) * targetSampleRate),
+      sampleRate: Int(targetSampleRate)
+    )
+
+    let write: (UnsafeBufferPointer<Float>) throws -> Void = { samples in
+      guard let source = samples.baseAddress, !samples.isEmpty else { return }
+      if currentFile == nil {
+        let chunkUrl = makeTempUrl(
+          suffix: "\(batchId)_chunk-\(String(format: "%03d", chunkUris.count))",
+          fileExtension: "wav"
+        )
+        chunkUris.append(chunkUrl.absoluteString)
+        currentFile = try AVAudioFile(forWriting: chunkUrl, settings: wavSettings)
+      }
+      guard
+        let buffer = AVAudioPCMBuffer(
+          pcmFormat: chunkFormat,
+          frameCapacity: AVAudioFrameCount(samples.count)
+        ),
+        let destination = buffer.floatChannelData?[0]
+      else {
+        throw AudioToolsError.conversionFailed("could not allocate chunk buffer")
+      }
+      destination.update(from: source, count: samples.count)
+      buffer.frameLength = AVAudioFrameCount(samples.count)
+      try currentFile?.write(from: buffer)
+    }
 
     do {
       try decodeToMonoFloat(inputUrl: inputUrl) { buffer in
-        if currentFile == nil || framesInCurrent >= segmentFrames {
-          let chunkUrl = makeTempUrl(
-            suffix: "\(batchId)_chunk-\(String(format: "%03d", chunkUris.count))",
-            fileExtension: "wav"
-          )
-          chunkUris.append(chunkUrl.absoluteString)
-          currentFile = try AVAudioFile(forWriting: chunkUrl, settings: wavSettings)
-          framesInCurrent = 0
+        guard let channel = buffer.floatChannelData?[0] else {
+          throw AudioToolsError.conversionFailed("missing float channel data")
         }
-        try currentFile?.write(from: buffer)
-        framesInCurrent += AVAudioFramePosition(buffer.frameLength)
-        totalFrames += AVAudioFramePosition(buffer.frameLength)
+        try chunker.append(
+          UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)),
+          write: write,
+          // Releasing the file finalizes the chunk before it is uploaded.
+          endChunk: { currentFile = nil }
+        )
       }
-      currentFile = nil  // finalize the last chunk before it is uploaded
+      try chunker.finish(write: write)
+      currentFile = nil
     } catch {
       currentFile = nil
       for chunkUri in chunkUris {
@@ -150,8 +185,12 @@ private enum AudioTranscoder {
       throw error
     }
 
-    let durationMs = Int(Double(totalFrames) / targetSampleRate * 1000)
-    return ["chunks": chunkUris, "durationMs": durationMs]
+    let milliseconds = { (frames: Int) in Int(Double(frames) / targetSampleRate * 1000) }
+    let bounds = chunker.chunks.map { chunk in
+      ["startMs": milliseconds(chunk.startFrame), "durationMs": milliseconds(chunk.frameCount)]
+    }
+    let totalFrames = chunker.chunks.last.map { $0.startFrame + $0.frameCount } ?? 0
+    return ["chunks": chunkUris, "bounds": bounds, "durationMs": milliseconds(totalFrames)]
   }
 
   // Decodes any AVFoundation-readable file or Ogg-Opus stream into 16kHz mono float32 buffers,

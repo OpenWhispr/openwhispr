@@ -23,13 +23,31 @@ function ensureDir(dirPath) {
 function verifyBinaryArch(binaryPath, expectedArch) {
   try {
     const fd = fs.openSync(binaryPath, "r");
-    const header = Buffer.alloc(8);
-    fs.readSync(fd, header, 0, 8, 0);
+    const header = Buffer.alloc(168);
+    const bytesRead = fs.readSync(fd, header, 0, header.length, 0);
     fs.closeSync(fd);
+    if (bytesRead < 8) return false;
+
+    const magicBE = header.readUInt32BE(0);
+    if (magicBE === 0xcafebabe) {
+      const sliceCount = Math.min(8, header.readUInt32BE(4));
+      const slices = new Set();
+      for (let i = 0; i < sliceCount && 8 + (i + 1) * 20 <= bytesRead; i += 1) {
+        slices.add(header.readInt32BE(8 + i * 20));
+      }
+      if (expectedArch === "universal") {
+        return slices.has(ARCH_CPU_TYPE.arm64) && slices.has(ARCH_CPU_TYPE.x64);
+      }
+      const expectedCpu = ARCH_CPU_TYPE[expectedArch];
+      return Boolean(expectedCpu && slices.has(expectedCpu));
+    }
+
+    if (expectedArch === "universal") {
+      return false;
+    }
 
     const magic = header.readUInt32LE(0);
     if (magic !== 0xfeedfacf) {
-      // Not a 64-bit Mach-O
       return false;
     }
     const cpuType = header.readInt32LE(4);
@@ -40,25 +58,39 @@ function verifyBinaryArch(binaryPath, expectedArch) {
   }
 }
 
+function resolveTargetTable(minMacosVersion) {
+  if (!minMacosVersion) return ARCH_TO_TARGET;
+  return {
+    arm64: `arm64-apple-macosx${minMacosVersion}`,
+    x64: `x86_64-apple-macosx${minMacosVersion}`,
+  };
+}
+
 // Shared build flow for the macOS Swift helper binaries (mic listener, globe
-// listener, text monitor, calendar listener). Compiles resources/<sourceName>
-// to resources/bin/<binaryName> for the target arch, skipping the build when
-// the binary is up to date (mtime + source hash + arch check). Exits the
-// process on failure, matching the original standalone scripts.
-// linkerInfoPlist embeds the given plist as a __TEXT,__info_plist section so
-// unbundled binaries can carry a bundle id and privacy usage strings.
-function buildMacosSwiftBinary({ label, sourceName, binaryName, frameworks = [], linkerInfoPlist }) {
+// listener, text monitor, calendar listener, app launcher, desktop agent).
+// Compiles resources/<sourceName> to resources/bin/<binaryName> for the target
+// arch (`arm64`, `x64`, or `universal` via `lipo -create`), skipping the build
+// when the binary is up to date (mtime + source hash + arch check).
+function buildMacosSwiftBinary({
+  label,
+  sourceName,
+  binaryName,
+  frameworks = [],
+  linkerInfoPlist,
+  minMacosVersion,
+}) {
   if (process.platform !== "darwin") {
     process.exit(0);
   }
 
-  // Support cross-compilation via --arch flag or TARGET_ARCH env var
   const archIndex = process.argv.indexOf("--arch");
   const targetArch =
     (archIndex !== -1 && process.argv[archIndex + 1]) || process.env.TARGET_ARCH || process.arch;
 
-  const swiftTarget = ARCH_TO_TARGET[targetArch];
-  if (!swiftTarget) {
+  const targetTable = resolveTargetTable(minMacosVersion);
+  const isUniversal = targetArch === "universal";
+  const swiftTarget = isUniversal ? null : targetTable[targetArch];
+  if (!isUniversal && !swiftTarget) {
     console.error(`[${label}] Unsupported architecture: ${targetArch}`);
     process.exit(1);
   }
@@ -146,30 +178,74 @@ function buildMacosSwiftBinary({ label, sourceName, binaryName, frameworks = [],
   }
 
   const infoPlistArgs = linkerInfoPlist
-    ? ["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", linkerInfoPlist]
+    ? [
+        "-Xlinker",
+        "-sectcreate",
+        "-Xlinker",
+        "__TEXT",
+        "-Xlinker",
+        "__info_plist",
+        "-Xlinker",
+        linkerInfoPlist,
+      ]
     : [];
-  const compileArgs = [
-    swiftSource,
-    "-O",
-    "-target",
-    swiftTarget,
-    "-module-cache-path",
-    moduleCacheDir,
-    "-o",
-    outputBinary,
-    ...infoPlistArgs,
-    ...frameworks.flatMap((framework) => ["-framework", framework]),
-  ];
+  const frameworkArgs = frameworks.flatMap((framework) => ["-framework", framework]);
 
-  let result = attemptCompile("xcrun", ["swiftc", ...compileArgs]);
-
-  if (result.status !== 0) {
-    result = attemptCompile("swiftc", compileArgs);
+  function compileSingleSlice(sliceTarget, sliceOutput) {
+    const compileArgs = [
+      swiftSource,
+      "-O",
+      "-target",
+      sliceTarget,
+      "-module-cache-path",
+      moduleCacheDir,
+      "-o",
+      sliceOutput,
+      ...infoPlistArgs,
+      ...frameworkArgs,
+    ];
+    let res = attemptCompile("xcrun", ["swiftc", ...compileArgs]);
+    if (res.status !== 0) {
+      res = attemptCompile("swiftc", compileArgs);
+    }
+    return res;
   }
 
-  if (result.status !== 0) {
-    console.error(`[${label}] Failed to compile ${binaryName} binary.`);
-    process.exit(result.status ?? 1);
+  if (isUniversal) {
+    const armOut = `${outputBinary}.arm64.tmp`;
+    const x64Out = `${outputBinary}.x64.tmp`;
+    try {
+      const armRes = compileSingleSlice(targetTable.arm64, armOut);
+      if (armRes.status !== 0) {
+        console.error(`[${label}] Failed to compile arm64 slice for ${binaryName}.`);
+        process.exit(armRes.status ?? 1);
+      }
+      const x64Res = compileSingleSlice(targetTable.x64, x64Out);
+      if (x64Res.status !== 0) {
+        console.error(`[${label}] Failed to compile x64 slice for ${binaryName}.`);
+        process.exit(x64Res.status ?? 1);
+      }
+      const lipoRes = spawnSync("lipo", ["-create", "-output", outputBinary, armOut, x64Out], {
+        stdio: "inherit",
+      });
+      if (lipoRes.status !== 0) {
+        console.error(`[${label}] Failed to assemble universal binary via lipo.`);
+        process.exit(lipoRes.status ?? 1);
+      }
+    } finally {
+      try {
+        if (fs.existsSync(armOut)) fs.unlinkSync(armOut);
+        if (fs.existsSync(x64Out)) fs.unlinkSync(x64Out);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  } else {
+    const result = compileSingleSlice(swiftTarget, outputBinary);
+    if (result.status !== 0) {
+      console.error(`[${label}] Failed to compile ${binaryName} binary.`);
+      process.exit(result.status ?? 1);
+    }
   }
 
   try {
@@ -198,4 +274,4 @@ function buildMacosSwiftBinary({ label, sourceName, binaryName, frameworks = [],
   log(`Successfully built ${binaryName} (${targetArch}).`);
 }
 
-module.exports = { buildMacosSwiftBinary };
+module.exports = { buildMacosSwiftBinary, verifyBinaryArch };

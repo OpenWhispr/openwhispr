@@ -5,6 +5,7 @@ import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
+import { AccountAvatarButton } from '@/components/ui/AccountAvatarButton';
 import { ChatComposerNotice } from '@/components/chat/ChatComposerNotice';
 import { ChatInputBar } from '@/components/chat/ChatInputBar';
 import { ChatSuggestionChips } from '@/components/chat/ChatSuggestionChips';
@@ -157,14 +158,16 @@ function ChatHome({ revision }: { revision: number }): React.JSX.Element {
   return (
     <View className="flex-1 bg-systemBackground">
       <TabScreenHeader
-        title="Chat"
         right={
-          <GlassIconButton
-            accessibilityLabel="All chats"
-            onPress={() => runIfVoiceIdle(() => router.push(CHAT_HISTORY_ROUTE))}
-          >
-            <SystemIcon name="clock.arrow.circlepath" mdName="History" size={18} color="brand" />
-          </GlassIconButton>
+          <View className="flex-row items-center gap-2.5">
+            <GlassIconButton
+              accessibilityLabel="All chats"
+              onPress={() => runIfVoiceIdle(() => router.push(CHAT_HISTORY_ROUTE))}
+            >
+              <SystemIcon name="clock.arrow.circlepath" mdName="History" size={18} color="label" />
+            </GlassIconButton>
+            <AccountAvatarButton />
+          </View>
         }
       />
 
@@ -190,7 +193,6 @@ function ChatHome({ revision }: { revision: number }): React.JSX.Element {
             onChangeText={setDraft}
             placeholder="Summarize my meetings this week"
             inputLabel="Ask anything"
-            tall
             busy={busy}
             canStop={transcribingHere}
             disabled={false}

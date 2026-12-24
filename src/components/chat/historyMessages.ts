@@ -47,6 +47,7 @@ const TRACE_ARGUMENT: Record<string, string> = {
   create_note: "title",
   manage_folder: "folder",
   slack_send_message: "destination",
+  send_capture_to_app: "target",
   load_skill: "name",
   inspect_skill: "name",
   toggle_skill: "name",
@@ -58,6 +59,9 @@ const TRACE_ARGUMENT: Record<string, string> = {
 // already saved, and does it again.
 const ACTION_OUTCOME: Record<string, string> = {
   sent: "sent",
+  pasted: "pasted into the app (waiting for user to press Enter)",
+  copied: "copied to clipboard",
+  awaiting_selection: "opened screen selection overlay (not sent yet)",
   draft_opened: "draft opened",
   unknown: "may have been sent",
   cancelled_by_user: "cancelled by the user",
@@ -108,7 +112,12 @@ function traceArgument(call: ToolCallInfo): string | null {
   } catch {
     return null;
   }
-  const value = (args as Record<string, unknown> | null)?.[field];
+  // Where the user sent it instead, when they chose another destination on the card.
+  const data = call.metadata && !Array.isArray(call.metadata) ? call.metadata : null;
+  const value =
+    field === "destination" && data?.chosenOnCard === true
+      ? data.destination
+      : (args as Record<string, unknown> | null)?.[field];
   // A Slack link as the destination is a link: whole or not at all.
   if (typeof value === "string" && /^https?:\/\//i.test(value.trim())) {
     return outcomeUrl(value.trim());

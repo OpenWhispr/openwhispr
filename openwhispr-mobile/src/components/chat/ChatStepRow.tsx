@@ -1,7 +1,6 @@
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { CHAT_COLORS } from '@/config/colors';
 import { ChatSpinner } from './ChatSpinner';
 
 interface ChatStepRowProps {
@@ -13,13 +12,8 @@ interface ChatStepRowProps {
 function StepMarker({ state }: { state: ChatStepRowProps['state'] }): React.JSX.Element {
   if (state === 'done') {
     return (
-      <View className="h-5 w-5 items-center justify-center rounded-full" style={styles.done}>
-        <SystemIcon
-          name="checkmark"
-          mdName="Check"
-          size={11}
-          color={CHAT_COLORS.successForeground}
-        />
+      <View className="h-5 w-5 items-center justify-center rounded-full border border-green-border bg-green-surface">
+        <SystemIcon name="checkmark" mdName="Check" size={11} color="greenSolid" />
       </View>
     );
   }
@@ -43,7 +37,3 @@ export function ChatStepRow({ state, label, detail }: ChatStepRowProps): React.J
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  done: { backgroundColor: CHAT_COLORS.successBackground },
-});

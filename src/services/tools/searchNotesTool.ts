@@ -21,6 +21,7 @@ const CANCELLED_SEARCH: ToolResult = { success: false, data: null, displayText: 
 
 interface SearchToolOptions {
   useCloudSearch: boolean;
+  preferNoteTitles?: boolean;
   privateWorkspaceId?: string | null;
   protectNotes?: NoteScope["protectNotes"];
   /** Pins every search to this container; the LLM's space arg is dropped. */
@@ -60,8 +61,9 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
       properties: {
         query: {
           type: "string",
-          description:
-            "A few topic keywords, not the full question. For questions about plan costs or prices, search for pricing.",
+          description: options.preferNoteTitles
+            ? "Only words from the requested title. Check the returned titles before answering. If no title matches, say so and ask for a distinguishing word."
+            : "A few topic keywords, not the full question. For questions about plan costs or prices, search for pricing.",
         },
         limit: {
           type: "number",
@@ -141,33 +143,19 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
         ),
         privateWorkspaceId,
       };
-      // Keep main's cloud → semantic → keyword order. Folder filtering remains local-only.
-      const strategies: Array<() => Promise<ToolResult>> = [
-        () =>
-          executeLocalSearch(
-            query,
-            limit,
-            true,
-            space,
-            spaces,
-            searchSpaceIds,
-            folderId,
-            isCurrent,
-            options.protectNotes
-          ),
-        () =>
-          executeLocalSearch(
-            query,
-            limit,
-            false,
-            space,
-            spaces,
-            searchSpaceIds,
-            folderId,
-            isCurrent,
-            options.protectNotes
-          ),
-      ];
+      const local = (kind: LocalSearchKind) => () =>
+        executeLocalSearch(
+          query,
+          limit,
+          kind,
+          space,
+          spaces,
+          searchSpaceIds,
+          folderId,
+          isCurrent,
+          options.protectNotes
+        );
+      const strategies = [local("semantic"), local("keyword")];
       if (
         useCloudSearch &&
         (cloudScope.spaceIds.length || privateWorkspaceId) &&
@@ -186,6 +174,9 @@ export function createSearchNotesTool(options: SearchToolOptions): ToolDefinitio
           )
         );
       }
+
+      // An explicit title can be buried below body matches in the semantic ranking.
+      if (options.preferNoteTitles) strategies.unshift(local("title"));
 
       for (let i = 0; i < strategies.length; i++) {
         if (!isCurrent()) return CANCELLED_SEARCH;
@@ -239,10 +230,12 @@ function summaryText(
   return `Found ${count} note${count === 1 ? "" : "s"} for "${query}"${scope}${semantic ? " (semantic search)" : ""}`;
 }
 
+type LocalSearchKind = "semantic" | "keyword" | "title";
+
 async function executeLocalSearch(
   query: string,
   limit: number,
-  semantic: boolean,
+  kind: LocalSearchKind,
   space: SpaceItem | undefined,
   spaces: SpaceItem[],
   spaceIds: number[],
@@ -250,9 +243,12 @@ async function executeLocalSearch(
   isCurrent: () => boolean,
   protectNotes?: NoteScope["protectNotes"]
 ): Promise<ToolResult> {
-  const notes = semantic
-    ? await window.electronAPI.semanticSearchNotes(query, limit, null, folderId, spaceIds)
-    : await window.electronAPI.searchNotes(query, limit, null, folderId, spaceIds);
+  const notes =
+    kind === "semantic"
+      ? await window.electronAPI.semanticSearchNotes(query, limit, null, folderId, spaceIds)
+      : kind === "title"
+        ? await window.electronAPI.searchNotes(query, limit, null, folderId, spaceIds, true)
+        : await window.electronAPI.searchNotes(query, limit, null, folderId, spaceIds);
 
   if (!isCurrent()) return CANCELLED_SEARCH;
   const spaceNameById = new Map(spaces.map((s) => [s.id, s.name]));
@@ -288,7 +284,7 @@ async function executeLocalSearch(
   return {
     success: true,
     data: results,
-    displayText: summaryText(results.length, query, space, semantic),
+    displayText: summaryText(results.length, query, space, kind === "semantic"),
   };
 }
 

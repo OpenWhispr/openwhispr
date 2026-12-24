@@ -114,6 +114,12 @@ export const notes = sqliteTable('notes', {
   // via resolveConflictKeepMine/resolveConflictUseServer.
   conflictServerNote: text('conflict_server_note'),
   leftTeam: integer('left_team').notNull().default(0),
+  pushAttempts: integer('push_attempts').notNull().default(0),
+  pushRetryAt: text('push_retry_at'),
+  recordingStartedAt: integer('recording_started_at'),
+  // Where a finished meeting's title and summary pass stands: 'pending', 'running' or 'failed'.
+  // Null once it has finished, or for a note that never had one. Never synced.
+  summaryStatus: text('summary_status'),
   createdAt: text('created_at').default(sql`(datetime('now'))`),
   updatedAt: text('updated_at').default(sql`(datetime('now'))`),
 });
@@ -193,6 +199,7 @@ export const transcriptSegments = sqliteTable('transcript_segments', {
   endMs: integer('end_ms').notNull(),
   text: text('text').notNull().default(''),
   speakerLabel: text('speaker_label'),
+  untimed: integer('untimed').notNull().default(0),
   sortOrder: integer('sort_order').notNull().default(0),
   clientId: text('client_id'),
   remoteId: text('remote_id'),

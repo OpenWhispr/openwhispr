@@ -53,6 +53,7 @@ const idleDownloads = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
   'openwhispr-ribbon-1': idleEntry(),
   'parakeet-v2': idleEntry(),
   'parakeet-v3': idleEntry(),
+  'parakeet-110m': idleEntry(),
   'whisper-base': idleEntry(),
   'openwhispr-text-edit-0.8b-v1-q8_0': idleEntry(),
   'openwhispr-text-edit-2b-v1-q4_k_m': idleEntry(),
@@ -88,6 +89,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
     'openwhispr-ribbon-1': 0,
     'parakeet-v2': 0,
     'parakeet-v3': 0,
+    'parakeet-110m': 0,
     'whisper-base': 0,
     'openwhispr-text-edit-0.8b-v1-q8_0': 0,
     'openwhispr-text-edit-2b-v1-q4_k_m': 0,
@@ -126,7 +128,7 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         [key]: { status: 'completed', progress: 1, error: undefined },
       },
     }));
-    if (key === 'openwhispr-ribbon-1' || key === 'parakeet-v2' || key === 'parakeet-v3') {
+    if (!isLocalCleanupModelKey(key) && parakeetVersionForLocalModelKey(key) !== null) {
       // A completed fast local speech download answers the "faster model available" nudge. The
       // nudge honours the dismissal only while an installed model covers the user's languages.
       useConfigStore

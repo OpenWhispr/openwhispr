@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
 import { LANGUAGES, DEFAULT_LANGUAGE, type Language } from '@/lib/languages';
@@ -43,6 +44,7 @@ function LanguageRow({ language, isSelected, onPress }: LanguageRowProps) {
 }
 
 export default function TranscriptionLanguageScreen() {
+  const { palette } = useThemePalette();
   const config = useConfigStore((s) => s.config);
   const updateConfig = useConfigStore((s) => s.updateConfig);
   const selected = config?.preferredLanguage ?? DEFAULT_LANGUAGE;
@@ -89,7 +91,7 @@ export default function TranscriptionLanguageScreen() {
             value={query}
             onChangeText={setQuery}
             placeholder="Search languages"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor={palette.textTertiary}
             autoCorrect={false}
             autoCapitalize="none"
             className="flex-1 text-[16px] text-label"

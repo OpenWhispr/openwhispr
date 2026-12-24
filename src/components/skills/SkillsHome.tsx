@@ -44,6 +44,8 @@ interface SkillsHomeProps {
   onUpload: () => void;
   /** Opens a chat with the skill creator; absent where the assistant isn't allowed. */
   onCreateWithAssistant?: () => void;
+  /** Highlights the first recommended skill when arriving from Explore OpenWhispr. */
+  guided?: boolean;
 }
 
 export function SkillsHome({
@@ -55,6 +57,7 @@ export function SkillsHome({
   onCreate,
   onUpload,
   onCreateWithAssistant,
+  guided = false,
 }: SkillsHomeProps): ReactElement {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -159,11 +162,12 @@ export function SkillsHome({
     <div className="pt-2">
       <SectionLabel>{t("skills.pane.recommended")}</SectionLabel>
       <div className="grid grid-cols-2 gap-2">
-        {recommended.map((entry) => (
+        {recommended.map((entry, index) => (
           <RecommendedSkillCard
             key={entry.id}
             title={entry.title}
             description={entry.description}
+            guided={guided && skills.length === 0 && index === 0}
             onAdd={() => void addRecommended(entry)}
           />
         ))}

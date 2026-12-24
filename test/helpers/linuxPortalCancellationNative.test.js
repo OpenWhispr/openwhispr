@@ -7,7 +7,7 @@ const { spawnSync } = require("node:child_process");
 
 test(
   "native portal cancellation stops approval waits and finishes every dispatched key release",
-  { skip: process.platform !== "linux", timeout: 30_000 },
+  { skip: process.platform !== "linux" && "compiles a Linux helper", timeout: 30_000 },
   (t) => {
     const flags = spawnSync(
       "pkg-config",

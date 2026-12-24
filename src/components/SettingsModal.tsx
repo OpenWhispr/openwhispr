@@ -16,7 +16,7 @@ import {
   Shield,
   ShieldCheck,
   Users,
-  SquareSparkle,
+  Palette,
   Settings,
   Key,
   Office,
@@ -41,7 +41,7 @@ export type { SettingsSectionType };
 const SECTION_ICONS: Record<SettingsSectionType, React.ComponentType<{ className?: string }>> = {
   account: UserCircle,
   general: Sliders,
-  toneStyle: SquareSparkle,
+  toneStyle: Palette,
   hotkeys: Keyboard,
   plansBilling: CreditCard,
   workspaceGeneral: Settings,

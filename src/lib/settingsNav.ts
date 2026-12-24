@@ -75,6 +75,7 @@ export const LEGACY_SUB_TAB: Record<string, string> = {
   agentConfig: "chatIntelligence",
   aiModels: "dictationCleanup",
   prompts: "dictationCleanup",
+  permissions: "permissions",
 };
 
 const WORKSPACE_SECTIONS: ReadonlySet<SettingsSectionType> = new Set([

@@ -86,7 +86,11 @@ jest.mock('@/data', () => ({
     clearSyncState: jest.fn(),
     wipeAllSyncableData: jest.fn(),
     dropRemoteIdsForAccountLink: jest.fn(),
+    clearNotePushRetryTimes: jest.fn(),
   },
+}));
+jest.mock('expo-network', () => ({
+  addNetworkStateListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
 jest.mock('@/data/remote/usageApi', () => ({ fetchUsage: jest.fn() }));
 const mockClearChatHistory = jest.fn();

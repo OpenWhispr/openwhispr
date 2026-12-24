@@ -39,7 +39,7 @@ export const localProvider: InferenceProvider = {
     if (profile) {
       const systemPrompt = profile.appendsCleanupSuffixes
         ? appendCleanupSuffixes(profile.systemPrompt, {
-            customDictionary: ctx.getCustomDictionary(),
+            customDictionary: ctx.getCustomDictionary(config.extraDictionaryWords),
             language: config.language ?? ctx.getPreferredLanguage(),
             uiLanguage: ctx.getUiLanguage(),
             toneStyle: config.toneStyle,

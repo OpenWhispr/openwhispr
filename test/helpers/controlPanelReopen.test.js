@@ -22,7 +22,13 @@ Module._load = function loadWithStubs(request, parent, isMain) {
     };
   if (request === "./debugLogger")
     return { debug() {}, info() {}, warn() {}, error() {}, log() {} };
-  if (request === "./hotkeyManager") return class {};
+  if (request === "./hotkeyManager") {
+    return class {
+      getSlotHotkeys() {
+        return [];
+      }
+    };
+  }
   if (request === "./dragManager") return class {};
   if (request === "./menuManager") return {};
   if (request === "./devServerManager") return {};

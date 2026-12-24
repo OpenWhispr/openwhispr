@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { SettingsRow } from "./SettingsSection";
+import { SETTINGS_SELECT_CLASS, SettingsPanelRow, SettingsRow } from "./SettingsSection";
 import { Button } from "./button";
-import { RefreshCw, Mic } from "../icons";
+import { RefreshCw } from "../icons";
 import { isBuiltInMicrophone } from "../../utils/audioDeviceUtils";
 import {
   CHROMIUM_ALIAS_DEVICE_IDS,
@@ -10,9 +10,6 @@ import {
 } from "../../helpers/microphoneSelection";
 import { resolveMicDeviceSelection } from "../../helpers/micDeviceSelection";
 import { MIC_WARM_HOLD_CHOICES } from "../../stores/settingsStore";
-
-const SELECT_CLASS =
-  "h-10 rounded-xl border border-default bg-surface-secondary px-3.5 py-2 text-sm text-primary focus:outline-none focus:ring-[3px] focus:ring-brand-solid/15 focus:border-brand-solid disabled:cursor-not-allowed disabled:opacity-50";
 
 interface AudioDevice {
   kind: "audioinput";
@@ -29,6 +26,7 @@ interface MicrophoneSettingsProps {
   onSelectionModeChange: (mode: "system" | "built-in" | "specific") => void;
   onDeviceSelect: (deviceId: string, label: string) => void;
   onMicWarmHoldSecondsChange: (seconds: number) => void;
+  onOpenPermissions?: () => void;
 }
 
 export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
@@ -39,9 +37,11 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
   onSelectionModeChange,
   onDeviceSelect,
   onMicWarmHoldSecondsChange,
+  onOpenPermissions,
 }) => {
   const { t } = useTranslation();
   const inputLabelId = React.useId();
+  const warmHoldId = React.useId();
   const [devices, setDevices] = useState<AudioDevice[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,109 +158,155 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
         ? "__built-in__"
         : selectedMicDeviceId;
 
+  const activeDevice =
+    microphoneSelectionMode === "specific" && hasValidSpecificId
+      ? selectableDevices.find((device) => device.deviceId === selectedMicDeviceId)
+      : undefined;
+  const isDisconnectedSpecific =
+    microphoneSelectionMode === "specific" &&
+    hasValidSpecificId &&
+    !activeDevice &&
+    devices.length > 0;
+  const resolvedDeviceName =
+    microphoneSelectionMode === "system" ||
+    (microphoneSelectionMode === "specific" && !hasValidSpecificId)
+      ? systemDefaultLabel
+      : microphoneSelectionMode === "built-in"
+        ? builtInDevice?.label || ""
+        : activeDevice?.label || "";
+
+  const micDescription = error ? (
+    <span className="text-red">{error}</span>
+  ) : isDisconnectedSpecific ? (
+    <span className="text-amber">
+      {t("microphoneSettings.disconnectedDevice", {
+        device: selectedMicDeviceLabel || t("microphoneSettings.unknownDevice"),
+      })}
+    </span>
+  ) : resolvedDeviceName ? (
+    t("microphoneSettings.using", { device: resolvedDeviceName })
+  ) : (
+    t("microphoneSettings.helpText")
+  );
+
   return (
-    <div className="space-y-4">
-      <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <span id={inputLabelId} className="text-sm font-medium text-primary">
-            {t("microphoneSettings.inputDevice")}
-          </span>
-          <Button
-            aria-label={t("common.refresh")}
-            variant="ghost"
-            size="icon"
-            onClick={loadDevices}
-            disabled={isLoading}
-            className="size-7"
+    <>
+      <SettingsPanelRow>
+        <div className="space-y-2">
+          <SettingsRow
+            label={t("microphoneSettings.inputDevice")}
+            labelId={inputLabelId}
+            description={micDescription}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-          </Button>
-        </div>
-
-        {error ? (
-          <p className="text-sm text-red">{error}</p>
-        ) : (
-          <select
-            aria-labelledby={inputLabelId}
-            className={`${SELECT_CLASS} w-full`}
-            value={selectorValue}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (value === "__system__") {
-                onSelectionModeChange("system");
-                return;
-              }
-              if (value === "__built-in__") {
-                onSelectionModeChange("built-in");
-                return;
-              }
-              const device = selectableDevices.find((candidate) => candidate.deviceId === value);
-              if (!device) return;
-              onDeviceSelect(value, device.label);
-              onSelectionModeChange("specific");
-            }}
-          >
-            <option value="__system__">
-              {`${t("microphoneSettings.systemDefault")}${systemDefaultLabel ? ` — ${systemDefaultLabel}` : ""}`}
-            </option>
-            <option value="__built-in__">{t("microphoneSettings.preferBuiltIn.label")}</option>
-            {microphoneSelectionMode === "specific" &&
-              hasValidSpecificId &&
-              !selectableDevices.some((device) => device.deviceId === selectorValue) && (
-                <option value={selectorValue} disabled>
-                  {selectedMicDeviceLabel || t("microphoneSettings.unknownDevice")}
-                </option>
+            <div className="flex items-center gap-1.5">
+              {error ? (
+                onOpenPermissions && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onOpenPermissions}
+                    className="h-7 text-xs"
+                  >
+                    {t("settingsPage.general.dictation.openPermissions")}
+                  </Button>
+                )
+              ) : (
+                <select
+                  aria-labelledby={inputLabelId}
+                  className={`${SETTINGS_SELECT_CLASS} max-w-64`}
+                  value={selectorValue}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === "__system__") {
+                      onSelectionModeChange("system");
+                      return;
+                    }
+                    if (value === "__built-in__") {
+                      onSelectionModeChange("built-in");
+                      return;
+                    }
+                    const device = selectableDevices.find(
+                      (candidate) => candidate.deviceId === value
+                    );
+                    if (!device) return;
+                    onDeviceSelect(value, device.label);
+                    onSelectionModeChange("specific");
+                  }}
+                >
+                  <option value="__system__">{t("microphoneSettings.systemDefault")}</option>
+                  <option value="__built-in__">
+                    {t("microphoneSettings.preferBuiltIn.label")}
+                  </option>
+                  {microphoneSelectionMode === "specific" &&
+                    hasValidSpecificId &&
+                    !selectableDevices.some((device) => device.deviceId === selectorValue) && (
+                      <option value={selectorValue} disabled>
+                        {selectedMicDeviceLabel || t("microphoneSettings.unknownDevice")}
+                      </option>
+                    )}
+                  {selectableDevices.map((device) => (
+                    <option key={device.deviceId} value={device.deviceId}>
+                      {device.label}
+                      {device.isBuiltIn && !hasBuiltInLabel(device.label)
+                        ? ` ${builtInSuffix}`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
               )}
-            {selectableDevices.map((device) => (
-              <option key={device.deviceId} value={device.deviceId}>
-                {device.label}
-                {device.isBuiltIn && !hasBuiltInLabel(device.label) ? ` ${builtInSuffix}` : ""}
-              </option>
-            ))}
-          </select>
-        )}
+              <Button
+                type="button"
+                aria-label={t("common.refresh")}
+                variant="outline"
+                size="icon"
+                onClick={loadDevices}
+                disabled={isLoading}
+                className="h-7 w-7 shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+              </Button>
+            </div>
+          </SettingsRow>
 
-        <p className="text-xs text-secondary">{t("microphoneSettings.helpText")}</p>
-      </div>
-
-      {microphoneSelectionMode === "built-in" && builtInDevice && (
-        <div className="p-3 bg-green-solid/10 dark:bg-green-solid/20 border border-green-solid/30 rounded-lg">
-          <div className="flex items-center gap-2">
-            <Mic className="w-4 h-4 text-green-solid" />
-            <span className="text-sm text-green">
-              {t("microphoneSettings.using", { device: builtInDevice.label })}
-            </span>
-          </div>
+          {microphoneSelectionMode === "built-in" &&
+            !error &&
+            !builtInDevice &&
+            selectableDevices.length > 0 && (
+              <div className="p-2.5 bg-amber-solid/10 dark:bg-amber-solid/20 border border-amber-solid/30 rounded-md">
+                <p className="text-xs text-amber">{t("microphoneSettings.noBuiltInDetected")}</p>
+              </div>
+            )}
         </div>
-      )}
+      </SettingsPanelRow>
 
-      {microphoneSelectionMode === "built-in" && !builtInDevice && devices.length > 0 && (
-        <div className="p-3 bg-amber-solid/10 dark:bg-amber-solid/20 border border-amber-solid/30 rounded-lg">
-          <p className="text-sm text-amber">{t("microphoneSettings.noBuiltInDetected")}</p>
+      <SettingsPanelRow>
+        <div className="space-y-2">
+          <SettingsRow
+            label={t("microphoneSettings.warmHold.label")}
+            htmlFor={warmHoldId}
+            description={t("microphoneSettings.warmHold.description")}
+          >
+            <select
+              id={warmHoldId}
+              className={`${SETTINGS_SELECT_CLASS} w-36`}
+              aria-label={t("microphoneSettings.warmHold.label")}
+              value={micWarmHoldSeconds}
+              onChange={(event) => onMicWarmHoldSecondsChange(Number(event.target.value))}
+            >
+              {MIC_WARM_HOLD_CHOICES.map((seconds) => (
+                <option key={seconds} value={seconds}>
+                  {t(`microphoneSettings.warmHold.options.${seconds}`)}
+                </option>
+              ))}
+            </select>
+          </SettingsRow>
+          {micWarmHoldSeconds > 0 && (
+            <p className="text-xs text-secondary">{t("microphoneSettings.warmHold.privacyNote")}</p>
+          )}
         </div>
-      )}
-
-      <SettingsRow
-        label={t("microphoneSettings.warmHold.label")}
-        description={t("microphoneSettings.warmHold.description")}
-      >
-        <select
-          className={`${SELECT_CLASS} w-40`}
-          aria-label={t("microphoneSettings.warmHold.label")}
-          value={micWarmHoldSeconds}
-          onChange={(event) => onMicWarmHoldSecondsChange(Number(event.target.value))}
-        >
-          {MIC_WARM_HOLD_CHOICES.map((seconds) => (
-            <option key={seconds} value={seconds}>
-              {t(`microphoneSettings.warmHold.options.${seconds}`)}
-            </option>
-          ))}
-        </select>
-      </SettingsRow>
-      {micWarmHoldSeconds > 0 && (
-        <p className="text-xs text-secondary">{t("microphoneSettings.warmHold.privacyNote")}</p>
-      )}
-    </div>
+      </SettingsPanelRow>
+    </>
   );
 };
 

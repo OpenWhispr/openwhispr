@@ -86,6 +86,9 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
       isInListeningMode() {
         return false;
       }
+      getSlotHotkeys() {
+        return [];
+      }
     };
     FakeHotkeyManager.isGlobeLikeHotkey = () => false;
     return FakeHotkeyManager;

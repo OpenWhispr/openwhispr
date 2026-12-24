@@ -41,6 +41,13 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.fn(),
   useLocalSearchParams: () => ({}),
 }));
+jest.mock('@/hooks/useNoteRowExtras', () => ({
+  useNoteRowExtras: () => ({
+    pushRejectedIds: new Set(),
+    awaitingConnectionIds: new Set(),
+    transcriptPreviews: new Map(),
+  }),
+}));
 jest.mock('@/store/useNotesStore', () => {
   const useNotesStore = (selector?: (state: unknown) => unknown) =>
     selector ? selector(mockState) : mockState;

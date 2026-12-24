@@ -36,6 +36,14 @@ export function shortLegBackoffMs(consecutiveShortLegs: number): number {
   );
 }
 
+/**
+ * A backoff delay cut by up to half, so clients cut off together don't all retry together.
+ * Never longer than `delayMs`: the capped backoff stays the longest a retry waits.
+ */
+export function jitteredDelayMs(delayMs: number, random: () => number = Math.random): number {
+  return Math.round(delayMs * (0.5 + random() * 0.5));
+}
+
 export const PCM_TAIL_SECONDS = 20;
 
 // PCM16 mono is 2 bytes/sample.
@@ -48,26 +56,64 @@ export function pcmBytesToMs(bytes: number, sampleRate: number): number {
   return (bytes * 1000) / (sampleRate * 2);
 }
 
+/** The most PCM16 mono one socket message carries: one second. */
+export function pcmFrameMaxBytes(sampleRate: number): number {
+  return sampleRate * 2;
+}
+
+/** `pcm` cut into consecutive pieces of at most `maxBytes`, sharing its memory. */
+export function splitPcm(pcm: Buffer, maxBytes: number): Buffer[] {
+  if (pcm.length <= maxBytes) return [pcm];
+  const frames: Buffer[] = [];
+  for (let offset = 0; offset < pcm.length; offset += maxBytes) {
+    // Hermes returns a plain Uint8Array from subarray(), losing Buffer's PCM and base64 methods.
+    const length = Math.min(maxBytes, pcm.length - offset);
+    frames.push(Buffer.from(pcm.buffer, pcm.byteOffset + offset, length));
+  }
+  return frames;
+}
+
+const HOST_IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+/**
+ * The whole little-endian PCM16 samples of `pcm`; a trailing odd byte is left out. A view over
+ * the buffer's own memory where the host can read it in place, else a decoded copy: a typed
+ * array can't start at an odd byte offset, and reads in the host's byte order.
+ */
+export function pcm16Samples(pcm: Buffer): Int16Array {
+  const sampleCount = Math.floor(pcm.length / 2);
+  if (HOST_IS_LITTLE_ENDIAN && pcm.byteOffset % 2 === 0) {
+    return new Int16Array(pcm.buffer, pcm.byteOffset, sampleCount);
+  }
+  const samples = new Int16Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) samples[i] = pcm.readInt16LE(i * 2);
+  return samples;
+}
+
 /** A stretch of captured audio, `[startMs, endMs)` on the capture clock. */
 export interface AudioWindow {
   startMs: number;
   endMs: number;
+  /** Persisted recovery flag for audible losses, including audio that never reached replay. */
+  replayTail?: true;
 }
 
 // Windows this close are re-transcribed as one stretch; a sliver of audio that did reach
 // the socket between two drops is cheaper to transcribe twice than to cut around.
 const AUDIO_WINDOW_JOIN_MS = 1000;
 
-/** Sorted, merged; windows closer than 1 s are joined. */
+/** Keep confirmed words between distinct audible losses out of the recovery upload. */
 export function mergeAudioWindows(windows: AudioWindow[]): AudioWindow[] {
   const sorted = [...windows].sort((a, b) => a.startMs - b.startMs);
   const merged: AudioWindow[] = [];
   for (const window of sorted) {
     const last = merged[merged.length - 1];
-    if (last && window.startMs - last.endMs < AUDIO_WINDOW_JOIN_MS) {
+    const joinMs = window.replayTail || last?.replayTail ? 0 : AUDIO_WINDOW_JOIN_MS;
+    if (last && (window.startMs <= last.endMs || window.startMs - last.endMs < joinMs)) {
       last.endMs = Math.max(last.endMs, window.endMs);
+      if (window.replayTail) last.replayTail = true;
     } else {
-      merged.push({ startMs: window.startMs, endMs: window.endMs });
+      merged.push({ ...window });
     }
   }
   return merged;
@@ -79,7 +125,7 @@ export function mergeAudioWindows(windows: AudioWindow[]): AudioWindow[] {
  * chunk sat on the capture clock; `drain` empties it.
  */
 export class PcmRingBuffer {
-  private chunks: { chunk: Buffer; startMs: number }[] = [];
+  private chunks: { chunk: Buffer; startMs: number; audible: boolean }[] = [];
   private bytes = 0;
   private dropped = 0;
   private windows: AudioWindow[] = [];
@@ -91,15 +137,15 @@ export class PcmRingBuffer {
   ) {}
 
   /** `startMs` is where the chunk begins on the capture clock. */
-  push(chunk: Buffer, startMs: number): void {
-    this.chunks.push({ chunk, startMs });
+  push(chunk: Buffer, startMs: number, audible = false): void {
+    this.chunks.push({ chunk, startMs, audible });
     this.bytes += chunk.length;
     // Keep the most recent chunk so a single oversized frame can't empty the buffer.
     while (this.bytes > this.maxBytes && this.chunks.length > 1) {
-      const evicted = this.chunks.shift() as { chunk: Buffer; startMs: number };
+      const evicted = this.chunks.shift()!;
       this.bytes -= evicted.chunk.length;
       this.dropped += evicted.chunk.length;
-      this.recordDrop(evicted.startMs, evicted.chunk.length);
+      this.recordDrop(evicted.startMs, evicted.chunk.length, evicted.audible);
     }
   }
 
@@ -114,6 +160,10 @@ export class PcmRingBuffer {
     return this.bytes;
   }
 
+  get hasAudibleAudio(): boolean {
+    return this.chunks.some((entry) => entry.audible);
+  }
+
   /** Bytes pushed out past the cap over the buffer's life; drains don't count. */
   get droppedBytes(): number {
     return this.dropped;
@@ -124,16 +174,17 @@ export class PcmRingBuffer {
     return this.windows.map((window) => ({ ...window }));
   }
 
-  private recordDrop(startMs: number, length: number): void {
+  private recordDrop(startMs: number, length: number, audible: boolean): void {
     // Rounded up so a window never stops short of the audio it lost.
     const endMs = startMs + Math.ceil(pcmBytesToMs(length, this.sampleRate));
     const last = this.windows[this.windows.length - 1];
     // Evictions run oldest first and back to back, so a long outage stays one window.
     if (last && startMs <= last.endMs) {
       last.endMs = Math.max(last.endMs, endMs);
+      if (audible) last.replayTail = true;
       return;
     }
-    this.windows.push({ startMs, endMs });
+    this.windows.push({ startMs, endMs, ...(audible ? { replayTail: true } : {}) });
   }
 }
 
@@ -221,14 +272,26 @@ export class LegCaptureTimeline {
     this.anchors.push({ legAudioMs, captureMs });
   }
 
-  toCaptureMs(legAudioMs: number): number {
-    let chosen = this.anchors[0];
-    for (let i = this.anchors.length - 1; i >= 0; i--) {
-      if (this.anchors[i].legAudioMs <= legAudioMs) {
-        chosen = this.anchors[i];
-        break;
+  // At a cut the preceding interval ends before the gap and the next starts after it.
+  private anchorAt(legAudioMs: number, boundary: 'start' | 'end') {
+    for (let i = this.anchors.length - 1; i > 0; i--) {
+      const anchor = this.anchors[i];
+      if (
+        anchor.legAudioMs < legAudioMs ||
+        (anchor.legAudioMs === legAudioMs && boundary === 'start')
+      ) {
+        return anchor;
       }
     }
+    return this.anchors[0];
+  }
+
+  segmentStartMs(legEndMs: number): number {
+    return this.anchorAt(legEndMs, 'end').captureMs;
+  }
+
+  toCaptureMs(legAudioMs: number, boundary: 'start' | 'end' = 'start'): number {
+    const chosen = this.anchorAt(legAudioMs, boundary);
     return chosen.captureMs + (legAudioMs - chosen.legAudioMs);
   }
 }
@@ -243,7 +306,7 @@ export function applyLegTimeline<T extends object>(event: T, timeline: LegCaptur
     next.audio_start_ms = Math.round(timeline.toCaptureMs(next.audio_start_ms));
   }
   if (typeof next.audio_end_ms === 'number') {
-    next.audio_end_ms = Math.round(timeline.toCaptureMs(next.audio_end_ms));
+    next.audio_end_ms = Math.round(timeline.toCaptureMs(next.audio_end_ms, 'end'));
   }
   return next as unknown as T;
 }

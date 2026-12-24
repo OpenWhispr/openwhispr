@@ -213,6 +213,19 @@ test("a meeting's refusal opens Speech-to-Text on its Note Recording tab", async
   assert.equal(nav.LEGACY_SUB_TAB.noteRecording, "noteRecording");
 });
 
+test("desktop model guidance opens the effective assistant's local model picker", async () => {
+  const nav = await load();
+  const { isProviderSettingsTarget } = await import("../../src/helpers/providerHttpErrors.js");
+  for (const [target, tab] of [
+    ["dictationAgent", "dictationAgent"],
+    ["agentMode", "chatIntelligence"],
+  ]) {
+    assert.equal(isProviderSettingsTarget(target), true);
+    assert.equal(nav.SECTION_ALIASES[target], "llms");
+    assert.equal(nav.LEGACY_SUB_TAB[target], tab);
+  }
+});
+
 test("dictationCleanup opens LLMs on its Dictation Cleanup tab", async () => {
   const nav = await load();
   const { isProviderSettingsTarget } = await import("../../src/helpers/providerHttpErrors.js");

@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -211,7 +212,7 @@ class AssemblyAiStreaming {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url, withSystemProxyAgent(url));
       this.warmConnection = socket;
 
       const warmupTimeout = setTimeout(() => {
@@ -493,7 +494,7 @@ class AssemblyAiStreaming {
         reject(connectTimeoutError("AssemblyAI WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url, withSystemProxyAgent(url));
       this.ws = socket;
 
       socket.on("open", () => {

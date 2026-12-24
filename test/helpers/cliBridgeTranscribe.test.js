@@ -27,8 +27,28 @@ const MODELS = [
   { provider: "nvidia", model: "parakeet-tdt-0.6b-v3", downloaded: true, default: false },
 ];
 
-function createBridge(models = MODELS, snapshot = { success: true, managed: false }) {
-  const calls = { approved: [], transcribed: [] };
+const CLEANUP_MODELS = [
+  {
+    provider: "openwhispr-local",
+    model: "openwhispr-text-edit-2b-v1-q4_k_m",
+    downloaded: true,
+    default: true,
+  },
+  {
+    provider: "openwhispr-local",
+    model: "openwhispr-text-edit-4b-v1-q4_k_m",
+    downloaded: false,
+    default: false,
+  },
+  { provider: "qwen", model: "qwen3.5-4b-q4_k_m", downloaded: true, default: false },
+];
+
+function createBridge(
+  models = MODELS,
+  snapshot = { success: true, managed: false },
+  cleanupModels = CLEANUP_MODELS
+) {
+  const calls = { approved: [], transcribed: [], cleaned: [] };
   const policy = createAudioFeaturePolicy({ getPolicy: async () => snapshot });
   const bridge = new CliBridge({
     databaseManager: {},
@@ -53,10 +73,15 @@ function createBridge(models = MODELS, snapshot = { success: true, managed: fals
       getAppVersion: () => "1.11.1",
     }),
     listLocalTranscriptionModels: () => models,
+    listLocalCleanupModels: async () => cleanupModels,
     approveAudioPath: (p) => calls.approved.push(p),
     transcribeLocalFile: async (p, options) => {
       calls.transcribed.push({ path: p, options });
       return { success: true, text: "hello from disk" };
+    },
+    cleanupLocalTranscript: async (text, options) => {
+      calls.cleaned.push({ text, options });
+      return { text: "Hello from disk." };
     },
   });
   return { bridge, calls, policy };
@@ -304,4 +329,162 @@ test("CLI inference-mode refusals return 403", async () => {
     return error.code === "DEVICE_POLICY_BLOCKED";
   });
   assert.equal(response.status, 403);
+});
+
+test("GET /v1/cleanup/models lists local cleanup models and filters by llm policy", async () => {
+  const { bridge } = createBridge();
+  assert.deepEqual(await call(bridge, "GET", "/v1/cleanup/models"), { data: CLEANUP_MODELS });
+
+  const { bridge: managed } = createBridge(MODELS, {
+    success: true,
+    managed: true,
+    policy: managedPolicy({
+      transcription: { allowedModes: ["local"] },
+      llm: { allowedModes: ["local"], allowedLocalModels: ["qwen3.5-4b-q4_k_m"] },
+    }),
+  });
+  assert.deepEqual((await call(managed, "GET", "/v1/cleanup/models")).data, [CLEANUP_MODELS[2]]);
+});
+
+test("POST /v1/transcribe runs optional local cleanup with default or explicit cleanupModel", async () => {
+  const { bridge, calls } = createBridge();
+  const { file } = audioFile();
+
+  const withDefault = await call(bridge, "POST", "/v1/transcribe", {
+    path: file,
+    cleanup: true,
+    language: "en",
+  });
+  assert.deepEqual(withDefault, {
+    data: {
+      text: "Hello from disk.",
+      rawText: "hello from disk",
+      provider: "whisper",
+      model: "base",
+      cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m",
+    },
+  });
+  assert.equal(calls.cleaned.length, 1);
+  assert.equal(calls.cleaned[0].text, "hello from disk");
+  assert.equal(calls.cleaned[0].options.model, "openwhispr-text-edit-2b-v1-q4_k_m");
+  assert.equal(calls.cleaned[0].options.language, "en");
+
+  const withExplicit = await call(bridge, "POST", "/v1/transcribe", {
+    path: file,
+    cleanupModel: "qwen3.5-4b-q4_k_m",
+  });
+  assert.equal(withExplicit.data.cleanupModel, "qwen3.5-4b-q4_k_m");
+  assert.equal(calls.cleaned[1].options.model, "qwen3.5-4b-q4_k_m");
+
+  const disabled = await call(bridge, "POST", "/v1/transcribe", {
+    path: file,
+    cleanup: false,
+    cleanupModel: "qwen3.5-4b-q4_k_m",
+  });
+  assert.deepEqual(disabled, {
+    data: { text: "hello from disk", provider: "whisper", model: "base" },
+  });
+  assert.equal(calls.cleaned.length, 2);
+});
+
+test("POST /v1/transcribe validates cleanup parameters and enforces llm policy before transcribing", async () => {
+  const { bridge, calls } = createBridge();
+  const { file } = audioFile();
+
+  await assert.rejects(call(bridge, "POST", "/v1/transcribe", { path: file, cleanup: "yes" }), {
+    code: "VALIDATION",
+  });
+  await assert.rejects(call(bridge, "POST", "/v1/transcribe", { path: file, cleanupModel: 123 }), {
+    code: "VALIDATION",
+  });
+  await assert.rejects(
+    call(bridge, "POST", "/v1/transcribe", {
+      path: file,
+      cleanupModel: "openwhispr-text-edit-4b-v1-q4_k_m",
+    }),
+    { code: "VALIDATION", message: /Cleanup model .* is not downloaded/ }
+  );
+  await assert.rejects(
+    call(bridge, "POST", "/v1/transcribe", { path: file, cleanupModel: "missing-llm" }),
+    { code: "VALIDATION", message: /Unknown cleanup model 'missing-llm'/ }
+  );
+  assert.equal(calls.transcribed.length, 0);
+
+  const { bridge: blocked, calls: blockedCalls } = createBridge(MODELS, {
+    success: true,
+    managed: true,
+    policy: managedPolicy({
+      transcription: { allowedModes: ["local"] },
+      llm: { allowedModes: ["openwhispr"] },
+    }),
+  });
+  await assert.rejects(call(blocked, "POST", "/v1/transcribe", { path: file, cleanup: true }), {
+    code: "POLICY_LOCAL_MODE_BLOCKED",
+  });
+  assert.equal(blockedCalls.transcribed.length, 0);
+});
+
+test("POST /v1/transcribe skips cleanup on silent audio and preserves rawText on cleanup guard warning", async () => {
+  const { bridge, calls } = createBridge();
+  const { file } = audioFile();
+
+  bridge.ipcHandlers.transcribeLocalFile = async () => ({
+    success: false,
+    code: "NO_SPEECH_DETECTED",
+    message: "No audio detected",
+  });
+  const silent = await call(bridge, "POST", "/v1/transcribe", { path: file, cleanup: true });
+  assert.deepEqual(silent, {
+    data: {
+      text: "",
+      rawText: "",
+      provider: "whisper",
+      model: "base",
+      cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m",
+      warning: "No speech detected",
+    },
+  });
+  assert.equal(calls.cleaned.length, 0);
+
+  bridge.ipcHandlers.transcribeLocalFile = async () => ({ success: true, text: "raw speech" });
+  bridge.ipcHandlers.cleanupLocalTranscript = async () => ({
+    text: "raw speech",
+    warning: "AI cleanup returned nothing. The original text was kept.",
+  });
+  const guarded = await call(bridge, "POST", "/v1/transcribe", { path: file, cleanup: true });
+  assert.deepEqual(guarded, {
+    data: {
+      text: "raw speech",
+      rawText: "raw speech",
+      provider: "whisper",
+      model: "base",
+      cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m",
+      warning: "AI cleanup returned nothing. The original text was kept.",
+    },
+  });
+});
+
+test("upload revocation mid-cleanup aborts cleanup inference and suppresses late result", async () => {
+  const { bridge, policy } = createBridge();
+  const { file } = audioFile();
+  const enteredCleanup = deferred();
+  const finishCleanup = deferred();
+  let cleanupSignal;
+  bridge.ipcHandlers.cleanupLocalTranscript = async (_text, options) => {
+    cleanupSignal = options.signal;
+    enteredCleanup.resolve();
+    await finishCleanup.promise;
+    return { text: "late cleaned transcript" };
+  };
+
+  const pending = call(bridge, "POST", "/v1/transcribe", { path: file, cleanup: true });
+  await enteredCleanup.promise;
+  policy.update({
+    success: true,
+    managed: true,
+    policy: { features: { audioUploadEnabled: false } },
+  });
+  assert.equal(cleanupSignal.aborted, true);
+  finishCleanup.resolve();
+  await assert.rejects(pending, { code: "POLICY_AUDIO_UPLOAD_DISABLED" });
 });

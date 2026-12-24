@@ -40,11 +40,93 @@ export const MAX_CUSTOM_STYLE_LENGTH = 500;
 export const MAX_APP_RULES = 100;
 
 export const POPULAR_RULE_WEBSITES = [
+  "mail.google.com",
+  "docs.google.com",
+  "notion.so",
+  "linkedin.com",
+  "slack.com",
   "github.com",
   "linear.app",
-  "docs.google.com",
-  "atlassian.net",
+  "x.com",
 ] as const;
+
+const POPULAR_RULE_APP_NAMES: readonly string[] = [
+  "slack",
+  "messages",
+  "mail",
+  "cursor",
+  "visual studio code",
+  "notion",
+  "whatsapp",
+  "discord",
+  "microsoft outlook",
+  "microsoft teams",
+  "notes",
+  "telegram",
+  "obsidian",
+  "linear",
+  "zoom",
+  "zoom.us",
+  "google chrome",
+  "safari",
+  "arc",
+  "claude",
+  "chatgpt",
+  "superhuman",
+  "spark",
+  "xcode",
+  "warp",
+  "iterm",
+  "figma",
+];
+
+const SYSTEM_UTILITY_APP_NAMES = new Set<string>([
+  "activity monitor",
+  "airport utility",
+  "app store",
+  "audio midi setup",
+  "bluetooth file exchange",
+  "boot camp assistant",
+  "colorsync utility",
+  "console",
+  "digital color meter",
+  "disk utility",
+  "font book",
+  "grapher",
+  "keychain access",
+  "migration assistant",
+  "print center",
+  "screen sharing",
+  "screenshot",
+  "script editor",
+  "system information",
+  "system preferences",
+  "system settings",
+  "time machine",
+  "voiceover utility",
+]);
+
+const POPULAR_RULE_APP_RANK = new Map(
+  POPULAR_RULE_APP_NAMES.map((name, index) => [name, index] as const)
+);
+
+/**
+ * Ranks installed apps for the empty-query picker so common communication, writing,
+ * and coding apps appear first and OS system utilities fall to the end.
+ */
+export function rankInstalledRuleApps<T extends { name: string }>(apps: readonly T[]): T[] {
+  const rank = (name: string): number => {
+    const normalized = name.trim().toLowerCase();
+    const popularIndex = POPULAR_RULE_APP_RANK.get(normalized);
+    if (popularIndex !== undefined) return popularIndex;
+    if (SYSTEM_UTILITY_APP_NAMES.has(normalized)) return 2000;
+    return 1000;
+  };
+  return [...apps].sort((a, b) => {
+    const diff = rank(a.name) - rank(b.name);
+    return diff !== 0 ? diff : a.name.localeCompare(b.name);
+  });
+}
 
 export type AppRuleMatchKind = "app" | "site";
 

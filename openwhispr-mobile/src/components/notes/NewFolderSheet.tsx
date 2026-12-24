@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { PlatformColor, TextInput, type TextInputInstance } from 'react-native';
+import { TextInput, type TextInputInstance } from 'react-native';
 import { FormSheet } from '@/components/ui/FormSheet';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
 import { NOTES_BUTTON_RADIUS } from './tokens';
@@ -12,6 +13,7 @@ type NewFolderSheetProps = {
 };
 
 export function NewFolderSheet({ visible, onClose, onCreate }: NewFolderSheetProps) {
+  const { palette } = useThemePalette();
   const inputRef = useRef<TextInputInstance>(null);
   const [name, setName] = useState('');
 
@@ -47,13 +49,12 @@ export function NewFolderSheet({ visible, onClose, onCreate }: NewFolderSheetPro
         value={name}
         onChangeText={setName}
         placeholder="Folder name"
-        placeholderTextColor={PlatformColor('tertiaryLabel') as unknown as string}
+        placeholderTextColor={palette.textTertiary}
         returnKeyType="done"
         onSubmitEditing={handleCreate}
         autoCapitalize="sentences"
-        className="h-12 px-3 text-[17px] text-label"
+        className="h-12 bg-tertiarySystemFill px-3 text-[17px] text-label"
         style={{
-          backgroundColor: PlatformColor('tertiarySystemFill') as unknown as string,
           borderRadius: NOTES_BUTTON_RADIUS,
           borderCurve: 'continuous',
           fontFamily: AppFont.regular,

@@ -1,5 +1,6 @@
 const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const fs = require("node:fs");
@@ -94,6 +95,7 @@ const ENV_KEYS = [
   "WHISPER_VULKAN_ENABLED",
   "WHISPER_VULKAN_DEVICE",
 ];
+let target;
 const savedEnv = {};
 test.beforeEach(() => {
   for (const key of ENV_KEYS) {
@@ -103,6 +105,8 @@ test.beforeEach(() => {
   broadcasts.length = 0;
 });
 test.afterEach(() => {
+  disposeIpcServices(target);
+  target = undefined;
   for (const key of ENV_KEYS) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
@@ -179,7 +183,7 @@ function createHandlers({
   whisperManager.setGpuBinaryManagers({ cuda: whisperCudaManager, vulkan: whisperVulkanManager });
   // What each .env rewrite would persist, captured at the moment of the write
   const envWrites = [];
-  const target = Object.assign(Object.create(IPCHandlers.prototype), {
+  target = Object.assign(Object.create(IPCHandlers.prototype), {
     environmentManager: {
       saveAllKeysToEnvFile: async () => {
         envWrites.push(Object.fromEntries(FAILURE_KEYS.map((key) => [key, process.env[key]])));

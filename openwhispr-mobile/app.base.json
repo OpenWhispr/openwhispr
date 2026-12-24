@@ -4,12 +4,12 @@
     "slug": "openwhispr-mobile",
     "scheme": "openwhispr",
     "owner": "gizmo-labs",
-    "version": "1.4.1",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "splash": {
-      "backgroundColor": "#007AFF"
+      "backgroundColor": "#3466E2"
     },
     "ios": {
       "supportsTablet": true,
@@ -119,7 +119,7 @@
       [
         "expo-notifications",
         {
-          "color": "#007AFF"
+          "color": "#4577E9"
         }
       ],
       [

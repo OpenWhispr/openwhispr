@@ -70,15 +70,26 @@ export interface Message {
 export type AgentState =
   "idle" | "listening" | "transcribing" | "thinking" | "streaming" | "tool-executing";
 
-/** Screenshot riding along with a voice command (base64 without a data-URL prefix). */
+/** Screenshot riding along with a voice command or manual screen region selection (base64 without a data-URL prefix). */
 export interface ChatImageAttachment {
+  /** Destination selected at capture time. Never sent to a provider. */
+  screenRoute?: string;
   image: string;
   mediaType: string;
+  elementSummary?: string;
   activeWindow?: {
     appName?: string;
     windowTitle?: string;
     urlHost?: string;
   };
+  /** Main-process stash ID for native lossless PNG handoff to external coding agents. */
+  captureId?: string;
+  width?: number;
+  height?: number;
+  annotated?: boolean;
+  cropMode?: "full" | "region";
+  /** True when explicitly attached by the user via region selection or Annotate -> Assistant. */
+  manual?: boolean;
 }
 
 export { toolIcons } from "./toolIcons";

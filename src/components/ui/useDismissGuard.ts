@@ -3,6 +3,29 @@ import * as React from "react";
 // A host can dismiss its open child dialogs without discarding their underlying page.
 export const DialogDismissalsContext = React.createContext<Set<() => void> | null>(null);
 
+const openDialogContents = new Set<HTMLElement>();
+const openDialogListeners = new Set<() => void>();
+
+function notifyOpenDialogChange(): void {
+  for (const listener of openDialogListeners) listener();
+}
+
+function subscribeOpenDialogs(listener: () => void): () => void {
+  openDialogListeners.add(listener);
+  return () => {
+    openDialogListeners.delete(listener);
+  };
+}
+
+function getHasOpenDialog(): boolean {
+  return openDialogContents.size > 0;
+}
+
+/** True while any Radix DialogContent is mounted in the document. */
+export function useHasOpenDialog(): boolean {
+  return React.useSyncExternalStore(subscribeOpenDialogs, getHasOpenDialog, () => false);
+}
+
 /**
  * Keeps a Radix dialog open when the click that dismissed a layer *above* it
  * lands on the dialog's own overlay.
@@ -64,10 +87,23 @@ export function useDismissGuard<T extends HTMLElement>() {
 
   /** Ref callback for the dialog content. */
   const registerContent = React.useCallback((node: T | null) => {
+    const prev = contentRef.current;
+    if (prev && prev !== node) {
+      const wasOpen = openDialogContents.size > 0;
+      openDialogContents.delete(prev);
+      if (wasOpen && openDialogContents.size === 0) notifyOpenDialogChange();
+    }
     contentRef.current = node;
     if (!node) return;
+    const wasEmpty = openDialogContents.size === 0;
+    openDialogContents.add(node);
+    if (wasEmpty) notifyOpenDialogChange();
     return () => {
-      contentRef.current = null;
+      if (contentRef.current === node) contentRef.current = null;
+      const hadOpen = openDialogContents.size > 0;
+      if (openDialogContents.delete(node) && hadOpen && openDialogContents.size === 0) {
+        notifyOpenDialogChange();
+      }
     };
   }, []);
 

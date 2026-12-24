@@ -9,7 +9,8 @@ export default function DictionaryLayout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="dictionary" />
       <Stack.Screen name="snippets" />
-      <Stack.Screen name="style" />
+      {/* Disable iOS 26+ full-screen pop so horizontal tone slider drags never trigger back navigation; left-edge swipe still works. */}
+      <Stack.Screen name="style" options={{ fullScreenGestureEnabled: false }} />
     </Stack>
   );
 }
