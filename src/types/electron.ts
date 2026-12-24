@@ -2307,7 +2307,7 @@ declare global {
         sessionId: string,
         text: string,
         options?: { manual?: boolean }
-      ) => Promise<{ success: boolean; code?: string }>;
+      ) => Promise<{ success: boolean; code?: string; unconfirmed?: boolean }>;
       hideWindow: (options?: { onlyIfIdle?: boolean }) => Promise<void>;
       showDictationPanel: () => Promise<void>;
       openSettingsSection?: (

@@ -145,7 +145,7 @@ func observerCallback(
 
 // Usage: macos-text-monitor <pid>
 //        macos-text-monitor --selected-text <pid>
-//        macos-text-monitor --editable-target <pid>
+//        macos-text-monitor --editable-target <pid> [--once]
 //        macos-text-monitor --window-bounds <pid>
 //        macos-text-monitor --app-context <pid>
 //        macos-text-monitor --list-windows
@@ -276,7 +276,7 @@ guard CommandLine.arguments.count > pidArgumentIndex,
       let targetPid = Int32(CommandLine.arguments[pidArgumentIndex]),
       targetPid > 0 else {
     writeError(
-        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid> | --list-windows | --raise-window <pid> <title>"
+        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid> [--once] | --list-windows | --raise-window <pid> <title>"
     )
     writeOutput("NO_ELEMENT")
     exit(1)
@@ -431,7 +431,7 @@ for attempt in 1...maxRetries {
     }
 
     if attempt < maxRetries {
-        Thread.sleep(forTimeInterval: 0.3)
+        Thread.sleep(forTimeInterval: selectionReadMode || editableTargetMode ? 0.2 : 0.3)
     }
 }
 
@@ -444,10 +444,8 @@ if let element = focusedElement, selectionReadMode || editableTargetMode {
 // only the bare window), telling the caller accessibility cannot see the field
 // — distinct from a resolved non-text element, a confirmed NOT_EDITABLE.
 if editableTargetMode {
-    // Secure input is a session-global flag set while a password field holds
-    // keyboard focus, covering the fields a dormant tree hides from the
-    // AXSecureTextField subrole check.
-    if IsSecureEventInputEnabled() {
+    // Re-check after the retry ladder in case focus moved to a password field.
+    if !singleAttempt && IsSecureEventInputEnabled() {
         writeOutput("NOT_EDITABLE")
         exit(0)
     }

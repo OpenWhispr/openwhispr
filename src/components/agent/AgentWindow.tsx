@@ -854,6 +854,20 @@ export default function AgentWindow() {
             delivery.showPendingAnswer = undefined;
             caretDeliveryRef.current = null;
             setInsertAction(null);
+            if (result.unconfirmed) {
+              // Chromium typedBrowsers use Unicode CGEvent typing for single-line text,
+              // which cannot report PASTE_NOT_READ on a blank page — keep the reply
+              // visible in the panel instead of auto-hiding it.
+              if (automatic) {
+                if (call) {
+                  showAnswer();
+                } else {
+                  expandedRepliesRef.current.add(assistantId);
+                  if (stateRef.current.layout !== "modal") dispatch({ type: "expand" });
+                }
+              }
+              return;
+            }
             if (automatic && call && /^\s*subject:/im.test(text)) {
               showAnswer();
               return;

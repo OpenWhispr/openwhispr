@@ -1742,16 +1742,21 @@ function makeMacClipboardHarness({ copyOutput = "COPY_OK 42 Dia", copied = null 
   // The copied text only becomes visible after the helper runs; anything on the
   // clipboard beforehand is baselined as stale.
   let copySent = false;
+  let currentCopied = copied;
   const clipboardManager = {
     runClipboardOperation: (operation) => operation(),
     resolveFastPasteBinary: () => "/bin/macos-fast-paste",
     isTerminalSignature: (signature) => /ghostty|iterm|terminal/i.test(signature || ""),
     _saveClipboard: () => ({ type: "text", data: "user clipboard" }),
     _restoreClipboard: () => {},
-    _writeClipboardTextAll: (text) => writes.push(text),
+    _writeClipboardTextAll: (text) => {
+      writes.push(text);
+      if (text.startsWith("__OPENWHISPR_SELECTION_")) copySent = false;
+    },
     _readClipboardTextAll: () => {
       if (writes.length === 0) return ["user clipboard"];
-      return copySent && copied !== null ? [copied, writes[0]] : [writes[0]];
+      const latest = writes.at(-1);
+      return copySent && currentCopied !== null ? [currentCopied, latest] : [latest];
     },
   };
   const manager = new SelectionManager({
@@ -1764,7 +1769,13 @@ function makeMacClipboardHarness({ copyOutput = "COPY_OK 42 Dia", copied = null 
     copySent = true;
     return { success: true, stdout: copyOutput, stderr: "" };
   };
-  return { manager, writes };
+  return {
+    manager,
+    writes,
+    setCopied: (next) => {
+      currentCopied = next;
+    },
+  };
 }
 
 test("an inaccessible macOS target falls back to a synthetic copy", async () => {
@@ -2300,22 +2311,32 @@ test("transient modifiers_held preserves an unexpired caret session for retry (b
   });
 });
 
-test("assistant capture on a dormant macOS Chromium/Electron app delivers explicit pastes while preserving window, terminal, password, selection, and notRead guards", async () => {
+test("assistant capture on a dormant macOS Chromium/Electron app delivers explicit pastes while preserving window, terminal, password, omnibox, selection, typed-browser, and notRead guards", async () => {
   // 1. Happy path: Slack/Antigravity/Chrome with dormant AX ("unknown") captures
   // an assistant caret session and pastes when app + window title still match.
-  const { manager } = makeMacClipboardHarness({ copyOutput: "COPY_OK 42 Slack", copied: null });
+  const { manager, setCopied } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Slack",
+    copied: null,
+  });
   const pastes = [];
   let title = "#general - Slack";
   let verdict = "unknown";
+  let dispatchVerdict = null;
+  let dispatchFieldKey = null;
   let frontmostPid = 42;
+  let pasteMethod = "cgevent";
   manager.textEditMonitor._readFrontmostPid = async () => frontmostPid;
-  manager.textEditMonitor.getAppContext = async () => ({ windowTitle: title });
-  manager.textEditMonitor.isFocusedEditable = async () => verdict;
+  manager.textEditMonitor.getAppContext = async () => (title == null ? {} : { windowTitle: title });
+  manager.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+    const active = dispatchVerdict ?? verdict;
+    if (active === "editable" && dispatchFieldKey) onField?.(dispatchFieldKey);
+    return active;
+  };
   manager.clipboardManager._pasteText = async (text, options) => {
     const valid = await options.validateTarget();
     if (!valid) return { pasted: false, reason: "target-changed" };
     pastes.push(text);
-    return { restoreComplete: Promise.resolve(), pasted: true };
+    return { restoreComplete: Promise.resolve(), pasted: true, method: pasteMethod };
   };
 
   const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
@@ -2327,7 +2348,27 @@ test("assistant capture on a dormant macOS Chromium/Electron app delivers explic
   });
   assert.deepEqual(pastes, ["Hello Slack"]);
 
-  // 2. Switching channels/tabs (windowTitle change) declines the paste.
+  // 2. Chromium typedBrowsers single-line typing returns unconfirmed so the panel stays visible.
+  pasteMethod = "typed";
+  const capTyped = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capTyped.sessionId, "Hello Chrome"), {
+    success: true,
+    unconfirmed: true,
+  });
+  pasteMethod = "cgevent";
+
+  // 3. Missing/empty windowTitle fails closed at capture (no cross-tab guard).
+  title = null;
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  title = "";
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  title = "#general - Slack";
+
+  // 4. Switching channels/tabs (windowTitle change or disappearing title) declines the paste.
   const capTab = await manager.captureSelectedText({ assistant: true, probeEditable: true });
   title = "#random - Slack";
   assert.deepEqual(await manager.pasteAtCapturedTarget(capTab.sessionId, "Wrong channel"), {
@@ -2336,7 +2377,16 @@ test("assistant capture on a dormant macOS Chromium/Electron app delivers explic
   });
   title = "#general - Slack";
 
-  // 3. Focusing a password field or non-editable element ("not_editable") declines.
+  // 5. Mid-turn selection in the same dormant-AX window declines (never overwrites highlighted text).
+  const capSelect = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  setCopied("newly highlighted text");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capSelect.sessionId, "Overwrite"), {
+    success: false,
+    code: "target_changed",
+  });
+  setCopied(null);
+
+  // 6. Focusing a password field or non-editable element ("not_editable") declines at re-read AND dispatch.
   const capSecure = await manager.captureSelectedText({ assistant: true, probeEditable: true });
   verdict = "not_editable";
   assert.deepEqual(await manager.pasteAtCapturedTarget(capSecure.sessionId, "Secret"), {
@@ -2345,7 +2395,58 @@ test("assistant capture on a dormant macOS Chromium/Electron app delivers explic
   });
   verdict = "unknown";
 
-  // 4. Switching apps declines.
+  const capDispatchSecure = await manager.captureSelectedText({
+    assistant: true,
+    probeEditable: true,
+  });
+  const basePaste = manager.clipboardManager._pasteText;
+  manager.clipboardManager._pasteText = async (text, options) => {
+    dispatchVerdict = "not_editable";
+    try {
+      return await basePaste(text, options);
+    } finally {
+      dispatchVerdict = null;
+    }
+  };
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capDispatchSecure.sessionId, "Late secret"), {
+    success: false,
+    code: "target_changed",
+  });
+
+  // 7. Moving from dormant web DOM to a native toolbar control (e.g. Chrome URL omnibox
+  // exposing a concrete fieldKey) declines at both re-read and dispatch.
+  manager.clipboardManager._pasteText = basePaste;
+  const capOmnibox = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  verdict = "editable";
+  dispatchFieldKey = "omnibox-key";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capOmnibox.sessionId, "Into URL bar"), {
+    success: false,
+    code: "target_changed",
+  });
+  verdict = "unknown";
+  dispatchFieldKey = null;
+
+  const capDispatchOmnibox = await manager.captureSelectedText({
+    assistant: true,
+    probeEditable: true,
+  });
+  manager.clipboardManager._pasteText = async (text, options) => {
+    dispatchVerdict = "editable";
+    dispatchFieldKey = "omnibox-key";
+    try {
+      return await basePaste(text, options);
+    } finally {
+      dispatchVerdict = null;
+      dispatchFieldKey = null;
+    }
+  };
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capDispatchOmnibox.sessionId, "Late URL"), {
+    success: false,
+    code: "target_changed",
+  });
+  manager.clipboardManager._pasteText = basePaste;
+
+  // 8. Switching apps declines.
   const capApp = await manager.captureSelectedText({ assistant: true, probeEditable: true });
   frontmostPid = 99;
   assert.deepEqual(await manager.pasteAtCapturedTarget(capApp.sessionId, "Wrong app"), {
@@ -2354,7 +2455,7 @@ test("assistant capture on a dormant macOS Chromium/Electron app delivers explic
   });
   frontmostPid = 42;
 
-  // 5. Focused assistant panel declines.
+  // 9. Focused assistant panel declines.
   const capPanel = await manager.captureSelectedText({ assistant: true, probeEditable: true });
   assert.deepEqual(
     await manager.pasteAtCapturedTarget(capPanel.sessionId, "Into panel", {
@@ -2363,7 +2464,7 @@ test("assistant capture on a dormant macOS Chromium/Electron app delivers explic
     { success: false, code: "target_changed" }
   );
 
-  // 6. Blank webpage with no cursor (PASTE_NOT_READ) reports paste_failed so panel keeps answer.
+  // 10. Blank page with no cursor (PASTE_NOT_READ) reports paste_failed so panel keeps answer.
   const capBlank = await manager.captureSelectedText({ assistant: true, probeEditable: true });
   manager.clipboardManager._pasteText = async () => ({
     restoreComplete: Promise.resolve(),
@@ -2374,17 +2475,18 @@ test("assistant capture on a dormant macOS Chromium/Electron app delivers explic
     code: "paste_failed",
   });
 
-  // 7. Standalone terminals are still refused even for assistant captures.
+  // 11. Standalone terminals are still refused even for assistant captures.
   const { manager: termManager } = makeMacClipboardHarness({
     copyOutput: "COPY_OK 42 Ghostty",
     copied: null,
   });
+  termManager.textEditMonitor.getAppContext = async () => ({ windowTitle: "zsh" });
   termManager.textEditMonitor.isFocusedEditable = async () => "unknown";
   assert.equal(
     (await termManager.captureSelectedText({ assistant: true, probeEditable: true })).status,
     "none"
   );
-  assert.deepEqual(pastes, ["Hello Slack"]);
+  assert.deepEqual(pastes, ["Hello Slack", "Hello Chrome"]);
 });
 
 test("a macOS line copy in Antigravity reads as no selection", async () => {

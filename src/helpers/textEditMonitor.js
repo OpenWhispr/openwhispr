@@ -16,10 +16,11 @@ const ACTIVATE_CONFIRM_DELAY_MS = 25;
 // across that burst. Kept short so back-to-back dictations in different apps
 // still get a fresh capture.
 const TARGET_CAPTURE_FRESHNESS_MS = 250;
-// Must outlast the binary's retry ladder (5 attempts, 300ms apart, ~1.25s): a
-// killed run's verdict is discarded, so a tighter timeout means the app below is
-// never learned and every read pays the full ladder.
-const SELECTED_TEXT_TIMEOUT_MS = 1600;
+// Must outlast the binary's retry ladder (5 attempts, 200ms apart for
+// selection/editable probes, ~0.8s sleep + AX IPC): a killed run's verdict is
+// discarded, so a tighter timeout means the app below is never learned and
+// every read pays the full ladder.
+const SELECTED_TEXT_TIMEOUT_MS = 2000;
 // `--app-context` output keys and the context field each one fills.
 const APP_CONTEXT_FIELDS = {
   APP_NAME: "appName",

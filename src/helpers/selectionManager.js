@@ -329,6 +329,12 @@ class SelectionManager {
           }
           return { status: "none" };
         }
+        const windowTitle = await this._targetWindowTitle(capture.target);
+        // Without a field key, windowTitle is the only guard against cross-tab
+        // or cross-channel pastes inside the same dormant-AX app.
+        if (capture.unverifiedEditable && !windowTitle) {
+          return { status: "none" };
+        }
         const sessionId = crypto.randomUUID();
         this.sessions.set(sessionId, {
           kind: "caret",
@@ -336,7 +342,7 @@ class SelectionManager {
           ...(capture.unverifiedEditable ? { unverifiedEditable: true } : {}),
           fieldKey: capture.fieldKey,
           target: capture.target,
-          windowTitle: await this._targetWindowTitle(capture.target),
+          windowTitle,
           expiresAt: this.now() + SESSION_TTL_MS,
         });
         return { status: "editable", sessionId };
@@ -517,7 +523,9 @@ class SelectionManager {
       // panel, can hold the keys while the app stays in front, so ⌘V would
       // land there.
       if (
-        (!session.unverifiedEditable && current.fieldKey !== session.fieldKey) ||
+        (session.unverifiedEditable
+          ? !session.windowTitle || !windowTitle || !current.unverifiedEditable
+          : current.fieldKey !== session.fieldKey) ||
         windowTitle !== session.windowTitle ||
         options.webContents?.isDestroyed?.() ||
         options.webContents?.isFocused()
@@ -562,7 +570,15 @@ class SelectionManager {
         }
         return this._declineAssistantPaste(code);
       }
-      return { success: true };
+      return {
+        success: true,
+        // Chromium typedBrowsers use Unicode CGEvent typing for single-line text,
+        // which cannot report PASTE_NOT_READ on a blank page; signal the renderer
+        // to keep the answer visible rather than auto-hiding the panel.
+        ...(session.unverifiedEditable && pasteResult?.method === "typed"
+          ? { unconfirmed: true }
+          : {}),
+      };
     } catch (error) {
       debugLogger.warn("Assistant response paste failed", { error: error.message }, "clipboard");
       return { success: false, code: "paste_failed", error: error.message };
@@ -587,7 +603,9 @@ class SelectionManager {
       if (session.kind === "caret") {
         const field = await this._probeEditableField(target);
         if (session.unverifiedEditable) {
-          if (field.verdict !== "editable" && field.verdict !== "unknown") return false;
+          // A concrete fieldKey suddenly appearing on a previously dormant app
+          // signals focus moved to a native toolbar control (e.g. URL omnibox).
+          if (field.verdict !== "unknown") return false;
         } else if (field.verdict !== "editable" || field.fieldKey !== session.fieldKey) {
           return false;
         }
@@ -601,7 +619,13 @@ class SelectionManager {
           ? { kind: "mac-pid", pid: await this.textEditMonitor._readFrontmostPid() }
           : await this._probeTarget();
       if (!this._sameTarget(current, target)) return false;
-      if ((await this._targetWindowTitle(current || target)) !== session.windowTitle) return false;
+      const currentTitle = await this._targetWindowTitle(current || target);
+      if (
+        (session.unverifiedEditable && (!session.windowTitle || !currentTitle)) ||
+        currentTitle !== session.windowTitle
+      ) {
+        return false;
+      }
       return !webContents?.isDestroyed?.() && !webContents?.isFocused();
     } catch {
       return false;
@@ -902,14 +926,14 @@ class SelectionManager {
     // screen-reader mode is forced, so the probe returns "unknown" (distinct
     // from "not_editable", which still catches password fields and non-text
     // native elements). Assistant sessions only auto-paste on explicit user
-    // placement commands or manual Insert clicks, and still verify app, window
-    // title, empty selection, and PASTE_READ before/after dispatching ⌘V.
+    // placement commands or manual Insert clicks (matching dictation's explicit
+    // behavior in IDEs with integrated terminals), require a non-empty matching
+    // window title and empty selection, verify PASTE_READ on ⌘V targets, and
+    // keep the panel open when Chromium typedBrowsers use unconfirmed typing.
     if (allowUnknown && this.platform === "darwin" && verdict === "unknown") {
       return { status: "editable", target, unverifiedEditable: true };
     }
-    // An empty copy cannot distinguish a caret from an integrated terminal or
-    // a page without an input; it can also hide a selection matching the clipboard.
-    // Unknown accessibility must keep the panel fallback for non-assistant callers.
+    // Non-assistant callers keep the panel fallback when AX cannot verify a field.
     return capture;
   }
 
