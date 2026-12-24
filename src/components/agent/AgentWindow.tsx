@@ -104,7 +104,12 @@ import {
 import { useAgentSurface } from "./useAgentSurface";
 import { usePointerOverContent } from "./usePointerOverContent";
 import { useAgentVoice, type AgentVoiceIntent } from "./useAgentVoice";
-import { assistantIntent, isLiteralTypingRequest, type AssistantIntent } from "./assistantDelivery";
+import {
+  assistantIntent,
+  canEditHighlightedSelection,
+  isLiteralTypingRequest,
+  type AssistantIntent,
+} from "./assistantDelivery";
 import { useAgentChat } from "./useAgentChat";
 import { useVoiceCall, type VoiceCallEndReason, type VoiceCallTurn } from "./useVoiceCall";
 import {
@@ -1195,7 +1200,7 @@ export default function AgentWindow() {
       if (
         !target ||
         (target.kind === "external" &&
-          (assistantIntent(text) !== "edit" ||
+          (!canEditHighlightedSelection(text) ||
             extras.attachment?.manual ||
             extras.selectedContext?.text !== target.text ||
             !resolveDictationAgentInference(getSettings(), {
@@ -1226,6 +1231,10 @@ export default function AgentWindow() {
         if (!current()) return;
         if (replacement === null) {
           cancelReplacement();
+          if (selectionEditRef.current === controller) {
+            selectionEditRef.current = null;
+            setEditingSelection(false);
+          }
           busyRef.current = chatBusyRef.current;
           submit(text, false, {
             ...extras,
@@ -1286,6 +1295,7 @@ export default function AgentWindow() {
         dispatch({ type: "setContext", context: null });
         dispatch({ type: "setAttachment", attachment: null });
       } catch {
+        cancelReplacement();
         if (current()) {
           // The request waits in the composer, so a failed edit loses nothing.
           dispatch({

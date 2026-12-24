@@ -134,10 +134,7 @@ const MOCKS = {
   "/notes/AssistantNoteUndoListener": `export default function Listener() { return null; }`,
 };
 
-async function mountWindow(
-  t,
-  { platform, desktopControlEnabled = false, desktopAgent } = {}
-) {
+async function mountWindow(t, { platform, desktopControlEnabled = false, desktopAgent } = {}) {
   globalThis.__selectionEdits = { calls: [], result: null };
   let root = null;
   let release = null;
@@ -2065,6 +2062,98 @@ for (const result of ["A fuller introduction.", null]) {
   });
 }
 
+for (const instruction of [
+  "Clean up the highlighted text.",
+  "Paste the cleaned up version of the highlighted text.",
+  "Add emojis to this",
+]) {
+  test(`selected-text natural edit invokes editSelectedText: ${instruction}`, async (t) => {
+    const view = await mountWindow(t);
+    const replacements = [];
+    view.happyWindow.electronAPI.captureSelectedText = async () => ({
+      status: "selected",
+      sessionId: "selection-natural",
+      text: "rough draft text",
+      characterCount: 16,
+    });
+    view.happyWindow.electronAPI.replaceSelectedText = async (...args) => {
+      replacements.push(args);
+      return { success: true };
+    };
+    globalThis.__selectionEdits.result = "Cleaned up text.";
+    await React.act(async () => view.main.handlers.hotkey({ external: true }));
+    await React.act(async () => globalThis.__voice.callbacks.onTranscript(instruction, "submit"));
+    assert.equal(globalThis.__selectionEdits.calls.length, 1, instruction);
+    assert.equal(globalThis.__selectionEdits.calls[0].instruction, instruction);
+    assert.equal(globalThis.__selectionEdits.calls[0].selectedText, "rough draft text");
+    assert.deepEqual(
+      replacements,
+      [
+        [
+          "selection-natural",
+          "Cleaned up text.",
+          { restoreClipboard: true, allowClipboardFallback: false },
+        ],
+      ],
+      instruction
+    );
+    assert.deepEqual(globalThis.__chat.sent, [], instruction);
+  });
+}
+
+test("selected-text pass-through returning null falls back to chat and releases the capture", async (t) => {
+  const view = await mountWindow(t);
+  const replacements = [];
+  const released = [];
+  view.happyWindow.electronAPI.captureSelectedText = async () => ({
+    status: "selected",
+    sessionId: "selection-fallback",
+    text: "rough draft text",
+    characterCount: 16,
+  });
+  view.happyWindow.electronAPI.replaceSelectedText = async (...args) => {
+    replacements.push(args);
+    return { success: true };
+  };
+  view.happyWindow.electronAPI.cancelSelectionEdit = async (id) => {
+    released.push(id);
+    return { success: true };
+  };
+  globalThis.__selectionEdits.result = null;
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Add emojis to this", "submit")
+  );
+  assert.equal(globalThis.__selectionEdits.calls.length, 1);
+  assert.deepEqual(replacements, []);
+  assert.deepEqual(released, ["selection-fallback"]);
+  assert.deepEqual(globalThis.__chat.sent, ["Add emojis to this"]);
+  assert.equal(globalThis.__chat.sentOptions[0].selectedContext.text, "rough draft text");
+});
+
+test("selected-text non-edit assistant command skips editSelectedText and releases the capture", async (t) => {
+  const view = await mountWindow(t);
+  const released = [];
+  view.happyWindow.electronAPI.captureSelectedText = async () => ({
+    status: "selected",
+    sessionId: "selection-stale",
+    text: "unrelated highlighted text",
+    characterCount: 26,
+  });
+  view.happyWindow.electronAPI.cancelSelectionEdit = async (id) => {
+    released.push(id);
+    return { success: true };
+  };
+  globalThis.__selectionEdits.result = "SHOULD NOT RUN";
+  await React.act(async () => view.main.handlers.hotkey({ external: true }));
+  await React.act(async () =>
+    globalThis.__voice.callbacks.onTranscript("Check my calendar", "submit")
+  );
+  assert.deepEqual(globalThis.__selectionEdits.calls, []);
+  assert.deepEqual(released, ["selection-stale"]);
+  assert.deepEqual(globalThis.__chat.sent, ["Check my calendar"]);
+});
+
 // Use the same final text across requests unless a case needs a specific reply.
 async function spokenResponse(
   t,
@@ -2627,10 +2716,12 @@ test("Gemini Live needs per-call consent, selected BYOK, sharing and policy, and
 
 test("release gate hides mode selector and Gemini Live in AgentWindow and emits zero desktop-agent IPC across lifecycle, calls, barge-in, and close", async (t) => {
   const desktopIpcCalls = [];
-  const record = (name, result = { ok: true }) => async (...args) => {
-    desktopIpcCalls.push({ name, args });
-    return result;
-  };
+  const record =
+    (name, result = { ok: true }) =>
+    async (...args) => {
+      desktopIpcCalls.push({ name, args });
+      return result;
+    };
   const recordListener = (name) => () => {
     desktopIpcCalls.push({ name, args: [] });
     return () => {};
@@ -4336,9 +4427,7 @@ test("manual Insert syncs surfaceFocus back to false after panel interaction and
     captureSelectedText: async () => ({ status: "editable", sessionId: "caret-retry" }),
     pasteAtCapturedTarget: async () => {
       pasteAttempt += 1;
-      return pasteAttempt === 1
-        ? { success: false, code: "modifiers_held" }
-        : { success: true };
+      return pasteAttempt === 1 ? { success: false, code: "modifiers_held" } : { success: true };
     },
     cancelSelectionEdit: async (id) => released.push(id),
   });
