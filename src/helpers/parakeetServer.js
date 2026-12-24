@@ -29,7 +29,6 @@ const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const {
   getModelRuntime,
   getModelType,
-  isCohereModelType,
   getRequiredModelFiles,
   resolveModelLanguage,
 } = require("./parakeetModelInfo");
@@ -37,10 +36,12 @@ const { getSherpaHotwordsScore, buildSherpaHotwords } = require("../utils/sherpa
 
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 4; // float32
-const MAX_SEGMENT_SECONDS = 15;
-// Cohere Transcribe accepts clips up to ~35s; longer segments mean fewer
-// mid-word cuts at chunk boundaries.
-const COHERE_MAX_SEGMENT_SECONDS = 30;
+// Offline transducers (Parakeet, Ribbon 1, Orukeet) and Cohere Transcribe decode
+// reliably up to 30s; longer segments reduce mid-thought boundary cuts.
+const MAX_SEGMENT_SECONDS = 30;
+// Qwen3-ASR (Fourier 2B) caps output at 256 tokens and stops at its KV cache's
+// max_total_len, so segments stay at 15s to prevent silent truncation.
+const QWEN3_ASR_MAX_SEGMENT_SECONDS = 15;
 // FluidAudio's CoreML managers natively decode long audio via overlapping 15s
 // windows; the 5-minute cap stays well inside the sidecar's 128 MB body limit
 // while preserving upload progress and mid-file cancellation on long meetings.
@@ -379,8 +380,8 @@ class ParakeetServerManager {
           ? ONLINE_MAX_SEGMENT_SECONDS
           : useCoreMl
             ? COREML_MAX_SEGMENT_SECONDS
-            : isCohereModelType(getModelType(modelName))
-              ? COHERE_MAX_SEGMENT_SECONDS
+            : getModelType(modelName) === "qwen3-asr"
+              ? QWEN3_ASR_MAX_SEGMENT_SECONDS
               : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
       const transcribeOpts = useCoreMl

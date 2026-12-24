@@ -6,7 +6,7 @@ const ParakeetServerManager = require("../../src/helpers/parakeetServer");
 const { getFFmpegPath } = require("../../src/helpers/ffmpegUtils");
 
 const SAMPLE_RATE = 16000;
-const SEGMENT_BYTES = 15 * SAMPLE_RATE * 4; // float32, mirrors MAX_SEGMENT_SECONDS
+const SEGMENT_BYTES = 30 * SAMPLE_RATE * 4; // float32, mirrors MAX_SEGMENT_SECONDS
 
 // Minimal 16kHz mono 16-bit WAV so _ensureWav uses the buffer as-is (no FFmpeg).
 function wavFromSeconds(spans) {
@@ -84,14 +84,14 @@ test(
   }
 );
 
-test("audio at or under the 15s cap decodes in one request", async () => {
+test("audio at or under the 30s cap decodes in one request", async () => {
   const fake = fakeWsServer([{ text: "hello" }]);
   const manager = managerWith(fake);
 
-  const result = await manager.transcribe(wavFromSeconds([{ seconds: 10 }]));
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 25 }]));
 
   assert.equal(result.text, "hello");
-  assert.deepEqual(fake.calls, [10 * SAMPLE_RATE * 4]);
+  assert.deepEqual(fake.calls, [25 * SAMPLE_RATE * 4]);
 });
 
 test("retries a single-request decode when audible audio decodes to empty", async () => {
@@ -108,7 +108,7 @@ test("retries once when an audible segment decodes to empty text", async () => {
   const fake = fakeWsServer([{ text: "" }, { text: "one" }, { text: "two" }, { text: "three" }]);
   const manager = managerWith(fake);
 
-  const result = await manager.transcribe(wavFromSeconds([{ seconds: 31 }]));
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 61 }]));
 
   assert.equal(result.text, "one two three");
   assert.ok(!result.truncated, "a recovered retry must not flag truncation");
@@ -124,7 +124,7 @@ test("a truncated empty first attempt does not taint a successful retry", async 
   ]);
   const manager = managerWith(fake);
 
-  const result = await manager.transcribe(wavFromSeconds([{ seconds: 31 }]));
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 61 }]));
 
   assert.equal(result.text, "one two three");
   assert.ok(!result.truncated, "the discarded attempt's truncation must not survive recovery");
@@ -134,7 +134,7 @@ test("flags truncation when an audible segment stays empty after the retry", asy
   const fake = fakeWsServer([{ text: "" }, { text: "" }, { text: "two" }, { text: "three" }]);
   const manager = managerWith(fake);
 
-  const result = await manager.transcribe(wavFromSeconds([{ seconds: 31 }]));
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 61 }]));
 
   assert.equal(result.text, "two three");
   assert.equal(result.truncated, true);
@@ -145,7 +145,7 @@ test("a silent segment decoding to empty is not retried or flagged", async () =>
   const manager = managerWith(fake);
 
   const result = await manager.transcribe(
-    wavFromSeconds([{ seconds: 15 }, { seconds: 15, silent: true }, { seconds: 1 }])
+    wavFromSeconds([{ seconds: 30 }, { seconds: 30, silent: true }, { seconds: 1 }])
   );
 
   assert.equal(result.text, "alpha omega");
@@ -158,11 +158,11 @@ test("long audio is cut in a pause before the limit, not mid-word at it", async 
   const manager = managerWith(fake);
 
   const result = await manager.transcribe(
-    wavFromSeconds([{ seconds: 13 }, { seconds: 0.5, silent: true }, { seconds: 2.5 }])
+    wavFromSeconds([{ seconds: 28 }, { seconds: 0.5, silent: true }, { seconds: 2.5 }])
   );
 
   assert.equal(result.text, "one two");
-  assert.deepEqual(fake.calls, [13.25 * SAMPLE_RATE * 4, 2.75 * SAMPLE_RATE * 4]);
+  assert.deepEqual(fake.calls, [28.25 * SAMPLE_RATE * 4, 2.75 * SAMPLE_RATE * 4]);
 });
 
 test("a pause-aligned cut never adds a short extra segment", async () => {
@@ -170,22 +170,22 @@ test("a pause-aligned cut never adds a short extra segment", async () => {
   const manager = managerWith(fake);
 
   const result = await manager.transcribe(
-    wavFromSeconds([{ seconds: 12 }, { seconds: 0.5, silent: true }, { seconds: 15.5 }])
+    wavFromSeconds([{ seconds: 27 }, { seconds: 0.5, silent: true }, { seconds: 30.5 }])
   );
 
   assert.equal(result.text, "one two");
-  assert.deepEqual(fake.calls, [SEGMENT_BYTES, 13 * SAMPLE_RATE * 4]);
+  assert.deepEqual(fake.calls, [SEGMENT_BYTES, 28 * SAMPLE_RATE * 4]);
 });
 
 test("a remainder under half a second past the cap stays in the one request", async () => {
   const fake = fakeWsServer([{ text: "" }, { text: "hello" }]);
   const manager = managerWith(fake);
 
-  const result = await manager.transcribe(wavFromSeconds([{ seconds: 15.25 }]));
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 30.25 }]));
 
   assert.equal(result.text, "hello");
   assert.ok(!result.truncated, "nothing was split off to lose");
-  assert.deepEqual(fake.calls, [15.25 * SAMPLE_RATE * 4, 15.25 * SAMPLE_RATE * 4]);
+  assert.deepEqual(fake.calls, [30.25 * SAMPLE_RATE * 4, 30.25 * SAMPLE_RATE * 4]);
 });
 
 test("a pre-aborted signal rejects before any decode is issued", async () => {
@@ -209,7 +209,7 @@ test("an abort during the first segment stops the segment loop", async () => {
   const manager = managerWith(fake);
 
   await assert.rejects(
-    () => manager.transcribe(wavFromSeconds([{ seconds: 31 }]), { signal: controller.signal }),
+    () => manager.transcribe(wavFromSeconds([{ seconds: 61 }]), { signal: controller.signal }),
     isAbortError
   );
   assert.equal(fake.calls.length, 1, "no further segments may be scheduled after the abort");
@@ -233,7 +233,7 @@ test("transcribe without a signal is unchanged", async () => {
   const fake = fakeWsServer([{ text: "one" }, { text: "two" }, { text: "three" }]);
   const manager = managerWith(fake);
 
-  const result = await manager.transcribe(wavFromSeconds([{ seconds: 31 }]));
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 61 }]));
 
   assert.equal(result.text, "one two three");
   assert.equal(fake.calls.length, 3);
@@ -249,7 +249,7 @@ test("segments decode side by side up to the server's limit and rejoin in order"
   const manager = managerWith(fake);
   const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-  const transcription = manager.transcribe(wavFromSeconds([{ seconds: 31 }]));
+  const transcription = manager.transcribe(wavFromSeconds([{ seconds: 61 }]));
   await flush();
   assert.equal(pending.length, 2, "two segments in flight, the third waits for a slot");
 
@@ -278,8 +278,20 @@ test("a failing segment stops further segments from being scheduled", async () =
   };
   const manager = managerWith(fake);
 
-  await assert.rejects(() => manager.transcribe(wavFromSeconds([{ seconds: 61 }])), /timed out/);
+  await assert.rejects(() => manager.transcribe(wavFromSeconds([{ seconds: 121 }])), /timed out/);
   assert.equal(fake.calls.length, 2, "only the two already in flight ran");
+});
+
+test("qwen3-asr models keep the 15s segment cap to stay within token and KV cache limits", async () => {
+  const fake = fakeWsServer([{ text: "one" }, { text: "two" }, { text: "three" }]);
+  const manager = managerWith(fake);
+
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 31 }]), {
+    modelName: "oruk-fourier-2b",
+  });
+
+  assert.equal(result.text, "one two three");
+  assert.deepEqual(fake.calls, [15 * SAMPLE_RATE * 4, 15 * SAMPLE_RATE * 4, 1 * SAMPLE_RATE * 4]);
 });
 
 test("cohere models segment at 30s and start the server with the resolved language", async () => {
@@ -496,7 +508,7 @@ test("multi-segment transcription reports per-segment progress once per logical 
   const manager = managerWith(fake);
   const progress = [];
 
-  const result = await manager.transcribe(wavFromSeconds([{ seconds: 31 }]), {
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 61 }]), {
     onProgress: (p) => progress.push(p),
   });
 
