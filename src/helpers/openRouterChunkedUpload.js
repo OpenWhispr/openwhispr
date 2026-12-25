@@ -30,6 +30,7 @@ const OPENROUTER_CHUNK_SECONDS = 240;
 // estimate would drop a real last piece.
 const PIECE_BITRATE = "128k";
 const MIN_LAST_PIECE_BYTES = 8_000;
+const MIN_LAST_WAV_PIECE_BYTES = 16_000;
 
 // The account or the model is at fault, so every remaining piece would fail the
 // same way: bad key, out of credits, spend limit or disabled key, unknown model.
@@ -56,12 +57,15 @@ async function transcribeOpenRouterChunks({
   onProgress,
   signal,
   segmentSeconds = OPENROUTER_CHUNK_SECONDS,
+  outputFormat = "mp3",
   retryDelayMs = chunkRetryDelayMs,
   attemptTimeoutMs = CLOUD_UPLOAD_TIMEOUT_MS,
 }) {
   // ffmpeg writes the pieces here; Windows temp paths with spaces or non-ASCII
   // characters break it, which getSafeTempDir avoids.
   const chunkDir = fs.mkdtempSync(path.join(getSafeTempDir(), "ow-openrouter-chunks-"));
+  const minLastPieceBytes =
+    outputFormat === "wav" ? MIN_LAST_WAV_PIECE_BYTES : MIN_LAST_PIECE_BYTES;
   try {
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
     const { chunkPaths, chunkOffsets, durationSeconds } = await split(inputPath, chunkDir, {
@@ -69,10 +73,11 @@ async function transcribeOpenRouterChunks({
       audioBitrate: PIECE_BITRATE,
       audioOnly: true,
       snapToSilence: true,
+      ...(outputFormat !== "mp3" ? { outputFormat } : {}),
       signal,
     });
     const droppedSliver =
-      chunkPaths.length > 1 && fs.statSync(chunkPaths.at(-1)).size < MIN_LAST_PIECE_BYTES;
+      chunkPaths.length > 1 && fs.statSync(chunkPaths.at(-1)).size < minLastPieceBytes;
     const pieces = droppedSliver ? chunkPaths.slice(0, -1) : chunkPaths;
     const offsets =
       Array.isArray(chunkOffsets) && chunkOffsets.length >= pieces.length

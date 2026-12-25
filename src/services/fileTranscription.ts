@@ -1,5 +1,9 @@
 import { getSettings } from "../stores/settingsStore";
-import { shouldConvertRouteToWav } from "../utils/audioContainer";
+import {
+  resolveHttpBatchChunkSeconds,
+  shouldChunkHttpBatchUpload,
+  shouldConvertRouteToWav,
+} from "../utils/audioContainer";
 import {
   getEffectiveDictionaryWords,
   getKeytermDictionaryWords,
@@ -78,6 +82,10 @@ export interface FileTranscriptionConfig {
   remoteTranscriptionModel?: string;
   remoteTranscriptionConvertToWav?: boolean;
   customTranscriptionConvertToWav?: boolean;
+  remoteTranscriptionChunkingEnabled?: boolean;
+  remoteTranscriptionChunkSeconds?: number;
+  customTranscriptionChunkingEnabled?: boolean;
+  customTranscriptionChunkSeconds?: number;
 }
 
 export interface TranscriptionApiKeys {
@@ -250,6 +258,8 @@ export async function transcribeFile(
   const routeProvider =
     route.transport === "http-batch" || route.transport === "proxied" ? route.provider : undefined;
   const convertToWav = shouldConvertRouteToWav(routeProvider, cfg);
+  const chunkingEnabled = shouldChunkHttpBatchUpload(routeProvider, cfg);
+  const chunkSeconds = resolveHttpBatchChunkSeconds(routeProvider, cfg);
   return window.electronAPI.transcribeAudioFileByok!({
     filePath,
     requestId: opts.requestId,
@@ -280,6 +290,8 @@ export async function transcribeFile(
     remoteTranscriptionUrl: cfg.remoteTranscriptionUrl,
     remoteTranscriptionModel: cfg.remoteTranscriptionModel,
     convertToWav,
+    chunkingEnabled,
+    chunkSeconds,
   });
 }
 

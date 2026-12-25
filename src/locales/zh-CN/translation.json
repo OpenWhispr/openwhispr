@@ -1291,6 +1291,12 @@
     "convertToWav": {
       "title": "将音频转换为 WAV（16 kHz 单声道）",
       "description": "针对拒绝 WebM/Opus 或其他容器的端点，在上传前重新编码非 WAV/MP3/FLAC 音频。"
+    },
+    "uploadChunking": {
+      "title": "将长音频分段上传",
+      "description": "为限制单次请求时长的服务器（如 llama-server）分段上传录音。",
+      "secondsLabel": "分段时长",
+      "secondsHint": "每次请求 {{min}}–{{max}} 秒"
     }
   },
   "hooks": {

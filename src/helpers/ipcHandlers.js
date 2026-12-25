@@ -20214,6 +20214,8 @@ class IPCHandlers {
           remoteTranscriptionUrl,
           remoteTranscriptionModel,
           convertToWav,
+          chunkingEnabled,
+          chunkSeconds,
           managed,
         } = {}
       ) => {
@@ -20282,35 +20284,79 @@ class IPCHandlers {
               surface: "transcription",
             };
 
+            const {
+              resolveHttpBatchChunkSeconds,
+              shouldChunkHttpBatchUpload,
+              shouldConvertRouteToWav,
+            } = await import("../utils/audioContainer.ts");
+            const explicitConvertToWav =
+              typeof convertToWav === "boolean" ? convertToWav : undefined;
+            const shouldConvertUploadToWav = shouldConvertRouteToWav(route.provider, {
+              remoteTranscriptionConvertToWav: explicitConvertToWav,
+              customTranscriptionConvertToWav: explicitConvertToWav,
+            });
+            const explicitChunking = chunkingEnabled === true;
+            const customChunking = shouldChunkHttpBatchUpload(route.provider, {
+              remoteTranscriptionChunkingEnabled: explicitChunking,
+              customTranscriptionChunkingEnabled: explicitChunking,
+            });
+
             // OpenRouter's upstream providers stop after ~60 s of work per request,
-            // so its uploads go out in 4-minute pieces, cut straight from the source
-            // with any video dropped. The whole-file cap below never applies.
-            if (uploadsInChunks(route)) {
+            // and users can also enable chunking for Custom/Self-Hosted endpoints
+            // with strict duration caps (e.g. llama-server Cohere ~35 s limit).
+            // Pieces go out sequentially, cut straight from the source with any video
+            // dropped, so the single-request whole-file cap below never applies.
+            if (uploadsInChunks(route) || customChunking) {
               providerErrorContext = byokErrorContext;
-              if (!apiKey && route.provider !== "custom") {
+              if (!apiKey && route.provider !== "custom" && route.provider !== "self-hosted") {
                 throw providerError(PROVIDER_ERROR_CODES.KEY_MISSING, {
                   provider: byokErrorContext.provider,
                   surface: "transcription",
                 });
               }
               const url = new URL(route.endpoint);
-              const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined;
+              const selfHostedReq =
+                route.provider === "self-hosted" ? selfHostedRequest(resolvedPurpose, route) : null;
+              const chunkHeaders = selfHostedReq
+                ? selfHostedReq.headers
+                : apiKey
+                  ? route.transport === "http-batch" && route.auth.scheme === "azure-api-key"
+                    ? { "api-key": apiKey }
+                    : { Authorization: `Bearer ${apiKey}` }
+                  : undefined;
+              const chunkRedirect = selfHostedReq?.redirect;
+              const segmentSeconds = customChunking
+                ? resolveHttpBatchChunkSeconds(route.provider, {
+                    remoteTranscriptionChunkSeconds: chunkSeconds,
+                    customTranscriptionChunkSeconds: chunkSeconds,
+                  })
+                : undefined;
+              const chunkOutputFormat = customChunking && shouldConvertUploadToWav ? "wav" : "mp3";
+              const chunkFields = {};
+              if (route.model) chunkFields.model = route.model;
+              if (route.provider === "self-hosted" && route.language) {
+                chunkFields.language = route.language;
+              }
+
               const { text, warning, failedChunks, totalChunks } = await transcribeOpenRouterChunks(
                 {
                   inputPath: sourcePath,
                   split: require("./ffmpegUtils").splitAudioFile,
+                  ...(customChunking ? { segmentSeconds, outputFormat: chunkOutputFormat } : {}),
                   transcribeChunk: async (chunkPath, attemptSignal) => {
                     const { body, boundary } = buildMultipartBody(
                       fs.readFileSync(chunkPath),
                       path.basename(chunkPath),
-                      "audio/mpeg",
-                      { model: route.model }
+                      providerContentType(chunkPath),
+                      chunkFields
                     );
-                    const data = await postMultipart(url, body, boundary, headers, {
+                    const data = await postMultipart(url, body, boundary, chunkHeaders, {
                       signal: attemptSignal,
+                      ...(chunkRedirect ? { redirect: chunkRedirect } : {}),
                     });
                     if (data.statusCode === 200) return { text: data.data?.text ?? "" };
-                    debugLogger.warn("OpenRouter upload piece failed", {
+                    debugLogger.warn("Chunked upload piece failed", {
+                      provider: route.provider,
                       piece: path.basename(chunkPath),
                       status: data.statusCode,
                       body: redactProviderBody(data.data),
@@ -20365,14 +20411,6 @@ class IPCHandlers {
               });
               return { success: true, ...transcription, provider: route.provider };
             }
-
-            const { shouldConvertRouteToWav } = await import("../utils/audioContainer.ts");
-            const explicitConvertToWav =
-              typeof convertToWav === "boolean" ? convertToWav : undefined;
-            const shouldConvertUploadToWav = shouldConvertRouteToWav(route.provider, {
-              remoteTranscriptionConvertToWav: explicitConvertToWav,
-              customTranscriptionConvertToWav: explicitConvertToWav,
-            });
             const upload = await prepareProviderUpload(sourcePath, {
               signal,
               convertToWav: shouldConvertUploadToWav,

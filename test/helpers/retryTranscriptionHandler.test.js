@@ -4074,3 +4074,114 @@ test("upload: transcribe-audio-file-byok forwards WAV conversion, sizeCapBytes, 
     ]
   );
 });
+
+test("upload: Custom and Self-Hosted chunked uploads split sequentially, honor format/auth, and report lost chunks", async (t) => {
+  const prevSplit = splitBehavior;
+  const prevResponse = fetchResponse;
+  t.after(() => {
+    splitBehavior = prevSplit;
+    fetchResponse = prevResponse;
+  });
+
+  const makePieceSplitter = (ext, bytesPerPiece) => async (_inputPath, outputDir, options) => {
+    splitCalls.push({ outputDir, options });
+    const chunkPaths = [];
+    for (let i = 0; i < 3; i++) {
+      const piece = pathNode.join(outputDir, `chunk-${String(i).padStart(3, "0")}.${ext}`);
+      fsNode.writeFileSync(piece, Buffer.alloc(bytesPerPiece, i));
+      chunkPaths.push(piece);
+    }
+    return { chunkPaths, chunkOffsets: [0, 30, 60], durationSeconds: 90 };
+  };
+
+  // 1) Custom endpoint with WAV compatibility + 30s chunking + partial failure reporting
+  fetches.length = 0;
+  splitCalls.length = 0;
+  splitBehavior = makePieceSplitter("wav", 32_000);
+  let callIndex = 0;
+  fetchResponse = () => {
+    callIndex += 1;
+    if (callIndex === 2) {
+      return new Response(JSON.stringify({ error: { message: "bad piece" } }), { status: 400 });
+    }
+    return Response.json({ text: `part-${callIndex}` });
+  };
+
+  const customResult = await invokeUpload({
+    transcriptionMode: "providers",
+    provider: "custom",
+    baseUrl: "https://stt.example.test/v1",
+    model: "cohere-transcribe",
+    apiKey: "ck-custom",
+    convertToWav: true,
+    chunkingEnabled: true,
+    chunkSeconds: 30,
+  });
+
+  assert.equal(customResult.success, true);
+  assert.equal(customResult.failedChunks, 1);
+  assert.equal(customResult.totalChunks, 3);
+  assert.match(customResult.warning, /1 of 3/);
+  assert.equal(splitCalls[0].options.segmentDuration, 30);
+  assert.equal(splitCalls[0].options.outputFormat, "wav");
+  assert.equal(fetches.length, 3);
+  assert.equal(fetches[0].init.headers.Authorization, "Bearer ck-custom");
+  const customBody = fetches[0].init.body.toString();
+  assert.match(customBody, /name="model"\r\n\r\ncohere-transcribe/);
+  assert.match(customBody, /Content-Type: audio\/wav/);
+
+  // 2) Azure Custom chunked upload sends api-key auth + MP3 when convertToWav=false
+  fetches.length = 0;
+  splitCalls.length = 0;
+  splitBehavior = makePieceSplitter("mp3", 16_000);
+  fetchResponse = () => Response.json({ text: "azure piece" });
+
+  const azureResult = await invokeUpload({
+    transcriptionMode: "providers",
+    provider: "custom",
+    baseUrl: "https://myorg.openai.azure.com",
+    model: "whisper-deploy",
+    apiKey: "az-secret",
+    convertToWav: false,
+    chunkingEnabled: true,
+    chunkSeconds: 45,
+  });
+
+  assert.equal(azureResult.success, true);
+  assert.equal(splitCalls[0].options.segmentDuration, 45);
+  assert.equal(splitCalls[0].options.outputFormat, undefined);
+  assert.equal(fetches[0].init.headers["api-key"], "az-secret");
+  const azureBody = fetches[0].init.body.toString();
+  assert.match(azureBody, /name="model"\r\n\r\nwhisper-deploy/);
+  assert.match(azureBody, /Content-Type: audio\/mpeg/);
+
+  // 3) Self-Hosted chunked upload forwards model, language, and custom headers
+  fetches.length = 0;
+  splitCalls.length = 0;
+  fetchResponse = () => Response.json({ text: "self-hosted piece" });
+  let selfHostedResult;
+  await withSelfHostedHeaders(
+    JSON.stringify({
+      dictation: [],
+      upload: [{ name: "X-Gateway-Token", value: "gw-123" }],
+      meeting: [],
+    }),
+    async () => {
+      selfHostedResult = await invokeUpload({
+        transcriptionMode: "self-hosted",
+        remoteTranscriptionUrl: "http://127.0.0.1:8178",
+        remoteTranscriptionModel: "cohere-2",
+        language: "de",
+        convertToWav: true,
+        chunkingEnabled: true,
+        chunkSeconds: 30,
+      });
+    }
+  );
+
+  assert.equal(selfHostedResult.success, true);
+  assert.equal(fetches[0].init.headers["x-gateway-token"], "gw-123");
+  const selfHostedBody = fetches[0].init.body.toString();
+  assert.match(selfHostedBody, /name="model"\r\n\r\ncohere-2/);
+  assert.match(selfHostedBody, /name="language"\r\n\r\nde/);
+});

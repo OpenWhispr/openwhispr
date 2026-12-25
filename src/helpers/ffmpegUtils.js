@@ -620,11 +620,14 @@ async function splitAudioFile(inputPath, outputDir, options = {}) {
   const {
     segmentDuration = 600,
     audioBitrate = "128k",
+    outputFormat = "mp3",
     signal,
     audioOnly = false,
     snapToSilence = false,
     silenceSearchWindowSeconds = 15,
   } = options;
+  const format = outputFormat === "wav" ? "wav" : "mp3";
+  const outputExt = `.${format}`;
 
   let splitTimes = [];
   if (snapToSilence) {
@@ -648,7 +651,11 @@ async function splitAudioFile(inputPath, outputDir, options = {}) {
       return;
     }
 
-    const outputPattern = path.join(outputDir, "chunk-%03d.mp3");
+    const outputPattern = path.join(outputDir, `chunk-%03d${outputExt}`);
+    const codecArgs =
+      format === "wav"
+        ? ["-c:a", "pcm_s16le", "-ar", "16000", "-ac", "1"]
+        : ["-c:a", "libmp3lame", "-b:a", audioBitrate, "-ar", "16000", "-ac", "1"];
 
     const args = [
       "-i",
@@ -659,14 +666,7 @@ async function splitAudioFile(inputPath, outputDir, options = {}) {
       ...(splitTimes.length > 0
         ? ["-segment_times", splitTimes.join(",")]
         : ["-segment_time", String(segmentDuration)]),
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      audioBitrate,
-      "-ar",
-      "16000",
-      "-ac",
-      "1",
+      ...codecArgs,
       "-y",
       outputPattern,
     ];
@@ -675,7 +675,8 @@ async function splitAudioFile(inputPath, outputDir, options = {}) {
       input: inputPath,
       outputDir,
       segmentDuration,
-      audioBitrate,
+      outputFormat: format,
+      ...(format === "mp3" ? { audioBitrate } : {}),
       silenceSplits: splitTimes.length,
     });
 
@@ -724,7 +725,7 @@ async function splitAudioFile(inputPath, outputDir, options = {}) {
 
       const chunks = fs
         .readdirSync(outputDir)
-        .filter((f) => f.startsWith("chunk-") && f.endsWith(".mp3"))
+        .filter((f) => f.startsWith("chunk-") && f.endsWith(outputExt))
         .sort()
         .map((f) => path.join(outputDir, f));
 

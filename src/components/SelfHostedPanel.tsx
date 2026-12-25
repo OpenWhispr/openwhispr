@@ -12,6 +12,7 @@ import { Button } from "./ui/button";
 import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
 import { ConvertToWavRow } from "./ui/ConvertToWavRow";
 import { ProviderCheckField } from "./ui/ProviderCheckField";
+import { UploadChunkingRow } from "./ui/UploadChunkingRow";
 import { usePanelVisible } from "./ui/usePanelVisible";
 
 interface SelfHostedPanelProps {
@@ -26,6 +27,11 @@ interface SelfHostedPanelProps {
   /** Re-encode non-WAV/MP3/FLAC recordings to 16 kHz mono WAV before upload. */
   convertToWav?: boolean;
   onConvertToWavChange?: (enabled: boolean) => void;
+  /** Split long audio uploads into sequential fixed-length chunks. */
+  chunkingEnabled?: boolean;
+  onChunkingEnabledChange?: (enabled: boolean) => void;
+  chunkSeconds?: number;
+  onChunkSecondsChange?: (seconds: number) => void;
 }
 
 export default function SelfHostedPanel({
@@ -38,6 +44,10 @@ export default function SelfHostedPanel({
   onHeadersChange,
   convertToWav,
   onConvertToWavChange,
+  chunkingEnabled,
+  onChunkingEnabledChange,
+  chunkSeconds,
+  onChunkSecondsChange,
 }: SelfHostedPanelProps) {
   const { t } = useTranslation();
   const urlHold = useFocusHold();
@@ -217,6 +227,14 @@ export default function SelfHostedPanel({
       )}
       {onConvertToWavChange && (
         <ConvertToWavRow checked={Boolean(convertToWav)} onChange={onConvertToWavChange} />
+      )}
+      {onChunkingEnabledChange && onChunkSecondsChange && (
+        <UploadChunkingRow
+          enabled={Boolean(chunkingEnabled)}
+          onEnabledChange={onChunkingEnabledChange}
+          seconds={chunkSeconds ?? 30}
+          onSecondsChange={onChunkSecondsChange}
+        />
       )}
     </div>
   );

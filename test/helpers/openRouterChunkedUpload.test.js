@@ -384,3 +384,30 @@ test("a failed cleanup does not replace the result", async (t) => {
   });
   assert.equal(result.text, "kept");
 });
+
+test("WAV chunk mode forwards outputFormat and trims trailing WAV slivers below 0.5s", async () => {
+  const calls = [];
+  const wavSplit = async (inputPath, outputDir, options) => {
+    calls.push({ inputPath, outputDir, options });
+    const pieces = [path.join(outputDir, "chunk-000.wav"), path.join(outputDir, "chunk-001.wav")];
+    fs.writeFileSync(pieces[0], Buffer.alloc(32_000));
+    fs.writeFileSync(pieces[1], Buffer.alloc(15_999)); // < 16,000 B (0.5 s at 16 kHz mono WAV)
+    return { chunkPaths: pieces, durationSeconds: 30.2 };
+  };
+  const sent = [];
+  const result = await transcribeOpenRouterChunks({
+    inputPath: "in",
+    split: wavSplit,
+    segmentSeconds: 30,
+    outputFormat: "wav",
+    transcribeChunk: async (piece) => {
+      sent.push(path.basename(piece));
+      return { text: "segment" };
+    },
+  });
+
+  assert.equal(calls[0].options.outputFormat, "wav");
+  assert.equal(calls[0].options.segmentDuration, 30);
+  assert.deepEqual(sent, ["chunk-000.wav"]);
+  assert.equal(result.text, "segment");
+});
