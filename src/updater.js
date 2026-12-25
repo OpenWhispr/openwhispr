@@ -195,7 +195,13 @@ class UpdateManager {
         this._notifyStatus();
       };
       this.handleNativeUpdateError = (err) => {
+        // An error after staging leaves the staged update installable.
+        if (this.hasStagedUpdate()) return;
         this.stagingError = err instanceof Error ? err : new Error(String(err));
+        // Offered as a download again: electron-updater keeps the file it verified, so this
+        // hands it to Squirrel.Mac again.
+        this.updateDownloaded = false;
+        this._notifyStatus();
       };
       nativeUpdater.on("update-downloaded", this.handleNativeUpdateDownloaded);
       nativeUpdater.on("error", this.handleNativeUpdateError);
@@ -384,6 +390,7 @@ class UpdateManager {
       if (failure) return failure;
 
       if (!this.updateDownloaded) {
+        if (this.stagingError) throw this.stagingError;
         return {
           success: false,
           message: "No update available to install",
@@ -417,7 +424,6 @@ class UpdateManager {
   // Only MacUpdater has this flag.
   _waitUntilStaged() {
     if (autoUpdater.squirrelDownloadedUpdate !== false) return undefined;
-    if (this.stagingError) return Promise.reject(this.stagingError);
     const nativeUpdater = require("electron").autoUpdater;
     return new Promise((resolve, reject) => {
       const done = (settle) => (value) => {

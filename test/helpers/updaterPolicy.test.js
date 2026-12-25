@@ -701,6 +701,36 @@ test("macOS installUpdate fails immediately when Squirrel.Mac errored before cli
   assert.equal(nativeUpdater.listenerCount("error"), 0);
 });
 
+test("macOS offers the download again when Squirrel.Mac rejects an update", async () => {
+  const { manager, autoUpdater, nativeUpdater } = setup();
+  autoUpdater.squirrelDownloadedUpdate = false;
+  await manager.checkForUpdates();
+  await manager.downloadUpdate();
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  nativeUpdater.emit("error", new Error("could not unpack"));
+
+  const rejected = await manager.getUpdateStatus();
+  assert.equal(rejected.updateDownloaded, false);
+  assert.equal(rejected.updateAvailable, true);
+
+  await manager.downloadUpdate();
+  assert.equal(autoUpdater.downloads, 2);
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  autoUpdater.squirrelDownloadedUpdate = true;
+  nativeUpdater.emit("update-downloaded");
+  assert.equal((await manager.installUpdate()).success, true);
+  assert.equal(autoUpdater.installs, 1);
+});
+
+test("macOS keeps a staged update installable after a later native error", async () => {
+  const { manager, autoUpdater, nativeUpdater } = setup();
+  await manager.refreshPolicy();
+  manager.updateDownloaded = true;
+  autoUpdater.squirrelDownloadedUpdate = true;
+  nativeUpdater.emit("error", new Error("late"));
+  assert.equal((await manager.installUpdate()).success, true);
+});
+
 test("macOS installUpdate re-checks policy after staging before prompting to save", async () => {
   let saveCalled = 0;
   const { manager, autoUpdater, nativeUpdater, setPolicy } = setup({
