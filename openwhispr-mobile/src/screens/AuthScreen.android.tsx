@@ -478,7 +478,16 @@ export default function AuthScreen({
     <AuthBackground>
       <StatusBar style="light" />
       {/* Edge-to-edge Android doesn't resize the window for the keyboard. */}
-      <KeyboardAvoidingView style={{ flex: 1, paddingTop: insets.top }} behavior="height">
+      <KeyboardAvoidingView
+        style={{
+          flex: 1,
+          paddingTop: insets.top,
+          width: '100%',
+          maxWidth: 560,
+          alignSelf: 'center',
+        }}
+        behavior="height"
+      >
         <View style={{ paddingHorizontal: 16, marginBottom: 20 }}>
           <AuthHeader {...header} />
         </View>

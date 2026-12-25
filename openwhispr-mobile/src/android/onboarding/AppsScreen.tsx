@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Image, View } from 'react-native';
 import { makeStyles } from '../ThemeProvider';
-import { AccentText, GlassButton, Screen } from './kit';
+import { AccentText, GlassButton, Screen, useOnboardingStyles } from './kit';
 import { useOnboardingT } from './strings';
 
 const app = (name: string) => {
@@ -52,13 +52,14 @@ const CARD = { width: 345, height: 400, left: 24, top: 6, imageWidth: 393, image
 export function AppsScreen({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const t = useOnboardingT();
   const o = useStyles();
+  const s = useOnboardingStyles();
   const [width, setWidth] = useState(0);
   const scale = width / CARD.width;
   return (
     <Screen onBack={onBack} footer={<GlassButton label={t('continue')} onPress={onNext} />}>
       <AccentText center text={t('appsTitle')} />
       <View
-        style={o.card}
+        style={[s.illustration, o.card]}
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
         accessible={false}
         importantForAccessibility="no-hide-descendants"
@@ -82,5 +83,5 @@ export function AppsScreen({ onBack, onNext }: { onBack: () => void; onNext: () 
 
 const useStyles = makeStyles(() => ({
   // Not clipped: the export carries the card's own blue shadow below it.
-  card: { width: '100%', aspectRatio: CARD.width / CARD.height, marginBottom: 42 },
+  card: { aspectRatio: CARD.width / CARD.height, marginBottom: 42 },
 }));

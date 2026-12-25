@@ -256,7 +256,11 @@ export function WhiteButton({
       ) : (
         <Text
           numberOfLines={1}
-          style={[s.pillLabel, { color: icon ? authColors.ink : authColors.brandInk }]}
+          style={[
+            s.pillLabel,
+            icon ? s.withIcon : null,
+            { color: icon ? authColors.ink : authColors.brandInk },
+          ]}
         >
           {busy && busyLabel ? busyLabel : label}
         </Text>
@@ -534,7 +538,14 @@ const useStyles = makeStyles(() => {
       alignItems: 'center',
       justifyContent: 'center',
     },
-    pillLabel: { fontFamily: AppFont.medium, fontSize: 17, lineHeight: 22 },
+    pillLabel: {
+      flex: 1,
+      textAlign: 'center',
+      fontFamily: AppFont.medium,
+      fontSize: 17,
+      lineHeight: 22,
+    },
+    withIcon: { marginHorizontal: 32 },
     textButton: { minHeight: 50, alignItems: 'center', justifyContent: 'center' },
     textLabel: { fontFamily: AppFont.medium, fontSize: 17, lineHeight: 22, color: authColors.link },
     field: {

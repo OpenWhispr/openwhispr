@@ -256,7 +256,7 @@ export function PracticeMenuScreen({
 
   return (
     <SafeAreaView style={s.page} edges={['top', 'bottom', 'left', 'right']}>
-      <View ref={anchor.root} style={{ flex: 1 }} onLayout={anchor.onLayout}>
+      <View ref={anchor.root} style={s.column} onLayout={anchor.onLayout}>
         <Pressable
           style={{ flex: 1 }}
           onPress={() => {
@@ -291,6 +291,7 @@ export function PracticeMenuScreen({
                     accessibilityLabel={t('appGmail')}
                     autoFocus
                     showSoftInputOnFocus
+                    disableFullscreenUI
                     // Read-only would close the keyboard; the board keeps it up while listening and writing.
                     // While Practice 3's result shows, the field stays mounted and focused but out of
                     // sight, so the keyboard stays up under the marked copy below.
@@ -328,6 +329,7 @@ export function PracticeMenuScreen({
               <PracticeMenu
                 target={kind === 'edit' ? 'edit' : 'assistant'}
                 language={language}
+                columnWidth={anchor.width}
                 offsetX={16}
                 onPick={() => void pick()}
                 onClose={restart}

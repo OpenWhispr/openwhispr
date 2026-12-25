@@ -118,6 +118,7 @@
       "react-native-appsflyer",
       "./plugins/android-backup/withAndroidBackup",
       "./plugins/android-locales/withAndroidLocales",
+      "./plugins/android-window/withAndroidWindow",
       "./plugins/android-bundle-inputs/withAndroidBundleInputs",
       "./plugins/android-billing/withAndroidBilling",
       "./plugins/android-r8/withAndroidR8",
