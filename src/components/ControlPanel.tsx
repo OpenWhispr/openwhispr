@@ -1224,6 +1224,8 @@ export default function ControlPanel({
           remoteTranscriptionType: s.remoteTranscriptionType,
           remoteTranscriptionUrl: s.remoteTranscriptionUrl,
           remoteTranscriptionModel: s.remoteTranscriptionModel,
+          remoteTranscriptionConvertToWav: s.remoteTranscriptionConvertToWav,
+          customTranscriptionConvertToWav: s.customTranscriptionConvertToWav,
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;

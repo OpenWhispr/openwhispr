@@ -1287,6 +1287,10 @@
       "smartDescription": "直接去除语气词、修正口误并整理格式，无需额外的文本整理。可能会改写或省略部分原话。",
       "cleanupTitle": "标准听写整理",
       "cleanupDescription": "已由 Gemini Smart 处理。仅在使用自定义提示词、语气与风格或改写时使用单独的整理模型。"
+    },
+    "convertToWav": {
+      "title": "将音频转换为 WAV（16 kHz 单声道）",
+      "description": "针对拒绝 WebM/Opus 或其他容器的端点，在上传前重新编码非 WAV/MP3/FLAC 音频。"
     }
   },
   "hooks": {

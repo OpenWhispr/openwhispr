@@ -57,11 +57,13 @@ export interface TranscriptionSettings {
   cloudTranscriptionModel: string;
   geminiTranscriptionMode?: GeminiTranscriptionMode;
   cloudTranscriptionBaseUrl?: string;
+  customTranscriptionConvertToWav?: boolean;
   cloudTranscriptionMode: string;
   transcriptionMode: InferenceMode;
   remoteTranscriptionType: SelfHostedType;
   remoteTranscriptionUrl: string;
   remoteTranscriptionModel: string;
+  remoteTranscriptionConvertToWav?: boolean;
   customDictionary: string[];
   snippets: Snippet[];
   // Teammates' words, already filtered to what may reach the prompt (see selectSharedHintWords).

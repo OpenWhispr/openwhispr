@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./icons";
 import { ProviderIcon } from "./ui/ProviderIcon";
 import { Toggle } from "./ui/toggle";
+import { ConvertToWavRow } from "./ui/ConvertToWavRow";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "./ui/SettingsSection";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
@@ -732,6 +733,16 @@ export default function TranscriptionModelPicker({
   const setZoomScribeApiKey = useSettingsStore((s) => s.setZoomScribeApiKey);
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
   const setCustomTranscriptionApiKey = useSettingsStore((s) => s.setCustomTranscriptionApiKey);
+  const customTranscriptionConvertToWav = useSettingsStore((s) =>
+    transcriptionContext === "upload"
+      ? s.uploadCustomTranscriptionConvertToWav
+      : s.customTranscriptionConvertToWav
+  );
+  const setCustomTranscriptionConvertToWav = useSettingsStore((s) =>
+    transcriptionContext === "upload"
+      ? s.setUploadCustomTranscriptionConvertToWav
+      : s.setCustomTranscriptionConvertToWav
+  );
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
   const spokenLanguages = useSettingsStore((s) => s.spokenLanguages);
@@ -2314,6 +2325,11 @@ export default function TranscriptionModelPicker({
                   {/azure\.com/i.test(cloudTranscriptionBaseUrl || "") && (
                     <p className="text-xs text-secondary">{t("transcription.azureHint")}</p>
                   )}
+
+                  <ConvertToWavRow
+                    checked={customTranscriptionConvertToWav}
+                    onChange={setCustomTranscriptionConvertToWav}
+                  />
                 </div>
               ) : (
                 <div className="space-y-2">

@@ -50,6 +50,8 @@ export function UploadTranscriptionPanel() {
     setUploadRemoteTranscriptionUrl,
     uploadRemoteTranscriptionModel,
     setUploadRemoteTranscriptionModel,
+    uploadRemoteTranscriptionConvertToWav,
+    setUploadRemoteTranscriptionConvertToWav,
     uploadSelfHostedSttHeaders,
     setSelfHostedSttHeaders,
   } = useSettingsStore(
@@ -79,6 +81,8 @@ export function UploadTranscriptionPanel() {
       setUploadRemoteTranscriptionUrl: s.setUploadRemoteTranscriptionUrl,
       uploadRemoteTranscriptionModel: s.uploadRemoteTranscriptionModel,
       setUploadRemoteTranscriptionModel: s.setUploadRemoteTranscriptionModel,
+      uploadRemoteTranscriptionConvertToWav: s.uploadRemoteTranscriptionConvertToWav,
+      setUploadRemoteTranscriptionConvertToWav: s.setUploadRemoteTranscriptionConvertToWav,
       uploadSelfHostedSttHeaders: s.selfHostedSttHeaders.upload,
       setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
     }))
@@ -257,6 +261,8 @@ export function UploadTranscriptionPanel() {
           onModelChange={setUploadRemoteTranscriptionModel}
           headers={uploadSelfHostedSttHeaders}
           onHeadersChange={(rows) => setSelfHostedSttHeaders("upload", rows)}
+          convertToWav={uploadRemoteTranscriptionConvertToWav}
+          onConvertToWavChange={setUploadRemoteTranscriptionConvertToWav}
         />
       )}
     </div>

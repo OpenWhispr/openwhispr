@@ -95,6 +95,8 @@ export function useVoiceDraft({
       transcriptionMode: state.transcriptionMode,
       remoteTranscriptionUrl: state.remoteTranscriptionUrl,
       remoteTranscriptionModel: state.remoteTranscriptionModel,
+      remoteTranscriptionConvertToWav: state.remoteTranscriptionConvertToWav,
+      customTranscriptionConvertToWav: state.customTranscriptionConvertToWav,
       cortiEnvironment: state.cortiEnvironment,
       cortiTenant: state.cortiTenant,
       cortiClientId: state.cortiClientId,
@@ -129,6 +131,8 @@ export function useVoiceDraft({
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,
+    remoteTranscriptionConvertToWav,
+    customTranscriptionConvertToWav,
     cortiEnvironment,
     cortiTenant,
   } = settings;
@@ -168,6 +172,8 @@ export function useVoiceDraft({
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,
+    remoteTranscriptionConvertToWav,
+    customTranscriptionConvertToWav,
   });
 
   // The chat mic always takes the batch file path, which a realtime-only
