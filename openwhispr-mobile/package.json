@@ -76,6 +76,7 @@
     "expo-splash-screen": "~55.0.25",
     "expo-sqlite": "~55.0.20",
     "expo-status-bar": "~55.0.6",
+    "expo-store-review": "~55.0.18",
     "expo-superwall": "1.2.0",
     "expo-symbols": "~55.0.9",
     "expo-tracking-transparency": "~55.0.18",
@@ -154,6 +155,15 @@
     },
     "react-native-css-interop@0.2.1": {
       "semver": "7.7.3"
+    }
+  },
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "exclude": [
+          "expo-store-review"
+        ]
+      }
     }
   },
   "private": true
