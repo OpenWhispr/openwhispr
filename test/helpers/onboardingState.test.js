@@ -94,3 +94,10 @@ test("clearing forgets both the marker and the older build's file", (t) => {
   assert.deepEqual(fs.readdirSync(userData), []);
   state.clearOnboardingCompleted();
 });
+
+test("a marker that can't be saved doesn't get in the user's way", (t) => {
+  const { state, userData } = createInstall(t);
+  fs.rmSync(userData, { recursive: true });
+  state.markOnboardingCompleted({ authSkipped: true });
+  assert.deepEqual(state.getOnboardingState(), NOT_COMPLETED);
+});

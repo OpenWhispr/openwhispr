@@ -156,9 +156,7 @@ function MainApp() {
   const [needsReauth, setNeedsReauth] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [postOnboardingSettingsSection, setPostOnboardingSettingsSection] = useState(undefined);
-  // Main's own record of a finished onboarding, for when localStorage lost it.
-  // Null until main answers.
-  const [savedOnboarding, setSavedOnboarding] = useState(null);
+  const [onboardingRestored, setOnboardingRestored] = useState(false);
 
   const isControlPanel = isControlPanelWindow();
   const isDictationPanel = !isControlPanel;
@@ -201,12 +199,27 @@ function MainApp() {
     return mirrorActiveAccountScope();
   }, [isDictationPanel]);
 
+  // Main keeps its own record of a finished onboarding, for when localStorage
+  // lost it. Applied once, never held: Reset app data clears both while this
+  // window is still open, and a held copy would write it back.
   useEffect(() => {
     let cancelled = false;
     Promise.resolve(window.electronAPI?.getOnboardingCompletionState?.())
       .catch(() => null)
-      .then((state) => {
-        if (!cancelled) setSavedOnboarding(state ?? { completed: false, authSkipped: false });
+      .then((saved) => {
+        if (cancelled) return;
+        if (
+          saved?.completed &&
+          localStorage.getItem("onboardingCompleted") !== "true" &&
+          !isOnboardingInProgress(localStorage)
+        ) {
+          localStorage.setItem("onboardingCompleted", "true");
+          if (saved.authSkipped) {
+            localStorage.setItem("authenticationSkipped", "true");
+            localStorage.setItem("skipAuth", "true");
+          }
+        }
+        setOnboardingRestored(true);
       });
     return () => {
       cancelled = true;
@@ -214,24 +227,18 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    if (!authLoaded || !savedOnboarding) return;
+    if (!authLoaded || !onboardingRestored) return;
 
     const onboardingCompleted = localStorage.getItem("onboardingCompleted") === "true";
+    const authSkipped = isAuthSkipped();
     const onboardingInProgress = isOnboardingInProgress(localStorage);
     const isReturningUser =
-      !onboardingCompleted &&
-      !onboardingInProgress &&
-      ((isSignedIn && !isGracePeriodOnly) || savedOnboarding.completed);
+      !onboardingCompleted && isSignedIn && !isGracePeriodOnly && !onboardingInProgress;
 
     if (isReturningUser) {
       localStorage.setItem("onboardingCompleted", "true");
-      if (!isSignedIn && savedOnboarding.authSkipped) {
-        localStorage.setItem("authenticationSkipped", "true");
-        localStorage.setItem("skipAuth", "true");
-      }
     }
 
-    const authSkipped = isAuthSkipped();
     const resolved = localStorage.getItem("onboardingCompleted") === "true";
 
     if (isControlPanel) {
@@ -265,8 +272,8 @@ function MainApp() {
     isGracePeriodOnly,
     isSignedIn,
     localOnly,
+    onboardingRestored,
     requireSignIn,
-    savedOnboarding,
   ]);
 
   useEffect(() => {

@@ -191,4 +191,10 @@ test("keychain ACL error with safeStorage fallback reports locked without overwr
   const unlockedStore = launch({ aclError: false });
   assert.equal(unlockedStore.get(), TOKEN);
   assert.equal(unlockedStore.getState().locked, undefined);
+
+  // A damaged token under a healthy keychain is a sign-out, not a locked keychain.
+  fs.writeFileSync(file, Buffer.alloc(savedToken.length, 1));
+  const damagedStore = launch();
+  assert.equal(damagedStore.get(), null);
+  assert.equal(damagedStore.getState().locked, undefined);
 });

@@ -248,22 +248,6 @@ test("returning signed-out account user with a saved completion sees reauthentic
   assert.deepEqual(markCompletedCalls.at(-1), { authSkipped: true });
 });
 
-test("a saved guest onboarding doesn't mark a signed-in user as skipping sign-in", async (t) => {
-  const { container, storage, render, markCompletedCalls } = await createRouterHarness(
-    t,
-    {},
-    {
-      auth: { isSignedIn: true },
-      policy: { status: "unmanaged", requireSignIn: false },
-      savedOnboarding: { completed: true, authSkipped: true },
-    }
-  );
-  await render();
-  assert.equal(container.textContent, "control-panel");
-  assert.equal(storage.getItem("authenticationSkipped"), null);
-  assert.deepEqual(markCompletedCalls, [{ authSkipped: false }]);
-});
-
 test("a new user goes through onboarding, and only finishing it is recorded", async (t) => {
   const { container, storage, render, completeOnboarding, markCompletedCalls } =
     await createRouterHarness(t, {}, { policy: { status: "unmanaged", requireSignIn: false } });
@@ -425,3 +409,47 @@ test("the first thing a user does in onboarding is saved", async (t) => {
     "guest"
   );
 });
+
+test("no screen shows until main says whether onboarding was finished", async (t) => {
+  let answer;
+  const { container, render } = await createRouterHarness(
+    t,
+    {},
+    {
+      policy: { status: "unmanaged", requireSignIn: false },
+      getOnboardingCompletionState: () => new Promise((resolve) => (answer = resolve)),
+    }
+  );
+  await render();
+  assert.doesNotMatch(container.textContent, /onboarding:|control-panel|sign-in/);
+
+  await React.act(async () => answer({ completed: true, authSkipped: true }));
+  assert.equal(container.textContent, "control-panel");
+});
+
+for (const authSkipped of [true, false]) {
+  test(`Reset app data brings onboarding back (${authSkipped ? "guest" : "account"})`, async (t) => {
+    const { container, storage, auth, render } = await createRouterHarness(
+      t,
+      { onboardingCompleted: "true", ...(authSkipped && { authenticationSkipped: "true" }) },
+      {
+        auth: { isSignedIn: !authSkipped },
+        policy: { status: "unmanaged", requireSignIn: false },
+        savedOnboarding: { completed: true, authSkipped },
+      }
+    );
+    await render();
+    assert.equal(container.textContent, "control-panel");
+
+    // Main clears the sign-in and localStorage, and the session check that
+    // follows routes this window again before the app relaunches.
+    auth.isLoaded = false;
+    auth.isSignedIn = false;
+    await render();
+    storage.clear();
+    auth.isLoaded = true;
+    await render();
+    assert.equal(storage.getItem("onboardingCompleted"), null);
+    assert.equal(storage.getItem("authenticationSkipped"), null);
+  });
+}

@@ -84,15 +84,7 @@ function _initKeychain() {
         {},
         "secretCrypto"
       );
-      try {
-        entry.setPassword(masterKey.toString("base64"));
-      } catch (error) {
-        debugLogger.warn(
-          "failed to restore master key to OS keychain",
-          { error: error?.message },
-          "secretCrypto"
-        );
-      }
+      entry.setPassword(masterKey.toString("base64"));
     } else if (!safeStorage.isEncryptionAvailable() && fs.existsSync(_backupPath())) {
       // On Linux an entry also reads as missing while Secret Service isn't up,
       // since the kernel keyring stands in for it. The backup can be read once
@@ -119,7 +111,6 @@ function _initKeychain() {
 
 function _ensureInit() {
   if (mode) return;
-  keychainLocked = false;
   if (_initKeychain()) {
     mode = "keychain";
     return;
