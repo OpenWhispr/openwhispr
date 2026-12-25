@@ -292,8 +292,10 @@ function swapTokenLimitParam(requestBody: Record<string, unknown>, from: TokenLi
 
 /**
  * What a server rejected → when the memory expires. Shaped params are keyed as
- * `endpoint, model, param=value`, so another effort level is still sent; a
- * token-limit param is keyed without its value, since its name was the problem.
+ * `endpoint, model, param=value`, so another effort level is still sent, and
+ * apart for requests with tools: OpenAI models refuse `reasoning_effort` only
+ * beside them, and cleanup must keep its own. A token-limit param is keyed
+ * without either, since its name was the problem.
  * The expiry retries once the model behind the endpoint may have changed.
  */
 const rejectedParams = new Map<string, number>();
@@ -331,10 +333,11 @@ export async function fetchWithParamFallback(
   logRejection: (details: ParamFallbackDetails) => void
 ): Promise<Response> {
   const target = `${endpoint}\n${requestBody.model}`;
+  const besideTools = requestBody.tools ? "\ntools" : "";
   const rejectionKey = (param: string) =>
     param in OTHER_TOKEN_LIMIT_PARAM
       ? `${target}\n${param}`
-      : `${target}\n${param}=${JSON.stringify(requestBody[param])}`;
+      : `${target}${besideTools}\n${param}=${JSON.stringify(requestBody[param])}`;
   const isRemembered = (param: string) =>
     (rejectedParams.get(rejectionKey(param)) ?? 0) > Date.now();
   const canRemember = !matchesHost(endpoint, "openrouter.ai");
