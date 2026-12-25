@@ -159,3 +159,63 @@ test("audio upload has its own self-hosted server", async (t) => {
     );
   });
 });
+
+test("WAV conversion toggles stay scoped per surface and sync booleans across windows", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  window.electronAPI.setDictionary = async () => ({ success: true });
+  const storageListeners = [];
+  window.addEventListener = (type, listener) => {
+    if (type === "storage") storageListeners.push(listener);
+  };
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-wav-toggle-sync-test-",
+  });
+  const { useSettingsStore, selectResolvedUploadTranscription, initializeSettings } =
+    await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { shouldConvertRouteToWav } = await vite.ssrLoadModule("/utils/audioContainer.ts");
+
+  await initializeSettings();
+
+  // Defaults: Custom ON, Self-Hosted OFF across both scopes.
+  const initial = useSettingsStore.getState();
+  assert.equal(initial.remoteTranscriptionConvertToWav, false);
+  assert.equal(initial.uploadRemoteTranscriptionConvertToWav, false);
+  assert.equal(initial.customTranscriptionConvertToWav, true);
+  assert.equal(initial.uploadCustomTranscriptionConvertToWav, true);
+
+  // Dictation and Upload scopes stay isolated for both Self-Hosted and Custom.
+  initial.setUploadRemoteTranscriptionConvertToWav(true);
+  initial.setUploadCustomTranscriptionConvertToWav(false);
+  let state = useSettingsStore.getState();
+  assert.equal(state.remoteTranscriptionConvertToWav, false);
+  assert.equal(state.customTranscriptionConvertToWav, true);
+  let resolvedUpload = selectResolvedUploadTranscription(state);
+  assert.equal(resolvedUpload.remoteTranscriptionConvertToWav, true);
+  assert.equal(resolvedUpload.customTranscriptionConvertToWav, false);
+
+  // Cross-window storage events must deserialize booleans (not "true"/"false" strings)
+  // so strict checks in shouldConvertRouteToWav take effect immediately without restart.
+  assert.ok(storageListeners.length > 0, "storage listener registered");
+  const dispatchStorage = (key, newValue) => {
+    for (const listener of storageListeners) {
+      listener({ key, newValue, storageArea: globalThis.localStorage });
+    }
+  };
+
+  dispatchStorage("remoteTranscriptionConvertToWav", "true");
+  dispatchStorage("customTranscriptionConvertToWav", "false");
+  dispatchStorage("uploadRemoteTranscriptionConvertToWav", "false");
+  dispatchStorage("uploadCustomTranscriptionConvertToWav", "true");
+
+  state = useSettingsStore.getState();
+  assert.strictEqual(state.remoteTranscriptionConvertToWav, true);
+  assert.strictEqual(state.customTranscriptionConvertToWav, false);
+  assert.strictEqual(state.uploadRemoteTranscriptionConvertToWav, false);
+  assert.strictEqual(state.uploadCustomTranscriptionConvertToWav, true);
+  assert.equal(shouldConvertRouteToWav("self-hosted", state), true);
+  assert.equal(shouldConvertRouteToWav("custom", state), false);
+
+  resolvedUpload = selectResolvedUploadTranscription(state);
+  assert.equal(shouldConvertRouteToWav("self-hosted", resolvedUpload), false);
+  assert.equal(shouldConvertRouteToWav("custom", resolvedUpload), true);
+});

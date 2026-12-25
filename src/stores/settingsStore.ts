@@ -687,6 +687,10 @@ const BOOLEAN_SETTINGS = new Set([
   "gcalPrimaryOnly",
   "mcalPrimaryOnly",
   "appleCalendarConnected",
+  "remoteTranscriptionConvertToWav",
+  "customTranscriptionConvertToWav",
+  "uploadRemoteTranscriptionConvertToWav",
+  "uploadCustomTranscriptionConvertToWav",
 ]);
 
 const ARRAY_SETTINGS = new Set([
@@ -874,6 +878,7 @@ const UPLOAD_TRANSCRIPTION_PAIRS: ReadonlyArray<[string, string]> = [
   ["cloudTranscriptionProvider", "uploadCloudTranscriptionProvider"],
   ["cloudTranscriptionModel", "uploadCloudTranscriptionModel"],
   ["cloudTranscriptionBaseUrl", "uploadCloudTranscriptionBaseUrl"],
+  ["customTranscriptionConvertToWav", "uploadCustomTranscriptionConvertToWav"],
   ["cloudTranscriptionMode", "uploadCloudTranscriptionMode"],
   ["transcriptionMode", "uploadTranscriptionMode"],
 ];
@@ -1428,6 +1433,7 @@ export interface SettingsState
   uploadRemoteTranscriptionUrl: string;
   uploadRemoteTranscriptionModel: string;
   uploadRemoteTranscriptionConvertToWav: boolean;
+  uploadCustomTranscriptionConvertToWav: boolean;
 
   /** Last model used per scope+provider (`"<context>:<providerId>"`), so switching providers restores it. */
   transcriptionModelByProvider: Record<string, string>;
@@ -1575,6 +1581,7 @@ export interface SettingsState
   setUploadRemoteTranscriptionUrl: (value: string) => void;
   setUploadRemoteTranscriptionModel: (value: string) => void;
   setUploadRemoteTranscriptionConvertToWav: (value: boolean) => void;
+  setUploadCustomTranscriptionConvertToWav: (value: boolean) => void;
 
   setNoteFormattingMode: (mode: InferenceMode) => void;
   setNoteFormattingProvider: (value: string) => void;
@@ -2399,6 +2406,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "uploadRemoteTranscriptionConvertToWav",
     false
   ),
+  uploadCustomTranscriptionConvertToWav: readBoolean("uploadCustomTranscriptionConvertToWav", true),
 
   noteFormattingMode: (() => {
     const v = readString("noteFormattingMode", "openwhispr");
@@ -2512,6 +2520,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setUploadRemoteTranscriptionModel: createStringSetter("uploadRemoteTranscriptionModel"),
   setUploadRemoteTranscriptionConvertToWav: createBooleanSetter(
     "uploadRemoteTranscriptionConvertToWav"
+  ),
+  setUploadCustomTranscriptionConvertToWav: createBooleanSetter(
+    "uploadCustomTranscriptionConvertToWav"
   ),
 
   setNoteFormattingMode: createStringSetter("noteFormattingMode") as (mode: InferenceMode) => void,
@@ -3458,6 +3469,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       remoteTranscriptionUrl,
       remoteTranscriptionModel,
       remoteTranscriptionConvertToWav,
+      customTranscriptionConvertToWav,
     } = useSettingsStore.getState();
     // Each Settings tab selects on its InferenceMode field, so set it for every
     // scope — otherwise the UI keeps showing the previous mode (e.g. OpenWhispr
@@ -3509,6 +3521,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
       s.setUploadRemoteTranscriptionConvertToWav(remoteTranscriptionConvertToWav);
+    } else if (mode === "providers" && cloudTranscriptionProvider === "custom") {
+      s.setUploadCustomTranscriptionConvertToWav(customTranscriptionConvertToWav);
     }
     // Seed the per-provider model memory so a later provider switch-and-return
     // in any scope restores the model onboarding chose.
@@ -3772,7 +3786,7 @@ export const selectResolvedUploadTranscription = (
     remoteTranscriptionUrl: state.uploadRemoteTranscriptionUrl,
     remoteTranscriptionModel: state.uploadRemoteTranscriptionModel,
     remoteTranscriptionConvertToWav: state.uploadRemoteTranscriptionConvertToWav,
-    customTranscriptionConvertToWav: state.customTranscriptionConvertToWav,
+    customTranscriptionConvertToWav: state.uploadCustomTranscriptionConvertToWav,
   };
 };
 

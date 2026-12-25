@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { loadAudioManager } = require("./harness/audioManager");
 const { deferred } = require("./harness/deferred");
 
-async function loadCustomManager(t, decode) {
+async function loadCustomManager(t, decode, settingsOverrides = {}) {
   const originalContext = globalThis.OfflineAudioContext;
   globalThis.OfflineAudioContext = class {
     decodeAudioData() {
@@ -24,6 +24,7 @@ async function loadCustomManager(t, decode) {
       cloudTranscriptionBaseUrl: "https://stt.example.com/v1",
       cloudTranscriptionModel: "whisper-1",
       allowLocalFallback: false,
+      ...settingsOverrides,
     },
   });
   return createManager({
@@ -133,3 +134,82 @@ for (const conversionFails of [false, true]) {
     assert.equal(secondRequestAborted, true);
   });
 }
+
+test("live dictation honors Custom opt-out and Self-Hosted opt-in without a 25 MB WAV cap", async (t) => {
+  const originalAudio = new Blob(["original recording"], { type: "audio/webm" });
+
+  await t.test("Custom opt-out skips WAV conversion and uploads WebM", async (t) => {
+    let decoded = 0;
+    const manager = await loadCustomManager(
+      t,
+      async () => {
+        decoded += 1;
+        return decodedAudio();
+      },
+      { customTranscriptionConvertToWav: false }
+    );
+    let uploadedPart;
+    t.mock.method(globalThis, "fetch", async (_url, init) => {
+      uploadedPart = init.body.get("file");
+      return new Response(JSON.stringify({ text: "custom raw" }), { status: 200 });
+    });
+
+    const result = await manager.processWithOpenAIAPI(originalAudio);
+    assert.equal(result.text, "custom raw");
+    assert.equal(decoded, 0);
+    assert.equal(uploadedPart.type, "audio/webm");
+    assert.equal(uploadedPart.name, "audio.webm");
+  });
+
+  await t.test(
+    "Self-Hosted resolves from route.provider (not stale Custom) and keeps >25 MB WAV",
+    async (t) => {
+      const selfHostedBase = {
+        transcriptionMode: "self-hosted",
+        remoteTranscriptionUrl: "http://127.0.0.1:8178",
+        remoteTranscriptionModel: "whisper-1",
+        // Stale Custom provider must not force WAV conversion on Self-Hosted by default.
+        cloudTranscriptionProvider: "custom",
+      };
+
+      let decoded = 0;
+      const offManager = await loadCustomManager(
+        t,
+        async () => {
+          decoded += 1;
+          return decodedAudio();
+        },
+        selfHostedBase
+      );
+      let offPart;
+      t.mock.method(globalThis, "fetch", async (_url, init) => {
+        offPart = init.body.get("file");
+        return new Response(JSON.stringify({ text: "self-hosted webm" }), { status: 200 });
+      });
+
+      const offResult = await offManager.processWithOpenAIAPI(originalAudio);
+      assert.equal(offResult.text, "self-hosted webm");
+      assert.equal(decoded, 0);
+      assert.equal(offPart.type, "audio/webm");
+      assert.equal(offPart.name, "audio.webm");
+
+      const largeWavBytes = 25 * 1024 * 1024 + 64;
+      const onManager = await loadCustomManager(
+        t,
+        async () => decodedAudio((largeWavBytes - 44) / 2),
+        { ...selfHostedBase, remoteTranscriptionConvertToWav: true }
+      );
+      let onPart;
+      t.mock.method(globalThis, "fetch", async (_url, init) => {
+        onPart = init.body.get("file");
+        return new Response(JSON.stringify({ text: "self-hosted wav" }), { status: 200 });
+      });
+
+      const onResult = await onManager.processWithOpenAIAPI(originalAudio);
+      assert.equal(onResult.text, "self-hosted wav");
+      assert.equal(onPart.type, "audio/wav");
+      assert.equal(onPart.name, "audio.wav");
+      assert.equal(onPart.size, largeWavBytes);
+    }
+  );
+});

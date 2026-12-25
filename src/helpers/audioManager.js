@@ -28,7 +28,7 @@ import {
   getProviderLanguageHint,
   getWhisperLanguageHint,
 } from "../utils/languageSupport";
-import { convertToWav, needsWavConversion, shouldConvertRouteToWav } from "../utils/audioContainer";
+import { convertToWav, needsWavConversion } from "../utils/audioContainer";
 import { closeAudioContextQuietly, resumeAudioContextWithTimeout } from "../utils/audioContext";
 import { analyserRms } from "../utils/audioLevel";
 import {
@@ -117,7 +117,6 @@ import {
 import { TINFOIL_PROXY_REQUIRED_ERROR } from "../services/transcriptionBaseUrl";
 import {
   batchTranscriptionHttpError,
-  byokFileSizeLimit,
   isStreamingOnlySelection,
   resolveByokModel,
   resolveTranscriptionRoute,
@@ -5422,11 +5421,13 @@ class AudioManager {
       // are. Re-encode when enabled for the active route; a conversion failure
       // falls through to the original bytes so this can only widen what works.
       let uploadAudio = optimizedAudio;
-      const wavConversionEnabled = shouldConvertRouteToWav(route.provider, apiSettings);
       if (
-        needsWavConversion(route.provider, optimizedAudio.type, optimizedAudio.size, {
-          convertToWav: wavConversionEnabled,
-        })
+        needsWavConversion(
+          route.provider,
+          optimizedAudio.type || "audio/webm",
+          optimizedAudio.size,
+          apiSettings
+        )
       ) {
         try {
           const wavAudio = await convertToWav(optimizedAudio);

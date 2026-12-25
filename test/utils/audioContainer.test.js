@@ -39,10 +39,29 @@ test("only the custom provider re-encodes, and only for containers a WAV/MP3/FLA
   assert.equal(needsWavConversion("custom", "audio/webm", 0), false);
   assert.equal(needsWavConversion("custom", "audio/webm", 1024), true);
 
-  // Explicit per-endpoint override: Self-Hosted can opt in while Custom can opt out.
-  assert.equal(needsWavConversion("self-hosted", "audio/webm", 1024, { convertToWav: true }), true);
-  assert.equal(needsWavConversion("self-hosted", "audio/wav", 1024, { convertToWav: true }), false);
-  assert.equal(needsWavConversion("custom", "audio/webm", 1024, { convertToWav: false }), false);
+  // Explicit per-endpoint override: Self-Hosted can opt in while Custom can opt out,
+  // and built-in providers stay off even when both flags are enabled.
+  assert.equal(
+    needsWavConversion("self-hosted", "audio/webm", 1024, {
+      remoteTranscriptionConvertToWav: true,
+    }),
+    true
+  );
+  assert.equal(
+    needsWavConversion("self-hosted", "audio/wav", 1024, { remoteTranscriptionConvertToWav: true }),
+    false
+  );
+  assert.equal(
+    needsWavConversion("custom", "audio/webm", 1024, { customTranscriptionConvertToWav: false }),
+    false
+  );
+  assert.equal(
+    needsWavConversion("openai", "audio/webm", 1024, {
+      remoteTranscriptionConvertToWav: true,
+      customTranscriptionConvertToWav: true,
+    }),
+    false
+  );
 });
 
 test("shouldConvertRouteToWav applies Custom-on / Self-Hosted-off defaults and overrides", async () => {

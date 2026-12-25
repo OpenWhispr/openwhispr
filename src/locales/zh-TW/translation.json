@@ -1287,6 +1287,10 @@
       "smartDescription": "直接去除語氣詞、修正口誤並整理格式，無需額外的文字整理。可能會改寫或省略部分原話。",
       "cleanupTitle": "標準聽寫整理",
       "cleanupDescription": "已由 Gemini Smart 處理。僅在使用自訂提示詞、語氣與風格或改寫時使用單獨的整理模型。"
+    },
+    "convertToWav": {
+      "title": "將音訊轉換為 WAV（16 kHz 單聲道）",
+      "description": "針對拒絕 WebM/Opus 或其他容器的端點，於上傳前重新編碼非 WAV/MP3/FLAC 音訊。"
     }
   },
   "hooks": {
@@ -2814,10 +2818,6 @@
         "invalidName": "標頭名稱不能包含空格、冒號或其他分隔符號。",
         "reserved": "OpenWhispr 會自行設定此標頭。",
         "invalidValue": "此值包含標頭無法攜帶的字元，例如彎引號。"
-      },
-      "convertToWav": {
-        "title": "將音訊轉換為 WAV（16 kHz 單聲道）",
-        "description": "當伺服器拒絕 WebM/Opus（例如 llama-server）時，於上傳前重新編碼錄音。"
       }
     },
     "workspace": {

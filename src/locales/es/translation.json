@@ -1287,6 +1287,10 @@
       "smartDescription": "Elimina muletillas, aplica autocorrecciones y da formato directamente sin una limpieza adicional. Puede reformular u omitir parte de lo que dijiste.",
       "cleanupTitle": "Limpieza estándar del dictado",
       "cleanupDescription": "A cargo de Gemini Smart. Solo se usa un modelo de limpieza adicional para instrucciones personalizadas, Tono y estilo o reescrituras."
+    },
+    "convertToWav": {
+      "title": "Convertir audio a WAV (16 kHz mono)",
+      "description": "Recodificar audio que no sea WAV/MP3/FLAC antes de subirlo para endpoints que rechacen WebM/Opus u otros contenedores."
     }
   },
   "hooks": {
@@ -2866,10 +2870,6 @@
         "invalidName": "Los nombres de cabecera no pueden contener espacios, dos puntos ni otros separadores.",
         "reserved": "OpenWhispr ya establece esta cabecera.",
         "invalidValue": "Este valor tiene un carácter que una cabecera no admite, como una comilla tipográfica."
-      },
-      "convertToWav": {
-        "title": "Convertir audio a WAV (16 kHz mono)",
-        "description": "Recodificar las grabaciones antes de subirlas cuando un servidor rechace WebM/Opus (p. ej., llama-server)."
       }
     },
     "workspace": {

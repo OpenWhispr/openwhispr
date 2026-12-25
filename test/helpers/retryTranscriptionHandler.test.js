@@ -3973,11 +3973,42 @@ test("retry: self-hosted defaults to WebM and converts to WAV without a size cap
   assert.equal(uploadedPart().size, largeWav.length);
 });
 
-test("upload: transcribe-audio-file-byok forwards WAV conversion defaults and explicit overrides", async (t) => {
+test("retry: aborted WAV conversion does not fall open and upload raw WebM", async (t) => {
+  const prevConvert = convertBehavior;
+  convertBehavior = async () => {
+    const err = new Error("Aborted");
+    err.name = "AbortError";
+    throw err;
+  };
+  t.after(() => {
+    convertBehavior = prevConvert;
+  });
+
+  fetches.length = 0;
+  wavConversions.length = 0;
+  const result = await invoke({
+    transcriptionMode: "self-hosted",
+    remoteTranscriptionUrl: "http://127.0.0.1:8178",
+    remoteTranscriptionModel: "whisper-1",
+    remoteTranscriptionConvertToWav: true,
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionMode: "byok",
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(wavConversions.length, 1);
+  assert.equal(fetches.length, 0, "aborted conversion must not upload unconverted audio");
+});
+
+test("upload: transcribe-audio-file-byok forwards WAV conversion, sizeCapBytes, and validates IPC booleans", async (t) => {
   const seen = [];
   const prevPrepare = prepareUploadBehavior;
   prepareUploadBehavior = async (sourcePath, opts) => {
-    seen.push({ sourcePath, convertToWav: opts?.convertToWav });
+    seen.push({
+      sourcePath,
+      convertToWav: opts?.convertToWav,
+      sizeCapBytes: opts?.sizeCapBytes,
+    });
     return { path: sourcePath, cleanup() {} };
   };
   t.after(() => {
@@ -4010,9 +4041,36 @@ test("upload: transcribe-audio-file-byok forwards WAV conversion defaults and ex
     apiKey: "ck-custom",
     convertToWav: false,
   });
+  await invokeUpload({
+    transcriptionMode: "providers",
+    provider: "custom",
+    baseUrl: "https://stt.parasail.example.com/v1",
+    model: "parasail-model",
+    apiKey: "ck-custom",
+    convertToWav: "false",
+  });
+  await invokeUpload({
+    transcriptionMode: "providers",
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "sk-openai",
+    convertToWav: true,
+  });
 
   assert.deepEqual(
-    seen.map((entry) => entry.convertToWav),
-    [false, true, true, false]
+    seen.map((entry) => ({
+      convertToWav: entry.convertToWav,
+      sizeCapBytes: entry.sizeCapBytes,
+    })),
+    [
+      { convertToWav: false, sizeCapBytes: null },
+      { convertToWav: true, sizeCapBytes: null },
+      { convertToWav: true, sizeCapBytes: 25 * 1024 * 1024 },
+      { convertToWav: false, sizeCapBytes: 25 * 1024 * 1024 },
+      // Non-boolean IPC payload falls back to provider default (true for custom).
+      { convertToWav: true, sizeCapBytes: 25 * 1024 * 1024 },
+      // Built-in providers never convert to WAV even if convertToWav: true is passed.
+      { convertToWav: false, sizeCapBytes: 25 * 1024 * 1024 },
+    ]
   );
 });
