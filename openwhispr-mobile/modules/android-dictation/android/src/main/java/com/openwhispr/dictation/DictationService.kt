@@ -638,6 +638,7 @@ class DictationService : Service() {
     StatusMessage.OFFLINE -> getString(R.string.ow_status_offline) to getString(R.string.ow_status_retry)
     StatusMessage.OUT_OF_WORDS -> getString(R.string.ow_status_out_of_words) to getString(R.string.ow_status_see_plans)
     StatusMessage.MIC_OFF -> getString(R.string.ow_status_mic_off) to getString(R.string.ow_status_allow)
+    StatusMessage.MIC_UNAVAILABLE -> getString(R.string.ow_status_mic_unavailable) to getString(R.string.ow_menu_settings)
     StatusMessage.COPIED -> getString(R.string.ow_status_copied) to getString(R.string.ow_status_turn_on_typing)
     StatusMessage.SIGN_IN -> getString(R.string.ow_status_signed_out) to getString(R.string.ow_status_sign_in)
     StatusMessage.KEY_PROBLEM -> getString(R.string.ow_status_key_problem) to getString(R.string.ow_status_see_keys)
@@ -655,6 +656,7 @@ class DictationService : Service() {
       StatusMessage.OFFLINE, StatusMessage.FAILED -> { tab.hide(); retry() }
       StatusMessage.OUT_OF_WORDS -> { tab.hide(); dismiss(); openApp("onOpenPlans") }
       StatusMessage.SIGN_IN -> { tab.hide(); dismiss(); openApp("onOpenSignIn") }
+      StatusMessage.MIC_UNAVAILABLE -> { tab.hide(); dismiss(); openApp("onOpenSettings") }
       StatusMessage.MODEL_NEEDED -> { tab.hide(); dismiss(); openApp("onOpenModels") }
       // Processing holds the person's own keys. The take waits there for Retry (updateVisibility).
       StatusMessage.KEY_PROBLEM, StatusMessage.OUT_OF_CREDIT -> { tab.hide(); openApp("onOpenModels") }
@@ -1024,6 +1026,7 @@ class DictationService : Service() {
       deliver("onError", mapOf("message" to (error.message ?: "Microphone could not start."), "owner" to (owner ?: ""), "run" to (run ?: "")))
       fail(when {
         error is SecurityException -> StatusMessage.MIC_OFF
+        error is MicrophoneUnavailable -> StatusMessage.MIC_UNAVAILABLE
         owner == "meeting" -> StatusMessage.MEETING_RECORDING
         else -> StatusMessage.FAILED
       })

@@ -29,6 +29,7 @@
   <string name="ow_status_out_of_words">Облачные слова на этой неделе закончились</string>
   <string name="ow_status_see_plans">Перейти на Pro</string>
   <string name="ow_status_mic_off">Микрофон выключен</string>
+  <string name="ow_status_mic_unavailable">Микрофон недоступен</string>
   <string name="ow_status_allow">Разрешить</string>
   <string name="ow_status_copied">Скопировано</string>
   <string name="ow_status_turn_on_typing">Включить ввод</string>

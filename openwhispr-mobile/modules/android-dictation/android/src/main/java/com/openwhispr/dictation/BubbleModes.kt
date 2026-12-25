@@ -20,6 +20,7 @@ enum class StatusMessage(val wire: String, val hasAction: Boolean) {
   OFFLINE("offline", true),
   OUT_OF_WORDS("out-of-words", true),
   MIC_OFF("mic-off", true),
+  MIC_UNAVAILABLE("mic-unavailable", true),
   COPIED("copied", true),
   SIGN_IN("sign-in", true),
   /** The person's own provider key was refused. */

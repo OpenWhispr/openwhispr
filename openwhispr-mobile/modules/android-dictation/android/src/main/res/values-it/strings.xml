@@ -29,6 +29,7 @@
   <string name="ow_status_out_of_words">Parole cloud esaurite questa settimana</string>
   <string name="ow_status_see_plans">Passa a Pro</string>
   <string name="ow_status_mic_off">Microfono disattivato</string>
+  <string name="ow_status_mic_unavailable">Microfono non disponibile</string>
   <string name="ow_status_allow">Consenti</string>
   <string name="ow_status_copied">Copiato</string>
   <string name="ow_status_turn_on_typing">Attiva la scrittura</string>

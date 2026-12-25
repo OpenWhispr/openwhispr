@@ -62,4 +62,20 @@ class MicLockOwnerTest {
     recorder("bubble").start()
     assertEquals("bubble", WavRecorder.holder?.owner)
   }
+
+  @Test fun aMicrophoneTestCannotOverlapAnotherRecordingAndReleasesOnError() {
+    val meeting = recorder("meeting")
+    meeting.start()
+    assertThrows(WavRecorder.MicrophoneBusyException::class.java) { WavRecorder.withTestMicrophone { fail() } }
+    assertEquals("meeting", WavRecorder.holder?.owner)
+    meeting.stop(true)
+    assertThrows(IllegalArgumentException::class.java) {
+      WavRecorder.withTestMicrophone {
+        assertThrows(WavRecorder.MicrophoneBusyException::class.java) { recorder("bubble").start() }
+        throw IllegalArgumentException()
+      }
+    }
+    assertNull(WavRecorder.holder)
+    recorder("bubble").start()
+  }
 }

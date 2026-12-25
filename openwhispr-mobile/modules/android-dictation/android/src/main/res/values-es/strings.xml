@@ -29,6 +29,7 @@
   <string name="ow_status_out_of_words">Sin palabras en la nube esta semana</string>
   <string name="ow_status_see_plans">Pasar a Pro</string>
   <string name="ow_status_mic_off">Micrófono desactivado</string>
+  <string name="ow_status_mic_unavailable">Micrófono no disponible</string>
   <string name="ow_status_allow">Permitir</string>
   <string name="ow_status_copied">Copiado</string>
   <string name="ow_status_turn_on_typing">Activar escritura</string>

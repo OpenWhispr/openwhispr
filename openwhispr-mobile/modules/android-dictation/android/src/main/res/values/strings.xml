@@ -29,6 +29,7 @@
   <string name="ow_status_out_of_words">Out of cloud words this week</string>
   <string name="ow_status_see_plans">Go Pro</string>
   <string name="ow_status_mic_off">Mic is off</string>
+  <string name="ow_status_mic_unavailable">Mic unavailable</string>
   <string name="ow_status_allow">Allow</string>
   <string name="ow_status_copied">Copied</string>
   <string name="ow_status_turn_on_typing">Turn on typing</string>

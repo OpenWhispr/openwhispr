@@ -29,6 +29,7 @@
   <string name="ow_status_out_of_words">本周云端字数已用完</string>
   <string name="ow_status_see_plans">升级到 Pro</string>
   <string name="ow_status_mic_off">麦克风已关闭</string>
+  <string name="ow_status_mic_unavailable">麦克风不可用</string>
   <string name="ow_status_allow">允许</string>
   <string name="ow_status_copied">已复制</string>
   <string name="ow_status_turn_on_typing">开启输入</string>

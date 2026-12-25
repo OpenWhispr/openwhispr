@@ -42,7 +42,7 @@ class WavRecorder internal constructor(
     module: Int? = null,
     run: String? = null,
   ) : this(context.cacheDir, sampleRate, destinationFile, maximumSeconds, onFrame, onFailure,
-    { rate -> MicrophoneInput(rate) }, readMillis, measure, owner, module, run)
+    { rate -> MicrophoneInput(context, rate, owner) }, readMillis, measure, owner, module, run)
 
   /** Who holds the process-wide microphone lock, and since when. */
   data class MicLock(val owner: String, val module: Int?, val run: String?, val takenAtMs: Long) {
@@ -53,12 +53,26 @@ class WavRecorder internal constructor(
   class MicrophoneBusyException(val holder: MicLock?) : IllegalStateException("Finish your current recording first.")
 
   companion object {
+    internal const val MIN_SAMPLES = 4000
+    internal const val MIN_PEAK = 180
     private val microphoneInUse = AtomicBoolean(false)
     /** The current holder, for the debug log, Sentry and the "a meeting is recording" copy. */
     @Volatile var holder: MicLock? = null
       private set
     /** Elapsed-realtime clock; a test can replace it. */
     internal var clock: () -> Long = { runCatching { android.os.SystemClock.elapsedRealtime() }.getOrDefault(System.nanoTime() / 1_000_000) }
+
+    /** The settings meter shares the same exclusion as dictation and meetings. It never opens a file. */
+    internal fun <T> withTestMicrophone(block: () -> T): T {
+      if (!microphoneInUse.compareAndSet(false, true)) throw MicrophoneBusyException(holder)
+      try {
+        holder = MicLock("in_app", null, null, clock())
+        return block()
+      } finally {
+        holder = null
+        microphoneInUse.set(false)
+      }
+    }
   }
   private var takenAt = 0L
   private var ownsMicrophone = false
@@ -164,7 +178,7 @@ class WavRecorder internal constructor(
       recorder?.stop(); task?.get(5, TimeUnit.SECONDS)
       val durationMs = samples * 1000 / sampleRate
       val result = mapOf("uri" to "file://${file!!.absolutePath}", "durationMs" to durationMs,
-        "noSpeech" to (samples < 4000 || peak < 180))
+        "noSpeech" to (samples < MIN_SAMPLES || peak < MIN_PEAK))
       DebugLog.event('I', "mic", "recording.stop", "run" to run, "owner" to owner, "audio_ms" to durationMs,
         "peak" to peak / 32768.0, "cap" to (samples >= sampleRate.toLong() * maximumSeconds), "cleared" to cancel)
       if (cancel) file?.delete()
