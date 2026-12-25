@@ -743,6 +743,13 @@ export default function TranscriptionModelPicker({
       ? s.setUploadCustomTranscriptionConvertToWav
       : s.setCustomTranscriptionConvertToWav
   );
+  const cloudTranscriptionCustomRealtime = useSettingsStore(
+    (s) => s.cloudTranscriptionCustomRealtime
+  );
+  const setCloudTranscriptionCustomRealtime = useSettingsStore(
+    (s) => s.setCloudTranscriptionCustomRealtime
+  );
+  );
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
   const spokenLanguages = useSettingsStore((s) => s.spokenLanguages);
@@ -2319,6 +2326,21 @@ export default function TranscriptionModelPicker({
                       placeholder="whisper-1"
                       autoComplete="off"
                       spellCheck={false}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-primary">
+                        {t("transcription.customRealtimeToggle")}
+                      </p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-secondary/80">
+                        {t("transcription.customRealtimeToggleDescription")}
+                      </p>
+                    </div>
+                    <Toggle
+                      checked={cloudTranscriptionCustomRealtime}
+                      onChange={setCloudTranscriptionCustomRealtime}
                     />
                   </div>
 

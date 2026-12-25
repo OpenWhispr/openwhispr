@@ -58,6 +58,7 @@ export interface TranscriptionSettings {
   geminiTranscriptionMode?: GeminiTranscriptionMode;
   cloudTranscriptionBaseUrl?: string;
   customTranscriptionConvertToWav?: boolean;
+  cloudTranscriptionCustomRealtime?: boolean;
   cloudTranscriptionMode: string;
   transcriptionMode: InferenceMode;
   remoteTranscriptionType: SelfHostedType;
