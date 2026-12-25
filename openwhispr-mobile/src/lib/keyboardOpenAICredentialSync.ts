@@ -19,10 +19,13 @@ export interface KeyboardOpenAIKeySync {
 export function startKeyboardOpenAIKeySync(): KeyboardOpenAIKeySync {
   if (!AppGroupStorage.supportsKeyboardDirectOpenAI) return { share: () => {}, stop: () => {} };
   let generation = 0;
+  // Who currently needs the key; kept across failed reads/writes so a newly saved key re-syncs.
+  let desiredOwner: string | null = null;
   // Undefined until a share succeeds, so a failed one is tried again on the next call.
   let shared: string | null | undefined;
 
   const share = (owner: string | null): void => {
+    desiredOwner = owner;
     if (owner === shared) return;
     const token = ++generation;
     const withdraws = owner === null || shared !== undefined;
@@ -47,7 +50,7 @@ export function startKeyboardOpenAIKeySync(): KeyboardOpenAIKeySync {
 
   const unsubscribe = subscribeProviderCredentialChanges((reference) => {
     if (reference !== null && reference !== KEYBOARD_OPENAI_CREDENTIAL) return;
-    const owner = shared;
+    const owner = desiredOwner;
     generation += 1;
     shared = undefined;
     AppGroupStorage.setKeyboardOpenAICredential(null);
@@ -58,6 +61,7 @@ export function startKeyboardOpenAIKeySync(): KeyboardOpenAIKeySync {
     share,
     stop: () => {
       generation += 1;
+      desiredOwner = null;
       unsubscribe();
     },
   };

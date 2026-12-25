@@ -1445,7 +1445,7 @@ final class DirectDictation {
     abandon(current)
     job = nil
     if case let .cloud(context) = current.engine {
-      if turnOff { pathRefusal = routeBlock(config: context.config, cookie: context.providerKey ?? context.cookie, failure: failure) }
+      if turnOff { pathRefusal = routeBlock(config: context.config, credential: context.providerKey ?? context.cookie, failure: failure) }
       if current.assistant != nil { rememberHiddenAssistantFailure(failure, context: context) }
     }
     state = .failed(failure)
@@ -1796,10 +1796,10 @@ final class DirectDictation {
       generation?.attempt = 1
       sendGeneration()
     case .unauthorized:
-      pathRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie, failure: .signInAgain)
+      pathRefusal = routeBlock(config: current.context.config, credential: current.context.cookie, failure: .signInAgain)
       failGeneration(.signInAgain)
     case .policyBlocked:
-      assistantRefusal = routeBlock(config: current.context.config, cookie: current.context.cookie)
+      assistantRefusal = routeBlock(config: current.context.config, credential: current.context.cookie)
       failGeneration(.setUpInApp)
     case .limitReached:
       failGeneration(.limitReached)
@@ -1995,11 +1995,11 @@ final class DirectDictation {
   }
 
   private func routeBlock(
-    config: DirectDictationConfig, cookie: String? = nil, failure: DirectFailure? = nil
+    config: DirectDictationConfig, credential: String? = nil, failure: DirectFailure? = nil
   ) -> RouteBlock? {
     guard let json = deps.readConfigJSON(), DirectDictationConfig.decode(json) == config else { return nil }
     return RouteBlock(
-      snapshot: json, userId: config.userId, credential: cookie.map(Self.credentialDigest),
+      snapshot: json, userId: config.userId, credential: credential.map(Self.credentialDigest),
       failure: failure, recordedAtMs: deps.store.now(), isOpenAI: config.isOpenAI
     )
   }

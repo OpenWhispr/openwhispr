@@ -189,7 +189,7 @@ struct DirectDictationConfig: Equatable {
     )
   }
 
-  // Only a Cloud snapshot has a server to ask; a Local one never carries the assistant.
+  // Only a Cloud snapshot has a server to ask; Local and OpenAI snapshots never carry the assistant.
   private static func decodeAssistant(_ raw: Raw, engine: Engine) -> Assistant? {
     guard case .cloud = engine, let prompt = raw.assistant?.prompt, let prefix = nonEmpty(prompt.prefix) else {
       return nil

@@ -34,9 +34,11 @@ import { StorageService } from '../services/storage/StorageService';
 let activeAccountReconcile: Promise<void> | null = null;
 
 export function registerPendingTranscriptReconcile(promise: Promise<void>): void {
-  activeAccountReconcile = promise;
-  promise.finally(() => {
-    if (activeAccountReconcile === promise) activeAccountReconcile = null;
+  const settled = promise.catch(() => undefined);
+  const next = (activeAccountReconcile ?? Promise.resolve()).then(() => settled);
+  activeAccountReconcile = next;
+  next.then(() => {
+    if (activeAccountReconcile === next) activeAccountReconcile = null;
   });
 }
 

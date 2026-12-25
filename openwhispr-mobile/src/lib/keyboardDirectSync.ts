@@ -150,7 +150,7 @@ export interface KeyboardDirectInputs {
   supportsDirectOpenAI?: boolean;
   cleanupEnabled: boolean;
   customCleanupPrompt: boolean;
-  /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
+  /** Active custom cleanup prompt text, used when building Apple Intelligence or OpenAI prompts. */
   customCleanupPromptText?: string;
   /**
    * Raw preferred cleanup language (preserving regional variants like `en-GB` or `zh-TW`),
@@ -306,7 +306,7 @@ function buildOpenAIConfig(
   cleansOnDevice: boolean,
 ): KeyboardOpenAIConfig {
   if (!inputs.cleanupEnabled || cleansOnDevice || !cleanupModel) return { model, cleanup: null };
-  const customPrompt = resolveCustomCleanupPrompt(inputs);
+  const customPrompt = inputs.customCleanupPrompt ? resolveCustomCleanupPrompt(inputs) : undefined;
   const promptWith = (prompt: string | undefined): string =>
     buildProviderPrompt({
       text: '',

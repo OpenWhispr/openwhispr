@@ -230,17 +230,18 @@ export const useAuthStore = create<AuthStore>((set) => ({
       useUsageStore.getState().reset();
       clearAgentSessions();
       withChatHistory((chats) => chats.clearChatHistory());
-      try {
-        const { useTranscriptStore } =
-          require('@/store/useTranscriptStore') as typeof import('@/store/useTranscriptStore');
-        await useTranscriptStore.getState().resetForAccountSwitch();
-      } catch {
-        // Best-effort cleanup during account deletion.
-      }
+      // Clear the keyboard direct outbox first so any in-flight drain stops before History is wiped.
       try {
         const { clearKeyboardDirectOutbox } =
           require('@/lib/keyboardDirectOutbox') as typeof import('@/lib/keyboardDirectOutbox');
         await clearKeyboardDirectOutbox().catch(() => undefined);
+      } catch {
+        // Best-effort cleanup during account deletion.
+      }
+      try {
+        const { useTranscriptStore } =
+          require('@/store/useTranscriptStore') as typeof import('@/store/useTranscriptStore');
+        await useTranscriptStore.getState().resetForAccountSwitch();
       } catch {
         // Best-effort cleanup during account deletion.
       }

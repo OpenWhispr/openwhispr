@@ -47,9 +47,10 @@ import { getUsageOwnerKey, useUsageStore } from '@/store/useUsageStore';
 // Keyboard dictations are dictation contexts: snippet triggers ride with personal words.
 const INCLUDE_SNIPPET_TRIGGERS = true;
 
-// Last verified device readiness for Apple Intelligence; null until checked, which keeps
-// existing synchronous behavior until an active subscription confirms unavailability.
-let appleIntelligenceReady: boolean | null = null;
+// Last verified device readiness for Apple Intelligence on OpenAI + local cleanup routes;
+// null until checked (failing closed for OpenAI so the key isn't shared on unsupported devices).
+// Never affects Cloud or Local Mode routes.
+let openAIAppleIntelligenceReady: boolean | null = null;
 
 export function dictationRoute(): KeyboardDirectInputs['route'] {
   try {
@@ -160,7 +161,9 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     supportsAppleCleanup: isIos && AppGroupStorage.supportsKeyboardAppleCleanup,
     supportsDirectOpenAI: isIos && AppGroupStorage.supportsKeyboardDirectOpenAI,
     appleIntelligenceEnabled:
-      isIos && isAppleLocalIntelligenceEnabled(config) && appleIntelligenceReady !== false,
+      isIos &&
+      isAppleLocalIntelligenceEnabled(config) &&
+      (!route?.openAI || openAIAppleIntelligenceReady === true),
     // The app reads no workspace policy before it uploads a Cloud keyboard dictation; the server
     // refuses with 403, which turns the keyboard's path off until this snapshot changes.
     cloudTranscriptionAllowed: true,
@@ -195,11 +198,27 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
   const refreshLocalEngine = (): void => {
     refreshKeyboardLocalEngine().catch(() => {});
   };
-  const isOpenAIDirectActive = (): boolean =>
-    Platform.OS === 'ios' &&
-    AppGroupStorage.supportsKeyboardDirectOpenAI &&
-    keyboardDirectDictationEnabled(useConfigStore.getState().config) &&
-    Boolean(dictationRoute()?.openAI);
+  const isOpenAIDirectActive = (): boolean => {
+    const config = useConfigStore.getState().config;
+    if (
+      Platform.OS !== 'ios' ||
+      !AppGroupStorage.supportsKeyboardDirectOpenAI ||
+      !keyboardDirectDictationEnabled(config)
+    ) {
+      return false;
+    }
+    const route = dictationRoute();
+    if (!route?.openAI) return false;
+    const cleanupEnabled = config?.cleanupEnabled ?? true;
+    if (!cleanupEnabled) return true;
+    if (route.cleanupUnavailable) return false;
+    return Boolean(
+      route.openAI.cleanupModel ||
+        (AppGroupStorage.supportsKeyboardAppleCleanup &&
+          isAppleLocalIntelligenceEnabled(config) &&
+          route.cleanupMode === 'local'),
+    );
+  };
   // Asked only for the route that needs it, like the app's own provider requests. A verified
   // answer reaches `listener` through subscribeProviderPolicyChanges.
   const refreshPolicy = (): void => {
@@ -221,14 +240,17 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
     const route = dictationRoute();
     const needed =
       Platform.OS === 'ios' &&
+      AppGroupStorage.supportsKeyboardDirectOpenAI &&
       AppGroupStorage.supportsKeyboardAppleCleanup &&
       keyboardDirectDictationEnabled(config) &&
+      (config?.cleanupEnabled ?? true) &&
       isAppleLocalIntelligenceEnabled(config) &&
       Boolean(route?.openAI) &&
       route?.cleanupMode === 'local' &&
       !route.cleanupUnavailable;
     if (!needed) {
-      appleIntelligenceReady = null;
+      appleCheckGeneration += 1;
+      openAIAppleIntelligenceReady = null;
       return;
     }
     const token = ++appleCheckGeneration;
@@ -236,11 +258,16 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
       .then((readiness) => {
         if (!active || token !== appleCheckGeneration) return;
         const nextReady = readiness.status === 'ready';
-        if (appleIntelligenceReady === nextReady) return;
-        appleIntelligenceReady = nextReady;
+        if (openAIAppleIntelligenceReady === nextReady) return;
+        openAIAppleIntelligenceReady = nextReady;
         listener();
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!active || token !== appleCheckGeneration) return;
+        const wasReady = openAIAppleIntelligenceReady === true;
+        openAIAppleIntelligenceReady = false;
+        if (wasReady) listener();
+      });
   };
   const unsubscribers = [
     useConfigStore.subscribe(listener),
@@ -282,7 +309,7 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
   return () => {
     active = false;
     appleCheckGeneration += 1;
-    appleIntelligenceReady = null;
+    openAIAppleIntelligenceReady = null;
     unsubscribers.forEach((unsubscribe) => unsubscribe());
     appState.remove();
   };

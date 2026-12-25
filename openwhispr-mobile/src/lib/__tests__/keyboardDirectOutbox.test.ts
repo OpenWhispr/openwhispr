@@ -220,6 +220,37 @@ it.each([
   );
 });
 
+it('pins apple-fm cleanup route for failed OpenAI takes that used Apple Intelligence cleanup', async () => {
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({
+        status: 'failed',
+        engine: 'openai',
+        openAIModel: 'gpt-4o-transcribe',
+        openAIAppleCleanup: true,
+        text: undefined,
+        originalText: undefined,
+      }),
+    ),
+    'job-1.m4a': 'audio-bytes',
+  });
+  await drainKeyboardDirectOutbox(h.deps);
+  expect(h.failed[0]).toMatchObject({
+    provider: 'byok',
+    inferenceRoute: {
+      mode: 'providers',
+      providerId: 'openai',
+      modelId: 'gpt-4o-transcribe',
+      scope: 'dictation',
+    },
+    cleanupRoute: {
+      mode: 'local',
+      scope: 'cleanup',
+      modelId: 'apple-fm',
+    },
+  });
+});
+
 it('waits for sign-in to be restored before reading anything', async () => {
   mockList.mockReset().mockResolvedValue([]);
   mockInitialized = false;

@@ -147,3 +147,16 @@ it('ignores an in-flight read that resolves after stop()', async () => {
   await flush();
   expect(mockWrite).not.toHaveBeenCalled();
 });
+
+it('re-shares when a key is saved after an earlier read or write failed', async () => {
+  mockGet.mockRejectedValueOnce(new Error('locked')).mockResolvedValue({ apiKey: 'fixture-saved' });
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('u1');
+  await flush();
+  expect(mockWrite).not.toHaveBeenCalled();
+
+  mockCredentialsChanged?.('provider.openai');
+  await flush();
+  expect(mockWrite.mock.calls).toEqual([[null], [key('u1', 'fixture-saved')]]);
+  sync.stop();
+});
