@@ -6,6 +6,7 @@ import type { Transcript } from '@/types';
 let mockRouteParams: { proCompletion?: string } = {};
 const mockRouterSetParams = jest.fn();
 const mockRegisterSuperwallGate = jest.fn();
+let mockPaywallStatus = 'idle';
 const mockUsageStoreState = { usage: null, load: jest.fn() };
 const mockProcessingModeStoreState = {
   activeMode: 'cloud',
@@ -115,8 +116,17 @@ jest.mock('@/hooks/useUsageLimitRecovery', () => ({
   }),
 }));
 jest.mock('@/hooks/useAppInit', () => ({ useAppInit: jest.fn() }));
+jest.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
+const mockUseAppReviewPrompt = jest.fn((_input: { busy: boolean; interrupted: boolean }) => false);
+jest.mock('@/hooks/useAppReviewPrompt', () => ({
+  useAppReviewPrompt: (input: { busy: boolean; interrupted: boolean }) =>
+    mockUseAppReviewPrompt(input),
+}));
 jest.mock('@/hooks/useSuperwallGate', () => ({
-  useSuperwallGate: () => ({ register: mockRegisterSuperwallGate }),
+  useSuperwallGate: () => ({
+    register: mockRegisterSuperwallGate,
+    state: { status: mockPaywallStatus },
+  }),
 }));
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: (selector: (state: typeof mockTranscriptStoreState) => unknown) =>
@@ -238,6 +248,36 @@ jest.mock('@/components/ui/UsageMeter', () => ({ UsageLimitBanner: () => null })
 jest.mock('@/components/ui/GradientGlassSurface', () => ({ GradientGlassSurface: () => null }));
 
 import HomeScreen from '../HomeScreen';
+
+describe('HomeScreen rating prompt', () => {
+  afterEach(() => {
+    mockPaywallStatus = 'idle';
+    mockFileProcessing = false;
+    mockHandoffStoreState.isActive = false;
+  });
+
+  it('may ask on a quiet Home', () => {
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: false });
+  });
+
+  it('waits while an upload runs', () => {
+    mockFileProcessing = true;
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: true, interrupted: false });
+  });
+
+  it('is ruled out by a keyboard handoff and by a paywall', () => {
+    mockHandoffStoreState.isActive = true;
+    render(<HomeScreen />).unmount();
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+
+    mockHandoffStoreState.isActive = false;
+    mockPaywallStatus = 'presented';
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+  });
+});
 
 describe('HomeScreen recent transcriptions', () => {
   afterEach(() => {

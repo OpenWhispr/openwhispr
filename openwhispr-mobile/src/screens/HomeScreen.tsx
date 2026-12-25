@@ -22,6 +22,7 @@ import Animated, {
   cancelAnimation,
 } from 'react-native-reanimated';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import * as Clipboard from 'expo-clipboard';
 import { useAudioRecording } from '@/hooks/useAudioRecording';
 import { useAudioWaveform } from '@/hooks/useAudioWaveform';
@@ -36,6 +37,7 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useAppInit } from '@/hooks/useAppInit';
+import { useAppReviewPrompt } from '@/hooks/useAppReviewPrompt';
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
 import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { getPrivateModeReadiness, promptLocalModelFallback } from '@/lib/privateMode';
@@ -165,7 +167,7 @@ export default function HomeScreen() {
   const handoffTranscribing = useHandoffStore((s) => s.isTranscribing);
   const handoffReturnState = useHandoffStore((s) => s.returnState);
   const handoffReturnHostName = useHandoffStore((s) => s.returnHostName);
-  const { register: registerSuperwallGate } = useSuperwallGate();
+  const { register: registerSuperwallGate, state: paywallState } = useSuperwallGate();
   const transcripts = useTranscriptStore((state) => state.transcripts);
   const transcriptsPending = useTranscriptStore((state) => state.isLoaded === false);
   const deleteTranscript = useTranscriptStore((state) => state.deleteTranscript);
@@ -432,6 +434,19 @@ export default function HomeScreen() {
   }, [transcripts.length]);
 
   const uploadDisabled = isFileProcessing || isRecoveringUsageLimit || inAppDictationBusy;
+  const isFocused = useIsFocused();
+  const hideGitHubStarNudge = useAppReviewPrompt({
+    busy:
+      !isFocused ||
+      isCheckingInitialUrl ||
+      transcriptsPending ||
+      uploadDisabled ||
+      modalVisible ||
+      wrappedModalVisible ||
+      proCompletion !== null ||
+      Object.keys(retryingTranscriptIds).length > 0,
+    interrupted: isKeyboardHandoffSession || paywallState.status === 'presented',
+  });
   const sortedTranscripts = useMemo(
     () => [...transcripts].sort((a, b) => b.createdAt - a.createdAt),
     [transcripts],
@@ -604,7 +619,7 @@ export default function HomeScreen() {
         ) : null}
         <GitHubStarNudgeBanner
           transcripts={transcripts}
-          hidden={showWrappedBanner || transcriptsPending}
+          hidden={showWrappedBanner || transcriptsPending || hideGitHubStarNudge}
         />
         <DictationAnalyticsCarousel
           transcripts={transcripts}
