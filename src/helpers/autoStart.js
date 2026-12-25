@@ -13,6 +13,7 @@ const {
   getNonCanonicalUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
+  wasSecondInstanceHidden,
   getRelaunchOptions,
   getRelaunchWaiter,
 } = require("./autoStartPolicy");
@@ -73,6 +74,13 @@ function wasLaunchedAtLoginHidden() {
   });
 }
 
+function wasSecondInstanceLaunchedHidden(commandLine) {
+  return wasSecondInstanceHidden({
+    platform: process.platform,
+    argv: commandLine,
+  });
+}
+
 // Repairs an entry that still exists but no longer starts this executable, or
 // starts it without the flag that sends it to the tray. True when it rewrote one.
 function syncAutoStartEntry() {
@@ -120,5 +128,6 @@ module.exports = {
   setAutoStartEnabled,
   scheduleRelaunch,
   wasLaunchedAtLoginHidden,
+  wasSecondInstanceLaunchedHidden,
   syncAutoStartEntry,
 };

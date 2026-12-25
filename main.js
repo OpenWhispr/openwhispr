@@ -2977,6 +2977,14 @@ if (gotSingleInstanceLock) {
       return;
     }
 
+    const url = commandLine.find(
+      (arg) => typeof arg === "string" && arg.toLowerCase().startsWith(`${OAUTH_PROTOCOL}://`)
+    );
+    // A second login launch shouldn't raise a window in the running instance.
+    if (!url && autoStart.wasSecondInstanceLaunchedHidden(commandLine)) {
+      return;
+    }
+
     if (isLiveWindow(windowManager.controlPanelWindow)) {
       windowManager.showControlPanel();
       if (windowManager.controlPanelWindow.webContents.isCrashed()) {
@@ -2992,8 +3000,6 @@ if (gotSingleInstanceLock) {
       windowManager.createMainWindow();
     }
 
-    // Check for OAuth protocol URL in command line arguments (Windows/Linux)
-    const url = commandLine.find((arg) => arg.startsWith(`${OAUTH_PROTOCOL}://`));
     if (url) {
       if (handleAffiliateDeepLink(url)) return;
       if (handleEnterpriseAudioLink(url)) return;
