@@ -274,3 +274,177 @@ test("nothing is remembered when the retry fails too", async () => {
   await fetchWithParamFallback(endpoint, fetcher(jsonResponse(200, {})), body, () => {});
   assert.ok("reasoning" in body);
 });
+
+const MAX_TOKENS_REJECTED = {
+  error: {
+    message:
+      "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+  },
+};
+
+test("400 rejecting max_tokens swaps to max_completion_tokens and remembers per (endpoint, model)", async () => {
+  const { fetchWithParamFallback } = await load();
+  const endpoint = nextEndpoint();
+  const body = { model: "proxy-gpt5", max_tokens: 4096 };
+  const logged = [];
+  const doFetch = fetcher(jsonResponse(400, MAX_TOKENS_REJECTED), jsonResponse(200, {}));
+
+  const res = await fetchWithParamFallback(endpoint, doFetch, body, (d) => logged.push(d));
+  assert.equal(res.status, 200);
+  assert.equal(doFetch.count(), 2);
+  assert.equal(body.max_completion_tokens, 4096);
+  assert.ok(!("max_tokens" in body));
+  assert.deepEqual(logged, [
+    { status: 400, stripped: [], swapped: ["max_tokens", "max_completion_tokens"] },
+  ]);
+
+  // Subsequent request for the same (endpoint, model) swaps up front even with a different cap.
+  const nextBody = { model: "proxy-gpt5", max_tokens: 8192 };
+  const nextFetch = fetcher(jsonResponse(200, {}));
+  const nextLogged = [];
+  const nextRes = await fetchWithParamFallback(endpoint, nextFetch, nextBody, (d) =>
+    nextLogged.push(d)
+  );
+  assert.equal(nextRes.status, 200);
+  assert.equal(nextFetch.count(), 1);
+  assert.equal(nextBody.max_completion_tokens, 8192);
+  assert.ok(!("max_tokens" in nextBody));
+  assert.deepEqual(nextLogged, [
+    { stripped: [], swapped: ["max_tokens", "max_completion_tokens"], remembered: true },
+  ]);
+
+  // Another model or endpoint still starts with its original param.
+  for (const [target, otherBody] of [
+    [endpoint, { model: "other-model", max_tokens: 4096 }],
+    [nextEndpoint(), { model: "proxy-gpt5", max_tokens: 4096 }],
+  ]) {
+    await fetchWithParamFallback(target, fetcher(jsonResponse(200, {})), otherBody, () => {});
+    assert.equal(otherBody.max_tokens, 4096);
+    assert.ok(!("max_completion_tokens" in otherBody));
+  }
+});
+
+test("422 rejecting max_completion_tokens swaps back to max_tokens and remembers it", async () => {
+  const { fetchWithParamFallback } = await load();
+  const endpoint = nextEndpoint();
+  const body = { model: "legacy-local", max_completion_tokens: 2048 };
+  const doFetch = fetcher(
+    jsonResponse(422, { error: "Extra inputs are not permitted: max_completion_tokens" }),
+    jsonResponse(200, {})
+  );
+
+  const res = await fetchWithParamFallback(endpoint, doFetch, body, () => {});
+  assert.equal(res.status, 200);
+  assert.equal(doFetch.count(), 2);
+  assert.equal(body.max_tokens, 2048);
+  assert.ok(!("max_completion_tokens" in body));
+
+  const nextBody = { model: "legacy-local", max_completion_tokens: 1024 };
+  const nextFetch = fetcher(jsonResponse(200, {}));
+  await fetchWithParamFallback(endpoint, nextFetch, nextBody, () => {});
+  assert.equal(nextFetch.count(), 1);
+  assert.equal(nextBody.max_tokens, 1024);
+  assert.ok(!("max_completion_tokens" in nextBody));
+});
+
+test("sequential 400s for max_tokens then temperature recover and remember both", async () => {
+  const { fetchWithParamFallback } = await load();
+  const endpoint = nextEndpoint();
+  const body = { model: "relay-gpt5", max_tokens: 4096, temperature: 0 };
+  const doFetch = fetcher(
+    jsonResponse(400, MAX_TOKENS_REJECTED),
+    jsonResponse(400, {
+      error: { message: "Unsupported value: 'temperature' does not support 0 with this model." },
+    }),
+    jsonResponse(200, {})
+  );
+
+  const res = await fetchWithParamFallback(endpoint, doFetch, body, () => {});
+  assert.equal(res.status, 200);
+  assert.equal(doFetch.count(), 3);
+  assert.equal(body.max_completion_tokens, 4096);
+  assert.ok(!("max_tokens" in body));
+  assert.ok(!("temperature" in body));
+
+  const nextBody = { model: "relay-gpt5", max_tokens: 4096, temperature: 0 };
+  const nextFetch = fetcher(jsonResponse(200, {}));
+  const logged = [];
+  await fetchWithParamFallback(endpoint, nextFetch, nextBody, (d) => logged.push(d));
+  assert.equal(nextFetch.count(), 1);
+  assert.equal(nextBody.max_completion_tokens, 4096);
+  assert.ok(!("max_tokens" in nextBody));
+  assert.ok(!("temperature" in nextBody));
+  assert.deepEqual(logged, [
+    {
+      stripped: ["temperature"],
+      swapped: ["max_tokens", "max_completion_tokens"],
+      remembered: true,
+    },
+  ]);
+});
+
+test("value-range error mentioning max_tokens does not swap to max_completion_tokens", async () => {
+  const { fetchWithParamFallback } = await load();
+  const doFetch = fetcher(
+    jsonResponse(400, { error: "max_tokens is too large: 32000 (maximum is 4096)" })
+  );
+  const body = { model: "m", max_tokens: 32000 };
+
+  const res = await fetchWithParamFallback(nextEndpoint(), doFetch, body, () =>
+    assert.fail("no fallback")
+  );
+  assert.equal(res.status, 400);
+  assert.equal(doFetch.count(), 1);
+  assert.equal(body.max_tokens, 32000);
+});
+
+test("token-param swap never ping-pongs and does not remember failed swaps", async () => {
+  const { fetchWithParamFallback } = await load();
+  const endpoint = nextEndpoint();
+  const doFetch = fetcher(
+    jsonResponse(400, MAX_TOKENS_REJECTED),
+    jsonResponse(400, { error: "Unsupported parameter: max_completion_tokens. Use max_tokens." })
+  );
+  const body = { model: "broken", max_tokens: 100 };
+
+  const res = await fetchWithParamFallback(endpoint, doFetch, body, () => {});
+  assert.equal(res.status, 400);
+  assert.equal(doFetch.count(), 2);
+
+  const nextBody = { model: "broken", max_tokens: 100 };
+  await fetchWithParamFallback(endpoint, fetcher(jsonResponse(200, {})), nextBody, () => {});
+  assert.equal(nextBody.max_tokens, 100);
+});
+
+test("remembered token-param swap expires after ten minutes and is skipped on OpenRouter", async (t) => {
+  const { fetchWithParamFallback } = await load();
+  t.mock.timers.enable({ apis: ["Date"], now: 2_000_000 });
+  const endpoint = nextEndpoint();
+  await fetchWithParamFallback(
+    endpoint,
+    fetcher(jsonResponse(400, MAX_TOKENS_REJECTED), jsonResponse(200, {})),
+    { model: "m", max_tokens: 100 },
+    () => {}
+  );
+
+  t.mock.timers.tick(10 * 60 * 1000 - 1);
+  const stillRemembered = { model: "m", max_tokens: 100 };
+  await fetchWithParamFallback(endpoint, fetcher(jsonResponse(200, {})), stillRemembered, () => {});
+  assert.equal(stillRemembered.max_completion_tokens, 100);
+
+  t.mock.timers.tick(1);
+  const expired = { model: "m", max_tokens: 100 };
+  await fetchWithParamFallback(endpoint, fetcher(jsonResponse(200, {})), expired, () => {});
+  assert.equal(expired.max_tokens, 100);
+
+  const openrouter = "https://openrouter.ai/api/v1/chat/completions";
+  await fetchWithParamFallback(
+    openrouter,
+    fetcher(jsonResponse(400, MAX_TOKENS_REJECTED), jsonResponse(200, {})),
+    { model: "m", max_tokens: 100 },
+    () => {}
+  );
+  const orNext = { model: "m", max_tokens: 100 };
+  await fetchWithParamFallback(openrouter, fetcher(jsonResponse(200, {})), orNext, () => {});
+  assert.equal(orNext.max_tokens, 100);
+});

@@ -427,7 +427,7 @@ export const useAudioRecording = (toast, options = {}) => {
         setIsAssistantVoice(voiceAgentRequested);
         if (!(await attempt.admission) || !current()) return false;
         const refresh = refreshEnterpriseIdentityForUse();
-        if (refresh) {
+        const awaitEnterpriseRefresh = async () => {
           try {
             await refresh;
           } catch (error) {
@@ -435,12 +435,30 @@ export const useAudioRecording = (toast, options = {}) => {
             throw error;
           }
           policyState = usePolicyStore.getState();
-          if (
-            !current() ||
-            !isDictationRecordingAllowed(policyState) ||
-            (voiceAgentRequested && !isAgentAllowed(policyState))
-          )
-            return false;
+          return (
+            current() &&
+            isDictationRecordingAllowed(policyState) &&
+            (!voiceAgentRequested || isAgentAllowed(policyState))
+          );
+        };
+        let enterpriseRefreshAwaited = false;
+        if (refresh) {
+          const enterpriseState = useEnterpriseIdentityStore.getState();
+          const mustAwaitBeforeMic =
+            policyState.status === "managed" ||
+            enterpriseState.managedScopes.length > 0 ||
+            enterpriseState.enforcedScopes.length > 0 ||
+            Boolean(getManagedTranscriptionResolution()) ||
+            manager.shouldUseStreaming() ||
+            needsSttConfigBeforeStart(getSettings());
+          if (mustAwaitBeforeMic) {
+            enterpriseRefreshAwaited = true;
+            if (!(await awaitEnterpriseRefresh())) return false;
+          } else {
+            // Batch capture records locally without sending audio off-device;
+            // processAudio() awaits any pending refresh before routing.
+            void refresh.catch(() => {});
+          }
         }
 
         // Both routes reuse the prepared mic. Batch dictation buffers pre-roll
@@ -519,7 +537,12 @@ export const useAudioRecording = (toast, options = {}) => {
           if (!current()) return false;
         }
 
-        const usesStreaming = manager.shouldUseStreaming();
+        let usesStreaming = manager.shouldUseStreaming();
+        if (usesStreaming && refresh && !enterpriseRefreshAwaited) {
+          enterpriseRefreshAwaited = true;
+          if (!(await awaitEnterpriseRefresh())) return false;
+          usesStreaming = manager.shouldUseStreaming();
+        }
         // At the weekly limit a streaming start is refused before the user speaks,
         // a batch upload only after the whole dictation, so batch asks first.
         if (cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription()) {

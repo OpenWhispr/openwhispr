@@ -248,3 +248,63 @@ test("a cancelled run aborts its self-hosted request and is not retried", async 
   await assert.rejects(Promise.race([call, deadline]), { message: "Request cancelled" });
   assert.equal(requests, 1, "an aborted request is never sent again");
 });
+
+test("self-hosted cleanup recovers from 400 max_tokens and temperature rejections and caches the swap", async (t) => {
+  installBrowserGlobals(t, { window: { electronAPI: {} } });
+  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-lan-token-swap-" });
+  const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.12.0", policy: null });
+  t.after(() => reasoningService.destroy());
+
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const sentBodies = [];
+  globalThis.fetch = async (_url, init) => {
+    const parsed = JSON.parse(init.body);
+    sentBodies.push(parsed);
+    if ("max_tokens" in parsed) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message:
+              "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if ("temperature" in parsed) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: "Unsupported value: 'temperature' does not support 0 with this model.",
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return Response.json({
+      choices: [{ message: { content: "Cleaned text." }, finish_reason: "stop" }],
+    });
+  };
+
+  const first = await reasoningService.processText("raw text", "custom-gpt5-alias", null, {
+    lanUrl: "http://127.0.0.1:4000/v1",
+  });
+  assert.equal(first, "Cleaned text.");
+  assert.equal(sentBodies.length, 3);
+  assert.ok("max_tokens" in sentBodies[0]);
+  assert.ok("max_completion_tokens" in sentBodies[1]);
+  assert.ok(!("max_tokens" in sentBodies[2]) && !("temperature" in sentBodies[2]));
+
+  const second = await reasoningService.processText("more text", "custom-gpt5-alias", null, {
+    lanUrl: "http://127.0.0.1:4000/v1",
+  });
+  assert.equal(second, "Cleaned text.");
+  assert.equal(sentBodies.length, 4, "subsequent call succeeds on the first try");
+  assert.ok("max_completion_tokens" in sentBodies[3]);
+  assert.ok(!("max_tokens" in sentBodies[3]) && !("temperature" in sentBodies[3]));
+});
