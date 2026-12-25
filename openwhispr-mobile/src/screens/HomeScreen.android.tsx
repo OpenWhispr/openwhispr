@@ -51,7 +51,8 @@ import { isLowOnWords } from '@/android/plan/planState';
 import { usePlanT } from '@/android/plan/strings';
 import { useSuperwallGate } from '@/android/shared/hooks/useSuperwallGate';
 import { buildUsageGateParams, SUPERWALL_PLACEMENTS } from '@/android/shared/lib/superwall';
-import type { Recording } from '../../modules/android-dictation/src';
+import { AndroidDictation, type Recording } from '../../modules/android-dictation/src';
+import { MicrophoneRow } from '@/android/settings/MicrophoneRow';
 import { useHomeT } from '@/android/home/strings';
 import { AccountAvatar, IconTile, PillButton, SectionHeader, useHome } from '@/android/home/kit';
 import { showToast as showSettingsToast } from '@/android/settings/kit';
@@ -485,6 +486,7 @@ export default function AndroidHome() {
           alignItems: 'center',
         }}
       >
+        {AndroidDictation?.getDictationMicrophone && <MicrophoneRow home />}
         <View style={{ flex: 1 }} />
         <AccountAvatar />
       </View>

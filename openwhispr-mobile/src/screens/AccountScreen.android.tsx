@@ -19,6 +19,7 @@ import { safeHaptics } from '@/android/shared/lib/utils';
 import { AndroidDictation } from '../../modules/android-dictation/src';
 import { useHome } from '@/android/home/kit';
 import { useSettingsLook } from '@/android/settings/look';
+import { MicrophoneRow } from '@/android/settings/MicrophoneRow';
 import { LinkText, WordsMeter, openUpgrade } from '@/android/plan/parts';
 import { usePlanT } from '@/android/plan/strings';
 import { useSuperwallGate } from '@/android/shared/hooks/useSuperwallGate';
@@ -272,6 +273,7 @@ export default function SettingsScreen() {
       </Group>
 
       <Group title={t('transcription')}>
+        {AndroidDictation?.getDictationMicrophone && <MicrophoneRow />}
         <ListRow
           icon="Globe"
           title={t('language')}

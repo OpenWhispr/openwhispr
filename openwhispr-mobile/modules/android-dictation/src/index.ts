@@ -6,6 +6,11 @@ export interface Recording {
   durationMs: number;
   noSpeech: boolean;
 }
+export type DictationMicrophone = 'default' | 'usb' | 'phone';
+export interface MicrophoneCheck {
+  device: string;
+  signal: 'interrupted' | 'silent' | 'quiet' | 'sound';
+}
 export interface BubbleStatus {
   overlay: boolean;
   accessibility: boolean;
@@ -185,6 +190,11 @@ interface NativeDictation {
   setMeetingRun?(run: string | null): void;
   /** Who holds the microphone, or null when it's free. */
   getMicrophoneOwner?(): MicrophoneOwner | null;
+  getDictationMicrophone?(): DictationMicrophone;
+  setDictationMicrophone?(choice: DictationMicrophone): void;
+  getUsbMicrophone?(): string | null;
+  checkMicrophone?(): Promise<MicrophoneCheck>;
+  cancelMicrophoneCheck?(): void;
   getDebugInfo?(): DebugInfo;
   /** Errors the native side saw (refused microphone, pipeline timeout), for Sentry. */
   takeErrorReports?(): Record<string, string>[];

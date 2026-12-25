@@ -29,6 +29,7 @@
   <string name="ow_status_out_of_words">نفدت كلمات السحابة هذا الأسبوع</string>
   <string name="ow_status_see_plans">انتقل إلى Pro</string>
   <string name="ow_status_mic_off">الميكروفون متوقف</string>
+  <string name="ow_status_mic_unavailable">الميكروفون غير متاح</string>
   <string name="ow_status_allow">سماح</string>
   <string name="ow_status_copied">تم النسخ</string>
   <string name="ow_status_turn_on_typing">تشغيل الكتابة</string>

@@ -29,6 +29,7 @@
   <string name="ow_status_out_of_words">Plus de mots cloud cette semaine</string>
   <string name="ow_status_see_plans">Passer à Pro</string>
   <string name="ow_status_mic_off">Micro désactivé</string>
+  <string name="ow_status_mic_unavailable">Micro indisponible</string>
   <string name="ow_status_allow">Autoriser</string>
   <string name="ow_status_copied">Copié</string>
   <string name="ow_status_turn_on_typing">Activer la saisie</string>
