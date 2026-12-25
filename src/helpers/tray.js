@@ -74,8 +74,8 @@ class TrayManager {
       this.updateTrayMenu?.();
     });
 
-    window.on("destroyed", () => {
-      this.controlPanelWindow = null;
+    window.on("closed", () => {
+      if (this.controlPanelWindow === window) this.controlPanelWindow = null;
       this.updateTrayMenu?.();
     });
   }
