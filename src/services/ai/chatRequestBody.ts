@@ -25,13 +25,13 @@ import { applyThinkingSuppression, isThinkingSuppressed } from "./thinkingSuppre
  */
 const LEGACY_CHAT_COMPLETIONS_PROVIDERS = new Set(["local", "lan", "groq", "tinfoil", "corti"]);
 
-/** OpenAI families whose chat completions reject `max_tokens`. */
+/** OpenAI families sent `max_completion_tokens`, which the reasoning ones require. */
 const COMPLETION_TOKENS_FAMILIES = /^(?:gpt-4\.1|gpt-[56]|o[134])(?:[-.]|$)/;
 
 /**
- * The OpenAI request shape for an OpenAI model behind a self-hosted gateway
- * (LiteLLM, OpenWebUI). Null for any other id, so llama.cpp and Ollama keep
- * the legacy shape.
+ * The OpenAI request shape for an id named like an OpenAI model, as a
+ * self-hosted gateway (LiteLLM, OpenWebUI) serves it. Null for any other id, so
+ * llama.cpp and Ollama models keep the legacy shape.
  */
 function getLanOpenAiApiConfig(model: string): OpenAiApiConfig | null {
   const upstream = model.slice(model.lastIndexOf("/") + 1).toLowerCase();
@@ -270,7 +270,8 @@ const OTHER_TOKEN_LIMIT_PARAM: Record<TokenLimitParam, TokenLimitParam> = {
 // an escaped newline puts an "n" right before the word ("\nExtra inputs").
 const PARAM_REJECTION_HINT =
   /unsupported|not support|unrecognized|unknown|unexpected|not permitted|not allowed|extra input|deprecated|invalid (?:parameter|argument|field|property)/i;
-const TOKEN_LIMIT_RANGE_HINT = /too (?:large|high|big)|at most|exceed|maximum|less than/i;
+const TOKEN_LIMIT_RANGE_HINT =
+  /too (?:large|high|big)|at most|exceed|maximum|less than|limit|range/i;
 
 function tokenLimitParam(requestBody: Record<string, unknown>): TokenLimitParam | null {
   if ("max_tokens" in requestBody === "max_completion_tokens" in requestBody) return null;
@@ -315,10 +316,10 @@ export type ParamFallbackDetails = {
  * Fetch with a bounded ladder for 400/422 rejections. Rung 1 (blind): old
  * Ollama/strict proxies reject the `reasoning` object without naming it — drop
  * it and retry once. Rung 2 (named): strip exactly the shaped params the error
- * body names, and swap `max_tokens` with `max_completion_tokens` (once) when it
- * rejects the one sent. Servers that report one param at a time get up to
- * MAX_NAMED_RETRIES of these. The caller must build the body inside `doFetch`
- * so retries re-serialize.
+ * body names or, when it names none, swap `max_tokens` with
+ * `max_completion_tokens` (once) if it rejects the one sent. Servers that
+ * report one param at a time get up to MAX_NAMED_RETRIES of these. The caller
+ * must build the body inside `doFetch` so retries re-serialize.
  * What the error named and whose change let a retry through is applied up front
  * to later requests to the same endpoint and model for REJECTION_MEMORY_MS, so
  * each pays the rejection once rather than on every request. OpenRouter is
@@ -390,7 +391,9 @@ export async function fetchWithParamFallback(
   for (let retry = 0; retry < MAX_NAMED_RETRIES; retry++) {
     const errorText = await readError(res);
     const named = STRIPPABLE_SHAPED_PARAMS.filter((p) => p in requestBody && errorText.includes(p));
-    const sent = swappedFrom ? null : tokenLimitParam(requestBody);
+    // A strict server rejecting another param may list the ones it accepts, the
+    // token limit among them, so the swap waits for an error that names no other.
+    const sent = swappedFrom || named.length > 0 ? null : tokenLimitParam(requestBody);
     const swap = sent && rejectsTokenLimitParam(sent, errorText) ? sent : null;
     if (named.length === 0 && !swap) return res;
 

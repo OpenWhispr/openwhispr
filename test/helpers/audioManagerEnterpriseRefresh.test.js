@@ -69,11 +69,12 @@ async function setUp(t) {
   let answer = refused;
   loaded.window.electronAPI.getManagedEnterpriseConfig = async () => answer;
   const routes = [];
+  const errors = [];
   const manager = loaded.createManager({
     isProcessing: true,
     onStateChange() {},
     onTranscriptionComplete() {},
-    onError: (error) => assert.fail(error.description),
+    onError: (error) => errors.push(error),
     processWithOpenAIAPI: async () => {
       routes.push(getManagedTranscriptionResolution()?.kind ?? "personal");
       return { success: true, text: "hello", rawText: "hello" };
@@ -81,7 +82,9 @@ async function setUp(t) {
   });
   return {
     routes,
+    errors,
     refreshForUse: refreshEnterpriseIdentityForUse,
+    clear: () => useEnterpriseIdentityStore.getState().clear(),
     refresh: () => useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-a", 1),
     setAnswer: (next) => (answer = next),
     process: () =>
@@ -105,6 +108,7 @@ for (const [name, answer, route] of [
     pending.resolve(answer);
     await processing;
     assert.deepEqual(h.routes, [route]);
+    assert.deepEqual(h.errors, []);
   });
 }
 
@@ -124,4 +128,22 @@ test("a recording made during a recheck follows a workspace that just became man
   pending.resolve(managedRequired);
   await processing;
   assert.deepEqual(h.routes, ["managed"]);
+});
+
+test("a workspace change during the wait sends nothing and says so in the app's language", async (t) => {
+  const h = await setUp(t);
+  const pending = Promise.withResolvers();
+  h.setAnswer(pending.promise);
+  void h.refresh();
+
+  const processing = h.process();
+  await settle();
+  h.clear();
+  pending.resolve(refused);
+  await processing;
+  assert.deepEqual(h.routes, []);
+  assert.deepEqual(
+    h.errors.map((error) => error.messageKey),
+    ["hooks.audioRecording.workspaceChanged.description"]
+  );
 });

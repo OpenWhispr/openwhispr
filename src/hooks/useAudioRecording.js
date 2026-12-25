@@ -426,7 +426,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // microphone; AudioManager confirms the same value once recording.
         setIsAssistantVoice(voiceAgentRequested);
         if (!(await attempt.admission) || !current()) return false;
-        let refresh = refreshEnterpriseIdentityForUse();
+        const refresh = refreshEnterpriseIdentityForUse();
         const enterpriseRefreshAllowsStart = async () => {
           try {
             await refresh;
@@ -434,7 +434,6 @@ export const useAudioRecording = (toast, options = {}) => {
             if (error?.name === "AbortError") return false;
             throw error;
           }
-          refresh = undefined;
           policyState = usePolicyStore.getState();
           return (
             current() &&
@@ -531,14 +530,17 @@ export const useAudioRecording = (toast, options = {}) => {
         }
 
         let usesStreaming = manager.shouldUseStreaming();
-        // The STT config or an app rule loaded since can turn a batch start into streaming.
-        if (usesStreaming && refresh) {
+        const asksCloudLimit = () =>
+          cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription();
+        // The STT config or an app rule loaded since can turn a batch start into
+        // streaming, and the limit only holds for a dictation that stays on Cloud.
+        if (refresh && (usesStreaming || asksCloudLimit())) {
           if (!(await enterpriseRefreshAllowsStart())) return false;
           usesStreaming = manager.shouldUseStreaming();
         }
         // At the weekly limit a streaming start is refused before the user speaks,
         // a batch upload only after the whole dictation, so batch asks first.
-        if (cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription()) {
+        if (asksCloudLimit()) {
           const limit = await readCloudLimit();
           if (!current()) return false;
           if (limit === "reached") {

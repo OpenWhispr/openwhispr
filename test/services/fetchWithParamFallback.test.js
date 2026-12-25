@@ -93,7 +93,7 @@ test("400 naming nothing strippable returns the failure without retrying", async
   assert.equal(doFetch.count(), 1);
 });
 
-test("the ladder is bounded: at most two retries even when everything fails", async () => {
+test("the ladder ends when an error names nothing left to change", async () => {
   const { fetchWithParamFallback } = await load();
   const doFetch = fetcher(jsonResponse(400, { error: "reasoning_effort and thinking rejected" }));
   const body = { reasoning: {}, reasoning_effort: "low", thinking: { type: "disabled" } };
@@ -538,4 +538,83 @@ test("a server that changes its mind about the token param is followed, not foug
   const nextFetch = fetcher(jsonResponse(200, {}));
   await fetchWithParamFallback(endpoint, nextFetch, next, () => {});
   assert.equal(next.max_tokens, 100);
+});
+
+// A server that denies unknown fields one at a time, listing what it accepts
+// (the wording of Rust's serde).
+const strictServer = (accepted, body) => {
+  const calls = [];
+  const doFetch = async () => {
+    calls.push(Object.keys(body));
+    const unknown = Object.keys(body).find((param) => !accepted.includes(param));
+    if (!unknown) return new Response("{}");
+    const error = `unknown field \`${unknown}\`, expected one of ${accepted.map((p) => `\`${p}\``).join(", ")}`;
+    return new Response(JSON.stringify({ error }), { status: 422 });
+  };
+  doFetch.count = () => calls.length;
+  return doFetch;
+};
+
+test("a strict server that lists max_tokens as accepted keeps it", async () => {
+  const { fetchWithParamFallback } = await load();
+  const body = {
+    model: "m",
+    max_tokens: 100,
+    temperature: 0,
+    reasoning: { effort: "none" },
+    chat_template_kwargs: { enable_thinking: false },
+  };
+  const doFetch = strictServer(["model", "max_tokens", "temperature"], body);
+  const res = await fetchWithParamFallback(nextEndpoint(), doFetch, body, () => {});
+  assert.equal(res.status, 200);
+  assert.equal(body.max_tokens, 100);
+});
+
+test("a gateway to GPT-5 that rejects one param at a time recovers from the default cleanup body", async () => {
+  const { fetchWithParamFallback } = await load();
+  const body = {
+    model: "alias",
+    max_tokens: 100,
+    temperature: 0,
+    reasoning: { effort: "none" },
+    chat_template_kwargs: { enable_thinking: false },
+  };
+  const doFetch = fetcher(
+    jsonResponse(400, { error: "Unknown parameter: 'reasoning'" }),
+    jsonResponse(400, { error: "Unknown parameter: 'chat_template_kwargs'" }),
+    jsonResponse(400, MAX_TOKENS_REJECTED),
+    jsonResponse(400, { error: "Unsupported value: 'temperature' does not support 0" }),
+    jsonResponse(200, {})
+  );
+  const res = await fetchWithParamFallback(nextEndpoint(), doFetch, body, () => {});
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, { model: "alias", max_completion_tokens: 100 });
+});
+
+test("named retries stop at three", async () => {
+  const { fetchWithParamFallback } = await load();
+  const body = {
+    model: "m",
+    reasoning_effort: "low",
+    chat_template_kwargs: {},
+    thinking: {},
+    temperature: 0,
+  };
+  const doFetch = strictServer(["model"], body);
+  const res = await fetchWithParamFallback(nextEndpoint(), doFetch, body, () => {});
+  assert.equal(res.status, 422);
+  assert.equal(doFetch.count(), 4);
+});
+
+test("an output-limit error is returned as it is, not retried under the other name", async () => {
+  const { fetchWithParamFallback } = await load();
+  for (const error of [
+    "Could not finish the message because max_tokens or model output limit was reached.",
+    "Range of max_tokens should be [1, 2048]",
+  ]) {
+    const doFetch = fetcher(jsonResponse(400, { error }));
+    const body = { model: "m", max_completion_tokens: 100 };
+    await fetchWithParamFallback(nextEndpoint(), doFetch, body, () => assert.fail("no fallback"));
+    assert.equal(doFetch.count(), 1);
+  }
 });
