@@ -221,8 +221,8 @@ function createSystemDefaultMicrophoneResolver({
     return cache;
   };
 
-  // On macOS only Settings asks, and the lookup is a fast native binary, so it
-  // always runs: the default can change in System Settings at any time.
+  // On macOS only the Settings label uses the answer, and the lookup is a fast
+  // native binary, so it always runs: the default can change in System Settings.
   // Elsewhere a successful lookup stays valid until a renderer sees a devicechange and
   // asks for a refresh: on Windows each lookup is a PowerShell process compiling
   // C# (~2s), far too slow to sit on the hotkey path. Every caller shares an

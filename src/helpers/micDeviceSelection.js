@@ -44,10 +44,6 @@ export function resolveMicDeviceSelection(devices, selectedDeviceId, selectedDev
     return { device: labelMatches[0], status: "remapped" };
   }
 
-  if (labelMatches.length > 1) {
-    return { device: null, status: "ambiguous" };
-  }
-
   const normalizedTarget = normalizeMicrophoneLabel(selectedDeviceLabel);
   if (!normalizedTarget) {
     return { device: null, status: "missing" };

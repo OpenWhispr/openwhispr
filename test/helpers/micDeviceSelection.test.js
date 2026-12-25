@@ -129,7 +129,7 @@ test("treats a suffix-only saved label with empty normalized text as missing", a
   const { resolveMicDeviceSelection } = await load();
 
   assert.deepEqual(
-    resolveMicDeviceSelection([mic("new-id", "Studio Mic")], "old-id", "(Built-in)"),
+    resolveMicDeviceSelection([mic("new-id", "(Bluetooth)")], "old-id", "(Built-in)"),
     { device: null, status: "missing" }
   );
 });

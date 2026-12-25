@@ -291,6 +291,26 @@ const SPECIFIC_USB = {
   selectedMicDeviceLabel: "Shure MV7",
   setSelectedMicDevice: () => {},
 };
+
+test("recovery's fallback isn't kept as the selected mic", TIMEOUT, async (t) => {
+  const { AudioManager } = await setup(t, () => Promise.resolve(NATIVE_ANSWER));
+  globalThis.__micConstraintsSettings = SPECIFIC_USB;
+  navigator.mediaDevices.enumerateDevices = async () => [
+    ...DEVICES,
+    { kind: "audioinput", deviceId: "usb-id", label: "Shure MV7" },
+  ];
+  const opened = [];
+  navigator.mediaDevices.getUserMedia = async (constraints) => {
+    opened.push(deviceId(constraints));
+    if (opened.length === 1) throw new Error("the selected mic dropped out");
+    return {};
+  };
+  const manager = new AudioManager();
+
+  await manager.micRecovery.acquire("ended");
+  assert.deepEqual(opened, ["usb-id", "desk-id"]);
+  assert.equal(deviceId(await manager.getAudioConstraints()), "usb-id");
+});
 const MAC_DEVICES = [
   { kind: "audioinput", deviceId: "default", label: "Default - MacBook Pro Microphone" },
   { kind: "audioinput", deviceId: "macbook-id", label: "MacBook Pro Microphone (Built-in)" },
@@ -298,8 +318,11 @@ const MAC_DEVICES = [
 ];
 
 // A macOS renderer whose inputs answer by the device behind the requested ID:
-// "default" and an unpinned request open the MacBook mic. `dead` devices end at once.
-async function setupMac(t, { settings, devices = MAC_DEVICES, dead = new Set() }) {
+// "default" and an unpinned request open the first entry's mic. `dead` devices end at once.
+async function setupMac(
+  t,
+  { settings, devices = MAC_DEVICES, dead = new Set(), onOpened = () => {} }
+) {
   const { window, AudioManager, vite } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-mic-mac-test-",
     settingsKey: "__micMacSettings",
@@ -336,6 +359,11 @@ async function setupMac(t, { settings, devices = MAC_DEVICES, dead = new Set() }
   });
 
   const opened = [];
+  // The physical input behind "Default - <label>", whatever suffix its own label has.
+  const defaultMic = () => {
+    const label = devices[0].label.replace("Default - ", "");
+    return devices.slice(1).find((device) => device.label.startsWith(label)).deviceId;
+  };
   const makeTrack = (device) => ({
     device,
     readyState: dead.has(device) ? "ended" : "live",
@@ -355,7 +383,9 @@ async function setupMac(t, { settings, devices = MAC_DEVICES, dead = new Set() }
         constraint: "deviceId",
       });
     }
-    return new FakeMediaStream([makeTrack(!id || id === "default" ? "macbook-id" : id)]);
+    const stream = new FakeMediaStream([makeTrack(!id || id === "default" ? defaultMic() : id)]);
+    await onOpened(id);
+    return stream;
   };
 
   const manager = new AudioManager();
@@ -484,3 +514,58 @@ test("a saved mic that is gone never records a silent default", TIMEOUT, async (
     });
   }
 });
+
+test("a muted default is still refused once the cooldown is over", TIMEOUT, async (t) => {
+  const { press, advance, COOLDOWN } = await setupMac(t, {
+    settings: SPECIFIC_USB,
+    devices: MAC_DEVICES.slice(0, 2),
+    dead: new Set(["macbook-id"]),
+  });
+
+  for (const gap of [0, 5_000, COOLDOWN, COOLDOWN]) {
+    advance(gap);
+    await assert.rejects(press(), { name: "MicUnusableError" }, `after ${gap} ms`);
+  }
+});
+
+test(
+  "a default that switches while the mic opens isn't held as the new one",
+  TIMEOUT,
+  async (t) => {
+    const devices = [...MAC_DEVICES];
+    let switchDefault = () => {
+      devices[0] = { ...devices[0], label: "Default - Shure MV7" };
+      manager._onDeviceChange();
+    };
+    const { manager, press } = await setupMac(t, {
+      settings: { microphoneSelectionMode: "system", micWarmHoldSeconds: 60 },
+      devices,
+      onOpened: () => {
+        switchDefault();
+        switchDefault = () => {};
+      },
+    });
+
+    assert.equal((await press()).device, "macbook-id");
+    assert.deepEqual(await press(), { device: "usb-id", opened: ["default"] });
+    assert.deepEqual(await press(), { device: "usb-id", opened: [] });
+  }
+);
+
+test(
+  "a device change during the fallback doesn't hold it as the selected mic",
+  TIMEOUT,
+  async (t) => {
+    const { manager, press, dead } = await setupMac(t, {
+      settings: { ...SPECIFIC_USB, micWarmHoldSeconds: 60 },
+      dead: new Set(["usb-id"]),
+      onOpened: (id) => {
+        if (id === "default") manager._onDeviceChange();
+      },
+    });
+
+    assert.equal((await press()).device, "macbook-id");
+    dead.clear();
+    assert.equal((await press()).device, "usb-id");
+  }
+);

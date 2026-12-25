@@ -67,8 +67,8 @@ export const reacquireIfDead = async (stream, getFreshConstraints, logger, fallb
     return stream;
   }
 
-  // A track that stayed muted already gave its device the full time to wake; one
-  // that ended at once did not.
+  // One long wait per dictation: after a track that stayed muted, the retry and the
+  // fallback get the short one. A track that ended at once used up no wait.
   const retryTimeoutMs =
     track.readyState === "ended" ? TRACK_READY_TIMEOUT_MS : TRACK_RETRY_TIMEOUT_MS;
 
