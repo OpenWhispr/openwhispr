@@ -30,6 +30,20 @@ import type { KeyboardTone, Transcript, TranscriptionProvider } from '../types';
 import type { RemoteTranscription } from '../data/remote/transcriptionsApi';
 import { StorageService } from '../services/storage/StorageService';
 
+// Tracks an in-flight account-switch transcript wipe/re-adoption so outbox drains wait for it.
+let activeAccountReconcile: Promise<void> | null = null;
+
+export function registerPendingTranscriptReconcile(promise: Promise<void>): void {
+  activeAccountReconcile = promise;
+  promise.finally(() => {
+    if (activeAccountReconcile === promise) activeAccountReconcile = null;
+  });
+}
+
+export function getPendingTranscriptReconcile(): Promise<void> | null {
+  return activeAccountReconcile;
+}
+
 export type TranscriptionSyncAck = {
   localId: string;
   cloudId: string;

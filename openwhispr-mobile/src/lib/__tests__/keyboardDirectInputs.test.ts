@@ -7,7 +7,7 @@ import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
 import type { InferencePolicy } from '@/lib/mobileProviders';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
-import { useCustomPromptsStore, getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
+import { getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
@@ -101,6 +101,16 @@ jest.mock('@/store/useGoogleCalendarStore', () => {
   const { create } = jest.requireActual('zustand');
   return { useGoogleCalendarStore: create(() => ({ accounts: [] })) };
 });
+
+let mockLocalReadiness: { status: string; tokenCounting: boolean } = {
+  status: 'ready',
+  tokenCounting: false,
+};
+const mockGetLocalReadiness = jest.fn(async () => mockLocalReadiness);
+jest.mock('@/lib/localReasoning', () => ({
+  ...jest.requireActual('@/lib/localReasoning'),
+  getLocalReasoningReadiness: () => mockGetLocalReadiness(),
+}));
 
 jest.mock('@/lib/keyboardLocalEngine', () => ({
   readKeyboardLocalEngine: jest.fn(() => null),
@@ -203,6 +213,8 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
   });
 
   describe('with the user’s own OpenAI key', () => {
+    const originalOS = Platform.OS;
+    const originalVersion = Object.getOwnPropertyDescriptor(Platform, 'Version');
     const openAI = {
       mode: 'providers',
       providerId: 'openai',
@@ -211,7 +223,11 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
     };
 
     beforeEach(() => {
+      Platform.OS = 'ios';
+      Object.defineProperty(Platform, 'Version', { configurable: true, value: '26.1' });
       mockFetchPolicy.mockClear();
+      mockGetLocalReadiness.mockClear();
+      mockLocalReadiness = { status: 'ready', tokenCounting: false };
       useAuthStore.setState({ user: baseUser, isInitialized: true });
       jest.mocked(snapshotTranscriptionJob).mockReturnValue({
         provider: 'byok',
@@ -221,6 +237,8 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
     });
 
     afterEach(() => {
+      Platform.OS = originalOS;
+      if (originalVersion) Object.defineProperty(Platform, 'Version', originalVersion);
       mockPolicy = { status: 'unmanaged' };
       jest.mocked(snapshotTranscriptionJob).mockReturnValue({
         provider: 'cloud',
@@ -259,6 +277,73 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       jest.mocked(snapshotTranscriptionJob).mockReturnValue({ provider: 'cloud' });
       useAuthStore.setState({ sessionCookie: 'session=newer' });
       expect(mockFetchPolicy).toHaveBeenCalledTimes(4);
+      stop();
+    });
+
+    it('refreshes a cached policy when switching from Cloud into OpenAI BYOK mid-session', () => {
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({ provider: 'cloud' });
+      const stop = subscribeKeyboardDirectInputs(jest.fn());
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(0);
+
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'byok',
+        inferenceRoute: { ...openAI, scope: 'dictation', modelId: 'gpt-4o-transcribe' },
+        cleanupRoute: { ...openAI, scope: 'cleanup', modelId: 'gpt-5-mini' },
+      } as ReturnType<typeof snapshotTranscriptionJob>);
+      useProcessingModeStore.setState({ activeMode: 'providers' });
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(1);
+      stop();
+    });
+
+    it('skips policy fetches on iOS < 26 or when Dictate in place is turned off', () => {
+      useConfigStore.setState({ config: { ...baseConfig, keyboardDirectDictation: false } });
+      const stopOff = subscribeKeyboardDirectInputs(jest.fn());
+      expect(mockFetchPolicy).not.toHaveBeenCalled();
+      stopOff();
+
+      useConfigStore.setState({ config: baseConfig });
+      Object.defineProperty(Platform, 'Version', { configurable: true, value: '18.7' });
+      const stopOld = subscribeKeyboardDirectInputs(jest.fn());
+      expect(mockFetchPolicy).not.toHaveBeenCalled();
+      stopOld();
+    });
+
+    it('uses OpenAI model prompt budget for dictionary.prompt', () => {
+      const longPersonal = Array.from({ length: 80 }, (_, index) => `CustomTerm${index}LongName`);
+      useDictionaryStore.setState({
+        entries: longPersonal.map((word) => ({ word })) as ReturnType<
+          typeof useDictionaryStore.getState
+        >['entries'],
+        isLoaded: true,
+      });
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'byok',
+        inferenceRoute: { ...openAI, scope: 'dictation', modelId: 'whisper-1' },
+      } as ReturnType<typeof snapshotTranscriptionJob>);
+      const whisperPrompt = gatherKeyboardDirectInputs().dictionary.prompt;
+      expect(whisperPrompt.length).toBeLessThanOrEqual(900);
+
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'byok',
+        inferenceRoute: { ...openAI, scope: 'dictation', modelId: 'gpt-4o-transcribe' },
+      } as ReturnType<typeof snapshotTranscriptionJob>);
+      const transcribePrompt = gatherKeyboardDirectInputs().dictionary.prompt;
+      expect(transcribePrompt.length).toBeGreaterThan(whisperPrompt.length);
+    });
+
+    it('turns off appleIntelligenceEnabled for OpenAI + local cleanup when device readiness is unavailable', async () => {
+      mockLocalReadiness = { status: 'unsupportedDevice', tokenCounting: false };
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'byok',
+        inferenceRoute: { ...openAI, scope: 'dictation', modelId: 'gpt-4o-transcribe' },
+        cleanupRoute: { mode: 'local', scope: 'cleanup', modelId: 'apple-fm' },
+      } as ReturnType<typeof snapshotTranscriptionJob>);
+      const listener = jest.fn();
+      const stop = subscribeKeyboardDirectInputs(listener);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(mockGetLocalReadiness).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(gatherKeyboardDirectInputs().appleIntelligenceEnabled).toBe(false);
       stop();
     });
   });

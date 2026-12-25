@@ -121,7 +121,12 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     expect(alert.mock.calls[0][1]).toContain(
       'when cleanup also uses that key, uses Apple Intelligence or is off',
     );
-    expect(alert.mock.calls[0][1]).toContain('still opens for other providers, Local Mode Whisper');
+    expect(alert.mock.calls[0][1]).toContain(
+      'The assistant, translation, custom styles and style language overrides use the app.',
+    );
+    expect(alert.mock.calls[0][1]).toContain(
+      'still opens for other providers, Local Mode Whisper, a custom cleanup prompt with OpenWhispr Cloud cleanup',
+    );
     expect(alert.mock.calls[0][1]).not.toContain('Bring Your Own Key');
   });
 

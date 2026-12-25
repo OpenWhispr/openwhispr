@@ -19,6 +19,7 @@ import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { CLEANUP_OFF } from '@/config/constants';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
+  getPendingTranscriptReconcile,
   useTranscriptStore,
   type AddTranscriptInput,
   type FailedTranscriptInput,
@@ -110,6 +111,8 @@ export interface OutboxDeps {
   wrapPcmAsWav: (pcmName: string, wavName: string) => Promise<boolean>;
   /** Looks up an enabled custom style rule by id for failed-take retry; optional in tests. */
   resolveStyleRule?: (ruleId: string) => KeyboardStyleRule | null;
+  /** Waits for any in-flight account-switch transcript wipe before importing rows. */
+  waitForAccountReconcile?: () => Promise<void> | null;
 }
 
 export interface OutboxResult {
@@ -214,6 +217,11 @@ export async function drainKeyboardDirectOutbox(
   if (!files || !userId) return result;
 
   const mayWrite = (): boolean => isActive() && deps.userId() === userId;
+  const pendingReconcile = deps.waitForAccountReconcile?.();
+  if (pendingReconcile) {
+    await pendingReconcile;
+    if (!mayWrite()) return result;
+  }
   const names = await files.list();
   const removeJob = (jobId: string): Promise<void> => removeOutboxJob(files, jobId);
 
@@ -305,12 +313,15 @@ export async function drainKeyboardDirectOutbox(
         mayWrite,
       );
       if (!mayWrite()) break;
-      deps.recordCompleted({
-        captureId: record.jobId,
-        words: countSpokenWords(record.originalText ?? record.text),
-        occurredAt,
-        provider,
-      });
+      // Words dictated as a guest before sign-up never count toward the signed-in account's funnel.
+      if (record.userId !== KEYBOARD_BYOK_GUEST) {
+        deps.recordCompleted({
+          captureId: record.jobId,
+          words: countSpokenWords(record.originalText ?? record.text),
+          occurredAt,
+          provider,
+        });
+      }
       await removeJob(record.jobId);
       result.completed += 1;
       continue;
@@ -430,6 +441,7 @@ function defaultOutboxDeps(): OutboxDeps {
         require('@/lib/keyboardToneSync') as typeof import('@/lib/keyboardToneSync');
       return findActiveStyleRule(readConfiguredStyleRules(), ruleId);
     },
+    waitForAccountReconcile: () => getPendingTranscriptReconcile?.() ?? null,
     recordCompleted: ({ captureId, words, occurredAt, provider }) =>
       recordDictationCompleted({
         context: captureDictationContext(),

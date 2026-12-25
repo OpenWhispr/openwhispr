@@ -237,6 +237,13 @@ export const useAuthStore = create<AuthStore>((set) => ({
       } catch {
         // Best-effort cleanup during account deletion.
       }
+      try {
+        const { clearKeyboardDirectOutbox } =
+          require('@/lib/keyboardDirectOutbox') as typeof import('@/lib/keyboardDirectOutbox');
+        await clearKeyboardDirectOutbox().catch(() => undefined);
+      } catch {
+        // Best-effort cleanup during account deletion.
+      }
       await clearStagedSharedCallImports();
       set({ user: null, sessionCookie: null, isGuest: false, isLoading: false });
     } catch (error) {

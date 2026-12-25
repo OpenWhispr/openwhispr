@@ -120,6 +120,7 @@ extension DirectDictationTests {
       ("Cloud", validConfig),
       ("Local", localConfig),
       ("cleanup off", edited(#""cleanup":{"model":"gpt-5-mini","prompt":"Clean.","tones":{"casual":"Be casual."}}"#, #""cleanup":null"#)),
+      ("on-device cleanup", edited(#""cleanup":{"model":"gpt-5-mini","prompt":"Clean.","tones":{"casual":"Be casual."}}"#, #""cleanup":null"#).replacingOccurrences(of: #""language":"de""#, with: #""appleCleanup":{"instructions":"On device.","required":true},"language":"de""#)),
     ] {
       let h = openAIHarness()
       defer { h.cleanup() }
@@ -155,7 +156,8 @@ extension DirectDictationTests {
   }
 
   private static func openAIRefusals() {
-    for (status, body) in [(401, "{}"), (403, "{}"), (404, "{}"), (429, outOfCredit)] {
+    let hardLimit = #"{"error":{"code":"billing_hard_limit_reached"}}"#
+    for (status, body) in [(401, "{}"), (402, "{}"), (403, "{}"), (404, "{}"), (429, outOfCredit), (429, hardLimit)] {
       let h = openAIHarness()
       defer { h.cleanup() }
       h.record()
@@ -238,6 +240,29 @@ extension DirectDictationTests {
     timedOut.transport.sends.first?.complete(0, "")
     expect(timedOut.transport.sends.count, 1, "openai cleanup timed out: no time left to retry")
 
+    let tooLate = openAIHarness()
+    defer { tooLate.cleanup() }
+    tooLate.record()
+    tooLate.dictation.confirm()
+    tooLate.transport.uploads.first?.complete(200, openAIText)
+    tooLate.scheduler.advance(seconds: 10.5)
+    tooLate.transport.sends.first?.complete(500, "")
+    tooLate.scheduler.advance(seconds: 2)
+    expect(tooLate.transport.sends.count, 1, "openai cleanup: no retry when less than 1s remains after backoff")
+    expect(tooLate.texts, ["hello there"], "openai cleanup: raw text typed when retry budget too small")
+
+    let clockBack = openAIHarness()
+    defer { clockBack.cleanup() }
+    clockBack.record()
+    clockBack.dictation.confirm()
+    clockBack.transport.uploads.first?.complete(200, openAIText)
+    clockBack.clock.ms -= 60_000
+    clockBack.transport.sends.first?.complete(500, "")
+    clockBack.scheduler.advance(seconds: 1)
+    expect(clockBack.transport.sends.count, 2, "openai cleanup: retried after backward clock jump")
+    expect(clockBack.transport.sends.last?.request.timeoutInterval, DirectDictationRequests.reasonTimeout,
+           "openai cleanup: retry timeout clamped to reasonTimeout")
+
     let suspended = openAIHarness()
     defer { suspended.cleanup() }
     suspended.record()
@@ -272,6 +297,9 @@ extension DirectDictationTests {
     defer { h.cleanup() }
     h.translation = (code: "es", label: "Spanish")
     expect(h.dictation.isEligible, false, "openai: translation goes to the app")
+    h.configJSON = edited(#""language":"de""#, #""language":"de","translation":{"enabled":true,"prompt":"Translate to {{targetLanguage}}."}"#)
+    expect(h.dictation.isEligible, false, "openai: translation goes to the app even if snapshot enables it")
+    h.configJSON = openAIConfig
     h.translation = (code: "de", label: "German")
     h.record()
     expect(h.store.record(jobId: "job-1")?.translationTarget == nil, true, "openai: the dictation language is no target")
@@ -310,6 +338,12 @@ extension DirectDictationTests {
     typealias R = DirectDictationRequests
     let cut = #"{"choices":[{"finish_reason":"length","message":{"content":"Hello"}}]}"#
     expect(R.parseReason(status: 200, body: json(cut), isOpenAI: true) == nil, true, "openai: a cut-off cleanup is dropped")
+    let thinking = #"{"choices":[{"finish_reason":"stop","message":{"content":"<think>plan</think>\n  Hello there.  \n"}}]}"#
+    expect(R.parseReason(status: 200, body: json(thinking), isOpenAI: true), "Hello there.", "openai: thinking tags stripped and trimmed")
+    let thinkOnly = #"{"choices":[{"finish_reason":"stop","message":{"content":"<think>only thinking</think>"}}]}"#
+    expect(R.parseReason(status: 200, body: json(thinkOnly), isOpenAI: true) == nil, true, "openai: thinking-only reply falls back to raw")
+    expect(R.parseTranscribe(status: 200, body: json(#"{"text":"  hello there \n"}"#), isOpenAI: true),
+           .success(text: "hello there", originalText: nil, cleanupApplied: nil), "openai: transcription text is trimmed")
     expect(R.parseTranscribe(status: 429, body: json("{}")), .limitReached, "Cloud 429 is still the word limit")
     expect(R.parseTranscribe(status: 404, body: json("{}")), .rejected, "Cloud 404 unchanged")
     func payload(_ config: String) -> [String: Any] {
@@ -327,6 +361,8 @@ extension DirectDictationTests {
     expect(payload(withTemperature)["temperature"] as? Double, 0, "openai: temperature as the app sends it")
     let ownPrompt = edited(#""prompt":"Clean.""#, #""prompt":"Mine.","presetPrompt":"Clean.""#)
     expect(DirectDictationConfig.decode(ownPrompt)?.openAICleanup?.presetPrompt, "Clean.", "openai: preset prompt decoded")
+    let emptyTone = edited(#""tones":{"casual":"Be casual."}"#, #""tones":{"casual":"","formal":"Be formal."}"#)
+    expect(DirectDictationConfig.decode(emptyTone)?.openAICleanup?.tones, ["formal": "Be formal."], "openai: empty tones filtered on decode")
     expect(DirectDictationConfig.decode(edited(#""prompt":"Clean.","#, "")) == nil, true, "openai: cleanup without a prompt is refused")
   }
 }

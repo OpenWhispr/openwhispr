@@ -30,6 +30,7 @@ jest.mock('@/services/agent/AgentComposerService', () => ({ clearAllSessions: je
 const mockClearChatHistory = jest.fn();
 const mockStopChatTurn = jest.fn();
 const mockClearSharedCallImports = jest.fn();
+const mockClearKeyboardDirectOutbox = jest.fn();
 const mockConsumePendingSharedImportId = jest.fn();
 jest.mock('@/lib/chat/chatHistory', () => ({
   clearChatHistory: (...args: unknown[]) => mockClearChatHistory(...args),
@@ -37,6 +38,9 @@ jest.mock('@/lib/chat/chatHistory', () => ({
 }));
 jest.mock('@/lib/sharedCallImport', () => ({
   clearSharedCallImports: (...args: unknown[]) => mockClearSharedCallImports(...args),
+}));
+jest.mock('@/lib/keyboardDirectOutbox', () => ({
+  clearKeyboardDirectOutbox: (...args: unknown[]) => mockClearKeyboardDirectOutbox(...args),
 }));
 jest.mock('@/lib/sharedCallImportLink', () => ({
   consumePendingSharedImportId: (...args: unknown[]) => mockConsumePendingSharedImportId(...args),
@@ -63,6 +67,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockClearProviderCredentials.mockResolvedValue(undefined);
   mockClearSharedCallImports.mockResolvedValue(undefined);
+  mockClearKeyboardDirectOutbox.mockResolvedValue(undefined);
   mockConsumePendingSharedImportId.mockReturnValue(null);
   mockDeleteAccountApi.mockResolvedValue(undefined);
   useAuthStore.setState({
@@ -165,4 +170,13 @@ it('keeps staged shared call imports when deleteAccount fails', async () => {
   await expect(useAuthStore.getState().deleteAccount()).rejects.toThrow('Network request failed');
   expect(mockConsumePendingSharedImportId).not.toHaveBeenCalled();
   expect(mockClearSharedCallImports).not.toHaveBeenCalled();
+  expect(mockClearKeyboardDirectOutbox).not.toHaveBeenCalled();
+});
+
+it('clears the keyboard direct outbox after account deletion succeeds', async () => {
+  await useAuthStore.getState().deleteAccount();
+  expect(mockClearKeyboardDirectOutbox).toHaveBeenCalledTimes(1);
+  expect(mockDeleteAccountApi.mock.invocationCallOrder[0]).toBeLessThan(
+    mockClearKeyboardDirectOutbox.mock.invocationCallOrder[0],
+  );
 });

@@ -212,13 +212,14 @@ struct DirectDictationConfig: Equatable {
       return .cloud(apiBaseURL: base)
     case "openai":
       guard let spec = raw.openAI, let model = nonEmpty(spec.model) else { return nil }
-      guard let raw = spec.cleanup else { return .openAI(model: model, cleanup: nil) }
-      guard let cleanupModel = nonEmpty(raw.model), let prompt = nonEmpty(raw.prompt) else { return nil }
+      guard let rawCleanup = spec.cleanup else { return .openAI(model: model, cleanup: nil) }
+      guard let cleanupModel = nonEmpty(rawCleanup.model), let prompt = nonEmpty(rawCleanup.prompt) else { return nil }
       return .openAI(
         model: model,
         cleanup: OpenAICleanup(
-          model: cleanupModel, temperature: raw.temperature, prompt: prompt,
-          presetPrompt: nonEmpty(raw.presetPrompt), tones: raw.tones ?? [:]
+          model: cleanupModel, temperature: rawCleanup.temperature, prompt: prompt,
+          presetPrompt: nonEmpty(rawCleanup.presetPrompt),
+          tones: (rawCleanup.tones ?? [:]).filter { !$0.value.isEmpty }
         )
       )
     case "local":

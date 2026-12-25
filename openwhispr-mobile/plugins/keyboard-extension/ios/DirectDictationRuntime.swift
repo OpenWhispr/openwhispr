@@ -411,7 +411,11 @@ private final class DirectRedirectPolicy: NSObject, URLSessionTaskDelegate {
     _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
   ) {
-    completionHandler(task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil ? nil : request)
+    let carriesAuth =
+      task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil
+      || task.currentRequest?.value(forHTTPHeaderField: "Authorization") != nil
+      || request.value(forHTTPHeaderField: "Authorization") != nil
+    completionHandler(carriesAuth ? nil : request)
   }
 }
 
@@ -426,6 +430,10 @@ private final class URLSessionTransport: DirectTransport {
     configuration.waitsForConnectivity = false
     return URLSession(configuration: configuration, delegate: DirectRedirectPolicy(), delegateQueue: nil)
   }()
+
+  deinit {
+    session.finishTasksAndInvalidate()
+  }
 
   func upload(_ request: URLRequest, fromFile: URL, completion: @escaping (Int, Data) -> Void) -> DirectCancellable {
     let task = session.uploadTask(with: request, fromFile: fromFile) { data, response, error in

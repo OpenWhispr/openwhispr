@@ -117,3 +117,33 @@ it('touches nothing on a native build without the shared key', () => {
   expect(mockWrite).not.toHaveBeenCalled();
   sync.stop();
 });
+
+it('re-syncs on reset-all-keys signal and clears when no OpenAI key is stored', async () => {
+  mockGet.mockResolvedValueOnce({ apiKey: 'fixture-key' }).mockResolvedValueOnce(null);
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('u1');
+  await flush();
+  mockCredentialsChanged?.(null);
+  await flush();
+  expect(mockWrite.mock.calls).toEqual([[key('u1', 'fixture-key')], [null], [null]]);
+  sync.stop();
+});
+
+it('retries a failed withdrawal on the next share(null) call', () => {
+  mockWrite.mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share(null);
+  sync.share(null);
+  expect(mockWrite.mock.calls).toEqual([[null], [null]]);
+  sync.stop();
+});
+
+it('ignores an in-flight read that resolves after stop()', async () => {
+  const resolveLate = deferredKey();
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('u1');
+  sync.stop();
+  resolveLate('late-key');
+  await flush();
+  expect(mockWrite).not.toHaveBeenCalled();
+});

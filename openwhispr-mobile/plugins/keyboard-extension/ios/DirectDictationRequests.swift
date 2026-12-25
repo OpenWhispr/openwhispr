@@ -185,7 +185,7 @@ enum DirectDictationRequests {
         ],
       ]
       if let temperature = cleanup.temperature { payload["temperature"] = temperature }
-      request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+      request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
       return request
     }
     let base = try cloudBaseURL(context)
@@ -245,7 +245,7 @@ enum DirectDictationRequests {
   static func parseTranscribe(status: Int, body: Data, isOpenAI: Bool = false) -> TranscribeOutcome {
     if isOpenAI {
       switch status {
-      case 401, 403, 404: return .providerRefused
+      case 401, 402, 403, 404: return .providerRefused
       case 429: return isOpenAIRetryable(status: status, body: body) ? .retryable : .providerRefused
       default: break
       }
@@ -256,9 +256,10 @@ enum DirectDictationRequests {
         return .retryable
       }
       let original = firstText(object, ["originalText", "original_text", "rawText", "raw_text", "rawTranscript", "raw_transcript"])
-      guard let text = firstText(object, ["text", "cleanedText", "cleaned_text", "transcript"]) ?? original else {
+      guard let rawText = firstText(object, ["text", "cleanedText", "cleaned_text", "transcript"]) ?? original else {
         return .noSpeech
       }
+      let text = isOpenAI ? rawText.trimmingCharacters(in: .whitespacesAndNewlines) : rawText
       let applied = (object["cleanupApplied"] ?? object["cleanup_applied"]) as? Bool
       return .success(text: text, originalText: original, cleanupApplied: applied)
     case 422:
@@ -286,10 +287,14 @@ enum DirectDictationRequests {
     guard status == 429, let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
       let error = object["error"] as? [String: Any]
     else { return isTransient(status) }
-    return !["code", "type"].contains { error[$0] as? String == "insufficient_quota" }
+    let billingErrors = ["insufficient_quota", "billing_hard_limit_reached"]
+    return !["code", "type"].contains {
+      guard let value = error[$0] as? String else { return false }
+      return billingErrors.contains(value)
+    }
   }
 
-  /// The cleaned text from a 200 `/api/reason` answer, else nil.
+  /// The cleaned text from a 200 `/api/reason` or OpenAI `/v1/chat/completions` answer, else nil.
   static func parseReason(status: Int, body: Data, isOpenAI: Bool = false) -> String? {
     guard (200..<300).contains(status),
       let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
@@ -298,9 +303,11 @@ enum DirectDictationRequests {
       // A reply cut off at the token limit would lose the end of the dictation.
       guard let choice = (object["choices"] as? [[String: Any]])?.first,
         choice["finish_reason"] as? String != "length",
-        let message = choice["message"] as? [String: Any]
+        let message = choice["message"] as? [String: Any],
+        let rawContent = firstText(message, ["content"])
       else { return nil }
-      return firstText(message, ["content"])
+      let cleaned = DirectAppleCleanup.stripThinkingTags(rawContent)
+      return cleaned.isEmpty ? nil : cleaned
     }
     return firstText(object, ["text"])
   }

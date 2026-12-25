@@ -157,7 +157,42 @@ it('brings a guest’s OpenAI takes into the account that signs in', async () =>
     cleanupUnavailable: 'Cleanup is off for this recording.',
     cleanupWarning: undefined,
   });
+  expect(h.events).toEqual([]);
   expect(h.disk).toEqual({});
+});
+
+it('waits for an in-flight account-switch transcript wipe before importing guest takes', async () => {
+  const order: string[] = [];
+  let finishWipe!: () => void;
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({
+        userId: 'device:keyboard-openai',
+        engine: 'openai',
+        openAIModel: 'gpt-4o-transcribe',
+      }),
+    ),
+  });
+  const baseAdd = h.deps.addTranscript;
+  h.deps.addTranscript = async (input, mayWrite) => {
+    order.push('add');
+    await baseAdd(input, mayWrite);
+  };
+  h.deps.waitForAccountReconcile = () =>
+    new Promise<void>((resolve) => {
+      finishWipe = () => {
+        order.push('wipe');
+        resolve();
+      };
+    });
+
+  const draining = drainKeyboardDirectOutbox(h.deps);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(h.added).toEqual([]);
+  finishWipe();
+  await draining;
+  expect(order).toEqual(['wipe', 'add']);
+  expect(h.added).toHaveLength(1);
 });
 
 it.each([

@@ -214,6 +214,14 @@ public class AppGroupStorageModule: Module {
 
     Function("setKeyboardOpenAICredential") { (credential: String?) -> Bool in
       guard let defaults = UserDefaults(suiteName: self.appGroupId) else { return false }
+      if let credential, !credential.isEmpty,
+        defaults.bool(forKey: Self.keyboardOpenAIReadyKey),
+        self.readKeyboardCredential(
+          service: Self.keyboardOpenAIService, account: Self.keyboardOpenAIAccount
+        ) == Data(credential.utf8)
+      {
+        return true
+      }
       // Cleared first, so the keyboard stops using the key even if the Keychain refuses the change.
       defaults.removeObject(forKey: Self.keyboardOpenAIReadyKey)
       defaults.synchronize()
@@ -2905,13 +2913,26 @@ extension AppGroupStorageModule {
   /// One Keychain item in the App Group's access group, so the keyboard can read the credential
   /// without a new entitlement and the app's other items stay out of its reach. A nil or empty
   /// value deletes it.
-  func writeKeyboardCredential(_ credential: String?, service: String, account: String) -> Bool {
-    let item: [String: Any] = [
+  private func keyboardCredentialQuery(service: String, account: String) -> [String: Any] {
+    [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: account,
       kSecAttrAccessGroup as String: appGroupId,
     ]
+  }
+
+  private func readKeyboardCredential(service: String, account: String) -> Data? {
+    var query = keyboardCredentialQuery(service: service, account: account)
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var found: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess else { return nil }
+    return found as? Data
+  }
+
+  func writeKeyboardCredential(_ credential: String?, service: String, account: String) -> Bool {
+    let item = keyboardCredentialQuery(service: service, account: account)
     guard let credential, !credential.isEmpty else {
       let status = SecItemDelete(item as CFDictionary)
       return status == errSecSuccess || status == errSecItemNotFound

@@ -101,9 +101,22 @@ function signedOutAccountKey(): string {
   return `openwhispr.provider-policy.v1.${encodeURIComponent(getApiOrigin())}.signed-out-account`;
 }
 
+function notifyPolicyChange(): void {
+  for (const listener of [...changeListeners]) {
+    try {
+      listener();
+    } catch {
+      // One subscriber failing must not prevent other subscribers or policy caching from finishing.
+    }
+  }
+}
+
 function forgetSignedOutAccount(): void {
   try {
-    localStorage.removeItem(signedOutAccountKey());
+    const key = signedOutAccountKey();
+    if (localStorage.getItem(key) === null) return;
+    localStorage.removeItem(key);
+    notifyPolicyChange();
   } catch {
     // Nothing more to do: a failed removal keeps the stricter policy.
   }
@@ -165,7 +178,7 @@ function writeCache(identity: PolicyIdentity, cached: PolicyCache): void {
   } catch {
     // Keep the verified session snapshot if device persistence is unavailable.
   }
-  changeListeners.forEach((listener) => listener());
+  notifyPolicyChange();
 }
 
 function identityIsCurrent(identity: PolicyIdentity): boolean {

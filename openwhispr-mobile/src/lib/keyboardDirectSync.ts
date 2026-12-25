@@ -293,11 +293,11 @@ function openAIEligible(inputs: KeyboardDirectInputs): boolean {
   );
 }
 
-const CLEANUP_TONES = Object.fromEntries(
-  (Object.keys(TONE_INSTRUCTIONS) as KeyboardTone[]).map((tone) => [
-    tone,
-    cleanupToneSentence(tone) ?? '',
-  ]),
+const CLEANUP_TONES: Record<string, string> = Object.fromEntries(
+  (Object.keys(TONE_INSTRUCTIONS) as KeyboardTone[]).flatMap((tone) => {
+    const sentence = cleanupToneSentence(tone);
+    return sentence ? [[tone, sentence] as const] : [];
+  }),
 );
 
 function buildOpenAIConfig(

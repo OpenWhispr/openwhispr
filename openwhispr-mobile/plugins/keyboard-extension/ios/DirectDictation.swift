@@ -130,7 +130,8 @@ struct DirectDependencies {
 }
 
 /// A dictation the keyboard records and transcribes itself when the app isn't running: uploaded
-/// for OpenWhispr Cloud users, or transcribed on the device with Parakeet for Local Mode users.
+/// for OpenWhispr Cloud or OpenAI BYOK users, or transcribed on the device with Parakeet for
+/// Local Mode users.
 /// The voice assistant runs the same way for a Cloud snapshot that carries it: the take is the
 /// spoken instruction, transcribed as spoken and sent to `/api/agent/stream`, and the versions it
 /// writes are kept here for the review card (`startAssistant`, `regenerateAssistant`).
@@ -272,6 +273,7 @@ final class DirectDictation {
   /// Bounds an OpenAI refusal: credit added or a model enabled at OpenAI changes nothing here.
   static let openAIRefusalWindowMs: Int64 = 10 * 60 * 1000
   static let openAIRetryDelay: TimeInterval = 1
+  static let minOpenAIRetryBudgetMs: Int64 = 1000
   /// Maximum age of a take after which a late `getUserMedia` release can no longer trigger an
   /// audio resume.
   static let lateAudioReleaseWindowMs: Int64 = 15_000
@@ -373,9 +375,9 @@ final class DirectDictation {
   }
 
   /// A new take may start: the snapshot decodes, the path hasn't been turned off since the
-  /// snapshot last changed, either a cookie exists (Cloud) or the snapshot's Parakeet model is
-  /// ready or loadable on this device (Local), and a language picked in the keyboard is one this
-  /// take can translate into, or exactly the dictation language. Reading it while idle with a
+  /// snapshot last changed, a session cookie (Cloud) or OpenAI key (OpenAI BYOK) exists or the
+  /// snapshot's Parakeet model is ready or loadable on this device (Local), and a language picked
+  /// in the keyboard is one this take can translate into, or exactly the dictation language. Reading it while idle with a
   /// Local snapshot whose model isn't ready asks the transcriber to load it in parallel. Never
   /// while the app records a meeting, during an active call, or while other audio plays unless
   /// pausing other audio is enabled; the context is read first so a warm-up still loads the model
@@ -449,7 +451,7 @@ final class DirectDictation {
     beginCapture(
       jobId: jobId, config: config, engine: engine, recordEngine: recordEngine, documentID: documentID, tone: tone,
       styleRule: styleRule,
-      // nil for a Local take: newTakeContext never gives one a target.
+      // nil for Local and OpenAI takes: newTakeContext never gives either a target.
       translation: translation, assistant: nil
     )
   }
@@ -1269,8 +1271,9 @@ final class DirectDictation {
         return
       }
       inFlight = deps.scheduler.after(Self.openAIRetryDelay) { [weak self] in
-        guard self?.job?.token == token else { return }
-        self?.upload()
+        guard let self, self.job?.token == token else { return }
+        self.inFlight = nil
+        self.upload()
       }
     case .retryable, .rejected:
       failJob(.tryAgain, turnOff: false)
@@ -1338,27 +1341,32 @@ final class DirectDictation {
   /// time; OpenWhispr Cloud retries on the server.
   private func cleanUp(raw: String, original: String, token: Int, retryDeadlineMs: Int64? = nil) {
     let nowMs = deps.store.now()
-    let deadlineMs = retryDeadlineMs ?? nowMs + Int64(DirectDictationRequests.reasonTimeout * 1000)
-    // iOS can suspend the keyboard while the retry waits, until no time is left for it.
-    guard nowMs < deadlineMs, let current = job, case let .cloud(context) = current.engine,
+    let maxTimeoutMs = Int64(DirectDictationRequests.reasonTimeout * 1000)
+    let deadlineMs = retryDeadlineMs ?? nowMs + maxTimeoutMs
+    let remainingMs = min(maxTimeoutMs, deadlineMs - nowMs)
+    // iOS can suspend the keyboard while the retry waits, until too little time is left for a
+    // network round-trip; clamp to `maxTimeoutMs` so a backward clock jump cannot extend the budget.
+    guard remainingMs >= Self.minOpenAIRetryBudgetMs, let current = job, case let .cloud(context) = current.engine,
       mayStillSend(context), var request = try? DirectDictationRequests.makeReasonRequest(context, rawText: raw)
     else {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
       return
     }
-    request.timeoutInterval = Double(deadlineMs - nowMs) / 1000
+    request.timeoutInterval = Double(remainingMs) / 1000
     inFlight = deps.transport.send(request) { [weak self] status, body in
       guard let self, self.job?.token == token else { return }
       self.inFlight = nil
       let isOpenAI = context.config.isOpenAI
       let cleaned = DirectDictationRequests.parseReason(status: status, body: body, isOpenAI: isOpenAI)
       let retryAtMs = self.deps.store.now() + Int64(Self.openAIRetryDelay * 1000)
-      if cleaned == nil, isOpenAI, retryDeadlineMs == nil, retryAtMs < deadlineMs,
+      if cleaned == nil, isOpenAI, retryDeadlineMs == nil,
+        deadlineMs - retryAtMs >= Self.minOpenAIRetryBudgetMs,
         DirectDictationRequests.isOpenAIRetryable(status: status, body: body)
       {
         self.inFlight = self.deps.scheduler.after(Self.openAIRetryDelay) { [weak self] in
-          guard self?.job?.token == token else { return }
-          self?.cleanUp(raw: raw, original: original, token: token, retryDeadlineMs: deadlineMs)
+          guard let self, self.job?.token == token else { return }
+          self.inFlight = nil
+          self.cleanUp(raw: raw, original: original, token: token, retryDeadlineMs: deadlineMs)
         }
         return
       }
@@ -1967,7 +1975,7 @@ final class DirectDictation {
     if DirectDictationRequests.isSameLanguage(effectiveSourceLanguage, translation.code) {
       return (config, eligible, isLocal || config.isOpenAI ? nil : translation, styleRule)
     }
-    guard !isLocal, config.translation.enabled else { return nil }
+    guard !isLocal, !config.isOpenAI, config.translation.enabled else { return nil }
     return (config, eligible, translation, styleRule)
   }
 
@@ -1982,8 +1990,8 @@ final class DirectDictation {
     let isOpenAI: Bool
   }
 
-  private static func credentialDigest(_ cookie: String) -> SHA256.Digest {
-    SHA256.hash(data: Data(cookie.utf8))
+  private static func credentialDigest(_ credential: String) -> SHA256.Digest {
+    SHA256.hash(data: Data(credential.utf8))
   }
 
   private func routeBlock(

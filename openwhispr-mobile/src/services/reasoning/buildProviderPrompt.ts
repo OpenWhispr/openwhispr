@@ -51,8 +51,9 @@ function languageInstruction(language: string | undefined): string | undefined {
 
 /** A tone's sentence as it ends a cleanup prompt; undefined for the default tone. */
 export function cleanupToneSentence(tone: KeyboardTone | undefined): string | undefined {
-  const instruction = tone && TONE_INSTRUCTIONS[tone];
-  return instruction && `${instruction} ${TONE_PRIORITY_INSTRUCTION}`;
+  if (!tone) return undefined;
+  const instruction = TONE_INSTRUCTIONS[tone];
+  return instruction ? `${instruction} ${TONE_PRIORITY_INSTRUCTION}` : undefined;
 }
 
 export function appendCleanupPromptSuffixes(

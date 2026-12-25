@@ -22,14 +22,10 @@ import {
   isDictationContext,
 } from '../../lib/dictationHints';
 import {
-  MAX_SHARED_KEYTERMS,
   cloudDictationPrompt,
-  dictionaryPromptLength,
-  dictionaryPromptLimit,
   dictionaryReachesTranscriptionModel,
-  formatDictionaryPrompt,
   localWhisperPrompt,
-  sharedDictionaryPromptChars,
+  providerDictationPrompt,
 } from '../../lib/transcriptionPromptCap';
 import { BackgroundUploader } from '../../../modules/background-uploader/src';
 import { AudioTools, type ChunkBounds } from '../../../modules/audio-tools/src';
@@ -1178,15 +1174,9 @@ export class TranscriptionService {
           : undefined;
         let prompt = '';
         if (dictionaryReachesTranscriptionModel(route)) {
-          const promptLimit = dictionaryPromptLimit(route);
-          prompt = formatDictionaryPrompt(
+          prompt = providerDictationPrompt(
             buildDictationHintTiers(isDictationContext(request.requestContext)),
-            promptLimit,
-            {
-              sharedChars: sharedDictionaryPromptChars(promptLimit),
-              sharedWords: MAX_SHARED_KEYTERMS,
-              measure: dictionaryPromptLength(route),
-            },
+            route,
           );
         }
         const result = await transcribeWithProvider({
