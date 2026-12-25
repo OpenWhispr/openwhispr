@@ -2129,6 +2129,7 @@ test("a throttled refresh once bound keeps the managed evidence its scheduled re
   const removals = [];
   let validatedAccountId = "account-a";
   let calls = 0;
+  let currentTime = 1_000_000;
   const managed = validPolicy();
   managed.data.managedBy = ["ws-managed"];
   const answers = [
@@ -2142,7 +2143,8 @@ test("a throttled refresh once bound keeps the managed evidence its scheduled re
   ];
   const context = setup(async () => answers[calls++], {
     getValidatedAccountId: () => validatedAccountId,
-    minimumAttemptIntervalMs: 50,
+    now: () => currentTime,
+    minimumAttemptIntervalMs: 20,
     successfulRefreshMs: 60_000,
     onWorkspaceRemoval: (r) => removals.push(r) > 0,
   });
@@ -2162,12 +2164,60 @@ test("a throttled refresh once bound keeps the managed evidence its scheduled re
     refresh: true,
   });
   assert.equal(calls, 2);
+  currentTime += 20;
 
   for (let i = 0; i < 100 && calls < 3; i++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(calls, 3);
+  assert.deepEqual(
+    removals.map(({ accountId, workspaceId }) => [accountId, workspaceId]),
+    [["account-a", "ws-managed"]]
+  );
+  assert.equal(context.manager.accountWasManaged("account-a"), false);
+});
+
+test("a pending refresh does not delay a removal the held verdict lists", async (t) => {
+  const removals = [];
+  let validatedAccountId = "account-a";
+  let calls = 0;
+  const managed = validPolicy();
+  managed.data.managedBy = ["ws-managed"];
+  const answers = [
+    response(200, managed),
+    response(200, {
+      data: {
+        managed: false,
+        policy: null,
+        policyUpdatedAt: null,
+        workspaceRemovals: [{ workspaceId: "ws-managed", removedAt: "2026-11-20T00:00:00.000Z" }],
+      },
+    }),
+  ];
+  const context = setup(async () => answers[calls++], {
+    getValidatedAccountId: () => validatedAccountId,
+    now: () => 1_000_000,
+    minimumAttemptIntervalMs: 60_000,
+    successfulRefreshMs: 60_000,
+    onWorkspaceRemoval: (r) => removals.push(r) > 0,
+  });
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  validatedAccountId = null;
+  context.tokenState.token = "token-b";
+  context.tokenState.generation = 2;
+  await context.manager.getPolicy({ expectedAuthGeneration: 2 });
+  assert.deepEqual(removals, []);
+
+  validatedAccountId = "account-a";
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 2,
+    refresh: true,
+  });
+  assert.equal(calls, 2);
   assert.deepEqual(
     removals.map(({ accountId, workspaceId }) => [accountId, workspaceId]),
     [["account-a", "ws-managed"]]
