@@ -343,9 +343,7 @@ test("reacquireIfDead reports an unusable mic when the retry and the fallback bo
 });
 
 test("reacquireIfDead falls back when the re-acquired track stays muted", async (t) => {
-  const { reacquireIfDead, TRACK_READY_TIMEOUT_MS } =
-    await import("../../src/helpers/micTrackHealth.js");
-  assert.equal(TRACK_READY_TIMEOUT_MS, 1500);
+  const { reacquireIfDead } = await import("../../src/helpers/micTrackHealth.js");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const stream = new FakeStream(trackWithStop({ readyState: "ended" }));
   const retry = new FakeStream(trackWithStop({ muted: true }));
@@ -363,12 +361,32 @@ test("reacquireIfDead falls back when the re-acquired track stays muted", async 
     t.mock.timers.tick(600);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fallback.calls.onDeviceRejected, 0, "does not reject after only 600ms");
-    t.mock.timers.tick(TRACK_READY_TIMEOUT_MS - 600);
+    t.mock.timers.tick(900);
     assert.equal(await pending, fallbackStream);
     assert.equal(fallback.calls.onDeviceRejected, 1);
     assert.equal(fallback.calls.onFallbackUnusable, 0);
     assert.equal(retry.track._stopped, true);
     assert.equal(retry.track._listenerCount, 0);
+  } finally {
+    restore();
+  }
+});
+
+test("reacquireIfDead gives a muted device the long wait only once", async (t) => {
+  const { reacquireIfDead } = await import("../../src/helpers/micTrackHealth.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const muted = () => new FakeStream(trackWithStop({ muted: true }));
+  const fallback = spyFallback();
+  const restore = stubGetUserMedia(async () => muted());
+  try {
+    const pending = reacquireIfDead(muted(), () => ({}), noopLogger, fallback.options);
+    for (const wait of [1500, 600, 600]) {
+      t.mock.timers.tick(wait);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(fallback.calls.onDeviceRejected, 1);
+    assert.equal(fallback.calls.onFallbackUnusable, 1);
+    await pending;
   } finally {
     restore();
   }

@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 
 const dockVisibilityCalls = [];
-const dockVisibilityListeners = new Set();
 let workArea = { x: 0, y: 0, width: 1440, height: 900 };
 
 const originalLoad = Module._load;
@@ -23,14 +22,7 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   if (request === "./devServerManager") return {};
   if (request === "./dockManager") {
     return {
-      setControlPanelVisible: (visible) => {
-        dockVisibilityCalls.push(visible);
-        for (const listener of dockVisibilityListeners) listener(visible);
-      },
-      onVisibilityChange: (listener) => {
-        dockVisibilityListeners.add(listener);
-        return () => dockVisibilityListeners.delete(listener);
-      },
+      setControlPanelVisible: (visible) => dockVisibilityCalls.push(visible),
     };
   }
   if (request === "./i18nMain") return { i18nMain: {} };
@@ -239,15 +231,4 @@ test("an unknown onboarding window mode is refused without touching the window",
 
   assert.deepEqual(calls, []);
   assert.deepEqual(minimumSizes, []);
-});
-
-test("Dock visibility toggles re-enforce mainWindow Spaces membership", () => {
-  const { manager } = createManager({ visible: false });
-  const enforceCalls = [];
-  manager.enforceMainWindowOnTop = (options) => enforceCalls.push(options);
-
-  manager.showControlPanel();
-  manager.hideControlPanelToTray();
-
-  assert.deepEqual(enforceCalls, [{ refreshWorkspaces: true }, { refreshWorkspaces: true }]);
 });

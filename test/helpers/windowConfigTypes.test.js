@@ -229,6 +229,11 @@ test("a stale SWAYSOCK does not change Hyprland window types", () => {
   );
 });
 
+test("the dictation window is created without fullscreen, under the name Electron reads", () => {
+  const { MAIN_WINDOW_CONFIG } = loadWindowConfig({ platform: "darwin", environment: {} });
+  assert.equal(MAIN_WINDOW_CONFIG.fullscreenable, false);
+});
+
 test("macOS setupAlwaysOnTop applies visibleOnFullScreen once even when visibleOnAllWorkspaces started true", () => {
   const windowConfig = loadWindowConfig({ platform: "darwin", environment: {} });
   const workspaceCalls = [];
@@ -257,50 +262,6 @@ test("macOS setupAlwaysOnTop applies visibleOnFullScreen once even when visibleO
     // Hot-path repeat while still on all workspaces does not blink/re-apply
     windowConfig.WindowPositionUtil.setupAlwaysOnTop(fakeWin);
     assert.equal(workspaceCalls.length, 1);
-
-    // Explicit refreshWorkspaces re-applies Spaces flags cleanly when needed
-    windowConfig.WindowPositionUtil.setupAlwaysOnTop(fakeWin, { refreshWorkspaces: true });
-    assert.equal(workspaceCalls.length, 2);
-    assert.deepEqual(workspaceCalls[1], {
-      flag: true,
-      opts: { visibleOnFullScreen: true, skipTransformProcessType: true },
-    });
-  } finally {
-    Object.defineProperty(process, "platform", origPlatform);
-  }
-});
-
-test("MAIN_WINDOW_CONFIG sets lowercase fullscreenable: false without the fullScreenable typo", () => {
-  const windowConfig = loadWindowConfig({ platform: "darwin", environment: {} });
-  assert.equal(windowConfig.MAIN_WINDOW_CONFIG.fullscreenable, false);
-  assert.equal(Object.hasOwn(windowConfig.MAIN_WINDOW_CONFIG, "fullScreenable"), false);
-});
-
-test("macOS setupAlwaysOnTop disables fullscreenability before applying Spaces flags", () => {
-  const windowConfig = loadWindowConfig({ platform: "darwin", environment: {} });
-  const order = [];
-  let fullscreenable = true;
-  const fakeWin = {
-    setAlwaysOnTop: () => order.push("setAlwaysOnTop"),
-    isFullScreenable: () => fullscreenable,
-    setFullScreenable: (flag) => {
-      fullscreenable = flag;
-      order.push(`setFullScreenable:${flag}`);
-    },
-    isVisibleOnAllWorkspaces: () => true,
-    setVisibleOnAllWorkspaces: () => order.push("setVisibleOnAllWorkspaces"),
-    isVisible: () => false,
-  };
-
-  const origPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
-  try {
-    windowConfig.WindowPositionUtil.setupAlwaysOnTop(fakeWin);
-    assert.deepEqual(order, [
-      "setAlwaysOnTop",
-      "setFullScreenable:false",
-      "setVisibleOnAllWorkspaces",
-    ]);
   } finally {
     Object.defineProperty(process, "platform", origPlatform);
   }

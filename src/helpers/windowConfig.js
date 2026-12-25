@@ -424,31 +424,24 @@ class WindowPositionUtil {
 
   // `level` applies on macOS and for "screen-saver" on Windows; Linux already
   // uses the strongest level each desktop honors.
-  static setupAlwaysOnTop(window, { level = "floating", refreshWorkspaces = false } = {}) {
+  static setupAlwaysOnTop(window, { level = "floating" } = {}) {
     if (process.platform === "darwin") {
       // macOS: Use panel level for proper floating behavior
       // This ensures the window stays on top across spaces and fullscreen apps
       window.setAlwaysOnTop(true, level, 1);
-      // Disable fullscreenability before applying Spaces flags: setFullScreenable
-      // mutates NSWindow.collectionBehavior and can strip Spaces flags if run after.
-      if (window.isFullScreenable()) {
-        window.setFullScreenable(false);
-      }
       // BrowserWindow({ visibleOnAllWorkspaces: true }) sets CanJoinAllSpaces
       // without FullScreenAuxiliary, while isVisibleOnAllWorkspaces() still
       // returns true. Apply visibleOnFullScreen once per window, then only
-      // re-apply if Spaces membership is lost or explicitly refreshed so hot
-      // resizes don't blink.
-      if (
-        refreshWorkspaces ||
-        !fullscreenWorkspacesApplied.has(window) ||
-        !window.isVisibleOnAllWorkspaces()
-      ) {
+      // re-apply if Spaces membership is lost so hot resizes don't blink.
+      if (!fullscreenWorkspacesApplied.has(window) || !window.isVisibleOnAllWorkspaces()) {
         window.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
           skipTransformProcessType: true, // Keep Dock/Command-Tab behaviour
         });
         fullscreenWorkspacesApplied.add(window);
+      }
+      if (window.isFullScreenable()) {
+        window.setFullScreenable(false);
       }
 
       if (window.isVisible()) {

@@ -908,33 +908,3 @@ test("sendRunTransform skips during active push-to-talk hold and re-checks guard
     "onboarding starting during target capture blocks run-transform"
   );
 });
-
-test("macOS showDictationPanel enforces Spaces membership before showInactive when hidden and re-asserts when visible", (t) => {
-  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
-  t.after(() => Object.defineProperty(process, "platform", originalPlatform));
-
-  const events = [];
-  let visible = false;
-  const manager = normalWindowManager();
-  manager.mainWindow = {
-    isDestroyed: () => false,
-    isMinimized: () => false,
-    isVisible: () => visible,
-    showInactive: () => {
-      visible = true;
-      events.push("showInactive");
-    },
-    moveTop: () => events.push("moveTop"),
-    focus: () => events.push("focus"),
-  };
-  manager.enforceMainWindowOnTop = (options) =>
-    events.push(`enforce:${Boolean(options?.refreshWorkspaces)}`);
-
-  manager.showDictationPanel();
-  assert.deepEqual(events, ["enforce:true", "showInactive", "moveTop"]);
-
-  events.length = 0;
-  manager.showDictationPanel();
-  assert.deepEqual(events, ["enforce:true", "moveTop"]);
-});

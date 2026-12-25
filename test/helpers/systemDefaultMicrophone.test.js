@@ -194,27 +194,15 @@ test("win32 lookup runs Windows PowerShell without inherited PSModulePath or exe
   );
 });
 
-test("darwin resolver expires cached default input after TTL so System Settings switches are picked up", async () => {
-  let clock = 0;
-  let calls = 0;
-  let currentName = "MacBook Pro Microphone";
+test("macOS looks the default up every time, so a switch in System Settings shows", async () => {
+  let name = "MacBook Pro Microphone";
   const resolve = helper.createSystemDefaultMicrophoneResolver({
     platform: "darwin",
-    now: () => clock,
     resolveBinary: () => "/fake/macos-mic-listener",
-    run: async () => {
-      calls += 1;
-      return JSON.stringify({ name: currentName, id: `id-${calls}` });
-    },
+    run: async () => JSON.stringify({ name, id: "1" }),
   });
 
   assert.equal((await resolve()).name, "MacBook Pro Microphone");
-  clock = 2000;
-  currentName = "Shure MV7";
-  assert.equal((await resolve()).name, "MacBook Pro Microphone");
-  assert.equal(calls, 1, "stays cached inside TTL");
-
-  clock = 5000;
+  name = "Shure MV7";
   assert.equal((await resolve()).name, "Shure MV7");
-  assert.equal(calls, 2, "refreshes after TTL expires");
 });

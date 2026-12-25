@@ -1,11 +1,12 @@
 import { isBuiltInMicrophone } from "../utils/audioDeviceUtils";
+import { getPlatform } from "../utils/platform";
 import {
   CHROMIUM_ALIAS_DEVICE_IDS,
   normalizeMicrophoneLabel,
   resolveMicDeviceSelection,
 } from "./micDeviceSelection";
 
-export { CHROMIUM_ALIAS_DEVICE_IDS, normalizeMicrophoneLabel };
+export { CHROMIUM_ALIAS_DEVICE_IDS };
 
 export const MICROPHONE_SELECTION_MODES = ["system", "built-in", "specific"];
 
@@ -120,6 +121,7 @@ export async function resolvePreferredMicrophone({
   forceSystemDefault = false,
   refreshSystemDefault = false,
   waitForSystemDefault = true,
+  platform = getPlatform(),
   getSystemDefault = (options) => window.electronAPI?.getSystemDefaultMicrophone?.(options),
 }) {
   const effectiveSettings = forceSystemDefault
@@ -129,7 +131,9 @@ export async function resolvePreferredMicrophone({
   const devices = await mediaDevices.enumerateDevices();
   let systemDefault = null;
 
-  if (mode === "system") {
+  // On macOS, Chromium's "default" device follows System Settings at every open,
+  // so a looked-up name could only pin an input the user has since switched from.
+  if (mode === "system" && platform !== "darwin") {
     try {
       systemDefault =
         (await getSystemDefault?.({ refresh: refreshSystemDefault, wait: waitForSystemDefault })) ||

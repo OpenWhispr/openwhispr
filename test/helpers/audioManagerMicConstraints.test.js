@@ -32,7 +32,7 @@ async function setup(t, run) {
     settings: { microphoneSelectionMode: "system" },
   });
   const resolve = createSystemDefaultMicrophoneResolver({ platform: "win32", run });
-  window.electronAPI = { getSystemDefaultMicrophone: resolve };
+  window.electronAPI = { getPlatform: () => "win32", getSystemDefaultMicrophone: resolve };
   const opened = [];
   installMicCaptureGlobals(t);
   navigator.mediaDevices.enumerateDevices = async () => DEVICES;
@@ -285,98 +285,201 @@ test(
   }
 );
 
+const SPECIFIC_USB = {
+  microphoneSelectionMode: "specific",
+  selectedMicDeviceId: "usb-id",
+  selectedMicDeviceLabel: "Shure MV7",
+  setSelectedMicDevice: () => {},
+};
+const MAC_DEVICES = [
+  { kind: "audioinput", deviceId: "default", label: "Default - MacBook Pro Microphone" },
+  { kind: "audioinput", deviceId: "macbook-id", label: "MacBook Pro Microphone (Built-in)" },
+  { kind: "audioinput", deviceId: "usb-id", label: "Shure MV7" },
+];
+
+// A macOS renderer whose inputs answer by the device behind the requested ID:
+// "default" and an unpinned request open the MacBook mic. `dead` devices end at once.
+async function setupMac(t, { settings, devices = MAC_DEVICES, dead = new Set() }) {
+  const { window, AudioManager, vite } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-mic-mac-test-",
+    settingsKey: "__micMacSettings",
+    settings,
+  });
+  let lookups = 0;
+  window.electronAPI = {
+    getPlatform: () => "darwin",
+    getSystemDefaultMicrophone: async () => {
+      lookups += 1;
+      return { name: "MacBook Pro Microphone" };
+    },
+  };
+  installMicCaptureGlobals(t);
+  const realNow = Date.now;
+  const realMediaStream = globalThis.MediaStream;
+  let now = 100_000;
+  Date.now = () => now;
+  globalThis.MediaStream = class {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+    getTracks() {
+      return this.tracks;
+    }
+    getAudioTracks() {
+      return this.tracks;
+    }
+  };
+  t.after(() => {
+    Date.now = realNow;
+    globalThis.MediaStream = realMediaStream;
+  });
+
+  const opened = [];
+  const makeTrack = (device) => ({
+    device,
+    readyState: dead.has(device) ? "ended" : "live",
+    muted: false,
+    stop() {
+      this.readyState = "ended";
+    },
+    clone: () => makeTrack(device),
+  });
+  navigator.mediaDevices.enumerateDevices = async () => devices;
+  navigator.mediaDevices.getUserMedia = async (constraints) => {
+    const id = deviceId(constraints);
+    opened.push(id);
+    if (id && !devices.some((device) => device.deviceId === id)) {
+      throw Object.assign(new Error("gone"), {
+        name: "OverconstrainedError",
+        constraint: "deviceId",
+      });
+    }
+    return new MediaStream([makeTrack(!id || id === "default" ? "macbook-id" : id)]);
+  };
+
+  const manager = new AudioManager();
+  Object.assign(manager.micStreamHold, { setTimer: () => 0, clearTimer: () => {} });
+  const press = async () => {
+    opened.length = 0;
+    const stream = await manager._acquireCaptureStream(await manager.getAudioConstraints());
+    const [track] = stream.getAudioTracks();
+    track.stop();
+    manager._markCaptureStreamReleased();
+    return { device: track.device, opened: [...opened] };
+  };
+  const { REJECTED_MIC_COOLDOWN_MS } = await vite.ssrLoadModule("/helpers/audioManager.js");
+  return {
+    manager,
+    press,
+    dead,
+    opened,
+    lookups: () => lookups,
+    advance: (ms) => {
+      now += ms;
+    },
+    COOLDOWN: REJECTED_MIC_COOLDOWN_MS,
+  };
+}
+
 test(
-  "rejectedMicDeviceId expires after cooldown so a transient wake failure does not hijack the session",
+  "a silent mic is tried again after a cooldown that grows while it stays dead",
   TIMEOUT,
   async (t) => {
-    const { window, AudioManager, vite } = await loadAudioManager(t, {
-      cachePrefix: "openwhispr-mic-reject-cooldown-test-",
-      settingsKey: "__micRejectCooldownSettings",
-      settings: {
-        microphoneSelectionMode: "specific",
-        selectedMicDeviceId: "usb-mic-id",
-        selectedMicDeviceLabel: "Shure MV7",
-      },
+    const { manager, press, dead, advance, COOLDOWN } = await setupMac(t, {
+      settings: SPECIFIC_USB,
+      dead: new Set(["usb-id"]),
     });
-    const { REJECTED_MIC_COOLDOWN_MS } = await vite.ssrLoadModule("/helpers/audioManager.js");
-    window.electronAPI = { getSystemDefaultMicrophone: async () => null };
-    installMicCaptureGlobals(t);
-    navigator.mediaDevices.enumerateDevices = async () => [
-      { kind: "audioinput", deviceId: "default", label: "Default - MacBook Pro Microphone" },
-      { kind: "audioinput", deviceId: "usb-mic-id", label: "Shure MV7" },
-    ];
+    const bypassed = { device: "macbook-id", opened: [undefined] };
 
-    const realNow = Date.now;
-    let fakeNow = 100_000;
-    Date.now = () => fakeNow;
-    t.after(() => {
-      Date.now = realNow;
+    assert.deepEqual((await press()).opened, ["usb-id", "usb-id", "default"]);
+    advance(COOLDOWN - 1);
+    assert.deepEqual(await press(), bypassed);
+
+    advance(1);
+    assert.deepEqual((await press()).opened, ["usb-id", "usb-id", "default"]);
+    advance(COOLDOWN);
+    assert.deepEqual(await press(), bypassed, "a second rejection waits longer");
+
+    advance(COOLDOWN * 4);
+    dead.clear();
+    assert.deepEqual(await press(), { device: "usb-id", opened: ["usb-id"] });
+    assert.equal(manager.rejectedMicDeviceId, null, "a healthy open starts the count over");
+  }
+);
+
+test("a device change ends the cooldown and its growth", TIMEOUT, async (t) => {
+  const { manager, press, advance, COOLDOWN } = await setupMac(t, {
+    settings: SPECIFIC_USB,
+    dead: new Set(["usb-id"]),
+  });
+  await press();
+  advance(COOLDOWN);
+  await press();
+
+  manager._onDeviceChange();
+  assert.equal((await press()).opened[0], "usb-id");
+  advance(COOLDOWN);
+  assert.equal((await press()).opened[0], "usb-id", "back to the first cooldown");
+});
+
+test(
+  "the held fallback gives way to the selected mic once its cooldown ends",
+  TIMEOUT,
+  async (t) => {
+    const { press, dead, advance, COOLDOWN } = await setupMac(t, {
+      settings: { ...SPECIFIC_USB, micWarmHoldSeconds: 900 },
+      dead: new Set(["usb-id"]),
     });
 
-    const manager = new AudioManager();
-    manager._rejectMicDevice("usb-mic-id");
-    assert.equal(manager.rejectedMicDeviceId, "usb-mic-id");
+    assert.equal((await press()).device, "macbook-id");
+    dead.clear();
+    assert.deepEqual(
+      await press(),
+      { device: "macbook-id", opened: [] },
+      "held during the cooldown"
+    );
 
-    // During cooldown, falls back to browser default (unpinned).
-    const duringCooldown = await manager.getAudioConstraints();
-    assert.equal(deviceId(duringCooldown), undefined);
-
-    // Just before cooldown expiry, still bypassed.
-    fakeNow += REJECTED_MIC_COOLDOWN_MS - 1;
-    assert.equal(deviceId(await manager.getAudioConstraints()), undefined);
-
-    // Once cooldown expires, clears rejection and selects the user's mic again.
-    fakeNow += 1;
-    assert.equal(deviceId(await manager.getAudioConstraints()), "usb-mic-id");
-    assert.equal(manager.rejectedMicDeviceId, null);
+    advance(COOLDOWN);
+    assert.deepEqual(await press(), { device: "usb-id", opened: ["usb-id"] });
   }
 );
 
 test(
-  "system mode expires cached physical deviceId so switching macOS default input without devicechange is picked up",
+  "macOS system mode opens Chromium's default without a lookup, so a held mic is reused",
   TIMEOUT,
   async (t) => {
-    const { window, AudioManager, vite } = await loadAudioManager(t, {
-      cachePrefix: "openwhispr-mic-system-refresh-test-",
-      settingsKey: "__micSystemRefreshSettings",
-      settings: { microphoneSelectionMode: "system" },
+    const { manager, press, advance, lookups } = await setupMac(t, {
+      settings: { microphoneSelectionMode: "system", micWarmHoldSeconds: 60 },
     });
-    const { SYSTEM_MIC_CACHE_TTL_MS } = await vite.ssrLoadModule("/helpers/audioManager.js");
-    const realNow = Date.now;
-    let fakeNow = 10_000;
-    Date.now = () => fakeNow;
-    t.after(() => {
-      Date.now = realNow;
-    });
-
-    let nativeDefaultName = "MacBook Pro Microphone";
-    const resolve = createSystemDefaultMicrophoneResolver({
-      platform: "darwin",
-      now: () => fakeNow,
-      resolveBinary: () => "/fake/macos-mic-listener",
-      run: async () => JSON.stringify({ name: nativeDefaultName, id: nativeDefaultName }),
-    });
-    window.electronAPI = { getSystemDefaultMicrophone: resolve };
-    installMicCaptureGlobals(t);
-    navigator.mediaDevices.enumerateDevices = async () => [
-      { kind: "audioinput", deviceId: "default", label: `Default - ${nativeDefaultName}` },
-      { kind: "audioinput", deviceId: "macbook-id", label: "MacBook Pro Microphone (Built-in)" },
-      { kind: "audioinput", deviceId: "shure-id", label: "Shure MV7" },
-    ];
-
-    const manager = new AudioManager();
     await manager.cacheMicrophoneDeviceId();
-    assert.equal(deviceId(await manager.getAudioConstraints()), "macbook-id");
 
-    // User switches macOS default input in System Settings without unplugging anything.
-    nativeDefaultName = "Shure MV7";
-    fakeNow += SYSTEM_MIC_CACHE_TTL_MS;
+    assert.deepEqual((await press()).opened, ["default"]);
+    for (const gap of [3_000, 17_000, 3_000, 30_000]) {
+      advance(gap);
+      assert.deepEqual((await press()).opened, [], `reused after ${gap} ms`);
+    }
+    assert.equal(lookups(), 0);
 
-    // First press after TTL uses Chromium "default" immediately while refreshing CoreAudio in background.
-    assert.equal(deviceId(await manager.getAudioConstraints()), "default");
-    await new Promise((done) => setImmediate(done));
-
-    // Next press pins the newly resolved physical deviceId.
-    assert.equal(deviceId(await manager.getAudioConstraints()), "shure-id");
+    manager._onDeviceChange();
+    assert.deepEqual((await press()).opened, ["default"], "a switched default is opened afresh");
   }
 );
+
+test("a saved mic that is gone never records a silent default", TIMEOUT, async (t) => {
+  for (const start of ["startRecording", "startStreamingRecording"]) {
+    await t.test(start, async (t) => {
+      const { manager, opened } = await setupMac(t, {
+        settings: SPECIFIC_USB,
+        devices: MAC_DEVICES.slice(0, 2),
+        dead: new Set(["macbook-id"]),
+      });
+      manager.cachedMicDeviceId = "usb-id";
+      const errors = [];
+      manager.onError = (error) => errors.push(error.code);
+
+      assert.equal(await manager[start](), false);
+      assert.deepEqual(opened.slice(0, 2), ["usb-id", "default"]);
+      assert.deepEqual(errors, ["MIC_MUTED"]);
+    });
+  }
+});

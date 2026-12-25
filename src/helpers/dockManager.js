@@ -13,18 +13,6 @@ const { resolveDockVisibility } = require("./dockPolicy");
 class DockManager {
   constructor() {
     this._controlPanelVisible = false;
-    this._visibilityListeners = new Set();
-  }
-
-  onVisibilityChange(listener) {
-    this._visibilityListeners.add(listener);
-    return () => this._visibilityListeners.delete(listener);
-  }
-
-  _notifyVisibilityChange(visible) {
-    for (const listener of this._visibilityListeners) {
-      listener(visible);
-    }
   }
 
   // Called once at startup, before any window exists: hides the Dock icon
@@ -51,19 +39,13 @@ class DockManager {
     if (visible === null || !app.dock || visible === app.dock.isVisible()) return;
 
     if (visible) {
-      const result = app.dock.show();
-      if (result && typeof result.then === "function") {
-        result.then(() => this._notifyVisibilityChange(true)).catch(() => {});
-      } else {
-        this._notifyVisibilityChange(true);
-      }
+      app.dock.show();
     } else {
       // Electron swallows dock.hide() within 1s of a dock.show() (see DockHide
       // in browser_mac.mm), so closing the control panel right after opening it
       // leaves the icon up until the next hide. Working around that throttle
       // risks the macOS bug it exists to prevent: duplicate Dock icons.
       app.dock.hide();
-      this._notifyVisibilityChange(false);
     }
   }
 }

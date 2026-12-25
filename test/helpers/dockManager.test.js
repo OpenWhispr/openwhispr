@@ -66,35 +66,3 @@ test("the Dock icon is left alone outside macOS", () => {
     });
   }
 });
-
-test("visibility listeners are notified only when Dock visibility actually toggles", async () => {
-  const events = [];
-  const unsubscribe = dockManager.onVisibilityChange((visible) => events.push(visible));
-  const originalShow = dock.show;
-  try {
-    await new Promise((resolve) => {
-      onPlatform("darwin", () => {
-        dock.show = () => {
-          dock.calls.push("show");
-          dock.visible = true;
-          return Promise.resolve();
-        };
-        dockManager.init();
-        dockManager.setControlPanelVisible(false); // no-op
-        dockManager.setControlPanelVisible(true);
-        dockManager.setControlPanelVisible(true); // no-op
-        Promise.resolve().then(() => {
-          dockManager.setControlPanelVisible(false);
-          unsubscribe();
-          dockManager.setControlPanelVisible(true);
-          resolve();
-        });
-      });
-    });
-
-    assert.deepEqual(events, [false, true, false]);
-  } finally {
-    dock.show = originalShow;
-    unsubscribe();
-  }
-});
