@@ -62,6 +62,7 @@ const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
 const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
+const onboardingState = require("./onboardingState");
 const {
   getAuthBasePath,
   getRendererAuthUrl: getRendererAuthUrlFor,
@@ -3462,6 +3463,17 @@ class IPCHandlers {
         noticeWindow.webContents.send("gpu-pack-migration-notice-ready");
       }
       return result;
+    });
+
+    ipcMain.handle("onboarding-get-completion-state", () => onboardingState.getOnboardingState());
+
+    ipcMain.handle("onboarding-mark-completed", (_event, state) =>
+      onboardingState.markOnboardingCompleted({ authSkipped: state?.authSkipped === true })
+    );
+
+    ipcMain.handle("onboarding-clear-completed", () => {
+      onboardingState.clearOnboardingCompleted();
+      return true;
     });
 
     ipcMain.handle("onboarding-demo-begin", (_event, session) => {
@@ -7701,6 +7713,11 @@ class IPCHandlers {
         accountScopeBinding.clear();
       } catch (e) {
         errors.push(`Account scope binding: ${e.message}`);
+      }
+      try {
+        onboardingState.clearOnboardingCompleted();
+      } catch (e) {
+        errors.push(`Onboarding completion marker: ${e.message}`);
       }
       try {
         for (const fileName of [

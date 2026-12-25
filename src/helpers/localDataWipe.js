@@ -51,6 +51,8 @@ const USER_DATA_ENTRIES = [
   "voice-harness",
   ".bundle-migrated",
   ".bundle-migrated-dismissed",
+  ".onboarding-completed",
+  ".onboarding-completed.tmp",
   ".gpu-pack-migration-notice",
   ".gpu-pack-orphan-flagged",
   ".whisper-gpu-retry-version",

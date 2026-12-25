@@ -102,3 +102,219 @@ test("decoded master keys live in unpooled buffers for keychain and backup loads
     assert.equal(key.buffer.byteLength, 32, "masterKey must not sit in Node's shared Buffer pool");
   }
 });
+
+function loadIsolatedSecretCrypto(
+  t,
+  { dataDir, getPassword, setPassword, safeStorage = null } = {}
+) {
+  delete require.cache[modulePath];
+  Module._load = function loadWithStubs(request, parent, isMain) {
+    if (parent?.filename === modulePath) {
+      if (request === "electron") {
+        return {
+          app: { getPath: () => dataDir },
+          safeStorage: safeStorage || { isEncryptionAvailable: () => false },
+        };
+      }
+      if (request === "@napi-rs/keyring") {
+        return {
+          Entry: class {
+            getPassword() {
+              return getPassword();
+            }
+            setPassword(value) {
+              return setPassword(value);
+            }
+          },
+        };
+      }
+      if (request === "./debugLogger") return new Proxy({}, { get: () => () => {} });
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+    delete require.cache[modulePath];
+  });
+  return require(modulePath);
+}
+
+test("keychain ACL error preserves master-key-backup.enc and recovers via safeStorage backup", (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-acl-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+  const originalKey = crypto.randomBytes(32).toString("base64");
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (str) => Buffer.from(`enc:${str}`, "utf8"),
+    decryptString: (buf) => {
+      const text = buf.toString("utf8");
+      if (!text.startsWith("enc:")) throw new Error("not a safeStorage blob");
+      return text.slice(4);
+    },
+  };
+
+  let keychainValue = originalKey;
+  const firstRun = loadIsolatedSecretCrypto(t, {
+    dataDir,
+    getPassword: () => keychainValue,
+    setPassword: (v) => {
+      keychainValue = v;
+    },
+    safeStorage,
+  });
+  const ciphertext = firstRun.encrypt("session-bearer-token");
+  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
+  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+  fs.writeFileSync(backupFile, safeStorage.encryptString(originalKey));
+  const backupBefore = fs.readFileSync(backupFile);
+
+  let setCalls = 0;
+  const afterUpdate = loadIsolatedSecretCrypto(t, {
+    dataDir,
+    getPassword: () => {
+      throw new Error("PlatformFailure: User interaction is not allowed");
+    },
+    setPassword: () => {
+      setCalls += 1;
+    },
+    safeStorage,
+  });
+
+  assert.deepEqual(afterUpdate.decrypt(ciphertext), {
+    value: "session-bearer-token",
+    needsReencrypt: false,
+  });
+  assert.equal(afterUpdate.isKeychainLocked(), false);
+  assert.equal(setCalls, 0, "ACL error must never overwrite the OS keychain entry");
+  assert.deepEqual(
+    fs.readFileSync(backupFile),
+    backupBefore,
+    "ACL error must never overwrite master-key-backup.enc"
+  );
+});
+
+test("keychain ACL error with unreadable backup refuses to overwrite and marks keychain locked", (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-locked-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
+  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+  const backupBytes = Buffer.from("encrypted-backup-payload");
+  fs.writeFileSync(backupFile, backupBytes);
+
+  let setCalls = 0;
+  const locked = loadIsolatedSecretCrypto(t, {
+    dataDir,
+    getPassword: () => {
+      throw new Error("NoStorageAccess: keychain is locked");
+    },
+    setPassword: () => {
+      setCalls += 1;
+    },
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (str) => Buffer.from(str, "utf8"),
+      decryptString: () => {
+        throw new Error("safeStorage locked");
+      },
+    },
+  });
+
+  assert.equal(locked.isKeychainLocked(), true);
+  assert.equal(setCalls, 0, "must never overwrite keychain entry when locked");
+  assert.deepEqual(
+    fs.readFileSync(backupFile),
+    backupBytes,
+    "must never overwrite master-key-backup.enc when locked"
+  );
+});
+
+test("genuine NoEntry on fresh install creates and backs up master key normally", (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-fresh-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+  let savedKey = null;
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (str) => Buffer.from(`enc:${str}`, "utf8"),
+    decryptString: (buf) => buf.toString("utf8").slice(4),
+  };
+
+  const fresh = loadIsolatedSecretCrypto(t, {
+    dataDir,
+    getPassword: () => {
+      throw Object.assign(new Error("No matching entry found in secure storage"), {
+        code: "NoEntry",
+      });
+    },
+    setPassword: (value) => {
+      savedKey = value;
+    },
+    safeStorage,
+  });
+
+  const blob = fresh.encrypt("fresh-secret");
+  assert.equal(fresh.isKeychainLocked(), false);
+  assert.ok(savedKey, "fresh install writes generated key to keychain");
+  assert.equal(Buffer.byteLength(savedKey, "base64"), 32);
+  assert.deepEqual(fresh.decrypt(blob), { value: "fresh-secret", needsReencrypt: false });
+  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
+  assert.equal(fs.existsSync(backupFile), true);
+  assert.equal(safeStorage.decryptString(fs.readFileSync(backupFile)), savedKey);
+});
+
+test("missing keychain entry with existing backup recovers without overwriting backup", (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-backup-recover-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+  const originalKey = crypto.randomBytes(32).toString("base64");
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (str) => Buffer.from(`enc:${str}`, "utf8"),
+    decryptString: (buf) => buf.toString("utf8").slice(4),
+  };
+  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
+  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+  fs.writeFileSync(backupFile, safeStorage.encryptString(originalKey));
+  const backupBefore = fs.readFileSync(backupFile);
+
+  let restoredKey = null;
+  const recovered = loadIsolatedSecretCrypto(t, {
+    dataDir,
+    getPassword: () => null,
+    setPassword: (value) => {
+      restoredKey = value;
+    },
+    safeStorage,
+  });
+
+  const blob = recovered.encrypt("kept-secret");
+  assert.equal(restoredKey, originalKey, "restores original key instead of generating a new one");
+  assert.deepEqual(fs.readFileSync(backupFile), backupBefore);
+  assert.deepEqual(recovered.decrypt(blob), { value: "kept-secret", needsReencrypt: false });
+});
+
+test("missing keychain entry with unreadable backup refuses to overwrite", (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-backup-locked-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+
+  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
+  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+  const backupBefore = Buffer.from("undecryptable-backup");
+  fs.writeFileSync(backupFile, backupBefore);
+
+  let setCalls = 0;
+  const instance = loadIsolatedSecretCrypto(t, {
+    dataDir,
+    getPassword: () => null,
+    setPassword: () => {
+      setCalls += 1;
+    },
+    safeStorage: { isEncryptionAvailable: () => false },
+  });
+
+  assert.equal(instance.isKeychainLocked(), true);
+  assert.equal(setCalls, 0);
+  assert.deepEqual(fs.readFileSync(backupFile), backupBefore);
+});

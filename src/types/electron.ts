@@ -2152,6 +2152,12 @@ declare global {
         mode: "compact" | "expanded" | "local-setup" | "restore"
       ) => Promise<boolean>;
       setOnboardingActive?: (active: boolean) => Promise<boolean>;
+      getOnboardingCompletionState?: () => Promise<{
+        completed: boolean;
+        authSkipped: boolean;
+      }>;
+      markOnboardingCompleted?: (state?: { authSkipped?: boolean }) => Promise<boolean>;
+      clearOnboardingCompleted?: () => Promise<boolean>;
       openPermissionGuide?: (state: PermissionGuideState) => Promise<boolean>;
       closePermissionGuide?: () => Promise<boolean>;
       getPermissionGuideState?: () => Promise<PermissionGuideState | null>;

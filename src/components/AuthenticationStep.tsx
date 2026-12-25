@@ -32,6 +32,7 @@ interface AuthenticationStepProps {
   onContinueWithoutAccount?: () => void;
   onAuthComplete: () => void;
   onNeedsVerification: (email: string) => void;
+  onBeginExternalAuth?: () => void;
   /** Rendering inside SignInDialog rather than the onboarding window. */
   embedded?: boolean;
   /**
@@ -137,6 +138,7 @@ export default function AuthenticationStep({
   onContinueWithoutAccount,
   onAuthComplete,
   onNeedsVerification,
+  onBeginExternalAuth,
   embedded = false,
   autoContinue = true,
   onSignOut,
@@ -278,6 +280,7 @@ export default function AuthenticationStep({
 
   const handleSocialSignIn = useCallback(
     async (provider: SocialProvider) => {
+      onBeginExternalAuth?.();
       pendingBrowserSignInRef.current = { kind: "social", provider };
       setIsSocialLoading(provider);
       setError(null);
@@ -295,7 +298,7 @@ export default function AuthenticationStep({
         setIsSocialLoading(null);
       }
     },
-    [t]
+    [onBeginExternalAuth, t]
   );
 
   const startSSOSignIn = useCallback(
@@ -304,6 +307,7 @@ export default function AuthenticationStep({
         setError(t("auth.sso.emailRequired"));
         return;
       }
+      onBeginExternalAuth?.();
       pendingBrowserSignInRef.current = { kind: "sso" };
       setIsSSOLoading(true);
       setError(null);
@@ -316,7 +320,7 @@ export default function AuthenticationStep({
         setIsSSOLoading(false);
       }
     },
-    [t]
+    [onBeginExternalAuth, t]
   );
 
   const handleSSOSignIn = useCallback(() => startSSOSignIn(email), [email, startSSOSignIn]);

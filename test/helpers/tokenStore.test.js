@@ -106,3 +106,89 @@ test("a zero-byte auth-token.bin reads cleanly as signed out without decrypting"
   assert.equal(store.get(), null);
   assert.equal(store.getState().locked, undefined);
 });
+
+test("keychain ACL error with safeStorage fallback reports locked without overwriting key or token", (t) => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-token-store-acl-"));
+  const file = path.join(userData, "auth-token.bin");
+  let storedKey = null;
+  let setPasswordCalls = 0;
+  const forget = () => {
+    delete require.cache[tokenStorePath];
+    delete require.cache[secretCryptoPath];
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+    forget();
+    fs.rmSync(userData, { recursive: true, force: true });
+  });
+
+  const launch = ({ aclError = false, safeStorageDecryptFails = false } = {}) => {
+    forget();
+    Module._load = function loadWithStubs(request, parent, isMain) {
+      if (parent?.filename === tokenStorePath || parent?.filename === secretCryptoPath) {
+        if (request === "electron") {
+          return {
+            app: { getPath: () => userData },
+            safeStorage: {
+              isEncryptionAvailable: () => true,
+              encryptString: (str) => Buffer.from(`ss:${str}`, "utf8"),
+              decryptString: (buf) => {
+                if (safeStorageDecryptFails) throw new Error("safeStorage locked");
+                const text = buf.toString("utf8");
+                if (!text.startsWith("ss:")) throw new Error("not a safeStorage blob");
+                return text.slice(3);
+              },
+            },
+          };
+        }
+        if (request === "./debugLogger") return { error() {}, warn() {}, info() {} };
+        if (request === "@napi-rs/keyring") {
+          return {
+            Entry: class {
+              getPassword = () => {
+                if (aclError) throw new Error("PlatformFailure: User interaction is not allowed");
+                return storedKey;
+              };
+              setPassword = (value) => {
+                setPasswordCalls += 1;
+                storedKey = value;
+              };
+            },
+          };
+        }
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+    return require(tokenStorePath);
+  };
+
+  // Normal sign-in creates keychain master key + safeStorage backup + encrypted token.
+  assert.equal(launch().set(TOKEN).success, true);
+  const originalKey = storedKey;
+  const savedToken = fs.readFileSync(file);
+  const backupFile = path.join(userData, "secure-keys", "master-key-backup.enc");
+  const savedBackup = fs.readFileSync(backupFile);
+  assert.equal(setPasswordCalls, 1);
+
+  // Update triggers ACL error on keychain while safeStorage backup is also locked:
+  // must NOT overwrite key/backup, must report locked, and must block device erase.
+  const lockedStore = launch({ aclError: true, safeStorageDecryptFails: true });
+  assert.equal(lockedStore.get(), null);
+  assert.equal(lockedStore.getState().locked, true);
+  assert.equal(lockedStore.beginDeviceErase(lockedStore.getState().generation), false);
+  assert.equal(setPasswordCalls, 1);
+  assert.equal(storedKey, originalKey);
+  assert.deepEqual(fs.readFileSync(file), savedToken);
+  assert.deepEqual(fs.readFileSync(backupFile), savedBackup);
+
+  // When safeStorage backup is readable, ACL error on keychain recovers seamlessly.
+  const backupRecoveredStore = launch({ aclError: true, safeStorageDecryptFails: false });
+  assert.equal(backupRecoveredStore.get(), TOKEN);
+  assert.equal(backupRecoveredStore.getState().locked, undefined);
+  assert.equal(setPasswordCalls, 1);
+
+  // When keychain ACL is restored, token decrypts with the preserved original key.
+  const unlockedStore = launch({ aclError: false });
+  assert.equal(unlockedStore.get(), TOKEN);
+  assert.equal(unlockedStore.getState().locked, undefined);
+});

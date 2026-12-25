@@ -158,6 +158,11 @@ function MainApp() {
   const [needsReauth, setNeedsReauth] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [postOnboardingSettingsSection, setPostOnboardingSettingsSection] = useState(undefined);
+  const hasDiskOnboardingCheck =
+    typeof window.electronAPI?.getOnboardingCompletionState === "function";
+  const [diskOnboardingState, setDiskOnboardingState] = useState(() =>
+    hasDiskOnboardingCheck ? null : { completed: false, authSkipped: false }
+  );
 
   const isControlPanel = isControlPanelWindow();
   const isDictationPanel = !isControlPanel;
@@ -201,20 +206,64 @@ function MainApp() {
   }, [isDictationPanel]);
 
   useEffect(() => {
+    if (!hasDiskOnboardingCheck) return;
+    if (localStorage.getItem("onboardingCompleted") === "true" || isOnboardingInProgress()) {
+      setDiskOnboardingState({ completed: false, authSkipped: false });
+      return;
+    }
+    let cancelled = false;
+    Promise.resolve(window.electronAPI.getOnboardingCompletionState())
+      .then((result) => {
+        if (cancelled) return;
+        setDiskOnboardingState({
+          completed: result?.completed === true,
+          authSkipped: result?.authSkipped === true,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setDiskOnboardingState({ completed: false, authSkipped: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasDiskOnboardingCheck]);
+
+  useEffect(() => {
     if (!authLoaded) return;
 
     const onboardingCompleted = localStorage.getItem("onboardingCompleted") === "true";
+    const onboardingInProgress = isOnboardingInProgress();
+
+    if (
+      !onboardingCompleted &&
+      !onboardingInProgress &&
+      !(isSignedIn && !isGracePeriodOnly) &&
+      diskOnboardingState === null
+    ) {
+      return;
+    }
+
+    const isReturningAccountUser =
+      !onboardingCompleted && isSignedIn && !isGracePeriodOnly && !onboardingInProgress;
+    const isReturningDiskUser =
+      !onboardingCompleted && !onboardingInProgress && diskOnboardingState?.completed === true;
+
+    if (isReturningAccountUser || isReturningDiskUser) {
+      localStorage.setItem("onboardingCompleted", "true");
+      if (
+        isReturningDiskUser &&
+        diskOnboardingState.authSkipped &&
+        localStorage.getItem("authenticationSkipped") === null &&
+        localStorage.getItem("skipAuth") === null
+      ) {
+        localStorage.setItem("authenticationSkipped", "true");
+        localStorage.setItem("skipAuth", "true");
+      }
+    }
+
     const authSkipped =
       localStorage.getItem("authenticationSkipped") === "true" ||
       localStorage.getItem("skipAuth") === "true";
-    const onboardingInProgress = isOnboardingInProgress();
-    const isReturningUser =
-      !onboardingCompleted && isSignedIn && !isGracePeriodOnly && !onboardingInProgress;
-
-    if (isReturningUser) {
-      localStorage.setItem("onboardingCompleted", "true");
-    }
-
     const resolved = localStorage.getItem("onboardingCompleted") === "true";
 
     if (isControlPanel) {
@@ -224,10 +273,16 @@ function MainApp() {
           localStorage.setItem(ONBOARDING_SESSION_KEY, JSON.stringify(createOnboardingSession()));
         }
         setShowOnboarding(true);
-      } else if (!isSignedIn && !localOnly && (requireSignIn || !authSkipped)) {
-        setNeedsReauth(true);
       } else {
-        setNeedsReauth(false);
+        setShowOnboarding(false);
+        void window.electronAPI?.markOnboardingCompleted?.({
+          authSkipped: !isSignedIn && authSkipped,
+        });
+        if (!isSignedIn && !localOnly && (requireSignIn || !authSkipped)) {
+          setNeedsReauth(true);
+        } else {
+          setNeedsReauth(false);
+        }
       }
     }
 
@@ -240,6 +295,7 @@ function MainApp() {
     setIsLoading(false);
   }, [
     authLoaded,
+    diskOnboardingState,
     isControlPanel,
     isDictationPanel,
     isGracePeriodOnly,
@@ -317,6 +373,10 @@ function MainApp() {
     }
     setShowOnboarding(false);
     localStorage.setItem("onboardingCompleted", "true");
+    const authSkipped =
+      localStorage.getItem("authenticationSkipped") === "true" ||
+      localStorage.getItem("skipAuth") === "true";
+    void window.electronAPI?.markOnboardingCompleted?.({ authSkipped });
     // The onboarding milestone: only this real completion records it, never the
     // returning-user assignment above or a resumed session.
     void window.electronAPI?.recordOnboardingCompleted?.({
@@ -351,9 +411,13 @@ function MainApp() {
         onContinueWithoutAccount={() => {
           localStorage.setItem("authenticationSkipped", "true");
           localStorage.setItem("skipAuth", "true");
+          void window.electronAPI?.markOnboardingCompleted?.({ authSkipped: true });
           setNeedsReauth(false);
         }}
-        onAuthComplete={() => setNeedsReauth(false)}
+        onAuthComplete={() => {
+          void window.electronAPI?.markOnboardingCompleted?.({ authSkipped: false });
+          setNeedsReauth(false);
+        }}
       />
     );
   }

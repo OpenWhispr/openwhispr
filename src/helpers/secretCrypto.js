@@ -14,9 +14,41 @@ const BACKUP_FILE = "master-key-backup.enc";
 
 let mode = null;
 let masterKey = null;
+let keychainLocked = false;
 
 function _backupPath() {
   return path.join(app.getPath("userData"), "secure-keys", BACKUP_FILE);
+}
+
+function _tokenPath() {
+  return path.join(app.getPath("userData"), "auth-token.bin");
+}
+
+function _isNoEntryError(error) {
+  const code = String(error?.code || "");
+  const message = String(error?.message || "");
+  return (
+    code === "NoEntry" ||
+    code === "PasswordNotFound" ||
+    /\bnoentry\b|no matching entry|passwordnotfound|specified item could not be found in the keychain/i.test(
+      message
+    )
+  );
+}
+
+function _isPlainToken(buf) {
+  return buf.length > 0 && /^[\x21-\x7e]+$/.test(buf.toString("latin1"));
+}
+
+function _hasExistingEncryptedData() {
+  if (fs.existsSync(_backupPath())) return true;
+  try {
+    const tokenBuf = fs.readFileSync(_tokenPath());
+    if (tokenBuf.length > 0 && !_isPlainToken(tokenBuf)) return true;
+  } catch {
+    // Missing or unreadable token file.
+  }
+  return false;
 }
 
 function _saveMasterKeyBackup() {
@@ -74,20 +106,60 @@ function _initKeychain() {
     let stored = null;
     try {
       stored = entry.getPassword();
-    } catch {}
+    } catch (error) {
+      if (!_isNoEntryError(error)) {
+        keychainLocked = true;
+        debugLogger.warn(
+          "OS keychain read failed — preserving existing master key and backup",
+          { error: error?.message, code: error?.code, platform: process.platform },
+          "secretCrypto"
+        );
+        return false;
+      }
+    }
     if (stored) {
       const key = _decodeMasterKey(stored);
       if (!key) throw new Error("stored key length invalid");
       masterKey = key;
+    } else if (_loadMasterKeyBackup()) {
+      debugLogger.info(
+        "recovered master key from safeStorage backup after missing keychain entry",
+        {},
+        "secretCrypto"
+      );
+      try {
+        entry.setPassword(masterKey.toString("base64"));
+      } catch (error) {
+        debugLogger.warn(
+          "failed to restore master key to OS keychain",
+          { error: error?.message },
+          "secretCrypto"
+        );
+      }
+    } else if (_hasExistingEncryptedData()) {
+      keychainLocked = true;
+      debugLogger.warn(
+        "OS keychain entry missing with existing encrypted data — refusing to overwrite master key",
+        { platform: process.platform },
+        "secretCrypto"
+      );
+      return false;
     } else {
-      masterKey = crypto.randomBytes(KEY_LEN);
-      entry.setPassword(masterKey.toString("base64"));
+      const candidate = crypto.randomBytes(KEY_LEN);
+      try {
+        entry.setPassword(candidate.toString("base64"));
+      } catch (error) {
+        candidate.fill(0);
+        throw error;
+      }
+      masterKey = candidate;
       // Write the safeStorage backup only when the key is first generated.
       // Re-writing on every launch invokes a second Keychain backend on macOS.
       _saveMasterKeyBackup();
     }
     return true;
   } catch (error) {
+    keychainLocked = true;
     debugLogger.warn(
       "OS keychain unavailable — falling back to safeStorage",
       { error: error?.message, platform: process.platform },
@@ -99,11 +171,13 @@ function _initKeychain() {
 
 function _ensureInit() {
   if (mode) return;
+  keychainLocked = false;
   if (_initKeychain()) {
     mode = "keychain";
     return;
   }
   if (_loadMasterKeyBackup()) {
+    keychainLocked = false;
     mode = "keychain";
     debugLogger.info("recovered master key from safeStorage backup", {}, "secretCrypto");
     return;
@@ -114,6 +188,11 @@ function _ensureInit() {
 function isAvailable() {
   _ensureInit();
   return mode !== "unavailable";
+}
+
+function isKeychainLocked() {
+  _ensureInit();
+  return keychainLocked;
 }
 
 function encrypt(plaintext) {
@@ -158,6 +237,7 @@ function decrypt(blob) {
 // keyring backend protects nothing; log and continue.
 function deleteMasterKey() {
   mode = null;
+  keychainLocked = false;
   masterKey?.fill(0);
   masterKey = null;
   try {
@@ -168,4 +248,4 @@ function deleteMasterKey() {
   }
 }
 
-module.exports = { encrypt, decrypt, isAvailable, deleteMasterKey };
+module.exports = { encrypt, decrypt, isAvailable, isKeychainLocked, deleteMasterKey };
