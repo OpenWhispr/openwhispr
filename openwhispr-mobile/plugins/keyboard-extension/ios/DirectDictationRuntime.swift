@@ -13,7 +13,7 @@ protocol DirectDictationControlling: AnyObject {
   var readDocumentID: (() -> UUID?)? { get set }
   /// The text before the cursor: what tells a field iOS has renamed is still the same place.
   var readContextBefore: (() -> String?)? { get set }
-  /// A take waits to be inserted: finished text that was not typed, or a Cloud take not yet sent.
+  /// A take waits to be inserted: finished text that was not typed, or an uploaded take not yet sent.
   var hasHeldDictation: Bool { get }
   var onHeldChange: (() -> Void)? { get set }
   func insertHeld()

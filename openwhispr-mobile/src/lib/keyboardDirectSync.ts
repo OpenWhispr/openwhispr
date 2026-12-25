@@ -165,6 +165,8 @@ export interface KeyboardDirectInputs {
   supportsAppleCleanup?: boolean;
   /** True when the user has Apple Intelligence local reasoning enabled on iOS. */
   appleIntelligenceEnabled?: boolean;
+  /** True on launch before the first Apple Intelligence readiness check for OpenAI + local cleanup finishes. */
+  openAIAppleReadinessPending?: boolean;
   cloudTranscriptionAllowed: boolean;
   overWordLimit: boolean;
   apiBaseUrl: string;
@@ -479,9 +481,15 @@ export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDe
 
   const sync = (): void => {
     const inputs = deps.gather();
-    // Whose OpenAI takes these are isn't known until sign-in is restored: the last launch's
-    // snapshot and key stay until then.
-    if (openAIEligible(inputs) && inputs.openAIOwner === undefined) return;
+    // Whose OpenAI takes these are isn't known until sign-in is restored, and on launch Apple
+    // Intelligence readiness hasn't been probed yet: keep the last launch's snapshot and key.
+    if (
+      inputs.supportsDirectOpenAI &&
+      inputs.route?.openAI &&
+      (inputs.openAIOwner === undefined || (written === null && inputs.openAIAppleReadinessPending))
+    ) {
+      return;
+    }
     const config = buildKeyboardDirectConfig(inputs);
     openAIKey.share(config.openAI ? config.userId : null);
     syncContext(

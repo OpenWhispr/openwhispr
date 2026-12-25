@@ -378,11 +378,17 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       const stop = subscribeKeyboardDirectInputs(listener);
       try {
         // Fails closed before readiness resolves so the OpenAI key is not transiently shared.
-        expect(gatherKeyboardDirectInputs().appleIntelligenceEnabled).toBe(false);
+        expect(gatherKeyboardDirectInputs()).toMatchObject({
+          appleIntelligenceEnabled: false,
+          openAIAppleReadinessPending: true,
+        });
         resolveReadiness({ status: 'ready', tokenCounting: false });
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(listener).toHaveBeenCalledTimes(1);
-        expect(gatherKeyboardDirectInputs().appleIntelligenceEnabled).toBe(true);
+        expect(gatherKeyboardDirectInputs()).toMatchObject({
+          appleIntelligenceEnabled: true,
+          openAIAppleReadinessPending: false,
+        });
 
         // A rejected probe withdraws readiness on OpenAI without affecting Cloud + local cleanup.
         mockGetLocalReadiness.mockRejectedValueOnce(new Error('probe failed'));

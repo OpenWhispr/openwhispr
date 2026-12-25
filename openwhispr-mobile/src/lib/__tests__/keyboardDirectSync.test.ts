@@ -1003,6 +1003,59 @@ describe('startKeyboardDirectSync', () => {
     sync.stop();
   });
 
+  it('keeps the previous launch OpenAI + Apple Intelligence snapshot and key until auth and readiness resolve', () => {
+    const route = {
+      provider: 'byok' as const,
+      cleanupMode: 'local' as const,
+      cleanupUnavailable: false,
+      openAI: { model: 'gpt-4o-transcribe', cleanupModel: null, policyAllows: true },
+    };
+    const sync = harness(
+      inputs({
+        route,
+        supportsDirectOpenAI: true,
+        supportsAppleCleanup: true,
+        appleIntelligenceEnabled: false,
+        openAIAppleReadinessPending: true,
+        openAIOwner: undefined,
+      }),
+    );
+    // Neither auth nor Apple Intelligence readiness has resolved yet: preserve previous launch state.
+    expect(sync.written).toEqual([]);
+    expect(sync.keyOwners).toEqual([]);
+
+    // Readiness resolves ready while auth is still loading: still wait for auth.
+    sync.change({ appleIntelligenceEnabled: true, openAIAppleReadinessPending: false });
+    expect(sync.written).toEqual([]);
+    expect(sync.keyOwners).toEqual([]);
+
+    // Auth finishes: now write the enabled snapshot and share the key.
+    sync.change({ openAIOwner: 'u1' });
+    expect(sync.written).toHaveLength(1);
+    expect(JSON.parse(sync.written[0])).toMatchObject({ enabled: true, engine: 'openai' });
+    expect(sync.keyOwners).toEqual(['u1']);
+    sync.stop();
+
+    // If auth was already ready on launch, wait for the first readiness probe, then withdraw on unavailable.
+    const unsupported = harness(
+      inputs({
+        route,
+        supportsDirectOpenAI: true,
+        supportsAppleCleanup: true,
+        appleIntelligenceEnabled: false,
+        openAIAppleReadinessPending: true,
+        openAIOwner: 'u1',
+      }),
+    );
+    expect(unsupported.written).toEqual([]);
+    expect(unsupported.keyOwners).toEqual([]);
+    unsupported.change({ appleIntelligenceEnabled: false, openAIAppleReadinessPending: false });
+    expect(unsupported.written).toHaveLength(1);
+    expect(JSON.parse(unsupported.written[0])).toMatchObject({ enabled: false });
+    expect(unsupported.keyOwners).toEqual([null]);
+    unsupported.stop();
+  });
+
   it('does not rewrite an identical snapshot', () => {
     const sync = harness(inputs());
     sync.change({ appVersion: '1.2.6' });

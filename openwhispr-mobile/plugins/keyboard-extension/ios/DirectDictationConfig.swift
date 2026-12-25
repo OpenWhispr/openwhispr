@@ -139,7 +139,8 @@ struct DirectDictationConfig: Equatable {
 
   /// nil unless the JSON parses, `version == 2`, `enabled == true` and `userId` is non-empty.
   /// A Cloud snapshot also needs `apiBaseUrl` to be https (or http on localhost / 127.0.0.1);
-  /// a Local one needs a known `local.model` and no URL.
+  /// an OpenAI one needs a non-empty `openAI.model` (plus non-empty `model` and `prompt` when
+  /// `openAI.cleanup` is present); a Local one needs a known `local.model` and no URL.
   static func decode(_ json: String?) -> DirectDictationConfig? {
     guard let data = json?.data(using: .utf8),
       let raw = try? JSONDecoder().decode(Raw.self, from: data),

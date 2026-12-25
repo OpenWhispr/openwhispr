@@ -137,6 +137,16 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const cleanupLanguage =
     preferredLanguage && preferredLanguage !== 'auto' ? preferredLanguage : null;
   const isIos = Platform.OS === 'ios';
+  const openAINeedsAppleReadiness =
+    isIos &&
+    AppGroupStorage.supportsKeyboardDirectOpenAI &&
+    AppGroupStorage.supportsKeyboardAppleCleanup &&
+    keyboardDirectDictationEnabled(config) &&
+    cleanupEnabled &&
+    isAppleLocalIntelligenceEnabled(config) &&
+    Boolean(route?.openAI) &&
+    route?.cleanupMode === 'local' &&
+    !route.cleanupUnavailable;
   return {
     settingEnabled: keyboardDirectDictationEnabled(config),
     pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
@@ -164,6 +174,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
       isIos &&
       isAppleLocalIntelligenceEnabled(config) &&
       (!route?.openAI || openAIAppleIntelligenceReady === true),
+    openAIAppleReadinessPending: openAINeedsAppleReadiness && openAIAppleIntelligenceReady === null,
     // The app reads no workspace policy before it uploads a Cloud keyboard dictation; the server
     // refuses with 403, which turns the keyboard's path off until this snapshot changes.
     cloudTranscriptionAllowed: true,
@@ -264,9 +275,9 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
       })
       .catch(() => {
         if (!active || token !== appleCheckGeneration) return;
-        const wasReady = openAIAppleIntelligenceReady === true;
+        const changed = openAIAppleIntelligenceReady !== false;
         openAIAppleIntelligenceReady = false;
-        if (wasReady) listener();
+        if (changed) listener();
       });
   };
   const unsubscribers = [
