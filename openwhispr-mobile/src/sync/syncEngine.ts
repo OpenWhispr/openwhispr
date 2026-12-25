@@ -35,10 +35,7 @@ import {
   useSharedDictionaryStore,
 } from '@/store/useSharedDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
-import {
-  registerPendingTranscriptReconcile,
-  useTranscriptStore,
-} from '@/store/useTranscriptStore';
+import { registerPendingTranscriptReconcile, useTranscriptStore } from '@/store/useTranscriptStore';
 import { runInitialBackfillIfNeeded } from './initialBackfill';
 import { resetAllPullCursors, TRANSCRIPTIONS_CURSOR_KEY } from './pullCursors';
 import { retryDelayMs } from './retryBackoff';

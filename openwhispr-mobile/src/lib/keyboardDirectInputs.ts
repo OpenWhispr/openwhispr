@@ -186,7 +186,9 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     dictionary: {
       personal: llm.personal,
       shared: llm.shared,
-      prompt: promptRoute ? providerDictationPrompt(tiers, promptRoute) : cloudDictationPrompt(tiers),
+      prompt: promptRoute
+        ? providerDictationPrompt(tiers, promptRoute)
+        : cloudDictationPrompt(tiers),
     },
     snippets: snippetState.isLoaded
       ? snippetState.entries.map(({ trigger, replacement }) => ({ trigger, replacement }))
