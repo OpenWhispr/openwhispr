@@ -336,3 +336,6 @@ resources/macos-parakeet-coreml/.build/
 resources/macos-parakeet-coreml/.vendor/
 resources/bin/parakeet-coreml-darwin-arm64
 resources/bin/.parakeet-coreml.*.hash
+
+# Local Voice Assistant eval run artifacts
+.eval-runs/
