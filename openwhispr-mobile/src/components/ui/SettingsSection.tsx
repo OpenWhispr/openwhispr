@@ -14,9 +14,11 @@ import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 
-type SettingsRowProps = {
-  icon: string;
-  mdIcon?: LucideIconName;
+type SettingsRowIconProps =
+  | { icon: string; mdIcon?: LucideIconName; iconElement?: never }
+  | { icon?: never; mdIcon?: never; iconElement: React.ReactNode };
+
+type SettingsRowProps = SettingsRowIconProps & {
   iconBg?: string;
   iconStyle?: 'tile' | 'line';
   title: string;
@@ -37,6 +39,7 @@ type SettingsRowProps = {
 export function SettingsRow({
   icon,
   mdIcon,
+  iconElement,
   iconBg = BRAND,
   iconStyle = 'line',
   title,
@@ -74,19 +77,23 @@ export function SettingsRow({
       >
         {isLine ? (
           <View className={`h-6 w-6 items-center justify-center ${dimmed}`}>
-            <SystemIcon
-              name={icon}
-              mdName={mdIcon}
-              size={20}
-              color={destructive ? 'systemRed' : 'secondaryLabel'}
-            />
+            {iconElement ??
+              (icon ? (
+                <SystemIcon
+                  name={icon}
+                  mdName={mdIcon}
+                  size={20}
+                  color={destructive ? 'systemRed' : 'secondaryLabel'}
+                />
+              ) : null)}
           </View>
         ) : (
           <View
             style={{ backgroundColor: iconBg, borderCurve: 'continuous' }}
             className="h-7 w-7 items-center justify-center rounded-md"
           >
-            <SystemIcon name={icon} mdName={mdIcon} size={15} color="#FFF" />
+            {iconElement ??
+              (icon ? <SystemIcon name={icon} mdName={mdIcon} size={15} color="#FFF" /> : null)}
           </View>
         )}
 

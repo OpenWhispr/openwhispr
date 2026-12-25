@@ -175,8 +175,12 @@ export async function clearSession(): Promise<void> {
   ]);
 }
 
-export async function getSession(): Promise<AuthUser | null> {
-  const { data } = await client.getSession();
+export async function getSession(options?: {
+  disableCookieCache?: boolean;
+}): Promise<AuthUser | null> {
+  const { data } = await client.getSession(
+    options?.disableCookieCache ? { query: { disableCookieCache: true } } : undefined,
+  );
   return mapUser(data?.user);
 }
 
