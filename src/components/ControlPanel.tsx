@@ -133,8 +133,13 @@ import {
   getNoteFromStore,
   useActiveNoteId,
   initializeNotes,
+  registerOpenNoteHandler,
   subscribeMeetingNotificationFolders,
 } from "../stores/noteStore";
+import {
+  registerDetachedSaveFailureHandler,
+  retryFailedNoteCopies,
+} from "../lib/unsavedNoteWrites";
 import { fetchProviders as fetchStreamingProviders } from "../stores/streamingProvidersStore";
 import {
   executeTranslationChain,
@@ -916,6 +921,13 @@ export default function ControlPanel({
     return () => cleanup?.();
   }, [closeOverlays]);
 
+  useEffect(() => {
+    return registerOpenNoteHandler(() => {
+      closeOverlays();
+      setActiveView("personal-notes");
+    });
+  }, [closeOverlays]);
+
   // When accessibility is missing on macOS, open the permissions settings page
   useEffect(() => {
     const cleanup = window.electronAPI?.onAccessibilityMissing?.(async () => {
@@ -1054,6 +1066,30 @@ export default function ControlPanel({
     },
     [toast, t]
   );
+
+  useEffect(() => {
+    return registerDetachedSaveFailureHandler((text) => {
+      toast({
+        title: t("notes.editor.lostNoteCopy.failedTitle"),
+        description: t("notes.editor.lostNoteCopy.failedDescription"),
+        variant: "destructive",
+        duration: 30000,
+        actions: [
+          {
+            label: t("notes.editor.lostNoteCopy.copyText"),
+            icon: "copy",
+            dismissOnClick: false,
+            onClick: () => void copyToClipboard(text),
+          },
+          {
+            label: t("common.retry"),
+            icon: "retry",
+            onClick: () => retryFailedNoteCopies(),
+          },
+        ],
+      });
+    });
+  }, [copyToClipboard, t, toast]);
 
   const deleteTranscription = useCallback(
     async (id: number) => {

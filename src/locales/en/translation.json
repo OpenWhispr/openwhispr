@@ -2868,7 +2868,9 @@
         "failedDescription": "Something went wrong signing out. Please try again.",
         "failedTitle": "Couldn't sign out",
         "signOut": "Sign Out",
-        "signingOut": "Signing out..."
+        "signingOut": "Signing out...",
+        "unsavedDescription": "OpenWhispr couldn't save your latest note edits or meeting transcript. Cancel to keep your account signed in, or sign out and lose them.",
+        "signOutAnyway": "Sign Out Anyway"
       },
       "title": "Account",
       "toasts": {
@@ -5233,6 +5235,10 @@
       "lostNoteCopy": {
         "title": "Your latest edits are in a new note",
         "description": "“{{title}}” was deleted before they were saved. The new note is in Private.",
+        "changedDescription": "“{{title}}” changed elsewhere before they were saved. The new note is in Private.",
+        "failedTitle": "Some note edits couldn't be saved",
+        "failedDescription": "Copy them somewhere safe, or try saving again.",
+        "copyText": "Copy text",
         "open": "Open note"
       },
       "muteMic": "Mute microphone",

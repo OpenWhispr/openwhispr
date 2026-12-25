@@ -2874,7 +2874,9 @@
         "failedDescription": "Un problème est survenu lors de la déconnexion. Veuillez réessayer.",
         "failedTitle": "Impossible de se déconnecter",
         "signOut": "Se déconnecter",
-        "signingOut": "Déconnexion..."
+        "signingOut": "Déconnexion...",
+        "unsavedDescription": "OpenWhispr n’a pas pu enregistrer vos dernières modifications de notes ni la transcription de la réunion. Annulez pour rester connecté, ou déconnectez-vous et perdez-les.",
+        "signOutAnyway": "Se déconnecter quand même"
       },
       "title": "Compte",
       "toasts": {
@@ -5241,6 +5243,10 @@
       "lostNoteCopy": {
         "title": "Vos dernières modifications sont dans une nouvelle note",
         "description": "« {{title}} » a été supprimée avant leur enregistrement : elles ont été enregistrées dans une nouvelle note dans Privé.",
+        "changedDescription": "« {{title}} » a été modifiée ailleurs avant leur enregistrement. La nouvelle note se trouve dans Privé.",
+        "failedTitle": "Certaines modifications de notes n’ont pas pu être enregistrées",
+        "failedDescription": "Copiez-les en lieu sûr ou réessayez d’enregistrer.",
+        "copyText": "Copier le texte",
         "open": "Ouvrir la note"
       },
       "muteMic": "Couper le microphone",

@@ -208,3 +208,16 @@ for (const mutation of ["update", "delete", "account reset", "newer load"]) {
     );
   });
 }
+
+test("openNote invokes the registered view handler and cleanup unregisters it", async (t) => {
+  const { store } = await fixture(t);
+  let opened = 0;
+  const unregister = store.registerOpenNoteHandler(() => {
+    opened += 1;
+  });
+  store.openNote(notes[0]);
+  assert.equal(opened, 1);
+  unregister();
+  store.openNote(notes[0]);
+  assert.equal(opened, 1);
+});
