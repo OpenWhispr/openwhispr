@@ -951,9 +951,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let keyCornerRadius: CGFloat
     /// Shift, delete, and the #+= / 123 key on the symbol pages, in letter keys.
     var functionKeys: CGFloat = 1.35
+    /// …plus this many key gaps (iPhone Duo: 1.3w + 0.3g).
+    var functionGaps: CGFloat = 0
     /// 123/ABC and return: 2.5w + 1.5g in portrait, so they end under Z and start under M.
     var bottomKeys: CGFloat = 2.5
     var bottomGaps: CGFloat = 1.5
+    /// Return, where it isn't as wide as that (iPhone Duo: 1.5w + 0.5g, so it starts under L).
+    var returnKeys: CGFloat?
+    var returnGaps: CGFloat?
+    /// A dictation key, one letter wide, between space and return: Apple's mic key (iPhone Duo).
+    var micKey = false
     /// The webSearch "." key, in letter keys.
     var searchShortcutKeys: CGFloat = 1
     /// Return beside it: 1.75w + 0.75g in portrait (63.33pt on the 17 Pro, 70pt on the Pro Max).
@@ -1011,7 +1018,32 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       keyCornerRadius: 8
     )
 
+    // iPhone Duo, both screens: Apple's keyboard measured on the iOS 27.3 simulator at 3x
+    // (outer screen 466 × 678pt, inner 669 × 951pt). iOS insets the keyboard view from the
+    // screen's sides (7pt in portrait, 75pt in landscape) and bottom (32pt and 16pt), so
+    // the keys start 18.67pt and 82pt from the screen's edge and end 39pt and 20pt above its
+    // bottom, as Apple's do. Gaps are 6 × 11pt in portrait and 7 × 9pt in landscape. There is no
+    // system bar under the keys: 123, the globe and emoji are a letter key each, under Q, W and E.
+    static func duo(_ posture: DuoPosture) -> KeyboardMetrics {
+      let keyHeight: CGFloat
+      switch posture {
+      case .closedPortrait: keyHeight = 45
+      case .openPortrait: keyHeight = 48.83
+      case .closedLandscape: keyHeight = 33.25
+      case .openLandscape: keyHeight = 42.75
+      }
+      let landscape = posture == .closedLandscape || posture == .openLandscape
+      return KeyboardMetrics(
+        topPadding: landscape ? 5 : 7, stripGapBelow: landscape ? 5 : 7, stripSideInset: 4,
+        sideMargin: landscape ? 7 : 11.5, keyGap: landscape ? 7 : 6, keyHeight: keyHeight,
+        rowGap: landscape ? 9 : 11, bottomPadding: landscape ? 4 : 7,
+        keyCornerRadius: 8, functionKeys: 1.3, functionGaps: 0.3, bottomKeys: 2, bottomGaps: 1,
+        returnKeys: 1.5, returnGaps: 0.5, micKey: true, narrowReturnKeys: 1.5, narrowReturnGaps: 0.5
+      )
+    }
+
     static func current(for inputs: LayoutInputs) -> KeyboardMetrics {
+      if let posture = inputs.duo { return .duo(posture) }
       if inputs.tablet { return .tablet }
       if inputs.landscape { return .landscape }
       let size = KeyboardSize.detect(width: inputs.width)
@@ -1105,13 +1137,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let isDisabled: Bool
   }
 
+  /// Which of iPhone Duo's screens the keyboard is on, and which way up.
+  private enum DuoPosture: Equatable {
+    case closedPortrait, closedLandscape, openPortrait, openLandscape
+  }
+
   /// What the key metrics and the built keys depend on.
   private struct LayoutInputs: Equatable {
     var width: CGFloat
     var landscape: Bool
-    /// needsInputModeSwitchKey: the globe key shows, on Home-button iPhones.
+    /// needsInputModeSwitchKey: the globe key shows, on Home-button iPhones and iPhone Duo.
     var homeButton: Bool
     var tablet: Bool
+    var duo: DuoPosture?
 
     /// Equal but for a sub-point width change, which is only pixel rounding.
     func matches(_ other: LayoutInputs) -> Bool {
@@ -1207,6 +1245,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var suggestionStripConstraints: [NSLayoutConstraint] = []
   private var suggestionRowConstraints: [NSLayoutConstraint] = []
   private var emojiButton: KeyButton?
+  /// Apple's mic key, where the metrics have one: it does what the dictation pill does.
+  private var micButton: KeyButton?
   private var letterButtonsByCode: [UInt16: KeyButton] = [:]
   private var hitTargets: HitTargetModel?
   private var swipeDecoder: SwipeDecoder?
@@ -1484,13 +1524,35 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       && traitCollection.verticalSizeClass == .regular
   }
 
+  /// iPhone Duo is the one phone that needs the globe key and is larger than a Home-button
+  /// phone: wider than any other iPhone in portrait (the Pro Max is 440pt), taller than any in
+  /// landscape, and regular × regular when open.
+  private func duoPosture(width: CGFloat) -> DuoPosture? {
+    guard traitCollection.userInterfaceIdiom == .phone, needsInputModeSwitchKey else { return nil }
+    if traitCollection.horizontalSizeClass == .regular, traitCollection.verticalSizeClass == .regular {
+      return width >= 760 ? .openLandscape : .openPortrait
+    }
+    if isLandscapeLayout {
+      return min(screenBounds.width, screenBounds.height) > 440 ? .closedLandscape : nil
+    }
+    return width > 440 ? .closedPortrait : nil
+  }
+
+  /// The screen the keyboard is on; its own window is only as large as the keyboard. On
+  /// iPhone Duo that is the screen in use, which UIScreen.main may not be.
+  private var screenBounds: CGRect {
+    view.window?.windowScene?.screen.bounds ?? UIScreen.main.bounds
+  }
+
   private func layoutInputs(width: CGFloat) -> LayoutInputs {
-    LayoutInputs(
+    let duo = duoPosture(width: width)
+    return LayoutInputs(
       width: width,
       landscape: isLandscapeLayout,
       homeButton: needsInputModeSwitchKey,
       // A floating iPad keyboard is phone-sized and takes the phone layout.
-      tablet: isTabletLayout && width >= 600
+      tablet: duo == nil && isTabletLayout && width >= 600,
+      duo: duo
     )
   }
 
@@ -4852,6 +4914,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     swipeDecoder = nil
     geometrySize = .zero
     emojiButton = nil
+    micButton = nil
     shortcutButtons.removeAll()
     bottomRowConstraints = BottomRowConstraints()
     appliedBottomRowLayout = nil
@@ -5109,6 +5172,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     let showsEmoji = layout.shortcuts.isEmpty
     emojiButton?.isHidden = !showsEmoji
+    // Fields with their own bottom-row keys give them the mic key's room too.
+    micButton?.isHidden = !showsEmoji
     NSLayoutConstraint.deactivate(showsEmoji ? emojiKeyConstraints.withoutEmoji : emojiKeyConstraints.withEmoji)
     NSLayoutConstraint.activate(showsEmoji ? emojiKeyConstraints.withEmoji : emojiKeyConstraints.withoutEmoji)
     spaceButton.isHidden = !layout.showsSpace
@@ -5244,9 +5309,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let span = isLetters ? CGFloat(keys.arrangedSubviews.count) : 7
     NSLayoutConstraint.activate([
       leadingKey.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor),
-      widthOfKeys(leadingKey, keys: metrics.functionKeys),
+      widthOfKeys(leadingKey, keys: metrics.functionKeys, gaps: metrics.functionGaps),
       backspace.trailingAnchor.constraint(equalTo: rowContainer.trailingAnchor),
-      widthOfKeys(backspace, keys: metrics.functionKeys),
+      widthOfKeys(backspace, keys: metrics.functionKeys, gaps: metrics.functionGaps),
       keys.centerXAnchor.constraint(equalTo: rowContainer.centerXAnchor),
       // The symbol pages' five keys span seven ten-key widths; letter rows match their key count.
       widthOfKeys(keys, keys: span, gaps: span - 1, letters: isLetters),
@@ -5312,7 +5377,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     returnButton.addTarget(self, action: #selector(handleOtherKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
     self.returnButton = returnButton
 
-    ([modeButton, globeButton, emojiButton, spaceButton] + shortcuts + [returnButton])
+    let micButton = metrics.micKey ? makeMicButton() : nil
+    self.micButton = micButton
+
+    ([modeButton, globeButton, emojiButton, spaceButton] + shortcuts + [micButton, returnButton].compactMap { $0 })
       .forEach(row.addArrangedSubview)
 
     // Keys that can hide in the stack get 999 widths, so the stack's own zero-width
@@ -5332,7 +5400,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         return constraint
       },
       returnWidth: widthOfKeys(
-        returnButton, keys: metrics.bottomKeys, gaps: metrics.bottomGaps, priority: hideable
+        returnButton, keys: metrics.returnKeys ?? metrics.bottomKeys,
+        gaps: metrics.returnGaps ?? metrics.bottomGaps, priority: hideable
       ),
       narrowReturnWidth: widthOfKeys(
         returnButton, keys: metrics.narrowReturnKeys, gaps: metrics.narrowReturnGaps, priority: hideable
@@ -5355,6 +5424,61 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       ]
     )
     halfBottomKey(globeButton).isActive = true
+    if let micButton { widthOfKeys(micButton, keys: 1, priority: hideable).isActive = true }
+  }
+
+  private func makeMicButton() -> KeyButton {
+    let button = makeKeyButton(display: nil, imageSystemName: "mic", role: .utility)
+    button.accessibilityLabel = "Dictate"
+    button.addTarget(self, action: #selector(handleMicKeyDown(_:)), for: .touchDown)
+    button.addTarget(self, action: #selector(handleMicKeyCancelled(_:)), for: Self.directPrewarmCancelEvents)
+    button.addTarget(self, action: #selector(handleMicKeyTapped(_:)), for: .touchUpInside)
+    return button
+  }
+
+  /// The mic key is the dictation pill under another finger: each touch goes to whatever the
+  /// pill would do with it now (start, stop, insert a held dictation, ask for Full Access).
+  @objc private func handleMicKeyDown(_ sender: KeyButton) {
+    handleOtherKeyDown(sender)
+    // As the pill's own touch-down does: a meeting that started since the pill was drawn
+    // must not be opened over.
+    if hasFullAccess, isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
+      refreshRecordButton()
+    }
+    performPillActions(for: .touchDown)
+  }
+
+  /// What the pill has registered for `event` right now, called as the pill would call it.
+  private func performPillActions(for event: UIControl.Event) {
+    for action in recordButton.actions(forTarget: self, forControlEvent: event) ?? [] {
+      perform(Selector(action), with: recordButton)
+    }
+  }
+
+  @objc private func handleMicKeyCancelled(_ sender: KeyButton) {
+    handleOtherKeyReleased(sender)
+    performPillActions(for: .touchCancel)
+  }
+
+  @objc private func handleMicKeyTapped(_ sender: KeyButton) {
+    handleOtherKeyReleased(sender)
+    // The pill opens the app through the link laid over it, which a key can't press.
+    guard dictationLinkHosting?.view.isUserInteractionEnabled == true else {
+      performPillActions(for: .touchUpInside)
+      return
+    }
+    guard let openURLAction, let url = makeKeyboardWakeURL(intent: "dictation") else {
+      logRecordMarker("handleMicKeyTapped.noOpener")
+      showIssueState(title: "Open OpenWhispr")
+      return
+    }
+    isAgentRecordingActive = false
+    KeyboardHandoffProvider.shared.markHandoffIntent(agent: false)
+    openURLAction(url) { [weak self] accepted in
+      guard !accepted, let self else { return }
+      self.logRecordMarker("handleMicKeyTapped.refused")
+      if self.isRecordButtonAtRest { self.showIssueState(title: "Open OpenWhispr") }
+    }
   }
 
   private func makeNextKeyboardButton() -> KeyButton {
