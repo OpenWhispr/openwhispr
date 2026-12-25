@@ -1399,11 +1399,13 @@ class WhisperServerManager extends EventEmitter {
           timeout: timeoutMs,
         },
         (res) => {
-          let data = "";
+          // Decode once at the end: a multi-byte character can straddle two reads
+          const chunks = [];
           res.on("data", (chunk) => {
-            data += chunk;
+            chunks.push(chunk);
           });
           res.on("end", () => {
+            const data = Buffer.concat(chunks).toString("utf8");
             removeAbortListener();
             debugLogger.debug("whisper-server transcription completed", {
               statusCode: res.statusCode,
