@@ -237,6 +237,17 @@ extension DirectDictationTests {
     timedOut.scheduler.advance(seconds: 12)
     timedOut.transport.sends.first?.complete(0, "")
     expect(timedOut.transport.sends.count, 1, "openai cleanup timed out: no time left to retry")
+
+    let suspended = openAIHarness()
+    defer { suspended.cleanup() }
+    suspended.record()
+    suspended.dictation.confirm()
+    suspended.transport.uploads.first?.complete(200, openAIText)
+    suspended.transport.sends.first?.complete(500, "")
+    suspended.clock.ms += 30_000
+    suspended.scheduler.advance(seconds: 0)
+    expect(suspended.transport.sends.count, 1, "openai cleanup, keyboard suspended before the retry: not sent late")
+    expect(suspended.texts, ["hello there"], "openai cleanup, keyboard suspended before the retry: raw text typed")
   }
 
   private static func openAIAppleCleanup() {

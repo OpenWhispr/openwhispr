@@ -118,8 +118,10 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByLabelText('When OpenWhispr still opens'));
-    expect(alert.mock.calls[0][1]).toContain('With your own OpenAI key for dictation and cleanup');
-    expect(alert.mock.calls[0][1]).toContain('still opens for other providers, Whisper');
+    expect(alert.mock.calls[0][1]).toContain(
+      'when cleanup also uses that key, uses Apple Intelligence or is off',
+    );
+    expect(alert.mock.calls[0][1]).toContain('still opens for other providers, Local Mode Whisper');
     expect(alert.mock.calls[0][1]).not.toContain('Bring Your Own Key');
   });
 

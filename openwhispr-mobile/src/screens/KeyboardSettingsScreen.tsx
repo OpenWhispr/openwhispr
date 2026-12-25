@@ -117,10 +117,10 @@ const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 function explainDirectDictation(supportsPauseAudio: boolean): void {
   const supportsOpenAI = AppGroupStorage.supportsKeyboardDirectOpenAI;
   const openAI = supportsOpenAI
-    ? '\n\nWith your own OpenAI key for dictation and cleanup, you can dictate in the keyboard, with your custom cleanup prompt too. The assistant, translation and custom styles use the app.'
+    ? '\n\nWith your own OpenAI key, you can dictate in the keyboard when cleanup also uses that key, uses Apple Intelligence or is off. Your custom cleanup prompt works too. The assistant, translation and custom styles use the app.'
     : '';
   const opensFor = supportsOpenAI
-    ? 'other providers, Whisper, a custom cleanup prompt with OpenWhispr Cloud or in Local Mode'
+    ? 'other providers, Local Mode Whisper, a custom cleanup prompt with OpenWhispr Cloud or in Local Mode'
     : 'Bring Your Own Key, Whisper, a custom cleanup prompt';
   const unlessPaused = supportsPauseAudio ? ' unless Pause audio to dictate is on' : '';
   Alert.alert(

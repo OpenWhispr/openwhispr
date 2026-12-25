@@ -1337,14 +1337,15 @@ final class DirectDictation {
   /// `retryDeadlineMs` is set on the one retry an OpenAI cleanup gets, within the first request's
   /// time; OpenWhispr Cloud retries on the server.
   private func cleanUp(raw: String, original: String, token: Int, retryDeadlineMs: Int64? = nil) {
-    guard let current = job, case let .cloud(context) = current.engine, mayStillSend(context),
-      var request = try? DirectDictationRequests.makeReasonRequest(context, rawText: raw)
+    let nowMs = deps.store.now()
+    let deadlineMs = retryDeadlineMs ?? nowMs + Int64(DirectDictationRequests.reasonTimeout * 1000)
+    // iOS can suspend the keyboard while the retry waits, until no time is left for it.
+    guard nowMs < deadlineMs, let current = job, case let .cloud(context) = current.engine,
+      mayStillSend(context), var request = try? DirectDictationRequests.makeReasonRequest(context, rawText: raw)
     else {
       translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
       return
     }
-    let nowMs = deps.store.now()
-    let deadlineMs = retryDeadlineMs ?? nowMs + Int64(DirectDictationRequests.reasonTimeout * 1000)
     request.timeoutInterval = Double(deadlineMs - nowMs) / 1000
     inFlight = deps.transport.send(request) { [weak self] status, body in
       guard let self, self.job?.token == token else { return }
