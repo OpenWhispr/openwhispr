@@ -7,6 +7,8 @@ import type { LanguageModelV3 } from "@ai-sdk/provider";
 import type { InferenceMode } from "../../types/electron";
 import { getTinfoilLanguageModel } from "./tinfoilClient";
 import { API_ENDPOINTS } from "../../config/constants";
+import logger from "../../utils/logger";
+import { fetchWithParamFallback } from "./chatRequestBody";
 import { openCodeSessionHeaders } from "./openCodeSession";
 import {
   assertAgentAllowedByPolicy,
@@ -22,19 +24,25 @@ import { guardLanguageModel } from "./policyModel";
 // APIs (fs, process, AWS credential chain) that don't work in the browser.
 // See `src/helpers/enterpriseAiProviders.js` for the main-process counterpart.
 
-// OpenRouter's reasoning control is a top-level request field the AI SDK
-// can't emit — inject it at the fetch boundary.
-const withReasoning =
-  (reasoning: Record<string, unknown>): typeof fetch =>
+/**
+ * `fetch` for a server whose request shape the SDK can only guess: a turn step
+ * rejected over a param is retried as dictation cleanup is, by the same rules.
+ * Only a 400/422 answer is ever retried, so never one whose stream has begun.
+ * OpenRouter's reasoning control is a top-level field the SDK can't emit, so it
+ * is added here.
+ */
+const paramFallbackFetch =
+  (reasoning?: Record<string, unknown> | null): typeof fetch =>
   (input, init) => {
-    if (typeof init?.body === "string") {
-      try {
-        const body = JSON.parse(init.body);
-        body.reasoning = reasoning;
-        init = { ...init, body: JSON.stringify(body) };
-      } catch {}
-    }
-    return fetch(input, init);
+    if (typeof init?.body !== "string") return fetch(input, init);
+    const body = JSON.parse(init.body);
+    if (reasoning) body.reasoning = reasoning;
+    return fetchWithParamFallback(
+      input instanceof Request ? input.url : String(input),
+      () => fetch(input, { ...init, body: JSON.stringify(body) }),
+      body,
+      (details) => logger.logReasoning("AGENT_AI_SDK_PARAM_FALLBACK", details)
+    );
   };
 
 async function createAIModel(
@@ -78,6 +86,7 @@ async function createAIModel(
         apiKey,
         baseURL,
         headers: openCodeSessionHeaders(baseURL),
+        fetch: paramFallbackFetch(),
       }).chat(model);
     case "openrouter": {
       const reasoning = opts?.disableThinking
@@ -89,14 +98,16 @@ async function createAIModel(
       return createOpenAI({
         apiKey,
         baseURL,
-        ...(reasoning ? { fetch: withReasoning(reasoning) } : {}),
+        fetch: paramFallbackFetch(reasoning),
       }).chat(model);
     }
     case "local":
+      // The app's own server brings its fetch; without one this is the user's
+      // self-hosted server.
       return createOpenAI({
         apiKey: apiKey || "no-key",
         baseURL,
-        ...(opts?.fetch ? { fetch: opts.fetch } : {}),
+        fetch: opts?.fetch ?? paramFallbackFetch(),
       }).chat(model);
     default:
       throw new Error(`Unsupported AI SDK provider for renderer: ${provider}`);

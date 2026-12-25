@@ -315,7 +315,7 @@ test("streaming: a Custom level is checked against the endpoint's host", async (
   const body = await streamRequestBody(t, {
     provider: "custom",
     model: "deepseek-chat",
-    // DeepSeek's API rejects "none" (#1260), and a streamed turn has no retry.
+    // DeepSeek's API rejects "none" (#1260).
     config: CHOSEN("none", { baseUrl: "https://api.deepseek.com", customApiKey: "test-key" }),
   });
   assert.equal(body.reasoning_effort, undefined);

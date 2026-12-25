@@ -539,3 +539,34 @@ test("a server that changes its mind about the token param is followed, not foug
   await fetchWithParamFallback(endpoint, nextFetch, next, () => {});
   assert.equal(next.max_tokens, 100);
 });
+
+test("a param rejected only beside tools is still sent without them", async () => {
+  const { fetchWithParamFallback } = await load();
+  const endpoint = nextEndpoint();
+  const request = (tools) => ({
+    model: "m",
+    max_tokens: 100,
+    reasoning_effort: "low",
+    ...(tools && { tools }),
+  });
+  const tools = [{ type: "function", function: { name: "observe" } }];
+  await fetchWithParamFallback(
+    endpoint,
+    fetcher(
+      jsonResponse(400, {
+        error: "Function tools with reasoning_effort are not supported in /v1/chat/completions",
+      }),
+      jsonResponse(200, {})
+    ),
+    request(tools),
+    () => {}
+  );
+
+  const cleanup = request();
+  await fetchWithParamFallback(endpoint, fetcher(jsonResponse(200, {})), cleanup, () => {});
+  assert.equal(cleanup.reasoning_effort, "low");
+
+  const nextStep = request(tools);
+  await fetchWithParamFallback(endpoint, fetcher(jsonResponse(200, {})), nextStep, () => {});
+  assert.ok(!("reasoning_effort" in nextStep));
+});
