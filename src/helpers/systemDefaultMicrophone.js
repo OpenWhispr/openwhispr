@@ -7,6 +7,9 @@ const COMMAND_TIMEOUT_MS = 3000;
 // A failed lookup is retried after this long, so a transient error (a busy
 // PowerShell, a helper still extracting) does not stick for the session.
 const FAILURE_RETRY_MS = 30000;
+// macOS CoreAudio lookup is a fast native binary, and switching System Settings
+// default input between already-connected mics may not emit devicechange.
+const DARWIN_CACHE_TTL_MS = 5000;
 
 const WINDOWS_DEFAULT_INPUT_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -232,7 +235,12 @@ function createSystemDefaultMicrophoneResolver({
   // devicechange it can still name the previous default.
   return async ({ refresh = false, wait = true } = {}) => {
     if (!inflight) {
-      if (!refresh && cache && (cache.source === "system" || now() - cachedAt < FAILURE_RETRY_MS)) {
+      const cacheFresh =
+        cache &&
+        (cache.source === "system"
+          ? platform !== "darwin" || now() - cachedAt < DARWIN_CACHE_TTL_MS
+          : now() - cachedAt < FAILURE_RETRY_MS);
+      if (!refresh && cacheFresh) {
         return cache;
       }
       inflight = lookup().finally(() => {

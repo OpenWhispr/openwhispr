@@ -95,7 +95,9 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
 
       if (request !== loadRequest.current) return;
       setDevices(audioInputs);
-      const nativeDefault = await window.electronAPI?.getSystemDefaultMicrophone?.();
+      const nativeDefault = await window.electronAPI?.getSystemDefaultMicrophone?.({
+        refresh: true,
+      });
       if (request !== loadRequest.current) return;
       const resolvedDefault = resolveSystemDefaultMicDevice(audioInputs, nativeDefault);
       setSystemDefaultLabel(nativeDefault?.name || resolvedDefault.device?.label || "");

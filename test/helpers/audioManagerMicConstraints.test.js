@@ -193,3 +193,190 @@ test("recovery's fallback waits for the lookup a start's fallback doesn't", TIME
 
   assert.equal(deviceId(opened[1]), "desk-id");
 });
+
+test(
+  "OverconstrainedError clears cachedMicDeviceId and remaps by label before falling back to default",
+  TIMEOUT,
+  async (t) => {
+    const updatedSelections = [];
+    const { window, AudioManager } = await loadAudioManager(t, {
+      cachePrefix: "openwhispr-mic-stale-remap-test-",
+      settingsKey: "__micStaleRemapSettings",
+      settings: {
+        microphoneSelectionMode: "specific",
+        selectedMicDeviceId: "old-airpods-id",
+        selectedMicDeviceLabel: "AirPods Pro (Bluetooth)",
+        setSelectedMicDevice: (id, label) => updatedSelections.push([id, label]),
+      },
+    });
+    window.electronAPI = { getSystemDefaultMicrophone: async () => null };
+    installMicCaptureGlobals(t);
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: "audioinput", deviceId: "default", label: "Default - MacBook Pro Microphone" },
+      { kind: "audioinput", deviceId: "macbook-id", label: "MacBook Pro Microphone (Built-in)" },
+      { kind: "audioinput", deviceId: "new-airpods-id", label: "AirPods Pro" },
+    ];
+
+    for (const start of ["startRecording", "startStreamingRecording"]) {
+      const opened = [];
+      updatedSelections.length = 0;
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        opened.push(constraints);
+        const id = deviceId(constraints);
+        if (id === "old-airpods-id") {
+          throw Object.assign(new Error("gone"), {
+            name: "OverconstrainedError",
+            constraint: "deviceId",
+          });
+        }
+        // Stop right after proving the remapped deviceId was opened.
+        throw Object.assign(new Error("stop-after-remap"), { name: "NotAllowedError" });
+      };
+
+      const manager = new AudioManager();
+      manager.cachedMicDeviceId = "old-airpods-id";
+
+      await manager[start]();
+
+      assert.deepEqual(opened.map(deviceId), ["old-airpods-id", "new-airpods-id"], start);
+      assert.deepEqual(updatedSelections, [["new-airpods-id", "AirPods Pro"]], start);
+    }
+  }
+);
+
+test(
+  "OverconstrainedError falls back to system default if the re-resolved device also fails",
+  TIMEOUT,
+  async (t) => {
+    const { window, AudioManager } = await loadAudioManager(t, {
+      cachePrefix: "openwhispr-mic-stale-fallback-test-",
+      settingsKey: "__micStaleFallbackSettings",
+      settings: {
+        microphoneSelectionMode: "specific",
+        selectedMicDeviceId: "old-usb-id",
+        selectedMicDeviceLabel: "Shure MV7",
+        setSelectedMicDevice: () => {},
+      },
+    });
+    window.electronAPI = { getSystemDefaultMicrophone: async () => null };
+    installMicCaptureGlobals(t);
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: "audioinput", deviceId: "default", label: "Default - MacBook Pro Microphone" },
+      { kind: "audioinput", deviceId: "new-usb-id", label: "Shure MV7" },
+    ];
+
+    for (const start of ["startRecording", "startStreamingRecording"]) {
+      const opened = [];
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        opened.push(constraints);
+        throw Object.assign(new Error("gone"), {
+          name: "OverconstrainedError",
+          constraint: "deviceId",
+        });
+      };
+
+      const manager = new AudioManager();
+      manager.cachedMicDeviceId = "old-usb-id";
+
+      await manager[start]();
+
+      assert.deepEqual(opened.map(deviceId), ["old-usb-id", "new-usb-id", "default"], start);
+    }
+  }
+);
+
+test(
+  "rejectedMicDeviceId expires after cooldown so a transient wake failure does not hijack the session",
+  TIMEOUT,
+  async (t) => {
+    const { window, AudioManager, vite } = await loadAudioManager(t, {
+      cachePrefix: "openwhispr-mic-reject-cooldown-test-",
+      settingsKey: "__micRejectCooldownSettings",
+      settings: {
+        microphoneSelectionMode: "specific",
+        selectedMicDeviceId: "usb-mic-id",
+        selectedMicDeviceLabel: "Shure MV7",
+      },
+    });
+    const { REJECTED_MIC_COOLDOWN_MS } = await vite.ssrLoadModule("/helpers/audioManager.js");
+    window.electronAPI = { getSystemDefaultMicrophone: async () => null };
+    installMicCaptureGlobals(t);
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: "audioinput", deviceId: "default", label: "Default - MacBook Pro Microphone" },
+      { kind: "audioinput", deviceId: "usb-mic-id", label: "Shure MV7" },
+    ];
+
+    const realNow = Date.now;
+    let fakeNow = 100_000;
+    Date.now = () => fakeNow;
+    t.after(() => {
+      Date.now = realNow;
+    });
+
+    const manager = new AudioManager();
+    manager._rejectMicDevice("usb-mic-id");
+    assert.equal(manager.rejectedMicDeviceId, "usb-mic-id");
+
+    // During cooldown, falls back to browser default (unpinned).
+    const duringCooldown = await manager.getAudioConstraints();
+    assert.equal(deviceId(duringCooldown), undefined);
+
+    // Just before cooldown expiry, still bypassed.
+    fakeNow += REJECTED_MIC_COOLDOWN_MS - 1;
+    assert.equal(deviceId(await manager.getAudioConstraints()), undefined);
+
+    // Once cooldown expires, clears rejection and selects the user's mic again.
+    fakeNow += 1;
+    assert.equal(deviceId(await manager.getAudioConstraints()), "usb-mic-id");
+    assert.equal(manager.rejectedMicDeviceId, null);
+  }
+);
+
+test(
+  "system mode expires cached physical deviceId so switching macOS default input without devicechange is picked up",
+  TIMEOUT,
+  async (t) => {
+    const { window, AudioManager, vite } = await loadAudioManager(t, {
+      cachePrefix: "openwhispr-mic-system-refresh-test-",
+      settingsKey: "__micSystemRefreshSettings",
+      settings: { microphoneSelectionMode: "system" },
+    });
+    const { SYSTEM_MIC_CACHE_TTL_MS } = await vite.ssrLoadModule("/helpers/audioManager.js");
+    const realNow = Date.now;
+    let fakeNow = 10_000;
+    Date.now = () => fakeNow;
+    t.after(() => {
+      Date.now = realNow;
+    });
+
+    let nativeDefaultName = "MacBook Pro Microphone";
+    const resolve = createSystemDefaultMicrophoneResolver({
+      platform: "darwin",
+      now: () => fakeNow,
+      resolveBinary: () => "/fake/macos-mic-listener",
+      run: async () => JSON.stringify({ name: nativeDefaultName, id: nativeDefaultName }),
+    });
+    window.electronAPI = { getSystemDefaultMicrophone: resolve };
+    installMicCaptureGlobals(t);
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: "audioinput", deviceId: "default", label: `Default - ${nativeDefaultName}` },
+      { kind: "audioinput", deviceId: "macbook-id", label: "MacBook Pro Microphone (Built-in)" },
+      { kind: "audioinput", deviceId: "shure-id", label: "Shure MV7" },
+    ];
+
+    const manager = new AudioManager();
+    await manager.cacheMicrophoneDeviceId();
+    assert.equal(deviceId(await manager.getAudioConstraints()), "macbook-id");
+
+    // User switches macOS default input in System Settings without unplugging anything.
+    nativeDefaultName = "Shure MV7";
+    fakeNow += SYSTEM_MIC_CACHE_TTL_MS;
+
+    // First press after TTL uses Chromium "default" immediately while refreshing CoreAudio in background.
+    assert.equal(deviceId(await manager.getAudioConstraints()), "default");
+    await new Promise((done) => setImmediate(done));
+
+    // Next press pins the newly resolved physical deviceId.
+    assert.equal(deviceId(await manager.getAudioConstraints()), "shure-id");
+  }
+);

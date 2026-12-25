@@ -8,7 +8,15 @@ test("microphone inventory is usable before native label hydration and preserves
   const mounted = await mountAuditDom(t);
   const { dom, container } = mounted;
   let root = mounted.root;
-  const calls = { enumerate: 0, permission: 0, added: 0, removed: 0, defaults: 0, stopped: 0 };
+  const calls = {
+    enumerate: 0,
+    permission: 0,
+    added: 0,
+    removed: 0,
+    defaults: 0,
+    defaultOptions: [],
+    stopped: 0,
+  };
   let deviceChanged;
   let devices = [{ kind: "audioinput", deviceId: "mic", label: "USB microphone" }];
   let readDevices = async () => devices;
@@ -43,8 +51,9 @@ test("microphone inventory is usable before native label hydration and preserves
       finishDefault = resolve;
     });
   dom.electronAPI = {
-    async getSystemDefaultMicrophone() {
+    async getSystemDefaultMicrophone(options) {
       calls.defaults++;
+      calls.defaultOptions.push(options);
       return defaultMic();
     },
   };
@@ -109,6 +118,7 @@ test("microphone inventory is usable before native label hydration and preserves
     added: 1,
     removed: 0,
     defaults: 1,
+    defaultOptions: [{ refresh: true }],
     stopped: 0,
   });
 

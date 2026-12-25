@@ -295,6 +295,12 @@ const STT_LANGUAGE_WAIT_MS = 300;
 // reach a long-running app without a restart.
 const STT_CONFIG_TTL_MS = 15 * 60 * 1000;
 const RECORDING_TIMESLICE_MS = 250; // flush chunks periodically so short recordings still carry audio frames. See #871.
+// Bound silent-device rejection so a transient Bluetooth/USB wake delay never
+// hijacks the entire session onto the built-in mic.
+const REJECTED_MIC_COOLDOWN_MS = 60_000;
+// Expire cached physical deviceIds in "system" mode so switching the OS default
+// input without unplugging devices (no devicechange) is picked up cleanly.
+const SYSTEM_MIC_CACHE_TTL_MS = 5_000;
 // Failure detector only: fires when the worklet or audio graph is dead and never flushes.
 const PREVIEW_FLUSH_WATCHDOG_MS = 1000;
 const STREAMING_PCM_SAMPLE_RATE = 16000;
@@ -999,8 +1005,8 @@ class AudioManager {
       const deviceKey = micDeviceKey(state);
       if (deviceKey !== this._micDeviceKey) {
         this._micDeviceKey = deviceKey;
-        this.cachedMicDeviceId = null;
-        this.rejectedMicDeviceId = null;
+        this._clearCachedMicDevice();
+        this._clearRejectedMicDevice();
         this._micWarmedAt = 0;
         this.cancelPreparedMicCapture();
         this.micStreamHold.drop();
@@ -1021,9 +1027,9 @@ class AudioManager {
     // Invalidate the pinned mic device when the OS adds/removes/suspends inputs.
     // Otherwise wake-after-idle keeps requesting a stale deviceId that yields silence.
     this._onDeviceChange = () => {
-      this.cachedMicDeviceId = null;
+      this._clearCachedMicDevice();
       this._micWarmedAt = 0;
-      this.rejectedMicDeviceId = null;
+      this._clearRejectedMicDevice();
       // Opening Bluetooth mics (e.g. AirPods A2DP -> HFP) fires devicechange
       // mid-acquire; cancelling an in-flight prepare kills the new stream and
       // forces a second profile switch. Only discard an idle cached capture.
@@ -1057,7 +1063,9 @@ class AudioManager {
     this.streamingTextBump = null;
     this.streamingTextDebounce = null;
     this.cachedMicDeviceId = null;
+    this._cachedMicDeviceExpiresAt = null;
     this.rejectedMicDeviceId = null;
+    this._rejectedMicExpiresAt = 0;
     this.persistentAudioContext = null;
     this.workletModuleLoaded = false;
     this.workletBlobUrl = null;
@@ -1782,6 +1790,39 @@ class AudioManager {
     return STREAMING_PROVIDERS[name] ? name : defaultStreamingProviderName("dictation");
   }
 
+  _clearCachedMicDevice() {
+    this.cachedMicDeviceId = null;
+    this._cachedMicDeviceExpiresAt = null;
+  }
+
+  _clearRejectedMicDevice() {
+    this.rejectedMicDeviceId = null;
+    this._rejectedMicExpiresAt = 0;
+  }
+
+  _getActiveRejectedMicDeviceId() {
+    if (!this.rejectedMicDeviceId) return null;
+    if (this._rejectedMicExpiresAt > 0 && Date.now() >= this._rejectedMicExpiresAt) {
+      this._clearRejectedMicDevice();
+      return null;
+    }
+    return this.rejectedMicDeviceId;
+  }
+
+  _rejectMicDevice(deviceId) {
+    if (!deviceId) return;
+    this.rejectedMicDeviceId = deviceId;
+    this._rejectedMicExpiresAt = Date.now() + REJECTED_MIC_COOLDOWN_MS;
+    logger.warn(
+      "Temporarily bypassing silent microphone; falling back to system default",
+      {
+        deviceId: deviceId.slice(0, 20) + "...",
+        cooldownMs: REJECTED_MIC_COOLDOWN_MS,
+      },
+      "audio"
+    );
+  }
+
   async getAudioConstraints(
     forceDefaultMic = false,
     refreshSystemDefault = false,
@@ -1789,12 +1830,16 @@ class AudioManager {
   ) {
     const settings = getSettings();
     const noProcessing = TRANSCRIPTION_AUDIO_CONSTRAINTS;
+    const rejectedMicDeviceId = this._getActiveRejectedMicDeviceId();
+    const cachedMicFresh =
+      Boolean(this.cachedMicDeviceId) &&
+      (this._cachedMicDeviceExpiresAt === null || Date.now() < this._cachedMicDeviceExpiresAt);
 
     if (
       !forceDefaultMic &&
       !refreshSystemDefault &&
-      this.cachedMicDeviceId &&
-      this.cachedMicDeviceId !== this.rejectedMicDeviceId
+      cachedMicFresh &&
+      this.cachedMicDeviceId !== rejectedMicDeviceId
     ) {
       return {
         audio: { deviceId: { exact: this.cachedMicDeviceId }, ...noProcessing },
@@ -1810,9 +1855,11 @@ class AudioManager {
       });
       const deviceId = resolution.device?.deviceId;
 
-      if (deviceId && deviceId !== this.rejectedMicDeviceId) {
+      if (deviceId && deviceId !== rejectedMicDeviceId) {
         if (isCacheableMicrophoneResolution(resolution)) {
           this.cachedMicDeviceId = deviceId;
+          this._cachedMicDeviceExpiresAt =
+            resolution.mode === "system" ? Date.now() + SYSTEM_MIC_CACHE_TTL_MS : null;
         }
         logger.debug(
           "Resolved microphone input",
@@ -1826,11 +1873,23 @@ class AudioManager {
         return { audio: { deviceId: { exact: deviceId }, ...noProcessing } };
       }
 
-      logger.debug(
-        "Microphone selection could not be pinned; using browser fallback",
-        { mode: resolution.mode, status: resolution.status },
-        "audio"
-      );
+      if (deviceId && deviceId === rejectedMicDeviceId) {
+        logger.warn(
+          "Selected microphone is in temporary silent-device cooldown; using browser fallback",
+          {
+            mode: resolution.mode,
+            label: resolution.device.label,
+            remainingMs: Math.max(0, this._rejectedMicExpiresAt - Date.now()),
+          },
+          "audio"
+        );
+      } else {
+        logger.debug(
+          "Microphone selection could not be pinned; using browser fallback",
+          { mode: resolution.mode, status: resolution.status },
+          "audio"
+        );
+      }
     } catch (error) {
       logger.debug(
         "Failed to resolve microphone selection; using browser fallback",
@@ -1843,12 +1902,19 @@ class AudioManager {
   }
 
   async cacheMicrophoneDeviceId() {
-    if (this.cachedMicDeviceId) return; // Already cached
+    if (
+      this.cachedMicDeviceId &&
+      (this._cachedMicDeviceExpiresAt === null || Date.now() < this._cachedMicDeviceExpiresAt)
+    ) {
+      return; // Already cached
+    }
 
     try {
       const resolution = await resolvePreferredMicrophone({ settings: getSettings() });
       if (isCacheableMicrophoneResolution(resolution)) {
         this.cachedMicDeviceId = resolution.device.deviceId;
+        this._cachedMicDeviceExpiresAt =
+          resolution.mode === "system" ? Date.now() + SYSTEM_MIC_CACHE_TTL_MS : null;
         logger.debug(
           "Microphone device ID pre-cached",
           { mode: resolution.mode, status: resolution.status },
@@ -2090,13 +2156,13 @@ class AudioManager {
   }
 
   // Recovers a dead/muted capture: retries the same device, then hops to the OS default,
-  // remembering a silent pinned device for the session. Throws MicUnusableError when no
+  // temporarily bypassing a silent pinned device. Throws MicUnusableError when no
   // input delivers audio. See #1152.
   async acquireHealthyMicStream(rawStream, constraints) {
     const pinnedMicDeviceId = constraints.audio?.deviceId?.exact ?? null;
     let fallbackMicUnusable = false;
     // Keep verifying after a rejection too, otherwise a muted default records silence unnoticed.
-    const verifyMic = pinnedMicDeviceId !== null || this.rejectedMicDeviceId !== null;
+    const verifyMic = pinnedMicDeviceId !== null || this._getActiveRejectedMicDeviceId() !== null;
     const retryConstraints = async (forceDefault = false) => {
       const next = await this.getAudioConstraints(forceDefault);
       this._throwIfDisposed();
@@ -2105,7 +2171,7 @@ class AudioManager {
     const stream = await reacquireIfDead(
       rawStream,
       () => {
-        this.cachedMicDeviceId = null;
+        this._clearCachedMicDevice();
         return retryConstraints();
       },
       logger,
@@ -2113,7 +2179,7 @@ class AudioManager {
         ? {
             getConstraints: () => retryConstraints(true),
             onDeviceRejected: () => {
-              if (pinnedMicDeviceId) this.rejectedMicDeviceId = pinnedMicDeviceId;
+              this._rejectMicDevice(pinnedMicDeviceId);
             },
             onFallbackUnusable: () => {
               fallbackMicUnusable = true;
@@ -2134,11 +2200,13 @@ class AudioManager {
 
   async startRecording(
     forceDefaultMic = false,
-    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
+    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES),
+    { retriedResolution = false } = {}
   ) {
     let prepared = null;
     let preparedAdopted = false;
     let freshTap = null;
+    let constraints = null;
     if (this._disposed) return false;
     this._startInProgress = true;
     try {
@@ -2165,9 +2233,8 @@ class AudioManager {
       )
         return false;
       const startRequestedAt = performance.now();
-      prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();
-      const constraints =
-        prepared?.constraints ?? (await this.getAudioConstraints(forceDefaultMic));
+      prepared = forceDefaultMic || retriedResolution ? null : await this.preparedMicCapture.take();
+      constraints = prepared?.constraints ?? (await this.getAudioConstraints(forceDefaultMic));
       // Without a prepared capture the tap starts here, before the mic opens.
       freshTap = prepared ? null : this._startPcmTap();
       const micStream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
@@ -2345,11 +2412,26 @@ class AudioManager {
       // (and possibly a pre-roll recorder); release it before any retry.
       freshTap?.close();
       if (prepared && !preparedAdopted) this._disposePrepared(prepared);
-      if (isStaleDeviceError(error) && !forceDefaultMic) {
-        // Pinned mic is gone (Chromium rotates IDs / device unplugged). Retry once on the default mic. See #900.
+      const attemptedDeviceId = constraints?.audio?.deviceId?.exact ?? null;
+      if (
+        isStaleDeviceError(error) &&
+        !forceDefaultMic &&
+        attemptedDeviceId &&
+        attemptedDeviceId !== "default"
+      ) {
+        this._clearCachedMicDevice();
+        if (!retriedResolution) {
+          // Pinned mic ID may have rotated; re-resolve by label before falling back to default.
+          logger.warn(
+            "Pinned microphone unavailable, re-resolving preferred microphone",
+            {},
+            "audio"
+          );
+          return this.startRecording(false, sameOwner, { retriedResolution: true });
+        }
+        // Preferred mic still unavailable after re-resolution. Retry once on the default mic. See #900.
         logger.warn("Pinned microphone unavailable, retrying on default mic", {}, "audio");
-        this.cachedMicDeviceId = null;
-        return this.startRecording(true, sameOwner);
+        return this.startRecording(true, sameOwner, { retriedResolution: true });
       }
 
       this._clearDictationTargetState();
@@ -6881,13 +6963,15 @@ class AudioManager {
 
   async startStreamingRecording(
     forceDefaultMic = false,
-    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
+    sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES),
+    { retriedResolution = false } = {}
   ) {
     let usedPreparedCapture = false;
     let sessionId = null;
     let providerName = null;
     let streamingPreviewOpened = false;
     let startWasCancelled = () => false;
+    let constraints = null;
     if (this._disposed) return false;
     this._startInProgress = true;
     try {
@@ -6982,7 +7066,8 @@ class AudioManager {
       this._assemblyAiAudioQueue = assemblyAiAudioQueue;
 
       const t0 = performance.now();
-      const prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();
+      const prepared =
+        forceDefaultMic || retriedResolution ? null : await this.preparedMicCapture.take();
       // Prepared while batch mode was expected; keep the stream, drop the pre-roll
       // (the streaming transcript comes from the PCM worklet, not these chunks).
       discardPreRoll(prepared);
@@ -6993,8 +7078,7 @@ class AudioManager {
         this._settleStreamingStart();
         return false;
       }
-      const constraints =
-        prepared?.constraints ?? (await this.getAudioConstraints(forceDefaultMic));
+      constraints = prepared?.constraints ?? (await this.getAudioConstraints(forceDefaultMic));
       const tConstraints = performance.now();
 
       // 1. Get mic stream (can take 10-15s on a cold driver — unless a prepared
@@ -7435,19 +7519,35 @@ class AudioManager {
         else await this.cleanupStreaming();
         return false;
       }
-      if (isStaleDeviceError(error) && !forceDefaultMic && !stopRequested) {
-        // Pinned mic is gone (Chromium rotates IDs / device unplugged). Retry once on the default mic. See #900.
+      const attemptedDeviceId = constraints?.audio?.deviceId?.exact ?? null;
+      if (
+        isStaleDeviceError(error) &&
+        !forceDefaultMic &&
+        !stopRequested &&
+        attemptedDeviceId &&
+        attemptedDeviceId !== "default"
+      ) {
+        this._clearCachedMicDevice();
+        await this.cleanupStreaming();
+        this.isRecording = false;
+        this.recordingStartTime = null;
+        this.onStateChange?.({ isRecording: false, isProcessing: false, isStreaming: false });
+        if (!retriedResolution) {
+          // Pinned mic ID may have rotated; re-resolve by label before falling back to default.
+          logger.warn(
+            "Pinned microphone unavailable, re-resolving preferred microphone for streaming",
+            {},
+            "streaming"
+          );
+          return this.startStreamingRecording(false, sameOwner, { retriedResolution: true });
+        }
+        // Preferred mic still unavailable after re-resolution. Retry once on the default mic. See #900.
         logger.warn(
           "Pinned microphone unavailable, retrying streaming on default mic",
           {},
           "streaming"
         );
-        this.cachedMicDeviceId = null;
-        await this.cleanupStreaming();
-        this.isRecording = false;
-        this.recordingStartTime = null;
-        this.onStateChange?.({ isRecording: false, isProcessing: false, isStreaming: false });
-        return this.startStreamingRecording(true, sameOwner);
+        return this.startStreamingRecording(true, sameOwner, { retriedResolution: true });
       }
 
       logger.error(
@@ -9006,5 +9106,5 @@ class AudioManager {
   }
 }
 
-export { resolveReasoningRoute };
+export { resolveReasoningRoute, REJECTED_MIC_COOLDOWN_MS, SYSTEM_MIC_CACHE_TTL_MS };
 export default AudioManager;

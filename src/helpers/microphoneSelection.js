@@ -1,7 +1,11 @@
 import { isBuiltInMicrophone } from "../utils/audioDeviceUtils";
-import { CHROMIUM_ALIAS_DEVICE_IDS, resolveMicDeviceSelection } from "./micDeviceSelection";
+import {
+  CHROMIUM_ALIAS_DEVICE_IDS,
+  normalizeMicrophoneLabel,
+  resolveMicDeviceSelection,
+} from "./micDeviceSelection";
 
-export { CHROMIUM_ALIAS_DEVICE_IDS };
+export { CHROMIUM_ALIAS_DEVICE_IDS, normalizeMicrophoneLabel };
 
 export const MICROPHONE_SELECTION_MODES = ["system", "built-in", "specific"];
 
@@ -32,16 +36,6 @@ export function getMicrophoneSelectionMode(settings = {}) {
   }
   if (settings.preferBuiltInMic) return "built-in";
   return hasSpecificDevice ? "specific" : "system";
-}
-
-export function normalizeMicrophoneLabel(label = "") {
-  return String(label)
-    .normalize("NFKC")
-    .replace(/^\s*(?:default|communications)\s*-\s*/i, "")
-    .replace(/\s*\((?:built[ -]?in|default|bluetooth)\)\s*$/i, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLocaleLowerCase();
 }
 
 function comparableLabel(label) {

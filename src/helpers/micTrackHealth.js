@@ -1,4 +1,4 @@
-const TRACK_READY_TIMEOUT_MS = 600;
+export const TRACK_READY_TIMEOUT_MS = 1500;
 
 // Waits until a capture track is actually delivering audio (wake-after-idle re-acquire).
 // After the OS suspends the input during idle, getUserMedia can hand back a track that

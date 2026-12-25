@@ -150,6 +150,13 @@ class WindowManager {
     this._pendingMeetingNoteNavigation = null;
     this._pendingNoteNavigation = null;
 
+    // Toggling the macOS Dock icon switches NSApplicationActivationPolicy
+    // between Regular and Accessory, which can drop Spaces membership on
+    // floating panels; re-apply mainWindow Spaces flags whenever it changes.
+    this._unsubscribeDockVisibility = dockManager.onVisibilityChange?.(() => {
+      this.enforceMainWindowOnTop({ refreshWorkspaces: true });
+    });
+
     app.on("before-quit", () => {
       if (isSavingBeforeQuit()) return;
       this.isQuitting = true;
@@ -2149,11 +2156,24 @@ class WindowManager {
       this.mainWindow.restore();
     }
     if (!this.mainWindow.isVisible()) {
+      if (process.platform === "darwin") {
+        // Re-assert Spaces membership before ordering the panel in so AppKit
+        // doesn't surface it on the Space it previously belonged to.
+        this.enforceMainWindowOnTop({ refreshWorkspaces: true });
+      }
       if (typeof this.mainWindow.showInactive === "function") {
         this.mainWindow.showInactive();
       } else {
         this.mainWindow.show();
       }
+      if (process.platform === "darwin") {
+        this.mainWindow.moveTop?.();
+      }
+    } else if (process.platform === "darwin") {
+      // Desktop Spaces on the same display share a display ID, so reposition
+      // exits early; re-assert Spaces membership and bring the panel to front.
+      this.enforceMainWindowOnTop({ refreshWorkspaces: true });
+      this.mainWindow.moveTop?.();
     }
     if (focus) {
       this.mainWindow.focus();
@@ -2517,9 +2537,9 @@ class WindowManager {
     });
   }
 
-  enforceMainWindowOnTop() {
+  enforceMainWindowOnTop(options) {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      WindowPositionUtil.setupAlwaysOnTop(this.mainWindow);
+      WindowPositionUtil.setupAlwaysOnTop(this.mainWindow, options);
     }
   }
 
