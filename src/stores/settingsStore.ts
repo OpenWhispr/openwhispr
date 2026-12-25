@@ -9,6 +9,7 @@ import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.j
 import { create } from "zustand";
 import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { resolveGeminiTranscriptionMode, type GeminiTranscriptionMode } from "../utils/gemini.js";
+import { clampUploadChunkSeconds, DEFAULT_UPLOAD_CHUNK_SECONDS } from "../utils/audioContainer";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
 import { selectUiLanguage } from "../locales/uiLanguageRuntime";
@@ -691,6 +692,8 @@ const BOOLEAN_SETTINGS = new Set([
   "customTranscriptionConvertToWav",
   "uploadRemoteTranscriptionConvertToWav",
   "uploadCustomTranscriptionConvertToWav",
+  "uploadRemoteTranscriptionChunkingEnabled",
+  "uploadCustomTranscriptionChunkingEnabled",
 ]);
 
 const ARRAY_SETTINGS = new Set([
@@ -713,6 +716,8 @@ const NUMERIC_SETTINGS = new Set([
   "whisperVadMaxSpeechDurationS",
   "whisperVadSpeechPadMs",
   "whisperVadSamplesOverlap",
+  "uploadRemoteTranscriptionChunkSeconds",
+  "uploadCustomTranscriptionChunkSeconds",
 ]);
 
 const WHISPER_VAD_DEFAULTS = whisperVadConstants.DEFAULTS;
@@ -1434,6 +1439,10 @@ export interface SettingsState
   uploadRemoteTranscriptionModel: string;
   uploadRemoteTranscriptionConvertToWav: boolean;
   uploadCustomTranscriptionConvertToWav: boolean;
+  uploadRemoteTranscriptionChunkingEnabled: boolean;
+  uploadRemoteTranscriptionChunkSeconds: number;
+  uploadCustomTranscriptionChunkingEnabled: boolean;
+  uploadCustomTranscriptionChunkSeconds: number;
 
   /** Last model used per scope+provider (`"<context>:<providerId>"`), so switching providers restores it. */
   transcriptionModelByProvider: Record<string, string>;
@@ -1582,6 +1591,10 @@ export interface SettingsState
   setUploadRemoteTranscriptionModel: (value: string) => void;
   setUploadRemoteTranscriptionConvertToWav: (value: boolean) => void;
   setUploadCustomTranscriptionConvertToWav: (value: boolean) => void;
+  setUploadRemoteTranscriptionChunkingEnabled: (value: boolean) => void;
+  setUploadRemoteTranscriptionChunkSeconds: (seconds: number) => void;
+  setUploadCustomTranscriptionChunkingEnabled: (value: boolean) => void;
+  setUploadCustomTranscriptionChunkSeconds: (seconds: number) => void;
 
   setNoteFormattingMode: (mode: InferenceMode) => void;
   setNoteFormattingProvider: (value: string) => void;
@@ -2407,6 +2420,20 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     false
   ),
   uploadCustomTranscriptionConvertToWav: readBoolean("uploadCustomTranscriptionConvertToWav", true),
+  uploadRemoteTranscriptionChunkingEnabled: readBoolean(
+    "uploadRemoteTranscriptionChunkingEnabled",
+    false
+  ),
+  uploadRemoteTranscriptionChunkSeconds: clampUploadChunkSeconds(
+    readNumber("uploadRemoteTranscriptionChunkSeconds", DEFAULT_UPLOAD_CHUNK_SECONDS)
+  ),
+  uploadCustomTranscriptionChunkingEnabled: readBoolean(
+    "uploadCustomTranscriptionChunkingEnabled",
+    false
+  ),
+  uploadCustomTranscriptionChunkSeconds: clampUploadChunkSeconds(
+    readNumber("uploadCustomTranscriptionChunkSeconds", DEFAULT_UPLOAD_CHUNK_SECONDS)
+  ),
 
   noteFormattingMode: (() => {
     const v = readString("noteFormattingMode", "openwhispr");
@@ -2524,6 +2551,22 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setUploadCustomTranscriptionConvertToWav: createBooleanSetter(
     "uploadCustomTranscriptionConvertToWav"
   ),
+  setUploadRemoteTranscriptionChunkingEnabled: createBooleanSetter(
+    "uploadRemoteTranscriptionChunkingEnabled"
+  ),
+  setUploadRemoteTranscriptionChunkSeconds: (value: number) => {
+    const clamped = clampUploadChunkSeconds(value);
+    if (isBrowser) localStorage.setItem("uploadRemoteTranscriptionChunkSeconds", String(clamped));
+    useSettingsStore.setState({ uploadRemoteTranscriptionChunkSeconds: clamped });
+  },
+  setUploadCustomTranscriptionChunkingEnabled: createBooleanSetter(
+    "uploadCustomTranscriptionChunkingEnabled"
+  ),
+  setUploadCustomTranscriptionChunkSeconds: (value: number) => {
+    const clamped = clampUploadChunkSeconds(value);
+    if (isBrowser) localStorage.setItem("uploadCustomTranscriptionChunkSeconds", String(clamped));
+    useSettingsStore.setState({ uploadCustomTranscriptionChunkSeconds: clamped });
+  },
 
   setNoteFormattingMode: createStringSetter("noteFormattingMode") as (mode: InferenceMode) => void,
   setNoteFormattingProvider: createStringSetter("noteFormattingProvider"),
@@ -3745,6 +3788,10 @@ export interface ResolvedUploadTranscription {
   remoteTranscriptionModel: string;
   remoteTranscriptionConvertToWav: boolean;
   customTranscriptionConvertToWav: boolean;
+  remoteTranscriptionChunkingEnabled: boolean;
+  remoteTranscriptionChunkSeconds: number;
+  customTranscriptionChunkingEnabled: boolean;
+  customTranscriptionChunkSeconds: number;
 }
 
 // Audio upload is batch (not streaming), so unset values fall back to the base
@@ -3787,6 +3834,10 @@ export const selectResolvedUploadTranscription = (
     remoteTranscriptionModel: state.uploadRemoteTranscriptionModel,
     remoteTranscriptionConvertToWav: state.uploadRemoteTranscriptionConvertToWav,
     customTranscriptionConvertToWav: state.uploadCustomTranscriptionConvertToWav,
+    remoteTranscriptionChunkingEnabled: state.uploadRemoteTranscriptionChunkingEnabled,
+    remoteTranscriptionChunkSeconds: state.uploadRemoteTranscriptionChunkSeconds,
+    customTranscriptionChunkingEnabled: state.uploadCustomTranscriptionChunkingEnabled,
+    customTranscriptionChunkSeconds: state.uploadCustomTranscriptionChunkSeconds,
   };
 };
 
@@ -4996,6 +5047,11 @@ export async function initializeSettings(): Promise<void> {
         value = snapMicWarmHold(parsed);
       } else if (key === "meetingMicChannel") {
         value = snapMeetingMicChannel(parsed);
+      } else if (
+        key === "uploadRemoteTranscriptionChunkSeconds" ||
+        key === "uploadCustomTranscriptionChunkSeconds"
+      ) {
+        value = clampUploadChunkSeconds(parsed);
       } else {
         value = parsed;
       }

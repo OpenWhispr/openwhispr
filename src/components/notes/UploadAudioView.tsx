@@ -108,6 +108,7 @@ import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore"
 import { isManagedTranscriptionActive } from "../../services/managedTranscription";
 import { UploadCompleteWarnings, UploadModelSettingsButton } from "./UploadAudioFeedback";
 import { isSupportedUploadFile, uploadFileUrlPattern } from "../../utils/uploadAudioFormats";
+import { shouldChunkHttpBatchUpload } from "../../utils/audioContainer";
 
 type UploadState = "idle" | "selected" | "downloading" | "transcribing" | "complete" | "error";
 
@@ -362,6 +363,10 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     remoteTranscriptionModel,
     remoteTranscriptionConvertToWav,
     customTranscriptionConvertToWav,
+    remoteTranscriptionChunkingEnabled,
+    remoteTranscriptionChunkSeconds,
+    customTranscriptionChunkingEnabled,
+    customTranscriptionChunkSeconds,
   } = useSettingsStore(
     useShallow((settings) =>
       selectResolvedUploadTranscription(selectPolicyEffectiveSettings(settings, policyState))
@@ -431,7 +436,13 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const uploadInPieces =
     useLocalWhisper ||
     (!!byokRoute &&
-      ((!isSelfHosted && cloudTranscriptionProvider === "sarvam") || uploadsInChunks(byokRoute)));
+      ((!isSelfHosted && cloudTranscriptionProvider === "sarvam") ||
+        uploadsInChunks(byokRoute) ||
+        ((byokRoute.transport === "http-batch" || byokRoute.transport === "proxied") &&
+          shouldChunkHttpBatchUpload(byokRoute.provider, {
+            remoteTranscriptionChunkingEnabled,
+            customTranscriptionChunkingEnabled,
+          }))));
   // Managed audio never reaches the saved personal provider, so its diarize notes don't apply.
   const byokDiarizeProvider =
     isByok && !managedActive && !isSelfHosted ? cloudTranscriptionProvider : null;
@@ -688,6 +699,10 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     remoteTranscriptionModel,
     remoteTranscriptionConvertToWav,
     customTranscriptionConvertToWav,
+    remoteTranscriptionChunkingEnabled,
+    remoteTranscriptionChunkSeconds,
+    customTranscriptionChunkingEnabled,
+    customTranscriptionChunkSeconds,
   });
 
   // The speaker count caps the local diarizer, which a provider that labels speakers replaces.

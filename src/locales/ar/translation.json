@@ -7858,6 +7858,12 @@
     "convertToWav": {
       "title": "تحويل الصوت إلى WAV (16 كيلوهرتز أحادي)",
       "description": "إعادة ترميز الصوت غير WAV/MP3/FLAC قبل الرفع لنقاط النهاية التي ترفض WebM/Opus أو الحاويات الأخرى."
+    },
+    "uploadChunking": {
+      "title": "تقسيم الصوت الطويل إلى مقاطع",
+      "description": "رفع التسجيلات جزءًا تلو الآخر للخوادم ذات حدود المدة لكل طلب (مثل llama-server).",
+      "secondsLabel": "مدة المقطع",
+      "secondsHint": "{{min}}–{{max}} ثانية لكل طلب"
     }
   },
   "cleanupPrompt": "التنظيف",
