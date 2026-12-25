@@ -68,11 +68,12 @@ export interface UserConfig {
   keyboardDirectPauseAudio?: boolean;
   // The keyboard's typing help (src/lib/keyboardTypingSync.ts), apart from the dictation language.
   // Unset or null follows the device's languages / the typing language; haptics and word
-  // suggestions default on.
+  // suggestions default on, and left-handed mode defaults off.
   keyboardTypingLanguage?: KeyboardTypingLanguage | null;
   keyboardTypingLayout?: KeyboardTypingLayout | null;
   keyboardHapticsEnabled?: boolean;
   keyboardSuggestionsEnabled?: boolean;
+  keyboardLeftHandedMode?: boolean;
   // Apple Foundation Models local generation for notes. Default on; users can
   // disable it from AI Models.
   appleLocalIntelligenceEnabled?: boolean;

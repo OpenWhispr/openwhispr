@@ -1,4 +1,4 @@
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import type { KeyboardTypingLanguage, KeyboardTypingLayout, UserConfig } from '@/types';
 import { useConfigStore } from '@/store/useConfigStore';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
@@ -6,15 +6,17 @@ import { AppGroupStorage } from '../../modules/app-group-storage/src';
 /**
  * What the keyboard reads from the App Group for typing (not dictation). Keep the keys and
  * values in step with the Swift keyboard in plugins/keyboard-extension/ios. A missing language
- * follows the device's preferred languages, a missing layout follows the language, and missing
- * haptics and word suggestions are on. The keyboard also writes the language and layout when the
- * user switches them there, so those two are read back before they are mirrored out.
+ * follows the device's preferred languages, a missing layout follows the language, haptics and
+ * word suggestions default on, and left-handed mode defaults off. The keyboard also writes the
+ * language and layout when the user switches them there, so those two are read back before they
+ * are mirrored out.
  */
 export const KEYBOARD_TYPING_KEYS = {
   LANGUAGE: 'keyboard_typing_language',
   LAYOUT: 'keyboard_typing_layout',
   HAPTICS_ENABLED: 'keyboard_haptics_enabled',
   SUGGESTIONS_ENABLED: 'keyboard_suggestions_enabled',
+  LEFT_HANDED_MODE: 'keyboard_left_handed_mode',
   LEARNED_WORDS_CLEARED_AT_MS: 'keyboard_learned_words_cleared_at_ms',
 } as const;
 
@@ -70,6 +72,21 @@ export function keyboardSuggestionsEnabled(config: UserConfig | null): boolean {
   return config?.keyboardSuggestionsEnabled ?? true;
 }
 
+/**
+ * Left-handed mode requires a native build whose keyboard extension reads
+ * `keyboard_left_handed_mode` (an OTA update can land on an older build that doesn't).
+ */
+export function keyboardLeftHandedModeSupported(): boolean {
+  return Platform.OS === 'ios' && AppGroupStorage.supportsKeyboardLeftHandedMode;
+}
+
+export function keyboardLeftHandedMode(config: UserConfig | null): boolean {
+  return config?.keyboardLeftHandedMode ?? false;
+}
+
+let reconcilingCount = 0;
+let pendingWriteCount = 0;
+
 function writeOrRemove(key: string, value: string | null): void {
   if (value === null) AppGroupStorage.removeItem(key);
   else AppGroupStorage.setItem(key, value);
@@ -87,40 +104,57 @@ function writeKeyboardTypingKeys(): void {
     KEYBOARD_TYPING_KEYS.SUGGESTIONS_ENABLED,
     keyboardSuggestionsEnabled(config) ? '1' : '0',
   );
+  AppGroupStorage.setItem(
+    KEYBOARD_TYPING_KEYS.LEFT_HANDED_MODE,
+    keyboardLeftHandedMode(config) ? '1' : '0',
+  );
+}
+
+// Saving config notifies subscribers (including an intermediate isLoading: true tick) before the
+// new value lands, which would otherwise overwrite an optimistic write or a keyboard-made change.
+function mirrorIfIdle(): void {
+  if (reconcilingCount === 0 && pendingWriteCount === 0) {
+    writeKeyboardTypingKeys();
+  }
+}
+
+function persistTypingUpdate(updates: Partial<UserConfig>): void {
+  pendingWriteCount += 1;
+  useConfigStore
+    .getState()
+    .updateConfig(updates)
+    .catch(() => {})
+    .finally(() => {
+      pendingWriteCount = Math.max(0, pendingWriteCount - 1);
+      mirrorIfIdle();
+    });
 }
 
 // The setters write the App Group key at once, so the keyboard has the choice without waiting
 // on config persistence (as setKeyboardTone does).
 export function setKeyboardTypingLanguage(language: KeyboardTypingLanguage | null): void {
   writeOrRemove(KEYBOARD_TYPING_KEYS.LANGUAGE, language);
-  useConfigStore
-    .getState()
-    .updateConfig({ keyboardTypingLanguage: language })
-    .catch(() => {});
+  persistTypingUpdate({ keyboardTypingLanguage: language });
 }
 
 export function setKeyboardTypingLayout(layout: KeyboardTypingLayout | null): void {
   writeOrRemove(KEYBOARD_TYPING_KEYS.LAYOUT, layout);
-  useConfigStore
-    .getState()
-    .updateConfig({ keyboardTypingLayout: layout })
-    .catch(() => {});
+  persistTypingUpdate({ keyboardTypingLayout: layout });
 }
 
 export function setKeyboardHapticsEnabled(enabled: boolean): void {
   AppGroupStorage.setItem(KEYBOARD_TYPING_KEYS.HAPTICS_ENABLED, enabled ? '1' : '0');
-  useConfigStore
-    .getState()
-    .updateConfig({ keyboardHapticsEnabled: enabled })
-    .catch(() => {});
+  persistTypingUpdate({ keyboardHapticsEnabled: enabled });
 }
 
 export function setKeyboardSuggestionsEnabled(enabled: boolean): void {
   AppGroupStorage.setItem(KEYBOARD_TYPING_KEYS.SUGGESTIONS_ENABLED, enabled ? '1' : '0');
-  useConfigStore
-    .getState()
-    .updateConfig({ keyboardSuggestionsEnabled: enabled })
-    .catch(() => {});
+  persistTypingUpdate({ keyboardSuggestionsEnabled: enabled });
+}
+
+export function setKeyboardLeftHandedMode(enabled: boolean): void {
+  AppGroupStorage.setItem(KEYBOARD_TYPING_KEYS.LEFT_HANDED_MODE, enabled ? '1' : '0');
+  persistTypingUpdate({ keyboardLeftHandedMode: enabled });
 }
 
 /** The keyboard forgets every word it learned the next time it opens. */
@@ -132,8 +166,7 @@ export function clearKeyboardLearnedWords(): void {
 // shows it and the mirror doesn't undo it. A missing or invalid App Group value leaves config as the
 // source of truth.
 export async function reconcileKeyboardTypingFromAppGroup(): Promise<void> {
-  const wasReconciling = reconciling;
-  reconciling = true;
+  reconcilingCount += 1;
   try {
     const config = useConfigStore.getState().config;
     const language = knownValue(
@@ -151,25 +184,17 @@ export async function reconcileKeyboardTypingFromAppGroup(): Promise<void> {
     if (layout && layout !== keyboardTypingLayout(config)) updates.keyboardTypingLayout = layout;
     if (Object.keys(updates).length > 0) await useConfigStore.getState().updateConfig(updates);
   } finally {
-    reconciling = wasReconciling;
+    reconcilingCount = Math.max(0, reconcilingCount - 1);
   }
 }
 
-let reconciling = false;
-
-// Saving config notifies subscribers before the new value lands, which would write the old
-// language or layout over the keyboard's.
-function mirrorUnlessReconciling(): void {
-  if (!reconciling) writeKeyboardTypingKeys();
-}
-
 async function guardedReconcile(): Promise<void> {
-  reconciling = true;
+  reconcilingCount += 1;
   try {
     await reconcileKeyboardTypingFromAppGroup();
   } finally {
-    reconciling = false;
-    writeKeyboardTypingKeys();
+    reconcilingCount = Math.max(0, reconcilingCount - 1);
+    mirrorIfIdle();
   }
 }
 
@@ -181,7 +206,9 @@ async function guardedReconcile(): Promise<void> {
 export function startKeyboardTypingSync(): () => void {
   guardedReconcile().catch(() => {});
 
-  const unsubConfig = useConfigStore.subscribe(mirrorUnlessReconciling);
+  const unsubConfig = useConfigStore.subscribe((state, prevState) => {
+    if (state.config !== prevState.config) mirrorIfIdle();
+  });
   const appStateSub = AppState.addEventListener('change', (state) => {
     if (state === 'active') guardedReconcile().catch(() => {});
   });

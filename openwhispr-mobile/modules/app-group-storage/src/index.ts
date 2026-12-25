@@ -33,6 +33,7 @@ interface AppGroupStorageModule {
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
   supportsKeyboardDirectPauseAudio?: boolean;
   supportsKeyboardAppleCleanup?: boolean;
+  supportsKeyboardLeftHandedMode?: boolean;
 }
 
 export interface SpeechActivityAnalysis {
@@ -92,6 +93,7 @@ export const AppGroupStorage = {
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
   supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
+  supportsKeyboardLeftHandedMode: Boolean(NativeModule?.supportsKeyboardLeftHandedMode),
 
   setItem(key: string, value: string): boolean {
     if (!NativeModule) return false;
