@@ -12,6 +12,10 @@ private enum TestEnvironment {
   static var tablet = false
   /// A regular horizontal size class: iPad, or iPhone Duo's inner display on a phone idiom.
   static var regularWidth = false
+  /// The screen the keyboard is on: an iPhone SE's unless a test says otherwise, since the Mac
+  /// these tests run on has a screen no iPhone has. Nil, before the first reset, is the real one.
+  nonisolated static let phoneScreen = CGSize(width: 375, height: 667)
+  static var screen: CGSize?
   static var proxy = TestTextProxy()
   /// hasFullAccess: on, as Mac Catalyst reports it (off would cover the keys with the Full
   /// Access panel).
@@ -37,6 +41,19 @@ private enum TestEnvironment {
       MainActor.assumeIsolated { tablet ? .pad : .phone }
     }
     stub(UIDevice.self, #selector(getter: UIDevice.userInterfaceIdiom), idiomStub)
+    stub(UITraitCollection.self, #selector(getter: UITraitCollection.userInterfaceIdiom), idiomStub)
+    typealias BoundsGetter = @convention(c) (AnyObject, Selector) -> CGRect
+    let boundsSelector = #selector(getter: UIScreen.bounds)
+    let realBounds = unsafeBitCast(
+      method_getImplementation(class_getInstanceMethod(UIScreen.self, boundsSelector)!), to: BoundsGetter.self
+    )
+    let screenStub: @convention(block) (AnyObject) -> CGRect = { receiver in
+      if Thread.isMainThread, let size = MainActor.assumeIsolated({ screen }) {
+        return CGRect(origin: .zero, size: size)
+      }
+      return realBounds(receiver, boundsSelector)
+    }
+    stub(UIScreen.self, boundsSelector, screenStub)
     let fullAccessStub: @convention(block) (AnyObject) -> Bool = { _ in MainActor.assumeIsolated { fullAccess } }
     stub(UIInputViewController.self, #selector(getter: UIInputViewController.hasFullAccess), fullAccessStub)
   }
@@ -46,6 +63,7 @@ private enum TestEnvironment {
     landscape = false
     tablet = false
     regularWidth = false
+    screen = phoneScreen
     proxy = TestTextProxy()
     fullAccess = true
   }
@@ -290,7 +308,35 @@ private extension KeyboardViewController {
   var touchTestPadding: (side: CGFloat, bottom: CGFloat) {
     (metrics.sideMargin, metrics.bottomPadding)
   }
-  var touchTestIsLandscape: Bool { metrics == .landscape }
+  var touchTestIsLandscape: Bool { metrics.isLandscape }
+  /// Which of iPhone Duo's layouts the keyboard took, by name; nil on every other device.
+  var touchTestDuo: String? {
+    switch appliedLayoutInputs?.duo {
+    case .closedPortrait: return "closedPortrait"
+    case .closedLandscape: return "closedLandscape"
+    case .openPortrait: return "openPortrait"
+    case .openLandscape: return "openLandscape"
+    case nil: return nil
+    }
+  }
+  var touchTestSideKeys: (shift: KeyButton, delete: KeyButton, mode: KeyButton, globe: KeyButton, emoji: KeyButton, space: KeyButton) {
+    (shiftButton!, touchTestDeleteKey!, modeButton!, globeButton!, emojiButton!, spaceButton!)
+  }
+  var touchTestMicKey: KeyButton? { micButton }
+  func touchTestPressMicKey() { if let micButton { handleMicKeyDown(micButton) } }
+  func touchTestDragExitMicKey() { if let micButton { handleMicKeyDragExit(micButton) } }
+  func touchTestCancelMicKey() { if let micButton { handleMicKeyCancelled(micButton) } }
+  func touchTestLiftMicKey(with event: UIEvent? = nil) {
+    if let micButton { handleMicKeyTapped(micButton, forEvent: event) }
+  }
+  func touchTestTapMicKey(with event: UIEvent? = nil) {
+    guard let micButton else { return }
+    handleMicKeyDown(micButton)
+    handleMicKeyTapped(micButton, forEvent: event)
+  }
+  var touchTestFullAccessPanelGlobeHidden: Bool? { fullAccessPanelGlobeButton?.isHidden }
+  var touchTestFullAccessPanelDismissed: Bool { didDismissFullAccessPanel }
+  func touchTestCloseFullAccessPanel() { handleFullAccessPanelCloseTapped() }
   var touchTestIsTablet: Bool { metrics == .tablet }
   var touchTestLandscapeKeyHeight: CGFloat { KeyboardMetrics.landscape.keyHeight }
   var touchTestKeyboardHeight: CGFloat { metrics.keyboardHeight }
@@ -675,13 +721,47 @@ private enum KeyboardTouchTests {
     checkProductionLayout("landscape with globe", width: 667, globe: true, landscape: true, &checks)
     checkProductionLayout("iPad", width: 1024, tablet: true, &checks)
     checkProductionLayout("iPad floating", width: 320, tablet: true, &checks)
-    checkProductionLayout("iPhone Duo inner", width: 669, regularWidth: true, &checks)
+    // iPhone Duo: the keyboard's width on each screen, each way up.
+    let duoOuter = CGSize(width: 466, height: 678), duoOuterLandscape = CGSize(width: 678, height: 466)
+    let duoInner = CGSize(width: 669, height: 951), duoInnerLandscape = CGSize(width: 951, height: 669)
+    checkProductionLayout(
+      "iPhone Duo outer", width: 452, globe: true, screen: duoOuter, expectedDuo: "closedPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo outer", width: 452, page: .numbers, globe: true, screen: duoOuter, expectedDuo: "closedPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo outer", width: 452, page: .symbols, globe: true, screen: duoOuter, expectedDuo: "closedPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo outer landscape", width: 528, globe: true, landscape: true,
+      screen: duoOuterLandscape, expectedDuo: "closedLandscape", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo inner", width: 655, globe: true, regularWidth: true,
+      screen: duoInner, expectedDuo: "openPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo inner landscape", width: 801, globe: true, regularWidth: true,
+      screen: duoInnerLandscape, expectedDuo: "openLandscape", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo inner landscape", width: 801, page: .numbers, globe: true, regularWidth: true,
+      screen: duoInnerLandscape, expectedDuo: "openLandscape", &checks
+    )
+    checkDuoMatchesApple(&checks)
     let fieldTypes: [(UIKeyboardType, String)] = [(.URL, "URL"), (.emailAddress, "email"), (.webSearch, "web search"), (.twitter, "twitter")]
     for (type, name) in fieldTypes {
       let proxy = TestTextProxy()
       proxy.keyboardType = type
       checkProductionLayout("\(name) field", width: 402, proxy: proxy, &checks)
       checkProductionLayout("\(name) field landscape", width: 852, landscape: true, proxy: proxy, &checks)
+      if type == .URL || type == .emailAddress {
+        checkProductionLayout(
+          "iPhone Duo outer \(name) field", width: 452, globe: true, screen: duoOuter,
+          expectedDuo: "closedPortrait", proxy: proxy, &checks
+        )
+      }
     }
     // Return sits beside space, ".com" and "." in these.
     for (type, name) in [(UIKeyboardType.default, "text"), (.URL, "URL"), (.webSearch, "web search")] {
@@ -689,6 +769,7 @@ private enum KeyboardTouchTests {
     }
     checkFieldAwareKeys(&checks)
     checkLayoutChanges(&checks)
+    checkDuoMicKey(&checks)
     checkHostLayout(&checks)
     checkTyping(&checks)
     checkRollover(&checks)
@@ -867,12 +948,15 @@ private enum KeyboardTouchTests {
     landscape: Bool = false,
     tablet: Bool = false,
     regularWidth: Bool = false,
+    screen: CGSize = TestEnvironment.phoneScreen,
+    expectedDuo: String? = nil,
     proxy: TestTextProxy? = nil,
     prepare: (KeyboardViewController) -> Void = { _ in },
     _ checks: inout TouchChecks
   ) {
     TestEnvironment.reset()
     defer { TestEnvironment.reset() }
+    TestEnvironment.screen = screen
     TestEnvironment.globe = globe
     TestEnvironment.landscape = landscape
     TestEnvironment.tablet = tablet
@@ -881,9 +965,10 @@ private enum KeyboardTouchTests {
     let controller = KeyboardViewController.makeLaidOutKeyboard(width: width, page: page, prepare: prepare)
     let rows = controller.touchTestRows
     let layout = "\(Int(width)) pt \(name) \(page)"
+    let expectedLandscape = landscape || expectedDuo == "openLandscape"
     checks.check(
       "\(layout): landscape metrics exactly in landscape",
-      (controller.touchTestIsLandscape) == landscape
+      controller.touchTestIsLandscape == expectedLandscape && controller.touchTestDuo == expectedDuo
     )
 
     var keys = [KeyButton]()
@@ -942,7 +1027,7 @@ private enum KeyboardTouchTests {
     // Layout rounds a half-point margin (6.5pt) to the pixel grid: half a pixel either way.
     // These views have no screen, so a pixel is a whole point here.
     let rounding = 0.5 / max(root.contentScaleFactor, 1) + 0.01
-    if !landscape && !controller.touchTestIsTablet {
+    if !expectedLandscape && !controller.touchTestIsTablet {
       let pill = controller.uiTestPillFrame
       let gapBelow = rows.convert(rows.bounds, to: root).minY - pill.maxY
       checks.check(
@@ -1039,6 +1124,99 @@ private enum KeyboardTouchTests {
     checks.check("twitter 123: return", !twitterKeyboard.touchTestReturn.isHidden && shortcuts().isEmpty)
     twitterKeyboard.touchTestTapMode()
     checks.check("twitter back on letters: @ and # again", shortcuts() == ["@", "#"])
+  }
+
+  /// iPhone Duo: every key where Apple's keyboard has it, measured on the iOS 27.3 simulator at
+  /// 3x. Positions are from the screen's left edge and its bottom, so each case names the
+  /// insets iOS gives the keyboard view there.
+  @MainActor
+  static func checkDuoMatchesApple(_ checks: inout TouchChecks) {
+    struct Apple {
+      let name: String
+      let screen: CGSize
+      let regularWidth: Bool, landscape: Bool
+      let inset: (side: CGFloat, bottom: CGFloat)
+      let firstKey: CGFloat, key: CGFloat, pitch: CGFloat
+      let shift: CGFloat, returnKey: (x: CGFloat, width: CGFloat)
+      /// The top row's top and the bottom row's bottom, above the screen's bottom.
+      let rows: (top: CGFloat, bottom: CGFloat), keyHeight: CGFloat
+    }
+    let cases = [
+      Apple(
+        name: "outer", screen: CGSize(width: 466, height: 678), regularWidth: false, landscape: false,
+        inset: (7, 32), firstKey: 18.67, key: 37.5, pitch: 43.5, shift: 50.5, returnKey: (388.33, 59.33),
+        rows: (252, 39), keyHeight: 45
+      ),
+      Apple(
+        name: "outer landscape", screen: CGSize(width: 678, height: 466), regularWidth: false, landscape: true,
+        inset: (75, 16), firstKey: 82, key: 45.2, pitch: 52.1, shift: 60.67, returnKey: (525, 71),
+        rows: (180, 20), keyHeight: 33.33
+      ),
+      Apple(
+        name: "inner", screen: CGSize(width: 669, height: 951), regularWidth: true, landscape: false,
+        inset: (7, 32), firstKey: 18.67, key: 57.8, pitch: 63.67, shift: 76.67, returnKey: (560.67, 90),
+        rows: (267.33, 39), keyHeight: 48.83
+      ),
+      Apple(
+        name: "inner landscape", screen: CGSize(width: 951, height: 669), regularWidth: true, landscape: false,
+        inset: (75, 16), firstKey: 82, key: 72.4, pitch: 79.33, shift: 96.33, returnKey: (757, 112),
+        rows: (218, 20), keyHeight: 42.67
+      ),
+    ]
+    for apple in cases {
+      TestEnvironment.reset()
+      defer { TestEnvironment.reset() }
+      TestEnvironment.globe = true
+      TestEnvironment.regularWidth = apple.regularWidth
+      TestEnvironment.landscape = apple.landscape
+      TestEnvironment.screen = apple.screen
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: apple.screen.width - 2 * apple.inset.side)
+      let height = keyboard.view.bounds.height
+      func frame(_ key: UIView) -> CGRect {
+        key.convert(key.bounds, to: keyboard.view).offsetBy(dx: apple.inset.side, dy: 0)
+      }
+      func above(_ y: CGFloat) -> CGFloat { height - y + apple.inset.bottom }
+      // These views have no screen, so layout rounds to whole points, not to the 3x pixels measured.
+      func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= 1 }
+      let name = "iPhone Duo \(apple.name)"
+      let letters = keyboard.touchTestLetters.map(frame)
+      let side = keyboard.touchTestSideKeys
+      let q = letters[0], w = letters[1], e = letters[2], l = letters[18], m = letters[25]
+      checks.check(
+        "\(name): letters where Apple's are",
+        near(q.minX, apple.firstKey) && near(q.width, apple.key) && near(w.minX - q.minX, apple.pitch)
+          && near(letters[10].minX, apple.firstKey + apple.pitch / 2)
+          && near(letters[19].minX, apple.firstKey + apple.pitch * 1.5)
+      )
+      checks.check(
+        "\(name): rows where Apple's are",
+        near(above(q.minY), apple.rows.top) && near(above(frame(side.space).maxY), apple.rows.bottom)
+          && near(q.height, apple.keyHeight)
+      )
+      let shift = frame(side.shift), delete = frame(side.delete), returnKey = frame(keyboard.touchTestReturn)
+      checks.check(
+        "\(name): shift and delete as wide as Apple's",
+        near(shift.minX, apple.firstKey) && near(shift.width, apple.shift)
+          && near(delete.maxX, letters[9].maxX) && near(delete.width, apple.shift)
+      )
+      checks.check(
+        "\(name): 123, globe and emoji under Q, W and E",
+        near(frame(side.mode).minX, q.minX) && near(frame(side.mode).width, q.width)
+          && near(frame(side.globe).minX, w.minX) && near(frame(side.globe).width, w.width)
+          && near(frame(side.emoji).minX, e.minX) && near(frame(side.emoji).width, e.width)
+          && near(frame(side.space).minX, letters[3].minX)
+      )
+      let mic = keyboard.touchTestMicKey.map(frame) ?? .zero
+      checks.check(
+        "\(name): the mic key under M, space ending under N",
+        near(mic.minX, m.minX) && near(mic.width, m.width) && near(frame(side.space).maxX, letters[24].maxX)
+      )
+      checks.check(
+        "\(name): return where Apple's is",
+        near(returnKey.minX, apple.returnKey.x) && near(returnKey.width, apple.returnKey.width)
+          && near(returnKey.minX, l.minX) && near(returnKey.maxX, letters[9].maxX) && m.maxX < returnKey.minX
+      )
+    }
   }
 
   @MainActor
@@ -1192,45 +1370,301 @@ private enum KeyboardTouchTests {
     let floating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
     checks.check("floating iPad keyboard: phone metrics", !floating.touchTestIsTablet)
 
-    // iPhone Duo: a phone idiom whose inner display has iPad's size classes takes the iPad
-    // metrics; folded, the outer display is an ordinary phone.
+    // iPhone Duo: a phone that needs the globe key. Its inner display has iPad's size classes
+    // and its outer one is wider than any other iPhone; both take the Duo metrics.
     TestEnvironment.tablet = false
+    TestEnvironment.globe = true
     TestEnvironment.regularWidth = true
-    let duoInner = KeyboardViewController.makeLaidOutKeyboard(width: 669)
-    checks.check("iPhone Duo inner display: iPad metrics", duoInner.touchTestIsTablet && duoInner.touchTestKeyboardHeight == 309)
-    TestEnvironment.regularWidth = false
-    let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 466)
+    TestEnvironment.screen = CGSize(width: 669, height: 951)
+    let duoInner = KeyboardViewController.makeLaidOutKeyboard(width: 655)
     checks.check(
-      "iPhone Duo outer display: phone large metrics (280pt)",
-      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
-    )
-    // Live fold/unfold on an already-open keyboard: outer (466) -> inner upright (669) ->
-    // inner sideways (951, touch reach widens without rebuilding metrics) -> folded back (466).
-    TestEnvironment.regularWidth = true
-    layout(duoOuter, width: 669, height: duoOuter.view.bounds.height)
-    checks.check(
-      "iPhone Duo unfold (466 -> 669): switches to iPad metrics",
-      duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 309
-    )
-    layout(duoOuter, width: 951, height: duoOuter.view.bounds.height)
-    let sidewaysKeyWidth = duoOuter.touchTestLetters[0].bounds.width
-    checks.check(
-      "iPhone Duo inner sideways (951): stays iPad and updates touch reach",
-      duoOuter.touchTestIsTablet
-        && duoOuter.touchTestKeyboardHeight == 309
-        && abs(duoOuter.touchTestLetters[0].hitTestOutsets.left - sidewaysKeyWidth) < 0.5
+      "iPhone Duo inner display: Duo metrics, not iPad's",
+      !duoInner.touchTestIsTablet && duoInner.touchTestDuo == "openPortrait"
     )
     TestEnvironment.regularWidth = false
-    layout(duoOuter, width: 466, height: duoOuter.view.bounds.height)
+    TestEnvironment.screen = CGSize(width: 466, height: 678)
+    let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+    checks.check("iPhone Duo outer display: Duo metrics", duoOuter.touchTestDuo == "closedPortrait")
+    // Live fold/unfold on an already-open keyboard: outer (452) -> inner upright (655) ->
+    // inner sideways (801) -> folded back (452) -> outer sideways (528).
+    TestEnvironment.regularWidth = true
+    TestEnvironment.screen = CGSize(width: 669, height: 951)
+    layout(duoOuter, width: 655, height: duoOuter.view.bounds.height)
+    checks.check("iPhone Duo unfold (452 -> 655): the inner display's keys", duoOuter.touchTestDuo == "openPortrait")
+    layout(duoOuter, width: 801, height: duoOuter.view.bounds.height)
+    let duoSidewaysKeyWidth = duoOuter.touchTestLetters[0].bounds.width
     checks.check(
-      "iPhone Duo fold (951 -> 466): returns to phone large metrics",
-      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+      "iPhone Duo inner sideways (801): landscape keys and updated touch reach",
+      duoOuter.touchTestDuo == "openLandscape" && duoOuter.touchTestIsLandscape
+        && abs(duoSidewaysKeyWidth - 72.4) < 0.5
+        && abs(duoOuter.touchTestLetters[0].hitTestOutsets.left - duoSidewaysKeyWidth) < 0.5
     )
+    TestEnvironment.regularWidth = false
+    TestEnvironment.screen = CGSize(width: 466, height: 678)
+    layout(duoOuter, width: 452, height: duoOuter.view.bounds.height)
+    checks.check("iPhone Duo fold (801 -> 452): the outer display's keys", duoOuter.touchTestDuo == "closedPortrait")
+    TestEnvironment.landscape = true
+    TestEnvironment.screen = CGSize(width: 678, height: 466)
+    layout(duoOuter, width: 528, height: duoOuter.view.bounds.height)
+    checks.check("iPhone Duo outer sideways (528): landscape keys", duoOuter.touchTestDuo == "closedLandscape")
+    TestEnvironment.landscape = false
+    // A narrow/floating keyboard on Duo's regular × regular inner display does not take Duo inner metrics.
+    TestEnvironment.regularWidth = true
+    TestEnvironment.screen = CGSize(width: 669, height: 951)
+    let duoFloating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
+    checks.check("iPhone Duo narrow floating width: phone metrics, not openPortrait", duoFloating.touchTestDuo == nil && duoFloating.touchTestMicKey == nil)
+    // Late-settling needsInputModeSwitchKey on Duo switches from tablet/large to Duo and reveals the Full Access panel globe.
+    TestEnvironment.globe = false
+    TestEnvironment.fullAccess = false
+    let duoSettling = KeyboardViewController.makeLaidOutKeyboard(width: 655)
+    let globeHiddenBefore = duoSettling.touchTestFullAccessPanelGlobeHidden == true
+    TestEnvironment.globe = true
+    layout(duoSettling, width: 655, height: duoSettling.view.bounds.height)
+    checks.check(
+      "iPhone Duo late globe settling: switches to Duo, adds mic key, and shows Full Access globe",
+      globeHiddenBefore && duoSettling.touchTestFullAccessPanelGlobeHidden == false
+        && duoSettling.touchTestDuo == "openPortrait" && duoSettling.touchTestMicKey != nil
+    )
+    TestEnvironment.regularWidth = false
+    TestEnvironment.screen = CGSize(width: 466, height: 678)
+    // The mic key hides on field types with their own bottom-row keys, and reappears on Twitter 123/#+=.
+    TestEnvironment.fullAccess = true
+    for type: UIKeyboardType in [.URL, .emailAddress, .webSearch, .twitter] {
+      TestEnvironment.proxy = TestTextProxy()
+      TestEnvironment.proxy.keyboardType = type
+      let fieldBoard = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+      let hiddenOnLetters = fieldBoard.touchTestMicKey?.isHidden == true
+      if type == .twitter {
+        fieldBoard.touchTestTapMode()
+        let shownOnNumbers = fieldBoard.touchTestMicKey?.isHidden == false
+        checks.check("iPhone Duo twitter: mic key hides on letters and returns on 123", hiddenOnLetters && shownOnNumbers)
+      } else {
+        checks.check("iPhone Duo \(type.rawValue): mic key hides with emoji key", hiddenOnLetters)
+      }
+    }
+    TestEnvironment.proxy = TestTextProxy()
+    // The mic key is the pill under another finger: with Full Access off it asks for it.
+    TestEnvironment.fullAccess = false
+    let noAccess = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+    noAccess.touchTestCloseFullAccessPanel()
+    let panelClosed = noAccess.touchTestFullAccessPanelDismissed
+    noAccess.touchTestTapMicKey()
+    checks.check(
+      "iPhone Duo mic key: does what the pill does",
+      noAccess.touchTestMicKey != nil && noAccess.touchTestPillActions == ["handleFullAccessPillTapped"]
+        && panelClosed && !noAccess.touchTestFullAccessPanelDismissed
+    )
+    TestEnvironment.fullAccess = true
+    // A Home-button iPhone has the globe key too, and stays what it was, either way up.
+    TestEnvironment.screen = TestEnvironment.phoneScreen
+    let homeButton = KeyboardViewController.makeLaidOutKeyboard(width: 375)
+    TestEnvironment.landscape = true
+    let homeButtonLandscape = KeyboardViewController.makeLaidOutKeyboard(width: 667)
+    checks.check(
+      "iPhone SE with the globe key: never the Duo keys or its mic key",
+      homeButton.touchTestMicKey == nil && homeButton.touchTestDuo == nil && homeButtonLandscape.touchTestDuo == nil && homeButtonLandscape.touchTestIsLandscape
+    )
+    TestEnvironment.landscape = false
+    TestEnvironment.globe = false
+    // An iPad shows the globe key as well.
+    TestEnvironment.tablet = true
+    TestEnvironment.globe = true
+    let tabletWithGlobe = KeyboardViewController.makeLaidOutKeyboard(width: 1024)
+    checks.check("iPad with the globe key: iPad metrics", tabletWithGlobe.touchTestIsTablet && tabletWithGlobe.touchTestDuo == nil)
+    TestEnvironment.tablet = false
+    TestEnvironment.globe = false
     // A Pro Max in landscape is regular wide but compact high: still the phone landscape layout.
     TestEnvironment.regularWidth = true
     TestEnvironment.landscape = true
     let proMaxLandscape = KeyboardViewController.makeLaidOutKeyboard(width: 956)
     checks.check("Pro Max landscape: landscape metrics, not iPad", !proMaxLandscape.touchTestIsTablet && proMaxLandscape.touchTestIsLandscape)
+  }
+
+  /// iPhone Duo mic key: direct prewarm/cancel/tap, held dictation, handoff URLs, meeting guard
+  /// (including VoiceOver and no double click), busy disabled state, trackpad suppression, rollover.
+  @MainActor
+  static func checkDuoMicKey(_ checks: inout TouchChecks) {
+    TestEnvironment.reset()
+    defer { TestEnvironment.reset() }
+    final class FeedbackCounter: KeyFeedbackGenerating {
+      var clicks = 0
+      func click() { clicks += 1 }
+      func tap() {}
+      func tick() {}
+    }
+    func makeDuoBoard() -> (KeyboardViewController, FakeDirectDictation, FeedbackCounter, TestTextProxy) {
+      TestEnvironment.reset()
+      TestEnvironment.globe = true
+      TestEnvironment.screen = CGSize(width: 466, height: 678)
+      let proxy = TestTextProxy()
+      proxy.tracksText = true
+      TestEnvironment.proxy = proxy
+      let board = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+      let direct = FakeDirectDictation()
+      let feedback = FeedbackCounter()
+      board.touchTestSetFeedback(feedback)
+      board.touchTestUseDirect(direct)
+      board.touchTestRefreshPill()
+      return (board, direct, feedback, proxy)
+    }
+
+    // 1. Direct dictation: touchDown prewarms, dragExit cancels prewarm without blocking tap,
+    //    touchCancel cancels prewarm, touchUpInside starts recording.
+    do {
+      let (board, direct, _, _) = makeDuoBoard()
+      board.touchTestPressMicKey()
+      let prewarmed = direct.prepareCaptures == 1
+      board.touchTestCancelMicKey()
+      let cancelled = direct.cancelPreparedCaptures == 1
+      board.touchTestPressMicKey()
+      board.touchTestDragExitMicKey()
+      let cancelledOnDrag = direct.cancelPreparedCaptures == 2
+      board.touchTestLiftMicKey(with: TestTouchEvent())
+      checks.check(
+        "Duo mic key direct: prewarms on down, cancels on cancel/dragExit, starts on lift after drag-back",
+        prewarmed && cancelled && cancelledOnDrag && direct.starts == 1
+      )
+      direct.push(.idle)
+    }
+
+    // 2. Busy state ("Transcribing"): mic key dims (.notEnabled), plays 0 clicks, fires nothing.
+    do {
+      let (board, direct, feedback, _) = makeDuoBoard()
+      direct.push(.transcribing)
+      let disabledTrait = board.touchTestMicKey?.accessibilityTraits.contains(.notEnabled) == true
+      let clicksBefore = feedback.clicks
+      let startsBefore = direct.starts
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key busy: disabled during Transcribing with no click or action",
+        disabledTrait && feedback.clicks == clicksBefore && direct.starts == startsBefore
+      )
+      direct.push(.idle)
+    }
+
+    // 3. Held dictation: label reflects "Insert dictation", tap inserts held dictation.
+    do {
+      let (board, direct, _, _) = makeDuoBoard()
+      direct.hasHeldDictation = true
+      board.touchTestRefreshPill()
+      let label = board.touchTestMicKey?.accessibilityLabel
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key held dictation: announces and inserts held dictation",
+        label == "Insert dictation" && direct.heldInserts == 1
+      )
+      direct.hasHeldDictation = false
+    }
+
+    // 4. Handoff: opens dictation wake URL, refuses/noOpener shows Open OpenWhispr (including during Tap to open app).
+    do {
+      let (board, direct, _, _) = makeDuoBoard()
+      direct.canRecordHere = false
+      board.touchTestRefreshPill()
+      if #available(iOS 16.0, *) {
+        final class Opened { var urls = [URL]() }
+        let opened = Opened()
+        board.touchTestSetOpener(OpenURLAction { url in
+          opened.urls.append(url)
+          return .handled
+        })
+        board.touchTestTapMicKey()
+        checks.check(
+          "Duo mic key handoff: opens wake URL with intent=dictation",
+          opened.urls.count == 1 && opened.urls[0].absoluteString.contains("intent=dictation")
+        )
+        board.touchTestSetOpener(OpenURLAction { _ in .discarded })
+        board.touchTestTapMicKey()
+        checks.check(
+          "Duo mic key handoff refused: pill shows Open OpenWhispr",
+          board.touchTestPillTitle == "Open OpenWhispr"
+        )
+        // Refusal during "Tap to open app" issue state (isRecordButtonAtRest == false, pillOpensApp == true).
+        direct.push(.failed(.captureUnavailable))
+        board.touchTestTapMicKey()
+        checks.check(
+          "Duo mic key handoff refused during Tap to open app: pill shows Open OpenWhispr",
+          board.touchTestPillTitle == "Open OpenWhispr"
+        )
+      }
+      board.touchTestRefreshPill()
+      board.touchTestSetOpener(nil)
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key handoff without opener: pill shows Open OpenWhispr",
+        board.touchTestPillTitle == "Open OpenWhispr"
+      )
+    }
+
+    // 5. Meeting guard: physical tap plays exactly 1 click (no double click), and VoiceOver tap
+    //    without touchDown still blocks handoff openURLAction over an active meeting.
+    if let defaults = KeyboardHandoffProvider.shared.sharedDefaults() {
+      let leaseKey = MeetingCaptureLease.heartbeatKey
+      let savedLease = defaults.object(forKey: leaseKey)
+      defer {
+        if let savedLease { defaults.set(savedLease, forKey: leaseKey) }
+        else { defaults.removeObject(forKey: leaseKey) }
+        defaults.synchronize()
+      }
+      defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: leaseKey)
+      defaults.synchronize()
+      let (board, direct, feedback, _) = makeDuoBoard()
+      let clicksBefore = feedback.clicks
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key during meeting: single click and shows meeting hint",
+        feedback.clicks == clicksBefore + 1 && board.touchTestPillTitle == MeetingCaptureLease.unavailableHint
+      )
+
+      // Meeting starts after handoff pill was drawn; VoiceOver fires touchUpInside without touchDown.
+      defaults.removeObject(forKey: leaseKey)
+      defaults.synchronize()
+      direct.canRecordHere = false
+      board.touchTestRefreshPill()
+      if #available(iOS 16.0, *) {
+        final class Opened { var count = 0 }
+        let opened = Opened()
+        board.touchTestSetOpener(OpenURLAction { _ in opened.count += 1; return .handled })
+        defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: leaseKey)
+        defaults.synchronize()
+        let voClicksBefore = feedback.clicks
+        board.touchTestLiftMicKey(with: nil)
+        checks.check(
+          "Duo mic key VoiceOver during meeting: blocks handoff openURLAction with single click",
+          opened.count == 0 && feedback.clicks == voClicksBefore + 1
+            && board.touchTestPillTitle == MeetingCaptureLease.unavailableHint
+        )
+      }
+    }
+
+    // 6. Trackpad suppression: no prewarm, click, or start during trackpad or on lift after trackpad ends.
+    do {
+      let (board, direct, feedback, _) = makeDuoBoard()
+      board.viewWillAppear(false)
+      board.touchTestStartPendingSpaceWithTimer()
+      board.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+      let clicksBefore = feedback.clicks
+      board.touchTestPressMicKey()
+      board.touchTestLiftMicKey(with: TestTouchEvent())
+      board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: TrackpadGesture.holdThreshold + 0.1) }
+      board.touchTestLiftMicKey(with: TestTouchEvent())
+      checks.check(
+        "Duo mic key trackpad: suppressed during tracking and on lift after tracking ends",
+        direct.prepareCaptures == 0 && direct.starts == 0 && feedback.clicks == clicksBefore
+      )
+    }
+
+    // 7. Rollover: held letter into mic key flushes the letter before dictation starts.
+    do {
+      let (board, direct, _, proxy) = makeDuoBoard()
+      board.touchTestPressLetter(15) // h
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key rollover: flushes held letter before starting dictation",
+        proxy.documentContextBeforeInput?.lowercased() == "h" && direct.starts == 1
+      )
+      direct.push(.idle)
+    }
   }
 
   /// Shift, delete and quotes.

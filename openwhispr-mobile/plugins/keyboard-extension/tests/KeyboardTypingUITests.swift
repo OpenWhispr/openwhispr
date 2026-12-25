@@ -1861,6 +1861,56 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
       )
     }
 
+    // iPhone Duo: landscape and wide inner portrait add no portraitExtraHeight; closed portrait
+    // does, and emoji search disables the mic key so hidden-topBar actions cannot fire.
+    do {
+      let duoCases: [(String, CGSize, CGFloat, Bool, Bool, Bool)] = [
+        ("closedPortrait", CGSize(width: 466, height: 678), 452, false, false, true),
+        ("closedLandscape", CGSize(width: 678, height: 466), 528, false, true, false),
+        ("openPortrait", CGSize(width: 669, height: 951), 655, true, false, false),
+        ("openLandscape", CGSize(width: 951, height: 669), 801, true, false, false),
+      ]
+      for (name, screen, width, regularWidth, landscape, expectsExtra) in duoCases {
+        let (duoBoard, _, _) = makeTypingKeyboard(width: width) { _ in }
+        TestEnvironment.globe = true
+        TestEnvironment.regularWidth = regularWidth
+        TestEnvironment.landscape = landscape
+        TestEnvironment.screen = screen
+        defer {
+          TestEnvironment.globe = false
+          TestEnvironment.regularWidth = false
+          TestEnvironment.landscape = false
+          TestEnvironment.screen = TestEnvironment.phoneScreen
+        }
+        duoBoard.view.setNeedsLayout()
+        duoBoard.view.layoutIfNeeded()
+        let base = duoBoard.touchTestKeyboardHeight
+        duoBoard.uiTestTapEmojiKey()
+        let expected = base + (expectsExtra ? EmojiPanelView.portraitExtraHeight : 0)
+        checks.check(
+          "iPhone Duo \(name): emoji browsing height (\(duoBoard.touchTestHeightConstant ?? -1) vs \(expected))",
+          duoBoard.touchTestDuo == name && duoBoard.touchTestHeightConstant == expected
+        )
+        if name == "closedPortrait", let panel = duoBoard.uiTestEmojiPanel {
+          let direct = FakeDirectDictation()
+          direct.hasHeldDictation = true
+          duoBoard.touchTestUseDirect(direct)
+          duoBoard.touchTestRefreshPill()
+          duoBoard.emojiPanelDidTapSearch(panel)
+          let micDisabledInSearch = duoBoard.touchTestMicKey?.accessibilityTraits.contains(.notEnabled) == true
+          let insertsBefore = direct.heldInserts
+          duoBoard.touchTestTapMicKey()
+          let skippedInSearch = direct.heldInserts == insertsBefore
+          duoBoard.emojiPanelDidCancelSearch(panel)
+          let micEnabledAfterSearch = duoBoard.touchTestMicKey?.accessibilityTraits.contains(.notEnabled) == false
+          checks.check(
+            "iPhone Duo emoji search: mic key disables and ignores taps until search ends",
+            micDisabledInSearch && skippedInSearch && micEnabledAfterSearch
+          )
+        }
+      }
+    }
+
     let (url, _, _) = makeTypingKeyboard { $0.keyboardType = .URL }
     checks.check("URL field: no emoji key", url.uiTestEmojiKey?.isHidden == true)
   }
@@ -1996,6 +2046,9 @@ private enum KeyboardScreenshots {
 
   static func shot(device: Device, language: TypingLanguage, layout: KeyLayoutKind, dark: Bool, state: String) -> UIImage {
     TestEnvironment.reset()
+    #if targetEnvironment(simulator)
+    TestEnvironment.screen = nil
+    #endif
     TestEnvironment.globe = device.globe
     TestEnvironment.landscape = device.landscape
     let defaults = KeyboardTypingTestDefaults()
