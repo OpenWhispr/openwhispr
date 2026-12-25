@@ -117,7 +117,11 @@ jest.mock('@/hooks/useUsageLimitRecovery', () => ({
 }));
 jest.mock('@/hooks/useAppInit', () => ({ useAppInit: jest.fn() }));
 jest.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
-const mockUseAppReviewPrompt = jest.fn((_input: { busy: boolean; interrupted: boolean }) => false);
+const mockSkipReviewThisVisit = jest.fn();
+const mockUseAppReviewPrompt = jest.fn((_input: { busy: boolean; interrupted: boolean }) => ({
+  hideStarCard: false,
+  skipVisit: mockSkipReviewThisVisit,
+}));
 jest.mock('@/hooks/useAppReviewPrompt', () => ({
   useAppReviewPrompt: (input: { busy: boolean; interrupted: boolean }) =>
     mockUseAppReviewPrompt(input),
@@ -261,10 +265,10 @@ describe('HomeScreen rating prompt', () => {
     expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: false });
   });
 
-  it('waits while an upload runs', () => {
+  it('is ruled out while an upload runs', () => {
     mockFileProcessing = true;
     render(<HomeScreen />);
-    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: true, interrupted: false });
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
   });
 
   it('is ruled out by a keyboard handoff and by a paywall', () => {
@@ -484,6 +488,7 @@ describe('HomeScreen Dictation tab', () => {
       fireEvent.press(screen.getByTestId('home-upload-button'));
     });
     expect(mockPickAndTranscribeFile).toHaveBeenCalledTimes(1);
+    expect(mockSkipReviewThisVisit).toHaveBeenCalled();
   });
 
   it('says it is transcribing while a file uploads', () => {

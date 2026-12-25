@@ -289,6 +289,8 @@ export default function HomeScreen() {
   };
 
   const handleFileUpload = async () => {
+    // Before the file picker opens, so the rating prompt never covers it or an upload error.
+    skipReviewThisVisit();
     const uploadProvider = getTranscriptionProvider('upload');
     if (uploadProvider === 'cloud' && accountRequiredForCloud(user)) {
       showAccountRequiredAlert('audio uploads');
@@ -435,17 +437,19 @@ export default function HomeScreen() {
 
   const uploadDisabled = isFileProcessing || isRecoveringUsageLimit || inAppDictationBusy;
   const isFocused = useIsFocused();
-  const hideGitHubStarNudge = useAppReviewPrompt({
+  const { hideStarCard, skipVisit: skipReviewThisVisit } = useAppReviewPrompt({
     busy:
       !isFocused ||
       isCheckingInitialUrl ||
       transcriptsPending ||
-      uploadDisabled ||
       modalVisible ||
       wrappedModalVisible ||
-      proCompletion !== null ||
+      proCompletion !== null,
+    interrupted:
+      isKeyboardHandoffSession ||
+      paywallState.status === 'presented' ||
+      uploadDisabled ||
       Object.keys(retryingTranscriptIds).length > 0,
-    interrupted: isKeyboardHandoffSession || paywallState.status === 'presented',
   });
   const sortedTranscripts = useMemo(
     () => [...transcripts].sort((a, b) => b.createdAt - a.createdAt),
@@ -619,7 +623,7 @@ export default function HomeScreen() {
         ) : null}
         <GitHubStarNudgeBanner
           transcripts={transcripts}
-          hidden={showWrappedBanner || transcriptsPending || hideGitHubStarNudge}
+          hidden={showWrappedBanner || transcriptsPending || hideStarCard}
         />
         <DictationAnalyticsCarousel
           transcripts={transcripts}

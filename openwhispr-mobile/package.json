@@ -153,5 +153,14 @@
       "@testing-library/react-native": "$@testing-library/react-native"
     }
   },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "expo-store-review"
+        ]
+      }
+    }
+  },
   "private": true
 }
