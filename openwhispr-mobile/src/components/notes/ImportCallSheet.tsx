@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { AccessibilityInfo, Alert, Platform, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Platform, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { router, type Href } from 'expo-router';
@@ -13,6 +13,7 @@ import { validatePickedCallAudio } from '@/lib/callImportAudio';
 import { CallImportError, toFriendlyCallImportError } from '@/lib/callImportError';
 import { LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
 import { modelDownloadHref } from '@/lib/modelDownloadLink';
+import { openPinToShareSheet } from '@/lib/shareSheetPin';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
@@ -34,7 +35,13 @@ interface GuideStep {
   description: string;
 }
 
-type ImportPhase = 'idle' | 'checking' | 'picking' | 'importing';
+type ImportPhase = 'idle' | 'checking' | 'picking' | 'importing' | 'pinning';
+
+const PIN_SHARE_SHEET_ERROR =
+  "Couldn't open the Share Sheet right now. You can still pin OpenWhispr from WhatsApp or Apple Notes.";
+
+const PIN_SHARE_SHEET_STEPS =
+  'Swipe the app row to More (…) → Edit, then tap + next to OpenWhispr → Done.';
 
 const IOS_CALL_STEPS: readonly GuideStep[] = [
   {
@@ -75,6 +82,7 @@ export function ImportCallSheet({
   );
   const isMeetingOpen = useMeetingOpen();
   const busyRef = useRef(false);
+  const pinRunIdRef = useRef(0);
   const mountedRef = useRef(true);
   const pendingHrefRef = useRef<Href | null>(null);
 
@@ -119,8 +127,41 @@ export function ImportCallSheet({
   };
 
   const handleClose = () => {
-    if (busyRef.current) return;
+    if (busyRef.current && phase !== 'pinning') return;
+    if (phase === 'pinning') {
+      pinRunIdRef.current += 1;
+      busyRef.current = false;
+      setPhase('idle');
+    }
     onClose();
+  };
+
+  const handlePinToShareSheet = async () => {
+    if (busyRef.current) return;
+    const runId = ++pinRunIdRef.current;
+    busyRef.current = true;
+    setPhase('pinning');
+    setErrorMessage(null);
+    let opened = false;
+    try {
+      opened = await openPinToShareSheet();
+    } catch (error) {
+      if (__DEV__) {
+        console.warn('[ImportCallSheet] Failed to open Pin to Share Sheet:', error);
+      }
+      opened = false;
+    } finally {
+      if (pinRunIdRef.current === runId) {
+        busyRef.current = false;
+        if (mountedRef.current) {
+          setPhase('idle');
+        }
+      }
+    }
+    if (pinRunIdRef.current === runId && mountedRef.current && !opened) {
+      safeHaptics('error');
+      reportError(PIN_SHARE_SHEET_ERROR);
+    }
   };
 
   const handlePickAudio = async () => {
@@ -225,7 +266,7 @@ export function ImportCallSheet({
       visible={visible}
       onClose={handleClose}
       onDismiss={handleModalDismiss}
-      dismissible={phase === 'idle'}
+      dismissible={phase === 'idle' || phase === 'pinning'}
       isSubmitting={phase === 'importing'}
       title="Import Call or Voice Note"
       subtitle="Turn an iPhone call recording, WhatsApp voice note, or audio file into a transcript and summary."
@@ -234,6 +275,21 @@ export function ImportCallSheet({
       onSubmit={handlePickAudio}
     >
       <View className="pb-4">
+        {phase === 'pinning' ? (
+          <View
+            testID="pin-share-sheet-banner"
+            accessibilityLiveRegion="polite"
+            className="mb-4 rounded-2xl border border-brand-border bg-brand-surface px-3.5 py-3"
+          >
+            <Text className="text-[13px] font-semibold text-brand-text">
+              Pin OpenWhispr in the Share Sheet
+            </Text>
+            <Text className="mt-0.5 text-[13px] leading-[18px] text-secondaryLabel">
+              {PIN_SHARE_SHEET_STEPS}
+            </Text>
+          </View>
+        ) : null}
+
         {errorMessage ? (
           <Text
             accessibilityRole="alert"
@@ -270,6 +326,43 @@ export function ImportCallSheet({
             </GroupedList.Row>
           ))}
         </GroupedList>
+
+        {Platform.OS === 'ios' ? (
+          <View className="mt-4">
+            <GroupedList>
+              <GroupedList.Row
+                leadingIconSlot={
+                  <SystemIcon name="pin.fill" mdName="Pin" size={22} color="brand" />
+                }
+                onPress={handlePinToShareSheet}
+                disabled={phase !== 'idle'}
+                accessibilityRole="button"
+                testID="pin-share-sheet-button"
+              >
+                <View className="flex-row items-center justify-between gap-3 py-1">
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[15px] font-semibold text-label">
+                      Pin OpenWhispr to Share Sheet
+                    </Text>
+                    <Text className="mt-0.5 text-[13px] leading-[18px] text-secondaryLabel">
+                      Keep OpenWhispr at the front when sharing voice notes. {PIN_SHARE_SHEET_STEPS}
+                    </Text>
+                  </View>
+                  {phase === 'pinning' ? (
+                    <ActivityIndicator size="small" />
+                  ) : (
+                    <SystemIcon
+                      name="chevron.right"
+                      mdName="ChevronRight"
+                      size={13}
+                      color="tertiaryLabel"
+                    />
+                  )}
+                </View>
+              </GroupedList.Row>
+            </GroupedList>
+          </View>
+        ) : null}
 
         {showPrivateRedirectNotice ? (
           <Text className="mt-4 px-1 text-[13px] leading-[18px] text-secondaryLabel">

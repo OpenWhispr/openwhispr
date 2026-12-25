@@ -8,6 +8,7 @@ import {
   toFriendlyCallImportError,
 } from '@/lib/callImportError';
 import { hasPendingSharedImportId } from '@/lib/sharedCallImportLink';
+import { isShareSheetPinSetupFile } from '@/lib/shareSheetPinFile';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
@@ -494,6 +495,7 @@ async function drainSharedCallImportsImpl(
   const valid: Array<{ manifestName: string; manifest: SharedCallImportManifest }> = [];
   const referencedAudioFiles = new Set<string>();
   let dropped = 0;
+  let droppedPreferredPinSetup = false;
   let hadTransientManifestReadError = false;
   const nowMs = deps.now();
   const currentAccountId = deps.currentAccountId
@@ -524,6 +526,17 @@ async function drainSharedCallImportsImpl(
     if (!manifest || manifestName !== `${manifest.importId}.json`) {
       await deps.files.remove(manifestName);
       dropped += 1;
+      continue;
+    }
+    // Discard the silent placeholder clip if the user tapped OpenWhispr during the
+    // "Pin to Share Sheet" setup flow (covers older native Share Extension binaries via OTA).
+    if (isShareSheetPinSetupFile(manifest.fileName)) {
+      await deps.files.remove(manifest.audioFile);
+      await deps.files.remove(manifestName);
+      dropped += 1;
+      if (preferredImportId && manifest.importId === preferredImportId) {
+        droppedPreferredPinSetup = true;
+      }
       continue;
     }
     if (
@@ -562,6 +575,18 @@ async function drainSharedCallImportsImpl(
         dropped += 1;
       }
     }
+  }
+
+  // If this drain was triggered specifically for a dropped pin-setup deep link, return without
+  // draining unrelated queued recordings so ImportCallScreen dismisses cleanly behind ImportCallSheet.
+  if (droppedPreferredPinSetup) {
+    return {
+      importedNoteIds: [],
+      primaryNoteId: null,
+      noteIdsByImportId: {},
+      errorsByImportId: {},
+      dropped,
+    };
   }
 
   valid.sort((a, b) => a.manifest.createdAtMs - b.manifest.createdAtMs);
