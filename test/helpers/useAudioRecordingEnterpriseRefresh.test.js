@@ -278,3 +278,111 @@ test("managed enterprise workspace awaits pending refresh and enforces policy be
   });
   assert.equal(h.manager.startCount, 0, "aborted managed workspace never starts recording");
 });
+
+const selfHostedPolicy = (overrides = {}) => ({
+  status: "managed",
+  appVersion: "1.12.0",
+  policy: {
+    ...managedPolicy({
+      transcription: {
+        allowedModes: ["self-hosted", "providers"],
+        allowedLocalModels: null,
+        allowedByokProviders: ["custom", "deepgram"],
+        allowedEnterpriseProviders: [],
+      },
+    }),
+    features: { agentEnabled: true },
+    ...overrides,
+  },
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("a managed policy without Enterprise routing does not hold the microphone for a recheck", async (t) => {
+  const h = await setup(t);
+  await h.useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-a", 1);
+  h.usePolicyStore.setState(selfHostedPolicy());
+  await settle();
+  h.advanceMs(5 * 60_000);
+  const stalled = deferred();
+  h.setAnswer(() => stalled.promise);
+
+  await React.act(async () => {
+    assert.equal(await h.api.startRecording(), true);
+  });
+  assert.equal(h.manager.startCount, 1);
+  stalled.resolve(refusedNonEnterprise);
+});
+
+test("signed-in Cloud batch dictation does not hold the microphone for a recheck", async (t) => {
+  const h = await setup(t);
+  h.useSettingsStore.setState({
+    transcriptionMode: "openwhispr",
+    cloudTranscriptionMode: "openwhispr",
+  });
+  const stalled = deferred();
+  h.setAnswer(() => stalled.promise);
+  void h.useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-a", 1);
+
+  await React.act(async () => {
+    assert.equal(await h.api.startRecording(), true);
+  });
+  assert.equal(h.manager.startCount, 1);
+  stalled.resolve(refusedNonEnterprise);
+});
+
+test("a start that turns into streaming late still waits for the answer", async (t) => {
+  const h = await setup(t);
+  const pending = deferred();
+  h.setAnswer(() => pending.promise);
+  void h.useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-a", 1);
+  // An app rule or a late STT config decides after the first check.
+  globalThis.window.electronAPI.captureDictationTarget = async () => {
+    globalThis.__enterpriseRefreshStreaming = true;
+  };
+
+  let startPromise;
+  await React.act(async () => {
+    startPromise = h.api.startRecording();
+    await settle();
+  });
+  assert.equal(h.manager.streamingStartCount, 0, "no audio leaves before the answer");
+
+  await React.act(async () => {
+    pending.resolve(refusedNonEnterprise);
+    assert.equal(await startPromise, true);
+  });
+  assert.equal(h.manager.streamingStartCount, 1);
+  assert.equal(h.manager.startCount, 0);
+});
+
+for (const [name, voiceAgentRequested, overrides] of [
+  [
+    "dictation",
+    false,
+    { transcription: managedPolicy({ transcription: { allowedModes: [] } }).transcription },
+  ],
+  ["the assistant", true, { features: { agentEnabled: false } }],
+]) {
+  test(`a policy that turns off ${name} during the wait stops the start`, async (t) => {
+    const h = await setup(t, { streaming: true });
+    h.usePolicyStore.setState(selfHostedPolicy());
+    const pending = deferred();
+    h.setAnswer(() => pending.promise);
+    void h.useEnterpriseIdentityStore.getState().refresh("account-a", "workspace-a", 1);
+
+    let startPromise;
+    await React.act(async () => {
+      startPromise = h.api.startRecording({ voiceAgentRequested });
+      await settle();
+    });
+    assert.equal(h.manager.streamingStartCount, 0);
+
+    await React.act(async () => {
+      h.usePolicyStore.setState(selfHostedPolicy(overrides));
+      pending.resolve(refusedNonEnterprise);
+      assert.equal(await startPromise, false);
+    });
+    assert.equal(h.manager.streamingStartCount, 0);
+  });
+}

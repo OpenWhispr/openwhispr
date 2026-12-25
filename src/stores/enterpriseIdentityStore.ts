@@ -364,37 +364,21 @@ function nonEnterpriseAge(): number | undefined {
 }
 
 // A personal route may have become mandatory Enterprise routing since the last idle poll.
-// Wait for the current identity's first answer before choosing a provider; once a workspace
-// is confirmed non-Enterprise, recheck in the background so dictation and actions never stall.
+// Wait for the current identity's answer before choosing a provider.
 export function refreshEnterpriseIdentityForUse(): Promise<void> | undefined {
   if (usePolicyStore.getState().localOnly) return;
+  const age = nonEnterpriseAge();
   const state = useEnterpriseIdentityStore.getState();
   const { accountId, workspaceId } = state;
-  const persisted = readPersistedScopes(accountId, workspaceId);
-  const age =
-    typeof persisted.notEnterpriseAt === "number"
-      ? Date.now() - persisted.notEnterpriseAt
-      : undefined;
-  const confirmedNonEnterprise =
-    age !== undefined &&
-    state.managedScopes.length === 0 &&
-    state.enforcedScopes.length === 0 &&
-    persisted.managed.length === 0 &&
-    persisted.enforced.length === 0 &&
-    usePolicyStore.getState().status !== "managed";
   // On first sign-in the new workspace can require a managed provider before
   // the renderer has any persisted hint about its routing policy, so an
   // identity's first answer is awaited. A refresh of an identity whose answer
-  // is held (a poll, focus refresh, or confirmed non-Enterprise recheck) never
-  // delays a request.
+  // is held (a poll or a focus refresh) never delays a request.
   const awaitingFirstAnswer =
-    !confirmedNonEnterprise &&
-    (state.status === "idle" || state.status === "loading") &&
-    !state.config;
+    (state.status === "idle" || state.status === "loading") && !state.config;
   let pending = awaitingFirstAnswer ? inFlightPromise : null;
   if (!pending && age !== undefined && (age < 0 || age >= CONFIG_REFRESH_MS)) {
-    const recheck = inFlightPromise ?? refreshCurrentManagedIdentity() ?? null;
-    if (!confirmedNonEnterprise) pending = recheck;
+    pending = refreshCurrentManagedIdentity() ?? null;
   }
   if (!pending) return;
   return (async (): Promise<void> => {

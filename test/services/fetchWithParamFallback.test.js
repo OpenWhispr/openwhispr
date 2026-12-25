@@ -294,9 +294,7 @@ test("400 rejecting max_tokens swaps to max_completion_tokens and remembers per 
   assert.equal(doFetch.count(), 2);
   assert.equal(body.max_completion_tokens, 4096);
   assert.ok(!("max_tokens" in body));
-  assert.deepEqual(logged, [
-    { status: 400, stripped: [], swapped: ["max_tokens", "max_completion_tokens"] },
-  ]);
+  assert.deepEqual(logged, [{ status: 400, stripped: [], swapped: "max_tokens" }]);
 
   // Subsequent request for the same (endpoint, model) swaps up front even with a different cap.
   const nextBody = { model: "proxy-gpt5", max_tokens: 8192 };
@@ -309,9 +307,7 @@ test("400 rejecting max_tokens swaps to max_completion_tokens and remembers per 
   assert.equal(nextFetch.count(), 1);
   assert.equal(nextBody.max_completion_tokens, 8192);
   assert.ok(!("max_tokens" in nextBody));
-  assert.deepEqual(nextLogged, [
-    { stripped: [], swapped: ["max_tokens", "max_completion_tokens"], remembered: true },
-  ]);
+  assert.deepEqual(nextLogged, [{ stripped: [], swapped: "max_tokens", remembered: true }]);
 
   // Another model or endpoint still starts with its original param.
   for (const [target, otherBody] of [
@@ -377,7 +373,7 @@ test("sequential 400s for max_tokens then temperature recover and remember both"
   assert.deepEqual(logged, [
     {
       stripped: ["temperature"],
-      swapped: ["max_tokens", "max_completion_tokens"],
+      swapped: "max_tokens",
       remembered: true,
     },
   ]);
@@ -447,4 +443,99 @@ test("remembered token-param swap expires after ten minutes and is skipped on Op
   const orNext = { model: "m", max_tokens: 100 };
   await fetchWithParamFallback(openrouter, fetcher(jsonResponse(200, {})), orNext, () => {});
   assert.equal(orNext.max_tokens, 100);
+});
+
+// FastAPI servers (vLLM) report Pydantic errors as multi-line text, so in the raw
+// JSON body the param name follows an escaped newline: "...\\nmax_tokens\\n  Extra...".
+test("a param named right after an escaped newline is still stripped or swapped", async () => {
+  const { fetchWithParamFallback } = await load();
+  const pydantic = (param) =>
+    jsonResponse(400, {
+      error: { message: `1 validation error\n${param}\nExtra inputs are not permitted` },
+    });
+  for (const param of ["reasoning_effort", "chat_template_kwargs", "temperature"]) {
+    const doFetch = fetcher(pydantic(param), jsonResponse(200, {}));
+    const body = { model: "m", max_tokens: 100, [param]: 1 };
+    const res = await fetchWithParamFallback(nextEndpoint(), doFetch, body, () => {});
+    assert.equal(res.status, 200, param);
+    assert.deepEqual(body, { model: "m", max_tokens: 100 });
+  }
+
+  const swapped = { model: "m", max_tokens: 100 };
+  const doFetch = fetcher(pydantic("max_tokens"), jsonResponse(200, {}));
+  await fetchWithParamFallback(nextEndpoint(), doFetch, swapped, () => {});
+  assert.deepEqual(swapped, { model: "m", max_completion_tokens: 100 });
+});
+
+test("a range error naming both token params is returned without a swap", async () => {
+  const { fetchWithParamFallback } = await load();
+  const doFetch = fetcher(
+    jsonResponse(400, { error: "max_tokens or max_completion_tokens is too large: 32000" })
+  );
+  const body = { model: "m", max_tokens: 32000 };
+  const res = await fetchWithParamFallback(nextEndpoint(), doFetch, body, () =>
+    assert.fail("no fallback")
+  );
+  assert.equal(res.status, 400);
+  assert.equal(doFetch.count(), 1);
+  assert.equal(body.max_tokens, 32000);
+});
+
+test("a server that only asks for the other token param gets it", async () => {
+  const { fetchWithParamFallback } = await load();
+  const doFetch = fetcher(
+    jsonResponse(422, { detail: "max_completion_tokens: Field required" }),
+    jsonResponse(200, {})
+  );
+  const body = { model: "m", max_tokens: 100 };
+  const res = await fetchWithParamFallback(nextEndpoint(), doFetch, body, () => {});
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, { model: "m", max_completion_tokens: 100 });
+});
+
+test("a reasoning_effort rejection never marks the reasoning object as rejected", async () => {
+  const { fetchWithParamFallback } = await load();
+  const endpoint = nextEndpoint();
+  const rejected = { error: "Unsupported parameter: 'reasoning_effort'" };
+  const request = () => ({ model: "m", reasoning: { effort: "low" }, reasoning_effort: "low" });
+
+  const doFetch = fetcher(
+    jsonResponse(400, rejected),
+    jsonResponse(400, rejected),
+    jsonResponse(200, {})
+  );
+  await fetchWithParamFallback(endpoint, doFetch, request(), () => {});
+  assert.equal(doFetch.count(), 3);
+
+  const next = request();
+  await fetchWithParamFallback(endpoint, fetcher(jsonResponse(200, {})), next, () => {});
+  assert.deepEqual(next, { model: "m", reasoning: { effort: "low" } });
+});
+
+test("a server that changes its mind about the token param is followed, not fought", async () => {
+  const { fetchWithParamFallback } = await load();
+  const endpoint = nextEndpoint();
+  const request = () => ({ model: "m", max_tokens: 100 });
+  await fetchWithParamFallback(
+    endpoint,
+    fetcher(jsonResponse(400, MAX_TOKENS_REJECTED), jsonResponse(200, {})),
+    request(),
+    () => {}
+  );
+
+  // The remembered swap is applied up front, then swapped back when refused.
+  const refused = { error: "Unsupported parameter: 'max_completion_tokens'" };
+  const back = request();
+  await fetchWithParamFallback(
+    endpoint,
+    fetcher(jsonResponse(400, refused), jsonResponse(200, {})),
+    back,
+    () => {}
+  );
+  assert.equal(back.max_tokens, 100);
+
+  const next = request();
+  const nextFetch = fetcher(jsonResponse(200, {}));
+  await fetchWithParamFallback(endpoint, nextFetch, next, () => {});
+  assert.equal(next.max_tokens, 100);
 });

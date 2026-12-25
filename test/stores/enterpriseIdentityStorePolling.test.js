@@ -115,11 +115,11 @@ test("an outage or an Enterprise workspace keeps the refresh; another window's a
   assert.equal(h.requests, 4);
 });
 
-test("active use and focus share a five-minute background recheck without blocking", async (t) => {
+test("active use and focus share a five-minute recheck even while the idle timer can wait", async (t) => {
   const h = await boot(t);
   h.now += 5 * 60_000 - 1;
   h.focus();
-  assert.equal(h.beforeUse(), undefined);
+  await h.beforeUse();
   assert.equal(h.requests, 1);
 
   h.now += 1;
@@ -128,57 +128,6 @@ test("active use and focus share a five-minute background recheck without blocki
   const reply = Promise.withResolvers();
   h.answer = reply.promise;
   h.focus();
-  // Confirmed non-Enterprise workspace rechecks in the background so a stalled
-  // enterprise-providers call never blocks dictation or actions.
-  assert.equal(h.beforeUse(), undefined);
-  assert.equal(h.requests, 2);
-  reply.resolve({
-    ...enterprise,
-    config: {
-      ...enterprise.config,
-      providers: [
-        {
-          provider: "bedrock",
-          mode: "managed_required",
-          allowManualSetup: false,
-          version: 1,
-          config: { scopeDefaults: { dictationCleanup: "managed-model" } },
-        },
-      ],
-    },
-  });
-  await h.settle();
-  assert.equal(h.resolve("dictationCleanup", "manual").kind, "managed");
-});
-
-test("confirmed non-Enterprise workspace triggers background recheck after 5 min idle without blocking", async (t) => {
-  const h = await boot(t);
-  h.now += 5 * 60_000;
-  const stalled = Promise.withResolvers();
-  h.answer = stalled.promise;
-  // Returns immediately even while the enterprise-providers fetch is stalled.
-  assert.equal(h.beforeUse(), undefined);
-  assert.equal(h.requests, 2);
-  // A second call while the background recheck is still in flight does not
-  // block or issue a duplicate request.
-  assert.equal(h.beforeUse(), undefined);
-  assert.equal(h.requests, 2);
-  stalled.resolve(refused("ENTERPRISE_REQUIRED"));
-  await h.settle();
-});
-
-test("managed policy or managed scopes still block refreshEnterpriseIdentityForUse while pending", async (t) => {
-  const h = await boot(t);
-  const reply = Promise.withResolvers();
-  h.answer = reply.promise;
-  // Policy becoming managed starts an immediate refresh that active use must await.
-  h.policy.setState({
-    status: "managed",
-    appVersion: "1.12.0",
-    policy: {
-      llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["bedrock"] },
-    },
-  });
   const routing = h.beforeUse();
   assert.ok(routing);
   assert.equal(h.requests, 2);
@@ -220,13 +169,12 @@ test("a policy that recovers from an error into managed fetches providers immedi
 
 test("changing workspace while an active route checks its provider cancels that operation", async (t) => {
   const h = await boot(t);
+  h.now += 5 * 60_000;
   const reply = Promise.withResolvers();
   h.answer = reply.promise;
-  void h.store.getState().refresh("account-a", "workspace-b", 1);
   const routing = h.beforeUse();
-  assert.ok(routing);
   h.store.getState().clear();
-  reply.resolve({ ...enterprise, workspaceId: "workspace-b" });
+  reply.resolve(enterprise);
   await assert.rejects(routing, { name: "AbortError" });
 });
 

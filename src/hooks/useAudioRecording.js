@@ -426,14 +426,15 @@ export const useAudioRecording = (toast, options = {}) => {
         // microphone; AudioManager confirms the same value once recording.
         setIsAssistantVoice(voiceAgentRequested);
         if (!(await attempt.admission) || !current()) return false;
-        const refresh = refreshEnterpriseIdentityForUse();
-        const awaitEnterpriseRefresh = async () => {
+        let refresh = refreshEnterpriseIdentityForUse();
+        const enterpriseRefreshAllowsStart = async () => {
           try {
             await refresh;
           } catch (error) {
             if (error?.name === "AbortError") return false;
             throw error;
           }
+          refresh = undefined;
           policyState = usePolicyStore.getState();
           return (
             current() &&
@@ -441,22 +442,14 @@ export const useAudioRecording = (toast, options = {}) => {
             (!voiceAgentRequested || isAgentAllowed(policyState))
           );
         };
-        let enterpriseRefreshAwaited = false;
         if (refresh) {
-          const enterpriseState = useEnterpriseIdentityStore.getState();
-          const mustAwaitBeforeMic =
-            policyState.status === "managed" ||
-            enterpriseState.managedScopes.length > 0 ||
-            enterpriseState.enforcedScopes.length > 0 ||
-            Boolean(getManagedTranscriptionResolution()) ||
-            manager.shouldUseStreaming() ||
-            needsSttConfigBeforeStart(getSettings());
-          if (mustAwaitBeforeMic) {
-            enterpriseRefreshAwaited = true;
-            if (!(await awaitEnterpriseRefresh())) return false;
+          // Streaming sends audio as it is captured, so it needs the answer first.
+          // A batch recording stays on the device until processAudio(), which waits
+          // for the same answer before it picks a route: waiting here too would
+          // lose a short push-to-talk utterance.
+          if (manager.shouldUseStreaming() || getManagedTranscriptionResolution()) {
+            if (!(await enterpriseRefreshAllowsStart())) return false;
           } else {
-            // Batch capture records locally without sending audio off-device;
-            // processAudio() awaits any pending refresh before routing.
             void refresh.catch(() => {});
           }
         }
@@ -538,9 +531,9 @@ export const useAudioRecording = (toast, options = {}) => {
         }
 
         let usesStreaming = manager.shouldUseStreaming();
-        if (usesStreaming && refresh && !enterpriseRefreshAwaited) {
-          enterpriseRefreshAwaited = true;
-          if (!(await awaitEnterpriseRefresh())) return false;
+        // The STT config or an app rule loaded since can turn a batch start into streaming.
+        if (usesStreaming && refresh) {
+          if (!(await enterpriseRefreshAllowsStart())) return false;
           usesStreaming = manager.shouldUseStreaming();
         }
         // At the weekly limit a streaming start is refused before the user speaks,
