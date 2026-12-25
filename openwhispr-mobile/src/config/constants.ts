@@ -13,6 +13,12 @@ export const DEFAULT_MODELS = {
   },
 };
 
+/**
+ * Marks cleanup unavailable for a recording without cleanup: the job then skips the fused cloud
+ * cleanup and the separate pass alike, even with the cleanup route it fills in for itself.
+ */
+export const CLEANUP_OFF = 'Cleanup is off for this recording.';
+
 export const STORAGE_KEYS = {
   USER_CONFIG: '@openwhispr:user_config',
   TRANSCRIPTS: '@openwhispr:transcripts',

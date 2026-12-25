@@ -207,16 +207,21 @@ public class AppGroupStorageModule: Module {
     }
 
     Function("setKeyboardSessionCredential") { (cookie: String?) -> Bool in
-      self.writeKeyboardSessionCredential(cookie)
+      self.writeKeyboardCredential(
+        cookie, service: Self.keyboardSessionService, account: Self.keyboardSessionAccount
+      )
     }
 
     Function("setKeyboardOpenAICredential") { (credential: String?) -> Bool in
       guard let defaults = UserDefaults(suiteName: self.appGroupId) else { return false }
-      defaults.removeObject(forKey: "keyboard_openai_credential_ready")
+      // Cleared first, so the keyboard stops using the key even if the Keychain refuses the change.
+      defaults.removeObject(forKey: Self.keyboardOpenAIReadyKey)
       defaults.synchronize()
-      let ok = self.writeKeyboardSessionCredential(credential, service: "com.openwhispr.keyboard-openai", account: "api-key")
+      let ok = self.writeKeyboardCredential(
+        credential, service: Self.keyboardOpenAIService, account: Self.keyboardOpenAIAccount
+      )
       if ok, let credential, !credential.isEmpty {
-        defaults.set(true, forKey: "keyboard_openai_credential_ready")
+        defaults.set(true, forKey: Self.keyboardOpenAIReadyKey)
         defaults.synchronize()
       }
       return ok
@@ -2854,6 +2859,9 @@ extension AppGroupStorageModule {
   // Must match KeyboardCredentialStore in plugins/keyboard-extension/ios (a Jest test compares them).
   static let keyboardSessionService = "com.openwhispr.keyboard-session"
   static let keyboardSessionAccount = "cookie"
+  static let keyboardOpenAIService = "com.openwhispr.keyboard-openai"
+  static let keyboardOpenAIAccount = "api-key"
+  static let keyboardOpenAIReadyKey = "keyboard_openai_credential_ready"
 
   /// Streams the raw take into a WAV file with a 44-byte header, never loading it whole.
   static func wrapPcmAsWav(pcmPath: String, wavPath: String) -> Bool {
@@ -2894,25 +2902,22 @@ extension AppGroupStorageModule {
     }
   }
 
-  /// One Keychain item in the App Group's access group, so the keyboard can read the session
+  /// One Keychain item in the App Group's access group, so the keyboard can read the credential
   /// without a new entitlement and the app's other items stay out of its reach. A nil or empty
-  /// cookie deletes it.
-  func writeKeyboardSessionCredential(
-    _ cookie: String?, service: String = AppGroupStorageModule.keyboardSessionService,
-    account: String = AppGroupStorageModule.keyboardSessionAccount
-  ) -> Bool {
+  /// value deletes it.
+  func writeKeyboardCredential(_ credential: String?, service: String, account: String) -> Bool {
     let item: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: account,
       kSecAttrAccessGroup as String: appGroupId,
     ]
-    guard let cookie, !cookie.isEmpty else {
+    guard let credential, !credential.isEmpty else {
       let status = SecItemDelete(item as CFDictionary)
       return status == errSecSuccess || status == errSecItemNotFound
     }
     let value: [String: Any] = [
-      kSecValueData as String: Data(cookie.utf8),
+      kSecValueData as String: Data(credential.utf8),
       kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
     ]
     let updated = SecItemUpdate(item as CFDictionary, value as CFDictionary)

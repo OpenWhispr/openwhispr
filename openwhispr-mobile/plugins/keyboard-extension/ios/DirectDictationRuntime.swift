@@ -404,19 +404,19 @@ extension DirectDictationRuntime: DirectDictationControlling {
   }
 }
 
-/// No cookie store or cache, so the only credential sent is the explicit Cookie header, and
-/// completions come back on the main thread, where `DirectDictation` lives.
+/// Follows no redirect for a request that carries the user's OpenAI key, so the key never reaches
+/// another address.
 private final class DirectRedirectPolicy: NSObject, URLSessionTaskDelegate {
-  // A BYOK bearer must never be replayed to another endpoint after a redirect.
-  func urlSession(_ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-    completionHandler: @escaping (URLRequest?) -> Void
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
   ) {
     completionHandler(task.originalRequest?.value(forHTTPHeaderField: "Authorization") != nil ? nil : request)
   }
-
 }
 
+/// No cookie store or cache, so the only credential sent is the request's own Cookie or
+/// Authorization header, and completions come back on the main thread, where `DirectDictation` lives.
 private final class URLSessionTransport: DirectTransport {
   private let session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral

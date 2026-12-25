@@ -6,12 +6,38 @@ import Foundation
 struct DirectDictationConfig: Equatable {
   static let supportedVersion = 2
 
-  /// Where the take is transcribed. Only `.cloud` carries a server: a Local snapshot has no
-  /// URL to send anything to.
+  /// Where the take is transcribed. Only `.cloud` carries a server: OpenAI's address is fixed in
+  /// `DirectDictationRequests`, and a Local snapshot has no URL to send anything to.
   enum Engine: Equatable {
     case cloud(apiBaseURL: URL)
-    case openAI(model: String, cleanupModel: String?, cleanupPrompts: [String: String])
+    case openAI(model: String, cleanup: OpenAICleanup?)
     case local(model: DirectLocalModel, languageHint: String?)
+  }
+
+  /// Cleanup with the user's own OpenAI key, prompt built by the app.
+  struct OpenAICleanup: Equatable {
+    let model: String
+    /// nil for models that refuse one.
+    var temperature: Double? = nil
+    let prompt: String
+    /// Set while `prompt` is the user's own: the default prompt, which a preset rule uses instead.
+    var presetPrompt: String? = nil
+    /// Tone id ("formal", "casual", ...) to its prompt sentence (including priority instruction).
+    var tones: [String: String] = [:]
+
+    /// As the app's `buildProviderPrompt`: the user's own prompt takes no keyboard tone.
+    func instructions(tone: String, styleRule: DirectStyleRule?) -> String {
+      let base: String
+      let applied: String
+      if let styleRule {
+        applied = styleRule.mode == "preset" ? (styleRule.tone ?? "default") : "default"
+        base = tones[applied] == nil ? prompt : (presetPrompt ?? prompt)
+      } else {
+        applied = presetPrompt == nil ? tone : "default"
+        base = prompt
+      }
+      return DirectAppleCleanup.buildInstructions(base: base, tone: applied, tones: tones)
+    }
   }
 
   struct Cleanup: Equatable {
@@ -84,10 +110,31 @@ struct DirectDictationConfig: Equatable {
   /// keyboard asks iOS to resume it afterwards. False keeps the handoff, which mixes with it.
   var pausesOtherAudio = false
 
-  var isOpenAI: Bool { if case .openAI = engine { return true }; return false }
-  var openAIHasCleanup: Bool {
-    if case let .openAI(_, model, _) = engine { return model != nil }
-    return false
+  var openAIModel: String? {
+    if case let .openAI(model, _) = engine { return model }
+    return nil
+  }
+
+  var openAICleanup: OpenAICleanup? {
+    if case let .openAI(_, cleanup) = engine { return cleanup }
+    return nil
+  }
+
+  var isOpenAI: Bool { openAIModel != nil }
+
+  /// Whether a take left unsent goes where this snapshot sends: OpenWhispr Cloud, or OpenAI with
+  /// the models and cleanup it was recorded for, which History's Retry also uses.
+  func resumes(_ record: DirectDictationRecord) -> Bool {
+    switch engine {
+    case .cloud:
+      return record.isCloud
+    case .openAI:
+      return record.engine == DirectDictationRecord.openAIEngine && record.openAIModel == openAIModel
+        && record.openAICleanupModel == openAICleanup?.model
+        && record.openAIAppleCleanup == (appleCleanup != nil)
+    case .local:
+      return false
+    }
   }
 
   /// nil unless the JSON parses, `version == 2`, `enabled == true` and `userId` is non-empty.
@@ -165,10 +212,15 @@ struct DirectDictationConfig: Equatable {
       return .cloud(apiBaseURL: base)
     case "openai":
       guard let spec = raw.openAI, let model = nonEmpty(spec.model) else { return nil }
-      let cleanupModel = nonEmpty(spec.cleanupModel)
-      let prompts = spec.cleanupPrompts ?? [:]
-      guard cleanupModel == nil || nonEmpty(prompts["default"]) != nil else { return nil }
-      return .openAI(model: model, cleanupModel: cleanupModel, cleanupPrompts: prompts)
+      guard let raw = spec.cleanup else { return .openAI(model: model, cleanup: nil) }
+      guard let cleanupModel = nonEmpty(raw.model), let prompt = nonEmpty(raw.prompt) else { return nil }
+      return .openAI(
+        model: model,
+        cleanup: OpenAICleanup(
+          model: cleanupModel, temperature: raw.temperature, prompt: prompt,
+          presetPrompt: nonEmpty(raw.presetPrompt), tones: raw.tones ?? [:]
+        )
+      )
     case "local":
       guard let model = raw.local?.model.flatMap(DirectLocalModel.init(rawValue:)) else { return nil }
       return .local(model: model, languageHint: nonEmpty(raw.local?.languageHint))
@@ -240,14 +292,22 @@ struct DirectDictationConfig: Equatable {
       let prompt: RawPrompt?
     }
 
+    struct RawOpenAI: Decodable {
+      struct RawCleanup: Decodable {
+        let model: String?
+        let temperature: Double?
+        let prompt: String?
+        let presetPrompt: String?
+        let tones: [String: String]?
+      }
+
+      let model: String?
+      let cleanup: RawCleanup?
+    }
+
     let version: Int?
     let enabled: Bool?
     let engine: String?
-    struct RawOpenAI: Decodable {
-      let model: String?
-      let cleanupModel: String?
-      let cleanupPrompts: [String: String]?
-    }
     let openAI: RawOpenAI?
     let local: RawLocal?
     let userId: String?

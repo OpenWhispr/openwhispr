@@ -41,6 +41,7 @@ import {
   setKeyboardTypingLayout,
 } from '@/lib/keyboardTypingSync';
 import { safeHaptics } from '@/lib/utils';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { LiveActivity } from '../../modules/live-activity/src';
 
 const AUTOMATIC = 'automatic';
@@ -114,11 +115,17 @@ function confirmClearLearnedWords(): void {
 const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 
 function explainDirectDictation(supportsPauseAudio: boolean): void {
+  const supportsOpenAI = AppGroupStorage.supportsKeyboardDirectOpenAI;
+  const openAI = supportsOpenAI
+    ? '\n\nWith your own OpenAI key for dictation and cleanup, you can dictate in the keyboard, with your custom cleanup prompt too. The assistant, translation and custom styles use the app.'
+    : '';
+  const opensFor = supportsOpenAI
+    ? 'other providers, Whisper, a custom cleanup prompt with OpenWhispr Cloud or in Local Mode'
+    : 'Bring Your Own Key, Whisper, a custom cleanup prompt';
+  const unlessPaused = supportsPauseAudio ? ' unless Pause audio to dictate is on' : '';
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    supportsPauseAudio
-      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing unless Pause audio to dictate is on. You can’t record from the keyboard while OpenWhispr records a meeting.'
-      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
+    `When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.${openAI}\n\nThe app still opens for ${opensFor}, or when other audio is playing${unlessPaused}. You can’t record from the keyboard while OpenWhispr records a meeting.`,
   );
 }
 

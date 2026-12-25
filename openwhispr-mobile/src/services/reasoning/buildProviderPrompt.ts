@@ -3,7 +3,7 @@ import languageRegistry from '@/config/languageRegistry.json';
 import { formatCustomStyleCleanupBlock } from '@/lib/keyboardStyleRules';
 import { TONE_INSTRUCTIONS, TONE_PRIORITY_INSTRUCTION } from '@/services/agent/composerPrompt';
 import { sharedDictionaryHint } from '@/lib/sharedDictionaryHints';
-import type { ReasoningRequest } from '@/types';
+import type { KeyboardTone, ReasoningRequest } from '@/types';
 
 export interface ProviderPrompt {
   systemPrompt: string;
@@ -49,6 +49,12 @@ function languageInstruction(language: string | undefined): string | undefined {
   return entry?.instruction ?? languageRegistry._genericTemplate.replace('{{code}}', language);
 }
 
+/** A tone's sentence as it ends a cleanup prompt; undefined for the default tone. */
+export function cleanupToneSentence(tone: KeyboardTone | undefined): string | undefined {
+  const instruction = tone && TONE_INSTRUCTIONS[tone];
+  return instruction && `${instruction} ${TONE_PRIORITY_INSTRUCTION}`;
+}
+
 export function appendCleanupPromptSuffixes(
   basePrompt: string,
   request: Pick<
@@ -70,8 +76,8 @@ export function appendCleanupPromptSuffixes(
   } else {
     // A custom cleanup prompt is the user's own instruction, which the tone's
     // priority sentence would override; the server skips the tone the same way.
-    const tone = !hasCustomPrompt && request.tone ? TONE_INSTRUCTIONS[request.tone] : undefined;
-    if (tone) parts.push(`${tone} ${TONE_PRIORITY_INSTRUCTION}`);
+    const tone = hasCustomPrompt ? undefined : cleanupToneSentence(request.tone);
+    if (tone) parts.push(tone);
   }
   return parts.join('\n\n');
 }

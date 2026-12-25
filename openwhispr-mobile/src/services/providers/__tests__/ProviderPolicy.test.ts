@@ -109,6 +109,29 @@ it('accepts a verified unmanaged account', async () => {
   await expect(getProviderPolicy()).resolves.toEqual({ status: 'unmanaged' });
 });
 
+it('answers from the last verified policy without a request, and announces a new one', async () => {
+  const { getCachedProviderPolicy, subscribeProviderPolicyChanges } =
+    jest.requireActual<typeof import('../ProviderPolicy')>('../ProviderPolicy');
+  const changed = jest.fn();
+  const unsubscribe = subscribeProviderPolicyChanges(changed);
+  expect(getCachedProviderPolicy()).toEqual({ status: 'pending' });
+  expect(mockGet).not.toHaveBeenCalled();
+
+  mockGet.mockResolvedValue(managedEnvelope());
+  await getProviderPolicy();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(getCachedProviderPolicy()).toEqual(denied);
+
+  // Signing out, or an anonymous session, never lifts it.
+  mockAuthState = { user: null, isGuest: false, sessionCookie: null };
+  expect(getCachedProviderPolicy()).toEqual(denied);
+  mockAuthState = { user: { id: 'anon', isAnonymous: true }, isGuest: false, sessionCookie: 'a' };
+  expect(getCachedProviderPolicy()).toEqual(denied);
+  expect(mockGet).toHaveBeenCalledTimes(1);
+
+  unsubscribe();
+});
+
 it('fails closed when the first policy request fails', async () => {
   mockGet.mockRejectedValue(new Error('offline'));
   await expect(getProviderPolicy()).resolves.toEqual({ status: 'pending' });

@@ -33,6 +33,7 @@ interface InFlightPolicy {
 const POLICY_MODES = new Set(['openwhispr', 'providers', 'local', 'self-hosted', 'enterprise']);
 const snapshots = new Map<string, PolicyCache>();
 const inFlight = new Map<string, InFlightPolicy>();
+const changeListeners = new Set<() => void>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -164,6 +165,7 @@ function writeCache(identity: PolicyIdentity, cached: PolicyCache): void {
   } catch {
     // Keep the verified session snapshot if device persistence is unavailable.
   }
+  changeListeners.forEach((listener) => listener());
 }
 
 function identityIsCurrent(identity: PolicyIdentity): boolean {
@@ -246,6 +248,21 @@ async function fetchPolicy(identity: PolicyIdentity): Promise<InferencePolicy> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** The last verified policy, without asking the server; pending when there is none. */
+export function getCachedProviderPolicy(): InferencePolicy {
+  const { isGuest, user } = useAuthStore.getState();
+  if (isGuest || !user) return signedOutPolicy() ?? { status: 'unmanaged' };
+  return (user.isAnonymous && signedOutPolicy()) || fallbackPolicy(user.id);
+}
+
+/** Calls `listener` whenever a verified policy is stored. */
+export function subscribeProviderPolicyChanges(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return (): void => {
+    changeListeners.delete(listener);
+  };
 }
 
 export async function getProviderPolicy(): Promise<InferencePolicy> {

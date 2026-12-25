@@ -1,13 +1,14 @@
 import Foundation
 
 /// What one dictation sends: the snapshot it started with, its job id, the tone and translation
-/// target the user picked in the keyboard, and the session cookie read from the shared Keychain item.
+/// target the user picked in the keyboard, and the session cookie (or the user's own OpenAI key)
+/// read from the shared Keychain item.
 struct DirectRequestContext: Equatable {
   let config: DirectDictationConfig
   let jobId: String
   /// "default" | "formal" | "casual" | "very_casual" | "excited"
   let tone: String
-  /// The Cookie header value, verbatim.
+  /// The Cookie header value, verbatim; empty for an OpenAI take.
   let cookie: String
   /// A language registry code ("es", "zh-TW"); nil when translation is off.
   let translationTarget: String?
@@ -18,7 +19,7 @@ struct DirectRequestContext: Equatable {
   var isAssistantInstruction = false
   /// Active custom style rule captured at take start, if any.
   var styleRule: DirectStyleRule? = nil
-  /// BYOK bearer, separate from the OpenWhispr session cookie. Never persisted.
+  /// The user's OpenAI key, set only for an OpenAI take. Never written to a record or upload body.
   var providerKey: String? = nil
 
   var effectiveLanguage: String? {
@@ -42,9 +43,11 @@ struct DirectRequestContext: Equatable {
   }
 }
 
-/// A request was asked for with a snapshot that has no server: a Local take.
 enum DirectRequestError: Error, Equatable {
+  /// The snapshot has no OpenWhispr server: a Local or OpenAI take.
   case notCloud
+  /// An OpenAI snapshot without cleanup was asked for a cleanup request.
+  case cleanupOff
   case missingProviderCredential
 }
 
@@ -58,7 +61,10 @@ enum TranscribeOutcome: Equatable {
   case policyBlocked
   /// 429
   case limitReached
-  /// 408, 5xx, and status 0 for a transport error.
+  /// OpenAI turned the key down, has no such model for it, or its credit is used up: only the
+  /// user can fix that.
+  case providerRefused
+  /// 408, 5xx, OpenAI's rate limit, and status 0 for a transport error.
   case retryable
   /// Any other status.
   case rejected
@@ -85,7 +91,7 @@ enum DirectDictationRequests {
   /// Ordered multipart text fields, as the spec's "The request" lists them.
   static func transcribeFields(_ context: DirectRequestContext) -> [(name: String, value: String)] {
     let config = context.config
-    if case let .openAI(model, _, _) = config.engine {
+    if let model = config.openAIModel {
       var fields = [("model", model)]
       if let language = context.effectiveLanguage, language != "auto" { fields.append(("language", language)) }
       if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
@@ -166,25 +172,19 @@ enum DirectDictationRequests {
 
   /// The cleanup pass the app runs when the fused request comes back without one.
   static func makeReasonRequest(_ context: DirectRequestContext, rawText: String) throws -> URLRequest {
-    if case let .openAI(_, cleanupModel, prompts) = context.config.engine {
-      let promptKey: String
-      if let rule = context.styleRule {
-        promptKey = rule.mode == "preset" ? "preset:\(rule.tone ?? "default")" : "default"
-      } else {
-        promptKey = context.tone
-      }
-      guard let model = cleanupModel,
-        let prompt = prompts[promptKey] ?? prompts["default"]
-      else { throw DirectRequestError.notCloud }
+    if context.config.isOpenAI {
+      guard let cleanup = context.config.openAICleanup else { throw DirectRequestError.cleanupOff }
       var request = try openAIRequest(context, path: "chat/completions", timeout: reasonTimeout)
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      let payload: [String: Any] = [
-        "model": model,
+      let instructions = cleanup.instructions(tone: context.tone, styleRule: context.styleRule)
+      var payload: [String: Any] = [
+        "model": cleanup.model,
         "messages": [
-          ["role": "system", "content": prompt],
-          ["role": "user", "content": "<transcript>\n\(rawText)\n</transcript>\n\nOutput only the cleaned transcript."],
+          ["role": "system", "content": instructions],
+          ["role": "user", "content": DirectAppleCleanup.buildUserPrompt(rawText)],
         ],
       ]
+      if let temperature = cleanup.temperature { payload["temperature"] = temperature }
       request.httpBody = try JSONSerialization.data(withJSONObject: payload)
       return request
     }
@@ -242,7 +242,14 @@ enum DirectDictationRequests {
     return request
   }
 
-  static func parseTranscribe(status: Int, body: Data) -> TranscribeOutcome {
+  static func parseTranscribe(status: Int, body: Data, isOpenAI: Bool = false) -> TranscribeOutcome {
+    if isOpenAI {
+      switch status {
+      case 401, 403, 404: return .providerRefused
+      case 429: return isOpenAIRetryable(status: status, body: body) ? .retryable : .providerRefused
+      default: break
+      }
+    }
     switch status {
     case 200..<300:
       guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
@@ -263,11 +270,23 @@ enum DirectDictationRequests {
       return .policyBlocked
     case 429:
       return .limitReached
-    case 0, 408, 500..<600:
-      return .retryable
     default:
-      return .rejected
+      return isTransient(status) ? .retryable : .rejected
     }
+  }
+
+  /// Worth asking again: no answer, a timeout, a rate limit or a server failure.
+  static func isTransient(_ status: Int) -> Bool {
+    status == 0 || status == 408 || status == 429 || (500..<600).contains(status)
+  }
+
+  /// OpenAI answers 429 both to a rate limit and to an account out of credit, told apart by the
+  /// error's `code` and `type`.
+  static func isOpenAIRetryable(status: Int, body: Data) -> Bool {
+    guard status == 429, let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+      let error = object["error"] as? [String: Any]
+    else { return isTransient(status) }
+    return !["code", "type"].contains { error[$0] as? String == "insufficient_quota" }
   }
 
   /// The cleaned text from a 200 `/api/reason` answer, else nil.
@@ -276,8 +295,10 @@ enum DirectDictationRequests {
       let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
     else { return nil }
     if isOpenAI {
-      guard let choices = object["choices"] as? [[String: Any]],
-        let message = choices.first?["message"] as? [String: Any]
+      // A reply cut off at the token limit would lose the end of the dictation.
+      guard let choice = (object["choices"] as? [[String: Any]])?.first,
+        choice["finish_reason"] as? String != "length",
+        let message = choice["message"] as? [String: Any]
       else { return nil }
       return firstText(message, ["content"])
     }
@@ -309,7 +330,7 @@ enum DirectDictationRequests {
 
   private static func openAIRequest(_ context: DirectRequestContext, path: String, timeout: TimeInterval) throws -> URLRequest {
     guard let key = context.providerKey, !key.isEmpty else { throw DirectRequestError.missingProviderCredential }
-    // The primary provider is intentionally pinned. No app cookie, no OpenWhispr header.
+    // Pinned here, never read from the snapshot, so the key can't be sent anywhere else.
     var request = URLRequest(url: URL(string: "https://api.openai.com/v1/\(path)")!, timeoutInterval: timeout)
     request.httpMethod = "POST"
     request.httpShouldHandleCookies = false

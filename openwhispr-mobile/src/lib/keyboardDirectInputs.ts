@@ -28,10 +28,19 @@ import {
   sharedDictionaryPromptChars,
   MAX_SHARED_KEYTERMS,
 } from '@/lib/transcriptionPromptCap';
-import { KEYBOARD_OPENAI_ENDPOINT } from '@/lib/keyboardDirectOpenAI';
+import {
+  KEYBOARD_OPENAI_ENDPOINT,
+  keyboardOpenAIOwner,
+  keyboardOpenAIRoute,
+  policyAllowsKeyboardOpenAI,
+} from '@/lib/keyboardDirectOpenAI';
 import type { KeyboardDirectInputs } from '@/lib/keyboardDirectSync';
-import { keyboardOpenAIRoute } from '@/lib/keyboardDirectOpenAI';
 import { dictationAgentUsesNotes } from '@/services/agent/composerContext';
+import {
+  getCachedProviderPolicy,
+  getProviderPolicy,
+  subscribeProviderPolicyChanges,
+} from '@/services/providers/ProviderPolicy';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt, useCustomPromptsStore } from '@/store/useCustomPromptsStore';
@@ -48,11 +57,24 @@ const INCLUDE_SNIPPET_TRIGGERS = true;
 export function dictationRoute(): KeyboardDirectInputs['route'] {
   try {
     const job = snapshotTranscriptionJob('dictation', ['cleanup']);
+    const openAI = keyboardOpenAIRoute(job);
+    const cleanupEnabled = useConfigStore.getState().config?.cleanupEnabled ?? true;
     return {
       provider: job.provider,
       cleanupMode: job.cleanupRoute?.mode ?? null,
       cleanupUnavailable: Boolean(job.cleanupUnavailable),
-      ...(keyboardOpenAIRoute(job) ? { openAI: keyboardOpenAIRoute(job)! } : {}),
+      ...(openAI
+        ? {
+            openAI: {
+              ...openAI,
+              policyAllows: policyAllowsKeyboardOpenAI(
+                job,
+                getCachedProviderPolicy(),
+                cleanupEnabled,
+              ),
+            },
+          }
+        : {}),
     };
   } catch {
     // A Bring Your Own Key route that isn't set up: not something the keyboard can send.
@@ -95,7 +117,8 @@ function assistantInputs(
 
 export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const config = useConfigStore.getState().config;
-  const { user, sessionCookie } = useAuthStore.getState();
+  const auth = useAuthStore.getState();
+  const { user, sessionCookie } = auth;
   const { activeMode } = useProcessingModeStore.getState();
   const cleanupEnabled = config?.cleanupEnabled ?? true;
   const snippetState = useSnippetsStore.getState();
@@ -121,6 +144,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     settingEnabled: keyboardDirectDictationEnabled(config),
     pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
     userId: guest ? null : (user?.id ?? null),
+    openAIOwner: keyboardOpenAIOwner(auth),
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
     cleanupEnabled,
@@ -140,7 +164,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     supportsAppleCleanup: isIos && AppGroupStorage.supportsKeyboardAppleCleanup,
     supportsDirectOpenAI: isIos && AppGroupStorage.supportsKeyboardDirectOpenAI,
     appleIntelligenceEnabled: isIos && isAppleLocalIntelligenceEnabled(config),
-    // The app reads no workspace policy before it uploads a keyboard dictation; the server
+    // The app reads no workspace policy before it uploads a Cloud keyboard dictation; the server
     // refuses with 403, which turns the keyboard's path off until this snapshot changes.
     cloudTranscriptionAllowed: true,
     overWordLimit: overWordLimit(),
@@ -179,13 +203,30 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
   const refreshLocalEngine = (): void => {
     refreshKeyboardLocalEngine().catch(() => {});
   };
+  // Asked only for the route that needs it, like the app's own provider requests. A verified
+  // answer reaches `listener` through subscribeProviderPolicyChanges.
+  const refreshPolicy = (): void => {
+    if (!AppGroupStorage.supportsKeyboardDirectOpenAI || !dictationRoute()?.openAI) return;
+    getProviderPolicy().catch(() => {});
+  };
+  const refreshPendingPolicy = (): void => {
+    if (getCachedProviderPolicy().status === 'pending') refreshPolicy();
+  };
   const unsubscribers = [
     useConfigStore.subscribe(listener),
     // The picked model and the languages live in the config; installed models only change on
     // download or delete (LocalParakeetService refreshes then) or while the app was away.
     useConfigStore.subscribe(refreshLocalEngine),
     subscribeKeyboardLocalEngine(listener),
+    // The mode is saved after the config, so either can be what completes the OpenAI route.
+    useConfigStore.subscribe(refreshPendingPolicy),
+    useProcessingModeStore.subscribe(refreshPendingPolicy),
+    subscribeProviderPolicyChanges(listener),
     useAuthStore.subscribe(listener),
+    useAuthStore.subscribe((state, previous) => {
+      if (state.user !== previous.user || state.sessionCookie !== previous.sessionCookie)
+        refreshPolicy();
+    }),
     useProcessingModeStore.subscribe(listener),
     useSnippetsStore.subscribe(listener),
     useDictionaryStore.subscribe(listener),
@@ -200,8 +241,10 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
     if (state !== 'active') return;
     listener();
     refreshLocalEngine();
+    refreshPolicy();
   });
   refreshLocalEngine();
+  refreshPolicy();
   return () => {
     unsubscribers.forEach((unsubscribe) => unsubscribe());
     appState.remove();

@@ -9,6 +9,7 @@ const mockList = jest.fn();
 const mockRead = jest.fn();
 const mockSave = jest.fn();
 let mockActiveUserId = 'u1';
+let mockInitialized = true;
 let mockOnAuth: (() => void) | undefined;
 
 jest.mock('expo-file-system/legacy', () => ({
@@ -23,7 +24,7 @@ jest.mock('react-native', () => ({
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: {
-    getState: () => ({ user: { id: mockActiveUserId }, isInitialized: true }),
+    getState: () => ({ user: { id: mockActiveUserId }, isInitialized: mockInitialized }),
     subscribe: (listener: () => void) => {
       mockOnAuth = listener;
       return () => {
@@ -138,6 +139,68 @@ it('imports a guest OpenAI take without touching another account and pins the re
     cleanupRoute: { modelId: 'gpt-5-mini', scope: 'cleanup' },
   });
   expect(h.disk['job-2.json']).toBeDefined();
+});
+
+it('brings a guest’s OpenAI takes into the account that signs in', async () => {
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({
+        userId: 'device:keyboard-openai',
+        engine: 'openai',
+        openAIModel: 'gpt-4o-transcribe',
+      }),
+    ),
+  });
+  expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({ completed: 1, failed: 0, dropped: 0 });
+  expect(h.added[0]).toMatchObject({
+    provider: 'byok',
+    cleanupUnavailable: 'Cleanup is off for this recording.',
+    cleanupWarning: undefined,
+  });
+  expect(h.disk).toEqual({});
+});
+
+it.each([
+  ['OpenAI cleanup failed', { openAICleanupModel: 'gpt-5-mini', cleanupApplied: false }, true],
+  ['on-device cleanup failed', { openAIAppleCleanup: true, cleanupApplied: false }, true],
+  ['cleanup worked', { openAICleanupModel: 'gpt-5-mini', cleanupApplied: true }, false],
+  [
+    'a raw style asked for none',
+    {
+      openAICleanupModel: 'gpt-5-mini',
+      cleanupApplied: false,
+      styleRule: { id: 'r1', name: 'Raw', mode: 'raw' },
+    },
+    false,
+  ],
+])('warns in History only when cleanup failed: %s', async (_label, fields, warns) => {
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({ engine: 'openai', openAIModel: 'gpt-4o-transcribe', ...fields }),
+    ),
+  });
+  await drainKeyboardDirectOutbox(h.deps);
+  expect((h.added[0] as { cleanupWarning?: string }).cleanupWarning).toBe(
+    warns ? 'Cleanup failed. Your raw transcript is saved.' : undefined,
+  );
+});
+
+it('waits for sign-in to be restored before reading anything', async () => {
+  mockList.mockReset().mockResolvedValue([]);
+  mockInitialized = false;
+  const stop = startKeyboardDirectOutbox();
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mockList).not.toHaveBeenCalled();
+    mockInitialized = true;
+    mockOnAuth?.();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mockList).toHaveBeenCalledTimes(1);
+  } finally {
+    mockInitialized = true;
+    stop();
+    mockList.mockReset();
+  }
 });
 
 it('drains the new account after a switch interrupts an in-flight pass', async () => {

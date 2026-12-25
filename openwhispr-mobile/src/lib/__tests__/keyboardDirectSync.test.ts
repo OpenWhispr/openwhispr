@@ -9,10 +9,12 @@ import {
   type KeyboardDirectInputs,
 } from '@/lib/keyboardDirectSync';
 import type { KeyboardCalendarContext } from '@/services/agent/composerContext';
+import type { KeyboardTone } from '@/types';
 
 // The pure rule and the sync loop are tested here; gathering from the stores is glue the
 // device checklist covers.
 jest.mock('@/lib/keyboardDirectInputs', () => ({ gatherKeyboardDirectInputs: jest.fn() }));
+jest.mock('@/lib/keyboardOpenAICredentialSync', () => ({ startKeyboardOpenAIKeySync: jest.fn() }));
 jest.mock('react-native', () => ({
   Platform: require('./reactNativePlatformMock').mockIosPlatform,
   AppState: { addEventListener: () => ({ remove: () => {} }) },
@@ -61,8 +63,10 @@ describe('buildKeyboardDirectConfig', () => {
     provider: 'byok' as const,
     cleanupMode: 'providers' as const,
     cleanupUnavailable: false,
-    openAI: { model: 'gpt-4o-transcribe', cleanupModel: 'gpt-5-mini' },
+    openAI: { model: 'gpt-4o-transcribe', cleanupModel: 'gpt-5-mini', policyAllows: true },
   };
+  const openAIInputs = (overrides: Partial<KeyboardDirectInputs> = {}) =>
+    inputs({ route: openAIRoute, supportsDirectOpenAI: true, openAIOwner: 'u1', ...overrides });
 
   it('allows OpenAI BYOK without an OpenWhispr account or plan, without Cloud routes', () => {
     const config = buildKeyboardDirectConfig(
@@ -70,6 +74,7 @@ describe('buildKeyboardDirectConfig', () => {
         route: openAIRoute,
         supportsDirectOpenAI: true,
         userId: null,
+        openAIOwner: 'device:keyboard-openai',
         hasSessionCookie: false,
         overWordLimit: true,
         translationApplies: true,
@@ -85,12 +90,12 @@ describe('buildKeyboardDirectConfig', () => {
       enabled: true,
       engine: 'openai',
       userId: 'device:keyboard-openai',
-      openAI: { model: 'gpt-4o-transcribe', cleanupModel: 'gpt-5-mini' },
+      openAI: { model: 'gpt-4o-transcribe', cleanup: { model: 'gpt-5-mini' } },
       translation: { enabled: false },
       assistant: null,
       cleanup: { enabled: false },
     });
-    expect(config.openAI?.cleanupPrompts.default).toContain('Kubernetes');
+    expect(config.openAI?.cleanup?.prompt).toContain('Kubernetes');
     expect(JSON.stringify(config)).not.toContain('apiKey');
   });
 
@@ -101,15 +106,92 @@ describe('buildKeyboardDirectConfig', () => {
       buildKeyboardDirectConfig(inputs({ route: unsupported, supportsDirectOpenAI: true })).enabled,
     ).toBe(false);
     expect(
-      buildKeyboardDirectConfig(
-        inputs({ route: unsupported, supportsDirectOpenAI: true, cleanupEnabled: false }),
-      ).openAI?.cleanupModel,
-    ).toBeNull();
+      buildKeyboardDirectConfig(openAIInputs({ route: unsupported, cleanupEnabled: false })).openAI,
+    ).toEqual({ model: 'gpt-4o-transcribe', cleanup: null });
     expect(
       buildKeyboardDirectConfig(
         inputs({ route: openAIRoute, supportsDirectOpenAI: true, settingEnabled: false }),
       ).enabled,
     ).toBe(false);
+  });
+
+  it('hands off when the organization refuses the route or nobody is signed in', () => {
+    const blocked = { ...openAIRoute, openAI: { ...openAIRoute.openAI, policyAllows: false } };
+    expect(buildKeyboardDirectConfig(openAIInputs({ route: blocked }))).toMatchObject({
+      enabled: false,
+      disabledReason: 'policy',
+      userId: null,
+    });
+    const nobody = buildKeyboardDirectConfig(openAIInputs({ openAIOwner: null, userId: null }));
+    expect(nobody).toMatchObject({ enabled: false, disabledReason: 'signed_out' });
+    expect(nobody.openAI).toBeUndefined();
+  });
+
+  it('leaves cleanup to Apple Intelligence when that is the cleanup route', () => {
+    const config = buildKeyboardDirectConfig(
+      openAIInputs({
+        route: {
+          ...openAIRoute,
+          cleanupMode: 'local',
+          openAI: { ...openAIRoute.openAI, cleanupModel: null },
+        },
+        supportsAppleCleanup: true,
+        appleIntelligenceEnabled: true,
+      }),
+    );
+    expect(config.openAI).toEqual({ model: 'gpt-4o-transcribe', cleanup: null });
+    expect(config.appleCleanup).toMatchObject({ required: true });
+  });
+
+  it.each([
+    ['gpt-5-mini', undefined],
+    ['a-model-outside-the-catalog', 0],
+  ])('asks %s for cleanup with the temperature the app would', (cleanupModel, temperature) => {
+    const route = { ...openAIRoute, openAI: { ...openAIRoute.openAI, cleanupModel } };
+    expect(buildKeyboardDirectConfig(openAIInputs({ route })).openAI?.cleanup?.temperature).toBe(
+      temperature,
+    );
+  });
+
+  // The keyboard puts a tone's sentence after the prompt (`OpenAICleanup.instructions` in
+  // DirectDictationConfig.swift), which must read as the prompt the app would send.
+  it.each([
+    [undefined, true],
+    ['Write like {{agentName}}.', true],
+    [undefined, false],
+    ['Write like {{agentName}}.', false],
+  ])('sends the parts of the app’s prompt (custom: %s, tones: %s)', (customPrompt, toneApplies) => {
+    const cleanup = buildKeyboardDirectConfig(
+      openAIInputs({
+        customCleanupPrompt: Boolean(customPrompt),
+        customCleanupPromptText: customPrompt,
+        cleanupAgentName: 'Nova',
+        cleanupLanguage: 'de',
+        toneApplies,
+      }),
+    ).openAI!.cleanup!;
+    const expected = (tone: KeyboardTone, fromStyleRule: boolean) =>
+      buildProviderPrompt({
+        text: '',
+        language: 'de',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+        customPrompt,
+        agentName: 'Nova',
+        tone: toneApplies ? tone : 'default',
+        fromStyleRule: toneApplies && fromStyleRule,
+      }).systemPrompt;
+
+    for (const tone of ['default', 'formal', 'casual', 'very_casual', 'excited'] as const) {
+      const sentence = cleanup.tones[tone];
+      const withTone = (prompt: string) => (sentence ? `${prompt}\n\n${sentence}` : prompt);
+      expect(cleanup.presetPrompt ? cleanup.prompt : withTone(cleanup.prompt)).toBe(
+        expected(tone, false),
+      );
+      expect(sentence ? withTone(cleanup.presetPrompt ?? cleanup.prompt) : cleanup.prompt).toBe(
+        expected(tone, true),
+      );
+    }
   });
 
   it('carries the pause-audio choice only while the path is on', () => {
@@ -826,6 +908,7 @@ describe('startKeyboardDirectSync', () => {
     const written: string[] = [];
     const contexts: (string | null)[] = [];
     const calendar = { current: null as KeyboardCalendarContext | null, reads: 0 };
+    const keyOwners: (string | null)[] = [];
     const stop = startKeyboardDirectSync({
       readCalendar: () => {
         calendar.reads += 1;
@@ -844,9 +927,11 @@ describe('startKeyboardDirectSync', () => {
         written.push(json);
         return true;
       },
+      startOpenAIKeySync: () => ({ share: (owner) => keyOwners.push(owner), stop: () => {} }),
     });
     return {
       written,
+      keyOwners,
       contexts,
       calendar,
       stop,
@@ -889,6 +974,32 @@ describe('startKeyboardDirectSync', () => {
       enabled: true,
       pauseOtherAudio: false,
     });
+    sync.stop();
+  });
+
+  it('shares the OpenAI key only while the snapshot sends to OpenAI', () => {
+    const route = {
+      provider: 'byok' as const,
+      cleanupMode: 'providers' as const,
+      cleanupUnavailable: false,
+      openAI: { model: 'gpt-4o-transcribe', cleanupModel: 'gpt-5-mini', policyAllows: true },
+    };
+    const sync = harness(inputs({ route, supportsDirectOpenAI: true, openAIOwner: undefined }));
+    // The last launch's snapshot and key stay until sign-in is restored.
+    expect(sync.written).toEqual([]);
+    expect(sync.keyOwners).toEqual([]);
+
+    sync.change({ openAIOwner: 'u1' });
+    sync.change({ route: { ...route, openAI: { ...route.openAI, policyAllows: false } } });
+    sync.change({ route });
+    sync.change({ settingEnabled: false });
+    expect(sync.keyOwners).toEqual(['u1', null, 'u1', null]);
+    expect(sync.written.map((json) => JSON.parse(json).disabledReason)).toEqual([
+      null,
+      'policy',
+      null,
+      'setting_off',
+    ]);
     sync.stop();
   });
 

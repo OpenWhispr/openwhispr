@@ -1,70 +1,64 @@
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
-import {
-  KEYBOARD_BYOK_GUEST,
-  KEYBOARD_OPENAI_CREDENTIAL,
-  keyboardOpenAIRoute,
-} from '@/lib/keyboardDirectOpenAI';
-import { keyboardDirectDictationEnabled } from '@/lib/keyboardDirectSetting';
-import { requiresRealAccount } from '@/lib/accountAccess';
-import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import { KEYBOARD_OPENAI_CREDENTIAL } from '@/lib/keyboardDirectOpenAI';
 import {
   getProviderCredential,
   subscribeProviderCredentialChanges,
 } from '@/services/providers/ProviderCredentials';
-import { useAuthStore } from '@/store/useAuthStore';
-import { useConfigStore } from '@/store/useConfigStore';
-import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 
-export function startKeyboardOpenAICredentialSync(): () => void {
-  if (!AppGroupStorage.supportsKeyboardDirectOpenAI) return () => {};
+export interface KeyboardOpenAIKeySync {
+  /** `owner` is who the keyboard's OpenAI snapshot names; null withdraws the key. */
+  share: (owner: string | null) => void;
+  stop: () => void;
+}
+
+/**
+ * Mirrors the user's OpenAI key into one Keychain item shared with the keyboard, for as long as the
+ * keyboard's snapshot sends to OpenAI. An unchanged key left by the last launch stays in place
+ * while this one reads it again.
+ */
+export function startKeyboardOpenAIKeySync(): KeyboardOpenAIKeySync {
+  if (!AppGroupStorage.supportsKeyboardDirectOpenAI) return { share: () => {}, stop: () => {} };
   let generation = 0;
-  let previous: string | null | undefined;
-  const sync = (force = false): void => {
-    const { user } = useAuthStore.getState();
-    const owner = requiresRealAccount(user) ? KEYBOARD_BYOK_GUEST : user!.id;
-    let active = false;
-    try {
-      active =
-        keyboardDirectDictationEnabled(useConfigStore.getState().config) &&
-        keyboardOpenAIRoute(snapshotTranscriptionJob('dictation', ['cleanup'])) !== null;
-    } catch {
-      /* Missing setup keeps the handoff. */
-    }
-    const next = active ? owner : null;
-    if (!force && previous === next) return;
-    previous = next;
+  // Undefined until a share succeeds, so a failed one is tried again on the next call.
+  let shared: string | null | undefined;
+
+  const share = (owner: string | null): void => {
+    if (owner === shared) return;
     const token = ++generation;
-    // Invalidate immediately on sign-out, route switch or provider credential mutation.
-    if (!AppGroupStorage.setKeyboardOpenAICredential(null)) {
-      previous = undefined; // Retry failed secure-store invalidation on the next state change.
+    const withdraws = owner === null || shared !== undefined;
+    shared = owner;
+    if (withdraws && !AppGroupStorage.setKeyboardOpenAICredential(null)) {
+      shared = undefined;
       return;
     }
-    if (!next) return;
+    if (owner === null) return;
     getProviderCredential(KEYBOARD_OPENAI_CREDENTIAL)
       .then((credential) => {
-        if (token !== generation || !credential) return;
-        if (
-          !AppGroupStorage.setKeyboardOpenAICredential(
-            JSON.stringify({ userId: next, apiKey: credential.apiKey }),
-          )
-        )
-          previous = undefined;
+        if (token !== generation) return;
+        const value = credential
+          ? JSON.stringify({ userId: owner, apiKey: credential.apiKey })
+          : null;
+        if (!AppGroupStorage.setKeyboardOpenAICredential(value)) shared = undefined;
       })
       .catch(() => {
-        /* Keep the item absent; never log provider secrets. */
+        if (token === generation) shared = undefined;
       });
   };
-  sync(true);
-  const stops = [
-    useAuthStore.subscribe(() => sync()),
-    useConfigStore.subscribe(() => sync()),
-    useProcessingModeStore.subscribe(() => sync()),
-    subscribeProviderCredentialChanges((reference) => {
-      if (reference === null || reference === KEYBOARD_OPENAI_CREDENTIAL) sync(true);
-    }),
-  ];
-  return () => {
-    ++generation;
-    stops.forEach((stop) => stop());
+
+  const unsubscribe = subscribeProviderCredentialChanges((reference) => {
+    if (reference !== null && reference !== KEYBOARD_OPENAI_CREDENTIAL) return;
+    const owner = shared;
+    generation += 1;
+    shared = undefined;
+    AppGroupStorage.setKeyboardOpenAICredential(null);
+    if (owner) share(owner);
+  });
+
+  return {
+    share,
+    stop: () => {
+      generation += 1;
+      unsubscribe();
+    },
   };
 }

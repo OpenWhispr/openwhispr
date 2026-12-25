@@ -20,12 +20,14 @@ struct DirectDictationRecord: Codable, Equatable {
   var text: String?
   var originalText: String?
   var cleanupApplied: Bool?
-  /// "cloud", or the Local model's raw value ("openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3",
+  /// "cloud", "openai" (the user's own key), or the Local model's raw value ("openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3",
   /// "parakeet-110m").
   /// Records written before Local existed have none and are Cloud takes.
   var engine: String?
+  /// The models an OpenAI take started with, so a resumed take and History's Retry keep them.
   var openAIModel: String? = nil
   var openAICleanupModel: String? = nil
+  /// An OpenAI take cleaned up on the device; false when it had OpenAI cleanup or none.
   var openAIAppleCleanup: Bool? = nil
   /// The keyboard's target when the dictation started, so a resumed take translates into it.
   /// Only a Cloud take has one.
@@ -148,12 +150,15 @@ final class DirectDictationStore {
 
   /// The newest pending record of `userId` that started less than 10 minutes ago and still has
   /// its audio: the `.m4a`, or the `.pcm` of a take the keyboard was killed before encoding.
-  /// Only Cloud takes: resuming means uploading, and a Local take never leaves the device.
-  func resumable(userId: String, documentID: UUID) -> DirectDictationRecord? {
+  /// Only takes `sendable` accepts, by default Cloud ones: resuming means uploading, and a Local
+  /// take never leaves the device.
+  func resumable(
+    userId: String, documentID: UUID, sendable: (DirectDictationRecord) -> Bool = { $0.isCloud }
+  ) -> DirectDictationRecord? {
     let cutoff = now() - Self.resumeWindowMs
     return allRecords()
       .filter { record in
-        record.status == .pending && record.isCloud && record.userId == userId && record.documentID == documentID
+        record.status == .pending && sendable(record) && record.userId == userId && record.documentID == documentID
           && record.startedAtMs > cutoff
           && (fileManager.fileExists(atPath: audioURL(jobId: record.jobId).path)
             || fileManager.fileExists(atPath: pcmURL(jobId: record.jobId).path))

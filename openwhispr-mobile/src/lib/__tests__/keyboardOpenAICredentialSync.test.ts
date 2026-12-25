@@ -1,12 +1,9 @@
-import { startKeyboardOpenAICredentialSync } from '@/lib/keyboardOpenAICredentialSync';
+import { startKeyboardOpenAIKeySync } from '@/lib/keyboardOpenAICredentialSync';
+import { AppGroupStorage } from '../../../modules/app-group-storage/src';
 
 const mockWrite = jest.fn((_value: string | null) => true);
 const mockGet = jest.fn();
-let mockCredentialsChanged: ((ref: string | null) => void) | undefined;
-let mockUser: { id: string } | null = null;
-let mockRoute: 'openai' | 'cloud' = 'openai';
-let mockAuthChanged: (() => void) | undefined;
-let mockConfigChanged: (() => void) | undefined;
+let mockCredentialsChanged: ((reference: string | null) => void) | undefined;
 
 jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: {
@@ -14,120 +11,109 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     setKeyboardOpenAICredential: (value: string | null) => mockWrite(value),
   },
 }));
-jest.mock('@/lib/keyboardDirectSetting', () => ({ keyboardDirectDictationEnabled: () => true }));
 jest.mock('@/lib/accountAccess', () => ({ requiresRealAccount: (user: unknown) => !user }));
-jest.mock('@/lib/inferenceRouting', () => ({
-  snapshotTranscriptionJob: () =>
-    mockRoute === 'cloud'
-      ? { provider: 'cloud' }
-      : {
-          provider: 'byok',
-          inferenceRoute: {
-            mode: 'providers',
-            scope: 'dictation',
-            providerId: 'openai',
-            endpoint: 'https://api.openai.com/v1',
-            credentialRef: 'provider.openai',
-            modelId: 'gpt-4o-transcribe',
-          },
-        },
-}));
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   getProviderCredential: (...args: unknown[]) => mockGet(...args),
-  subscribeProviderCredentialChanges: (listener: (ref: string | null) => void) => {
+  subscribeProviderCredentialChanges: (listener: (reference: string | null) => void) => {
     mockCredentialsChanged = listener;
     return () => {
       mockCredentialsChanged = undefined;
     };
   },
 }));
-jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: {
-    getState: () => ({ user: mockUser }),
-    subscribe: (fn: () => void) => {
-      mockAuthChanged = fn;
-      return () => {
-        mockAuthChanged = undefined;
-      };
-    },
-  },
-}));
-jest.mock('@/store/useConfigStore', () => ({
-  useConfigStore: {
-    getState: () => ({ config: {} }),
-    subscribe: (fn: () => void) => {
-      mockConfigChanged = fn;
-      return () => {
-        mockConfigChanged = undefined;
-      };
-    },
-  },
-}));
-jest.mock('@/store/useProcessingModeStore', () => ({
-  useProcessingModeStore: { subscribe: () => () => {} },
-}));
 
-async function flush() {
-  await Promise.resolve();
-  await Promise.resolve();
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+const key = (userId: string, apiKey: string) => JSON.stringify({ userId, apiKey });
+
+function deferredKey() {
+  let resolve!: (value: { apiKey: string }) => void;
+  mockGet.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  return (apiKey: string) => resolve({ apiKey });
 }
 
 beforeEach(() => {
-  mockWrite.mockClear();
+  mockWrite.mockClear().mockReturnValue(true);
   mockGet.mockReset();
-  mockRoute = 'openai';
-  mockUser = null;
+  AppGroupStorage.supportsKeyboardDirectOpenAI = true;
 });
 
-it('shares only the key for the explicit OpenAI selection and revokes before switching routes', async () => {
+it('shares the key once, without removing it first, and withdraws it when the route ends', async () => {
   mockGet.mockResolvedValue({ apiKey: 'fixture-key' });
-  const stop = startKeyboardOpenAICredentialSync();
-  expect(mockWrite).toHaveBeenLastCalledWith(null);
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('u1');
+  sync.share('u1');
   await flush();
-  expect(mockWrite).toHaveBeenLastCalledWith(
-    JSON.stringify({ userId: 'device:keyboard-openai', apiKey: 'fixture-key' }),
-  );
-  mockRoute = 'cloud';
-  mockConfigChanged?.();
+  expect(mockWrite.mock.calls).toEqual([[key('u1', 'fixture-key')]]);
+  expect(mockGet).toHaveBeenCalledTimes(1);
+  sync.share(null);
   expect(mockWrite).toHaveBeenLastCalledWith(null);
-  stop();
+  sync.stop();
 });
 
-it('does not reintroduce a stale key when a newer credential event revokes it', async () => {
-  let resolve!: (value: { apiKey: string }) => void;
-  mockGet
-    .mockReturnValueOnce(
-      new Promise((done) => {
-        resolve = done;
-      }),
-    )
-    .mockResolvedValue(null);
-  const stop = startKeyboardOpenAICredentialSync();
+it('withdraws a key an earlier launch left once nothing sends to OpenAI', () => {
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share(null);
+  expect(mockWrite.mock.calls).toEqual([[null]]);
+  expect(mockGet).not.toHaveBeenCalled();
+  sync.stop();
+});
+
+it('replaces a changed key, never writing the old one after it', async () => {
+  const resolveOld = deferredKey();
+  mockGet.mockResolvedValue({ apiKey: 'fixture-new' });
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('u1');
+  mockCredentialsChanged?.('provider.groq');
+  expect(mockWrite).not.toHaveBeenCalled();
   mockCredentialsChanged?.('provider.openai');
-  resolve({ apiKey: 'fixture-old-key' });
+  resolveOld('fixture-old');
   await flush();
-  expect(mockWrite.mock.calls).toEqual([[null], [null]]);
-  stop();
+  expect(mockWrite.mock.calls).toEqual([[null], [key('u1', 'fixture-new')]]);
+  sync.stop();
 });
 
-it('binds a credential to the current account and ignores late guest reads', async () => {
-  let resolve!: (value: { apiKey: string }) => void;
-  mockGet
-    .mockReturnValueOnce(
-      new Promise((done) => {
-        resolve = done;
-      }),
-    )
-    .mockResolvedValue({ apiKey: 'fixture-account' });
-  const stop = startKeyboardOpenAICredentialSync();
-  mockUser = { id: 'user-1' };
-  mockAuthChanged?.();
-  resolve({ apiKey: 'fixture-guest' });
+it('binds the key to the current owner and ignores a late read for the last one', async () => {
+  const resolveGuest = deferredKey();
+  mockGet.mockResolvedValue({ apiKey: 'fixture-account' });
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('device:keyboard-openai');
+  sync.share('u1');
+  resolveGuest('fixture-guest');
   await flush();
-  expect(mockWrite.mock.calls).toEqual([
-    [null],
-    [null],
-    [JSON.stringify({ userId: 'user-1', apiKey: 'fixture-account' })],
-  ]);
-  stop();
+  expect(mockWrite.mock.calls).toEqual([[null], [key('u1', 'fixture-account')]]);
+  sync.stop();
+});
+
+it('tries again on the next call after a failed read or write', async () => {
+  mockGet.mockRejectedValueOnce(new Error('locked')).mockResolvedValue({ apiKey: 'fixture-key' });
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('u1');
+  await flush();
+  expect(mockWrite).not.toHaveBeenCalled();
+
+  mockWrite.mockReturnValueOnce(false);
+  sync.share('u1');
+  await flush();
+  sync.share('u1');
+  await flush();
+  sync.share('u1');
+  await flush();
+  expect(mockWrite.mock.calls).toEqual([[key('u1', 'fixture-key')], [key('u1', 'fixture-key')]]);
+  sync.stop();
+});
+
+it('touches nothing on a native build without the shared key', () => {
+  AppGroupStorage.supportsKeyboardDirectOpenAI = false;
+  mockCredentialsChanged = undefined;
+  const sync = startKeyboardOpenAIKeySync();
+  sync.share('u1');
+  sync.share(null);
+  expect(mockCredentialsChanged).toBeUndefined();
+  expect(mockGet).not.toHaveBeenCalled();
+  expect(mockWrite).not.toHaveBeenCalled();
+  sync.stop();
 });

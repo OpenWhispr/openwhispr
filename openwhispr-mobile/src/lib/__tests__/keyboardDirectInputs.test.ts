@@ -1,5 +1,10 @@
 import { Platform } from 'react-native';
-import { gatherKeyboardDirectInputs } from '@/lib/keyboardDirectInputs';
+import {
+  gatherKeyboardDirectInputs,
+  subscribeKeyboardDirectInputs,
+} from '@/lib/keyboardDirectInputs';
+import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import type { InferencePolicy } from '@/lib/mobileProviders';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useCustomPromptsStore, getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
@@ -15,11 +20,20 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     supportsKeyboardDirectDictation: true,
     supportsKeyboardDirectPauseAudio: true,
     supportsKeyboardAppleCleanup: true,
+    supportsKeyboardDirectOpenAI: true,
   },
   APP_GROUP_KEYS: {},
 }));
 
 import { AppGroupStorage } from '../../../modules/app-group-storage/src';
+
+let mockPolicy: InferencePolicy = { status: 'unmanaged' };
+const mockFetchPolicy = jest.fn(async () => mockPolicy);
+jest.mock('@/services/providers/ProviderPolicy', () => ({
+  getCachedProviderPolicy: () => mockPolicy,
+  getProviderPolicy: () => mockFetchPolicy(),
+  subscribeProviderPolicyChanges: jest.fn(() => jest.fn()),
+}));
 
 jest.mock('@/lib/accountAccess', () => ({
   requiresRealAccount: (user: { id?: string; isAnonymous?: boolean } | null | undefined) =>
@@ -90,7 +104,7 @@ jest.mock('@/store/useGoogleCalendarStore', () => {
 
 jest.mock('@/lib/keyboardLocalEngine', () => ({
   readKeyboardLocalEngine: jest.fn(() => null),
-  refreshKeyboardLocalEngine: jest.fn(),
+  refreshKeyboardLocalEngine: jest.fn(async () => {}),
   subscribeKeyboardLocalEngine: jest.fn(() => jest.fn()),
 }));
 
@@ -186,6 +200,67 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       },
     });
     expect(gatherKeyboardDirectInputs().assistant.onCloud).toBe(false);
+  });
+
+  describe('with the user’s own OpenAI key', () => {
+    const openAI = {
+      mode: 'providers',
+      providerId: 'openai',
+      endpoint: 'https://api.openai.com/v1',
+      credentialRef: 'provider.openai',
+    };
+
+    beforeEach(() => {
+      mockFetchPolicy.mockClear();
+      useAuthStore.setState({ user: baseUser, isInitialized: true });
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'byok',
+        inferenceRoute: { ...openAI, scope: 'dictation', modelId: 'gpt-4o-transcribe' },
+        cleanupRoute: { ...openAI, scope: 'cleanup', modelId: 'gpt-5-mini' },
+      } as ReturnType<typeof snapshotTranscriptionJob>);
+    });
+
+    afterEach(() => {
+      mockPolicy = { status: 'unmanaged' };
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'cloud',
+        cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+      });
+    });
+
+    it('carries the route, its owner and whether the organization allows it', () => {
+      expect(gatherKeyboardDirectInputs()).toMatchObject({
+        openAIOwner: 'user-1',
+        route: {
+          openAI: {
+            model: 'gpt-4o-transcribe',
+            cleanupModel: 'gpt-5-mini',
+            policyAllows: true,
+          },
+        },
+      });
+      mockPolicy = { status: 'pending' };
+      expect(gatherKeyboardDirectInputs().route?.openAI?.policyAllows).toBe(false);
+    });
+
+    it('asks for the policy at start and on an account change, and only for this route', () => {
+      const stop = subscribeKeyboardDirectInputs(jest.fn());
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(1);
+      useAuthStore.setState({ sessionCookie: 'session=new' });
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(2);
+      useConfigStore.setState({ config: { ...baseConfig } });
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(2);
+      mockPolicy = { status: 'pending' };
+      useConfigStore.setState({ config: { ...baseConfig } });
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(3);
+      useProcessingModeStore.setState({ activeMode: 'providers' });
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(4);
+
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({ provider: 'cloud' });
+      useAuthStore.setState({ sessionCookie: 'session=newer' });
+      expect(mockFetchPolicy).toHaveBeenCalledTimes(4);
+      stop();
+    });
   });
 
   it('passes language only when exactly one language is configured', () => {

@@ -10,5 +10,11 @@ extension DirectDictationTests {
     expect(KeyboardCredentialStore.cookie(from: #"{"userId":"u1","cookie":""}"#, for: "u1") == nil, true,
            "credential: empty cookie")
     expect(KeyboardCredentialStore.cookie(from: nil, for: "u1") == nil, true, "credential: no item")
+
+    let openAI = #"{"userId":"u1","apiKey":"fixture-key"}"#
+    expect(KeyboardCredentialStore.openAIKey(from: openAI, for: "u1"), "fixture-key", "openai key: own account")
+    expect(KeyboardCredentialStore.openAIKey(from: openAI, for: "u2") == nil, true, "openai key: another account")
+    expect(KeyboardCredentialStore.openAIKey(from: raw, for: "u1") == nil, true, "openai key: never the session")
+    expect(KeyboardCredentialStore.cookie(from: openAI, for: "u1") == nil, true, "credential: never the OpenAI key")
   }
 }

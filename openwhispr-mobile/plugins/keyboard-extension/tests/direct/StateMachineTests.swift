@@ -290,6 +290,7 @@ final class Harness {
   var holdOtherAudioHook: (() -> Void)?
   var onStateChangeHook: ((DirectDictationState) -> Void)?
   var tone = "default"
+  var styleRule: DirectStyleRule?
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
@@ -319,6 +320,7 @@ final class Harness {
       readCookie: { [unowned self] userId in userId == self.cookieUser ? self.cookie : nil },
       readOpenAIKey: { [unowned self] userId in userId == self.cookieUser ? self.openAIKey : nil },
       readTone: { [unowned self] in self.tone },
+      readStyleRule: { [unowned self] in self.styleRule },
       readTranslation: { [unowned self] in
         self.translationReads += 1
         defer { self.afterTranslationRead?() }
@@ -426,6 +428,7 @@ extension DirectDictationTests {
   static func testStateMachine() {
     machineHappyPath()
     machineOpenAI()
+    testOpenAIMachine()
     machinePrepareCaptureAndInstantStart()
     machineStartTimeout()
     machineBluetoothStartWaitsLonger()
@@ -1322,10 +1325,6 @@ extension DirectDictationTests {
     expect(h.texts, ["Hello."], "BYOK result inserted")
     expect(h.store.record(jobId: "job-1")?.engine, "openai", "BYOK record engine")
     expect(h.store.record(jobId: "job-1")?.openAIModel, "gpt-4o-transcribe", "BYOK retry model")
-    h.record()
-    h.openAIKey = nil
-    h.dictation.confirm()
-    expect(h.transport.uploads.count, 1, "BYOK revoked key never uploads")
   }
 
   static func machineHappyPath() {
