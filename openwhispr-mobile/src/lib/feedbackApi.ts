@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Platform } from 'react-native';
@@ -13,10 +14,6 @@ import {
   type FeedbackKind,
 } from '@/lib/support';
 import type { UsageInfo } from '@/data/remote/usageApi';
-import { useAuthStore } from '@/store/useAuthStore';
-import { useConfigStore } from '@/store/useConfigStore';
-import { useProcessingModeStore } from '@/store/useProcessingModeStore';
-import { useUsageStore } from '@/store/useUsageStore';
 import type { ProcessingMode, UserConfig } from '@/types';
 
 export const MAX_SCREENSHOTS = 3;
@@ -43,9 +40,17 @@ export interface ScreenshotAsset {
 export type FeedbackSubmitResult =
   | { status: 'sent' }
   | { status: 'rate_limited' }
+  | { status: 'payload_too_large' }
   | { status: 'email_not_verified' }
   | { status: 'session_expired' }
   | { status: 'failed' };
+
+export interface FeedbackDiagnosticsSource {
+  config: UserConfig | null;
+  activeMode: ProcessingMode;
+  user: AuthUser | null;
+  usage: UsageInfo | null;
+}
 
 function getDeviceLocale(): string | undefined {
   try {
@@ -55,11 +60,13 @@ function getDeviceLocale(): string | undefined {
   }
 }
 
-export interface FeedbackDiagnosticsSource {
-  config: UserConfig | null;
-  activeMode: ProcessingMode;
-  user: AuthUser | null;
-  usage: UsageInfo | null;
+function getOsVersion(): string | number | undefined {
+  if (Platform.OS === 'android') {
+    const release = (Platform.constants as { Release?: string } | undefined)?.Release?.trim();
+    if (release) return release;
+    return Platform.Version ? `API ${Platform.Version}` : undefined;
+  }
+  return Platform.Version;
 }
 
 export function buildFeedbackDiagnostics({
@@ -77,21 +84,12 @@ export function buildFeedbackDiagnostics({
 
   return {
     appVersion: Constants.expoConfig?.version || undefined,
-    os: describeOs({ os: Platform.OS, version: Platform.Version, isPad }),
+    os: describeOs({ os: Platform.OS, version: getOsVersion(), isPad }),
     locale: getDeviceLocale(),
     transcription: describeEngine(dictationSelection),
     cleanup: cleanupEnabled ? describeEngine(cleanupSelection) : 'off',
     plan: usage?.plan ? `${usage.plan}${usage.isTrial ? ' (trial)' : ''}` : undefined,
   };
-}
-
-export function collectFeedbackDiagnostics(): FeedbackDiagnostics {
-  return buildFeedbackDiagnostics({
-    config: useConfigStore.getState().config,
-    activeMode: useProcessingModeStore.getState().activeMode,
-    user: useAuthStore.getState().user,
-    usage: useUsageStore.getState().usage,
-  });
 }
 
 export async function pickScreenshotAssets(limit: number): Promise<ScreenshotAsset[]> {
@@ -105,59 +103,42 @@ export async function pickScreenshotAssets(limit: number): Promise<ScreenshotAss
   return result.assets.slice(0, limit).map(({ uri, width, height }) => ({ uri, width, height }));
 }
 
-function resizeTarget(width?: number, height?: number): { width?: number; height?: number } | null {
-  if (!width || !height || Math.max(width, height) <= SCREENSHOT_MAX_SIDE) return null;
-  return width >= height ? { width: SCREENSHOT_MAX_SIDE } : { height: SCREENSHOT_MAX_SIDE };
-}
-
 function stripDataUriPrefix(base64?: string): string {
   if (!base64) return '';
   const comma = base64.indexOf(',');
   return base64.startsWith('data:') && comma >= 0 ? base64.slice(comma + 1) : base64;
 }
 
-async function renderAndSaveJpeg(
-  uri: string,
-  target: { width?: number; height?: number } | null,
-): Promise<{ base64: string; width: number; height: number }> {
-  const context = ImageManipulator.manipulate(uri);
-  try {
-    if (target) context.resize(target);
-    const rendered = await context.renderAsync();
-    try {
-      const saved = await rendered.saveAsync({
-        format: SaveFormat.JPEG,
-        compress: SCREENSHOT_JPEG_QUALITY,
-        base64: true,
-      });
-      return {
-        base64: stripDataUriPrefix(saved.base64),
-        width: saved.width || rendered.width,
-        height: saved.height || rendered.height,
-      };
-    } finally {
-      rendered.release?.();
-    }
-  } finally {
-    context.release?.();
-  }
-}
-
-/** Bare base64 JPEG, downscaled so a full-resolution screenshot fits the request body. */
+/** Bare base64 JPEG, downsampled during decode so full-resolution photos fit memory and the API cap. */
 export async function encodeScreenshot(asset: ScreenshotAsset): Promise<string> {
   try {
-    const initialTarget = resizeTarget(asset.width, asset.height);
-    let result = await renderAndSaveJpeg(asset.uri, initialTarget);
-    // If the picker omitted dimensions on a large photo, downscale now that we know them.
-    if (!initialTarget) {
-      const fallbackTarget = resizeTarget(result.width, result.height);
-      if (fallbackTarget) {
-        result = await renderAndSaveJpeg(asset.uri, fallbackTarget);
+    const context = ImageManipulator.manipulate(asset.uri, {
+      maxWidth: SCREENSHOT_MAX_SIDE,
+      maxHeight: SCREENSHOT_MAX_SIDE,
+    });
+    try {
+      const rendered = await context.renderAsync();
+      let tempUri: string | undefined;
+      try {
+        const saved = await rendered.saveAsync({
+          format: SaveFormat.JPEG,
+          compress: SCREENSHOT_JPEG_QUALITY,
+          base64: true,
+        });
+        tempUri = saved.uri;
+        const base64 = stripDataUriPrefix(saved.base64);
+        if (!base64) throw new ScreenshotError('unreadable');
+        if (base64.length > SCREENSHOT_MAX_BASE64) throw new ScreenshotError('tooLarge');
+        return base64;
+      } finally {
+        rendered.release?.();
+        if (tempUri) {
+          FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+        }
       }
+    } finally {
+      context.release?.();
     }
-    if (!result.base64) throw new ScreenshotError('unreadable');
-    if (result.base64.length > SCREENSHOT_MAX_BASE64) throw new ScreenshotError('tooLarge');
-    return result.base64;
   } catch (error) {
     if (error instanceof ScreenshotError) throw error;
     throw new ScreenshotError('unreadable');
@@ -178,6 +159,7 @@ export async function sendFeedback(feedback: {
     if (isAccountRequiredError(error)) throw error;
     if (error instanceof ApiError) {
       if (error.status === 429) return { status: 'rate_limited' };
+      if (error.status === 413) return { status: 'payload_too_large' };
       if (error.status === 401) return { status: 'session_expired' };
       if (error.status === 403 && error.code === 'EMAIL_NOT_VERIFIED') {
         return { status: 'email_not_verified' };

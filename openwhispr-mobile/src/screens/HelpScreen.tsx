@@ -19,6 +19,7 @@ import {
   HELP_CENTER_URL,
   SUPPORT_EMAIL,
   supportEmailDraft,
+  supportGmailComposeUrl,
 } from '@/lib/support';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -42,6 +43,7 @@ export default function HelpScreen() {
 
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appStateRef = useRef<string | null | undefined>(AppState.currentState);
 
   const isRealAccount = !requiresRealAccount(user);
   const isAnonymous = user?.isAnonymous === true;
@@ -70,8 +72,11 @@ export default function HelpScreen() {
 
   useEffect(() => {
     if (!needsEmailVerification) return;
+    appStateRef.current = AppState.currentState;
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
+      const wasBackground = appStateRef.current === 'background';
+      appStateRef.current = nextState;
+      if (wasBackground && nextState === 'active') {
         refreshSession().catch(() => {});
       }
     });
@@ -83,10 +88,16 @@ export default function HelpScreen() {
     [config, activeMode, user, usage],
   );
 
-  const handleEmailSupport = useCallback(() => {
+  const handleEmailSupport = useCallback(async () => {
     safeHaptics('selection');
     const { subject, body } = supportEmailDraft(diagnostics);
-    openMail(SUPPORT_EMAIL, subject, body).catch(() => {});
+    const opened = await openMail(SUPPORT_EMAIL, subject, body, { silentOnFailure: true });
+    if (!opened) {
+      await openExternal(
+        supportGmailComposeUrl(diagnostics),
+        `No email app is available. Email us at ${SUPPORT_EMAIL}.`,
+      );
+    }
   }, [diagnostics]);
 
   const handleCopyAddress = useCallback(async () => {
@@ -137,6 +148,9 @@ export default function HelpScreen() {
             onEmailNotVerified={() => {
               refreshSession().catch(() => {});
             }}
+            onEmailSupport={() => {
+              handleEmailSupport().catch(() => {});
+            }}
           />
         ) : (
           <View testID="help-email-fallback" className="gap-4 p-4">
@@ -147,15 +161,20 @@ export default function HelpScreen() {
               </Text>
             </View>
             <View className="gap-2.5">
-              <Button testID="help-email-support-button" onPress={handleEmailSupport}>
+              <Button
+                testID="help-email-support-button"
+                onPress={() => {
+                  handleEmailSupport().catch(() => {});
+                }}
+              >
                 Email support
               </Button>
-              <View className="flex-row gap-2.5">
+              <View className="flex-row flex-wrap gap-2.5">
                 <Button
                   testID="help-copy-address-button"
                   variant="secondary"
                   size="sm"
-                  className="flex-1"
+                  className="min-w-[132px] flex-1"
                   onPress={() => {
                     handleCopyAddress().catch(() => {});
                   }}
@@ -167,7 +186,7 @@ export default function HelpScreen() {
                     testID="help-sign-in-button"
                     variant="secondary"
                     size="sm"
-                    className="flex-1"
+                    className="min-w-[132px] flex-1"
                     onPress={() => {
                       safeHaptics('selection');
                       router.push('/auth?returnTo=help');

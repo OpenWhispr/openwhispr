@@ -12,7 +12,7 @@ export function countCompletedDictations(transcripts: readonly Transcript[]): nu
   let count = 0;
   for (const transcript of transcripts) {
     if (transcript.status === 'failed' || transcript.requestContext === 'file') continue;
-    const text = (transcript.originalText || transcript.text || '').trim();
+    const text = transcript.originalText?.trim() || transcript.text?.trim() || '';
     if (text.length > 0) count += 1;
   }
   return count;
@@ -32,6 +32,7 @@ export interface GitHubStarNudgeInput {
   activeMode: ProcessingMode;
   config: UserConfig | null;
   usage: UsageInfo | null;
+  isSignedIn?: boolean;
   hidden?: boolean;
 }
 
@@ -47,9 +48,14 @@ export function selectGitHubStarNudge({
   activeMode,
   config,
   usage,
+  isSignedIn = false,
   hidden = false,
 }: GitHubStarNudgeInput): GitHubStarNudge | null {
   if (hidden || !config || config.githubStarNudgeDismissedAt) return null;
-  if (activeMode === 'cloud' && isUsageNearLimit(usage)) return null;
+  if (activeMode === 'cloud') {
+    // Wait for usage to settle for signed-in Cloud users so the star card never flashes before a limit warning.
+    if (isSignedIn && !usage) return null;
+    if (isUsageNearLimit(usage)) return null;
+  }
   return githubStarNudge(countCompletedDictations(transcripts), activeMode === 'private');
 }

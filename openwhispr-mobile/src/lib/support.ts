@@ -77,11 +77,6 @@ export function supportEmailDraft({ appVersion, os }: FeedbackDiagnostics): {
   return { subject, body };
 }
 
-export function supportMailto(diagnostics: FeedbackDiagnostics): string {
-  const { subject, body } = supportEmailDraft(diagnostics);
-  return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-}
-
 /** Fallback when no native mail app is configured on the device. */
 export function supportGmailComposeUrl(diagnostics: FeedbackDiagnostics): string {
   const { subject, body } = supportEmailDraft(diagnostics);

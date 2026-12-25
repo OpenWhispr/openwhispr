@@ -14,7 +14,11 @@ export default function AuthRoute() {
     // done and gets sent on.
     if (requiresRealAccount(user)) return;
     if (params.returnTo === 'help') {
-      router.replace('/(account)/help');
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/(account)/help');
+      }
       return;
     }
     if (params.returnTo === 'account') {

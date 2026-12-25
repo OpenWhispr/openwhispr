@@ -29,6 +29,17 @@ const GUEST_SESSION_KEY = 'openwhispr_guest_session';
 // Explicit auth choices wait for the startup request to finish writing its cookie,
 // including failures, so its late result cannot overwrite the chosen session.
 let anonymousSignInInFlight: Promise<void> | null = null;
+let refreshSessionInFlight: Promise<void> | null = null;
+
+function isSameAuthUser(a: AuthUser, b: AuthUser): boolean {
+  return (
+    a.id === b.id &&
+    a.email === b.email &&
+    a.name === b.name &&
+    a.emailVerified === b.emailVerified &&
+    a.isAnonymous === b.isAnonymous
+  );
+}
 
 type SessionResult = {
   user: AuthUser | null;
@@ -88,17 +99,46 @@ export const useAuthStore = create<AuthStore>((set) => ({
   },
 
   refreshSession: async () => {
-    const currentUserId = useAuthStore.getState().user?.id;
-    if (!currentUserId) return;
-    try {
-      const freshUser = await getSession();
-      if (!freshUser || useAuthStore.getState().user?.id !== currentUserId) return;
-      const sessionCookie = await getStoredSession();
-      if (useAuthStore.getState().user?.id !== currentUserId) return;
-      set({ user: freshUser, ...(sessionCookie ? { sessionCookie } : {}) });
-    } catch {
-      // Keep the current session state when the refresh fails transiently.
-    }
+    if (refreshSessionInFlight) return refreshSessionInFlight;
+    const state = useAuthStore.getState();
+    if (!state.user || state.isLoading || anonymousSignInInFlight) return;
+    const initialUserId = state.user.id;
+    const initialSessionCookie = state.sessionCookie;
+
+    refreshSessionInFlight = (async () => {
+      try {
+        const freshUser = await getSession({ disableCookieCache: true });
+        if (!freshUser || freshUser.id !== initialUserId) return;
+        const afterUser = useAuthStore.getState();
+        if (
+          afterUser.isLoading ||
+          afterUser.user?.id !== initialUserId ||
+          afterUser.sessionCookie !== initialSessionCookie
+        ) {
+          return;
+        }
+        const freshCookie = await getStoredSession();
+        const current = useAuthStore.getState();
+        if (
+          current.isLoading ||
+          current.user?.id !== initialUserId ||
+          current.sessionCookie !== initialSessionCookie
+        ) {
+          return;
+        }
+        const nextCookie = freshCookie ?? current.sessionCookie;
+        if (isSameAuthUser(current.user, freshUser) && nextCookie === current.sessionCookie) {
+          return;
+        }
+        set({ user: freshUser, sessionCookie: nextCookie });
+      } catch {
+        // Keep the current session state when the refresh fails transiently.
+      }
+    })().finally(() => {
+      refreshSessionInFlight = null;
+    });
+
+    return refreshSessionInFlight;
   },
 
   signIn: async (email, password) => {

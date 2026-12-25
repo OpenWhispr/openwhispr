@@ -4,7 +4,6 @@ import {
   githubIssueUrl,
   supportEmailDraft,
   supportGmailComposeUrl,
-  supportMailto,
 } from '@/lib/support';
 
 describe('support helpers', () => {
@@ -18,6 +17,7 @@ describe('support helpers', () => {
         modelId: 'gpt-4o-mini-transcribe',
       }),
     ).toBe('providers · openai · gpt-4o-mini-transcribe');
+    expect(describeEngine({ mode: 'providers', providerId: 'openai' })).toBe('providers · openai');
     expect(describeEngine({ mode: 'openwhispr' })).toBe('openwhispr');
     expect(
       describeEngine({ mode: 'providers', providerId: 'custom', modelId: 'team-llm.corp' }),
@@ -28,7 +28,9 @@ describe('support helpers', () => {
   it('formats OS names for iOS, iPadOS, Android, and fallback platforms', () => {
     expect(describeOs({ os: 'ios', version: '18.4', isPad: false })).toBe('iOS 18.4');
     expect(describeOs({ os: 'ios', version: '18.4', isPad: true })).toBe('iPadOS 18.4');
-    expect(describeOs({ os: 'android', version: 15 })).toBe('Android 15');
+    expect(describeOs({ os: 'android', version: '15' })).toBe('Android 15');
+    expect(describeOs({ os: 'android', version: 'API 35' })).toBe('Android API 35');
+    expect(describeOs({ os: 'ios', version: '   ' })).toBe('iOS');
     expect(describeOs({ os: 'web' })).toBe('web');
   });
 
@@ -44,7 +46,7 @@ describe('support helpers', () => {
     expect(emptyUrl.searchParams.has('os')).toBe(false);
   });
 
-  it('includes only app version and OS in email drafts, mailto, and Gmail compose links', () => {
+  it('includes only app version and OS in email drafts and Gmail compose links', () => {
     const diagnostics = {
       appVersion: '1.5.0',
       os: 'iOS 18.4',
@@ -55,14 +57,12 @@ describe('support helpers', () => {
     expect(draft.subject).toBe('OpenWhispr feedback');
     expect(draft.body).toBe('\n\n---\nApp version: 1.5.0\nOS: iOS 18.4');
 
-    const mailto = new URL(supportMailto(diagnostics));
-    expect(mailto.pathname).toBe('support@openwhispr.com');
-    const body = decodeURIComponent(mailto.search.split('&body=')[1]);
-    expect(body).toBe(draft.body);
-
     const gmail = new URL(supportGmailComposeUrl(diagnostics));
     expect(gmail.searchParams.get('to')).toBe('support@openwhispr.com');
     expect(gmail.searchParams.get('su')).toBe('OpenWhispr feedback');
     expect(gmail.searchParams.get('body')).toBe(draft.body);
+
+    expect(supportEmailDraft({}).body).toBe('');
+    expect(supportEmailDraft({ appVersion: '1.5.0' }).body).toBe('\n\n---\nApp version: 1.5.0');
   });
 });

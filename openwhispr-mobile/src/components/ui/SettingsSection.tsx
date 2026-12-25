@@ -14,10 +14,11 @@ import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 
-type SettingsRowProps = {
-  icon?: string;
-  mdIcon?: LucideIconName;
-  iconElement?: React.ReactNode;
+type SettingsRowIconProps =
+  | { icon: string; mdIcon?: LucideIconName; iconElement?: never }
+  | { icon?: never; mdIcon?: never; iconElement: React.ReactNode };
+
+type SettingsRowProps = SettingsRowIconProps & {
   iconBg?: string;
   iconStyle?: 'tile' | 'line';
   title: string;

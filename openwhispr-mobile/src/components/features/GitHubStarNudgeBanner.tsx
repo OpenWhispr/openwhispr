@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
 import { GitHubMark } from '@/components/ui/GitHubMark';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
@@ -8,16 +8,22 @@ import { selectGitHubStarNudge } from '@/lib/githubStarNudge';
 import { openExternal } from '@/lib/openExternal';
 import { GITHUB_REPO_URL } from '@/lib/support';
 import { safeHaptics } from '@/lib/utils';
+import { getProviderPolicy } from '@/services/providers/ProviderPolicy';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import type { Transcript } from '@/types';
 
+type ResolvedPolicy = {
+  userId: string | null;
+  status: 'pending' | 'unmanaged' | 'managed';
+};
+
 /**
  * One-time Home card asking engaged users to star OpenWhispr on GitHub.
  * Starring or dismissing ends it permanently. Only shown once workspace policy
- * resolves as unmanaged so org-managed accounts never see a flash.
+ * resolves as unmanaged for the active user so org-managed accounts never see a flash.
  */
 export function GitHubStarNudgeBanner({
   transcripts,
@@ -34,31 +40,58 @@ export function GitHubStarNudgeBanner({
   const userId = useAuthStore((state) => state.user?.id ?? null);
 
   const candidate = useMemo(
-    () => selectGitHubStarNudge({ transcripts, activeMode, config, usage, hidden }),
-    [transcripts, activeMode, config, usage, hidden],
+    () =>
+      selectGitHubStarNudge({
+        transcripts,
+        activeMode,
+        config,
+        usage,
+        isSignedIn: userId !== null,
+        hidden,
+      }),
+    [transcripts, activeMode, config, usage, userId, hidden],
   );
+  const hasCandidate = candidate !== null;
 
-  const [policyStatus, setPolicyStatus] = useState<'pending' | 'unmanaged' | 'managed'>('pending');
+  const [policy, setPolicy] = useState<ResolvedPolicy>({ userId: null, status: 'pending' });
+  const [retryToken, setRetryToken] = useState(0);
+  const appStateRef = useRef<string | null | undefined>(AppState.currentState);
 
   useEffect(() => {
-    if (!candidate) return;
+    if (!hasCandidate) {
+      setPolicy({ userId, status: 'pending' });
+      return;
+    }
     let cancelled = false;
-    setPolicyStatus('pending');
-    const { getProviderPolicy } =
-      require('@/services/providers/ProviderPolicy') as typeof import('@/services/providers/ProviderPolicy');
+    setPolicy((prev) =>
+      prev.userId === userId && prev.status === 'unmanaged' ? prev : { userId, status: 'pending' },
+    );
     getProviderPolicy()
-      .then((policy) => {
+      .then((resolved) => {
         if (!cancelled) {
-          setPolicyStatus(policy.status === 'unmanaged' ? 'unmanaged' : policy.status);
+          setPolicy({ userId, status: resolved.status });
         }
       })
       .catch(() => {
-        if (!cancelled) setPolicyStatus('pending');
+        if (!cancelled) setPolicy({ userId, status: 'pending' });
       });
     return () => {
       cancelled = true;
     };
-  }, [candidate, userId]);
+  }, [hasCandidate, userId, retryToken]);
+
+  useEffect(() => {
+    if (!hasCandidate || (policy.userId === userId && policy.status !== 'pending')) return;
+    appStateRef.current = AppState.currentState;
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const wasBackground = appStateRef.current === 'background';
+      appStateRef.current = nextState;
+      if (wasBackground && nextState === 'active') {
+        setRetryToken((count) => count + 1);
+      }
+    });
+    return () => subscription.remove();
+  }, [hasCandidate, policy.status, policy.userId, userId]);
 
   const finish = useCallback(() => {
     updateConfig({ githubStarNudgeDismissedAt: new Date().toISOString() }).catch(() => {});
@@ -75,7 +108,7 @@ export function GitHubStarNudgeBanner({
     finish();
   }, [finish]);
 
-  if (!candidate || policyStatus !== 'unmanaged') return null;
+  if (!candidate || policy.userId !== userId || policy.status !== 'unmanaged') return null;
 
   const isLocal = candidate === 'local';
   const title = isLocal ? 'Your voice stays on this device' : 'OpenWhispr is open source';
@@ -92,7 +125,7 @@ export function GitHubStarNudgeBanner({
         >
           <GitHubMark size={18} />
         </View>
-        <View className="min-w-0 flex-1 gap-0.5 pr-6">
+        <View className="min-w-0 flex-1 gap-0.5 pe-6">
           <Text className="text-[15px] font-semibold text-label">{title}</Text>
           <Text className="text-[13px] leading-[18px] text-secondaryLabel">{body}</Text>
         </View>
@@ -102,7 +135,7 @@ export function GitHubStarNudgeBanner({
           accessibilityLabel="Dismiss"
           hitSlop={8}
           onPress={handleDismiss}
-          className="absolute right-0 top-0 h-7 w-7 items-center justify-center rounded-full active:opacity-60"
+          className="absolute end-0 top-0 h-7 w-7 items-center justify-center rounded-full active:opacity-60"
         >
           <SystemIcon name="xmark" mdName="X" size={13} color="secondaryLabel" />
         </Pressable>

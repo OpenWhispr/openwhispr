@@ -25,8 +25,8 @@ const baseConfig: UserConfig = { defaultMode: 'cloud' };
 
 const nearLimitUsage: UsageInfo = {
   billingUserId: 'u-1',
-  wordsUsed: 1800,
-  wordsRemaining: 200,
+  wordsUsed: 1600,
+  wordsRemaining: 400,
   limit: 2000,
   plan: 'free',
   status: 'active',
@@ -47,19 +47,64 @@ describe('githubStarNudge', () => {
     expect(githubStarNudge(500, true)).toBe('local');
   });
 
-  it('counts only completed non-file transcripts with text', () => {
+  it('counts only completed non-file transcripts with text, falling back past whitespace originalText', () => {
     const list: Transcript[] = [
       makeTranscript({ id: '1', text: 'valid' }),
       makeTranscript({ id: '2', text: '', originalText: 'raw dictation' }),
-      makeTranscript({ id: '3', text: 'failed', status: 'failed' }),
-      makeTranscript({ id: '4', text: 'uploaded file', requestContext: 'file' }),
-      makeTranscript({ id: '5', text: '   ' }),
+      makeTranscript({ id: '3', text: 'cleaned text', originalText: '   ' }),
+      makeTranscript({ id: '4', text: 'failed', status: 'failed' }),
+      makeTranscript({ id: '5', text: 'uploaded file', requestContext: 'file' }),
+      makeTranscript({ id: '6', text: '   ' }),
     ];
 
-    expect(countCompletedDictations(list)).toBe(2);
+    expect(countCompletedDictations(list)).toBe(3);
   });
 
-  it('hides the nudge when dismissed, hidden, missing config, or cloud limit banner is showing', () => {
+  it('waits for usage on signed-in Cloud and suppresses at the 80% warning boundary', () => {
+    const fifty = makeTranscripts(50);
+
+    expect(
+      selectGitHubStarNudge({
+        transcripts: fifty,
+        activeMode: 'cloud',
+        config: baseConfig,
+        usage: null,
+        isSignedIn: true,
+      }),
+    ).toBeNull();
+
+    expect(
+      selectGitHubStarNudge({
+        transcripts: fifty,
+        activeMode: 'cloud',
+        config: baseConfig,
+        usage: { ...nearLimitUsage, wordsUsed: 1599, wordsRemaining: 401 },
+        isSignedIn: true,
+      }),
+    ).toBe('general');
+
+    expect(
+      selectGitHubStarNudge({
+        transcripts: fifty,
+        activeMode: 'cloud',
+        config: baseConfig,
+        usage: nearLimitUsage,
+        isSignedIn: true,
+      }),
+    ).toBeNull();
+
+    expect(
+      selectGitHubStarNudge({
+        transcripts: fifty,
+        activeMode: 'cloud',
+        config: baseConfig,
+        usage: { ...nearLimitUsage, limit: 0 },
+        isSignedIn: true,
+      }),
+    ).toBe('general');
+  });
+
+  it('hides when dismissed, hidden, or missing config, and stays eligible in private/providers modes', () => {
     const fifty = makeTranscripts(50);
 
     expect(
@@ -92,21 +137,23 @@ describe('githubStarNudge', () => {
 
     expect(
       selectGitHubStarNudge({
-        transcripts: fifty,
-        activeMode: 'cloud',
-        config: baseConfig,
-        usage: nearLimitUsage,
-      }),
-    ).toBeNull();
-
-    expect(
-      selectGitHubStarNudge({
         transcripts: makeTranscripts(10),
         activeMode: 'private',
         config: baseConfig,
         usage: nearLimitUsage,
+        isSignedIn: true,
       }),
     ).toBe('local');
+
+    expect(
+      selectGitHubStarNudge({
+        transcripts: fifty,
+        activeMode: 'providers',
+        config: baseConfig,
+        usage: nearLimitUsage,
+        isSignedIn: true,
+      }),
+    ).toBe('general');
 
     expect(
       selectGitHubStarNudge({
@@ -114,6 +161,7 @@ describe('githubStarNudge', () => {
         activeMode: 'cloud',
         config: baseConfig,
         usage: { ...nearLimitUsage, isSubscribed: true },
+        isSignedIn: true,
       }),
     ).toBe('general');
   });

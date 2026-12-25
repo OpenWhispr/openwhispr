@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { Button } from '@/components/ui/Button';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
 import { useThemePalette } from '@/hooks/useThemePalette';
-import { handleAccountRequiredError } from '@/lib/accountAccess';
+import { isAccountRequiredError } from '@/lib/accountRequiredError';
 import {
   encodeScreenshot,
   MAX_MESSAGE_LENGTH,
@@ -21,6 +22,7 @@ import {
 import { AppFont } from '@/lib/fonts';
 import {
   FEEDBACK_DIAGNOSTIC_KEYS,
+  SUPPORT_EMAIL,
   type FeedbackDiagnostics,
   type FeedbackKind,
 } from '@/lib/support';
@@ -74,11 +76,13 @@ const DETAIL_LABELS: Record<(typeof FEEDBACK_DIAGNOSTIC_KEYS)[number], string> =
 function submitErrorMessage(status: Exclude<FeedbackSubmitResult['status'], 'sent'>): string {
   switch (status) {
     case 'rate_limited':
-      return "You've sent a lot of feedback today. Try again later, or email support@openwhispr.com.";
+      return `You've sent a lot of feedback today. Try again later, or email ${SUPPORT_EMAIL}.`;
+    case 'payload_too_large':
+      return 'Your screenshots are too large to send together. Try removing one and sending again.';
     case 'email_not_verified':
-      return 'Verify your email address to send feedback from here, or email support@openwhispr.com.';
+      return `Verify your email address to send feedback from here, or email ${SUPPORT_EMAIL}.`;
     case 'session_expired':
-      return 'Your session has expired. Sign in again to send feedback.';
+      return `Your session has expired. Sign in again, or email ${SUPPORT_EMAIL}.`;
     case 'failed':
       return "We couldn't send that. Check your connection and try again.";
   }
@@ -88,23 +92,28 @@ export function FeedbackForm({
   email,
   diagnostics,
   onEmailNotVerified,
+  onEmailSupport,
 }: {
   email: string;
   diagnostics: FeedbackDiagnostics;
   onEmailNotVerified?: () => void;
+  onEmailSupport?: () => void;
 }) {
   const { palette } = useThemePalette();
   const [kind, setKind] = useState<FeedbackKind>('problem');
+  const [sentKind, setSentKind] = useState<FeedbackKind>('problem');
   const [message, setMessage] = useState('');
   const [screenshots, setScreenshots] = useState<Screenshot[]>([]);
   const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
   const [showDetails, setShowDetails] = useState(false);
   const [status, setStatus] = useState<'editing' | 'sending' | 'sent'>('editing');
   const [error, setError] = useState<string | null>(null);
+  const [showAuthRecovery, setShowAuthRecovery] = useState(false);
   const [encoding, setEncoding] = useState(0);
 
-  // Incremented when a draft is sent so an in-flight screenshot encode never joins the next draft.
+  // Incremented when a draft is sent or reset so in-flight screenshot work never joins the next draft.
   const draftRef = useRef(0);
+  const pickingRef = useRef(false);
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -114,22 +123,28 @@ export function FeedbackForm({
     };
   }, []);
 
+  const isSending = status === 'sending';
+
   const handleAddScreenshots = async (): Promise<void> => {
+    if (pickingRef.current || sendingRef.current) return;
     const remaining = Math.max(0, MAX_SCREENSHOTS - screenshots.length - encoding);
     if (remaining === 0) return;
 
+    const forDraft = draftRef.current;
+    pickingRef.current = true;
     let assets;
     try {
       assets = await pickScreenshotAssets(remaining);
     } catch {
-      if (mountedRef.current) {
-        setError("That image couldn't be read. Try a PNG or JPEG.");
+      if (mountedRef.current && draftRef.current === forDraft) {
+        setError("Couldn't open that photo. Try another image from your library.");
       }
       return;
+    } finally {
+      pickingRef.current = false;
     }
 
-    if (!mountedRef.current || assets.length === 0) return;
-    const forDraft = draftRef.current;
+    if (!mountedRef.current || draftRef.current !== forDraft || assets.length === 0) return;
     setError(null);
     setEncoding((count) => count + assets.length);
 
@@ -160,16 +175,18 @@ export function FeedbackForm({
   const handleSubmit = async (): Promise<void> => {
     const trimmed = message.trim();
     if (!trimmed || encoding > 0 || sendingRef.current) return;
+    const submittedKind = kind;
     sendingRef.current = true;
     safeHaptics('medium');
     setStatus('sending');
     setError(null);
+    setShowAuthRecovery(false);
 
     try {
       const result = await sendFeedback({
-        kind,
+        kind: submittedKind,
         message: trimmed,
-        diagnostics: kind === 'problem' && includeDiagnostics ? diagnostics : undefined,
+        diagnostics: submittedKind === 'problem' && includeDiagnostics ? diagnostics : undefined,
         screenshots: screenshots.map(({ content }) => content),
       });
       if (!mountedRef.current) return;
@@ -177,6 +194,7 @@ export function FeedbackForm({
       if (result.status === 'sent') {
         safeHaptics('success');
         draftRef.current += 1;
+        setSentKind(submittedKind);
         setStatus('sent');
         return;
       }
@@ -184,17 +202,21 @@ export function FeedbackForm({
       if (result.status === 'email_not_verified') {
         onEmailNotVerified?.();
       }
+      if (result.status === 'session_expired') {
+        setShowAuthRecovery(true);
+      }
       safeHaptics('error');
       setError(submitErrorMessage(result.status));
       setStatus('editing');
     } catch (cause) {
       if (!mountedRef.current) return;
-      if (handleAccountRequiredError(cause, 'sending feedback')) {
-        setStatus('editing');
-        return;
-      }
       safeHaptics('error');
-      setError("We couldn't send that. Check your connection and try again.");
+      if (isAccountRequiredError(cause)) {
+        setShowAuthRecovery(true);
+        setError(`Sign in to send feedback from here, or email ${SUPPORT_EMAIL}.`);
+      } else {
+        setError("We couldn't send that. Check your connection and try again.");
+      }
       setStatus('editing');
     } finally {
       sendingRef.current = false;
@@ -203,9 +225,11 @@ export function FeedbackForm({
 
   const handleReset = (): void => {
     safeHaptics('selection');
+    draftRef.current += 1;
     setMessage('');
     setScreenshots([]);
     setError(null);
+    setShowAuthRecovery(false);
     setStatus('editing');
   };
 
@@ -219,13 +243,13 @@ export function FeedbackForm({
             <SystemIcon name="checkmark" mdName="Check" size={16} color="greenSolid" />
           </View>
           <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-[15px] font-semibold text-label">{copy.sentTitle}</Text>
+            <Text className="text-[15px] font-semibold text-label">{COPY[sentKind].sentTitle}</Text>
             <Text className="text-[13px] leading-[18px] text-secondaryLabel">
               {`A person will reply to ${email}, usually within one business day. To add anything, just reply to that email.`}
             </Text>
           </View>
         </View>
-        <View className="flex-row pl-11">
+        <View className="flex-row ps-11">
           <Button variant="secondary" size="sm" onPress={handleReset}>
             Send another
           </Button>
@@ -241,15 +265,18 @@ export function FeedbackForm({
 
   return (
     <View className="gap-4 p-4">
-      <SegmentedControl
-        options={KIND_OPTIONS}
-        value={kind}
-        itemAccessibilityRole="tab"
-        onChange={(next) => {
-          safeHaptics('selection');
-          setKind(next);
-        }}
-      />
+      <View pointerEvents={isSending ? 'none' : 'auto'} className={isSending ? 'opacity-60' : ''}>
+        <SegmentedControl
+          options={KIND_OPTIONS}
+          value={kind}
+          itemAccessibilityRole="tab"
+          onChange={(next) => {
+            if (isSending) return;
+            safeHaptics('selection');
+            setKind(next);
+          }}
+        />
+      </View>
 
       <View className="gap-1">
         <Text className="text-[15px] font-semibold text-label">{copy.title}</Text>
@@ -260,6 +287,7 @@ export function FeedbackForm({
         testID="feedback-message-input"
         value={message}
         onChangeText={setMessage}
+        editable={!isSending}
         maxLength={MAX_MESSAGE_LENGTH}
         multiline
         textAlignVertical="top"
@@ -286,13 +314,14 @@ export function FeedbackForm({
             <Pressable
               testID={`feedback-remove-screenshot-${index}`}
               accessibilityRole="button"
-              accessibilityLabel={`Remove screenshot-${index + 1}.jpg`}
-              hitSlop={6}
+              accessibilityLabel={`Remove screenshot ${index + 1}`}
+              disabled={isSending}
+              hitSlop={12}
               onPress={() => {
                 safeHaptics('selection');
                 setScreenshots((current) => current.filter(({ id }) => id !== screenshot.id));
               }}
-              className="absolute right-1 top-1 h-5 w-5 items-center justify-center rounded-full bg-surface-primary/90"
+              className="absolute end-1 top-1 h-5 w-5 items-center justify-center rounded-full bg-surface-primary/90"
             >
               <SystemIcon name="xmark" mdName="X" size={11} color="label" />
             </Pressable>
@@ -303,12 +332,15 @@ export function FeedbackForm({
           <Pressable
             testID="feedback-add-screenshot"
             accessibilityRole="button"
+            disabled={isSending}
             onPress={() => {
               safeHaptics('selection');
               handleAddScreenshots().catch(() => {});
             }}
             style={styles.addScreenshotButton}
-            className="h-10 flex-row items-center gap-2 rounded-full border border-border-default bg-surface-tertiary px-4 active:opacity-75"
+            className={`h-10 flex-row items-center gap-2 rounded-full border border-border-default bg-surface-tertiary px-4 active:opacity-75 ${
+              isSending ? 'opacity-50' : ''
+            }`}
           >
             <SystemIcon name="photo.badge.plus" mdName="ImagePlus" size={16} color="label" />
             <Text className="text-[14px] font-medium text-label">Add screenshot</Text>
@@ -332,6 +364,7 @@ export function FeedbackForm({
             <SettingsSwitch
               testID="feedback-diagnostics-switch"
               accessibilityLabel="Include app version, OS and setup summary"
+              disabled={isSending}
               value={includeDiagnostics}
               onValueChange={(next) => {
                 safeHaptics('selection');
@@ -388,19 +421,46 @@ export function FeedbackForm({
       ) : null}
 
       {error ? (
-        <Text
-          testID="feedback-error"
-          accessibilityRole="alert"
-          className="text-[13px] text-red-text"
-        >
-          {error}
-        </Text>
+        <View className="gap-2">
+          <Text
+            testID="feedback-error"
+            accessibilityRole="alert"
+            className="text-[13px] text-red-text"
+          >
+            {error}
+          </Text>
+          {showAuthRecovery ? (
+            <View testID="feedback-auth-recovery" className="flex-row flex-wrap gap-2">
+              <Button
+                testID="feedback-reauth-button"
+                variant="secondary"
+                size="sm"
+                onPress={() => {
+                  safeHaptics('selection');
+                  router.push('/auth?returnTo=help');
+                }}
+              >
+                Sign in
+              </Button>
+              {onEmailSupport ? (
+                <Button
+                  testID="feedback-fallback-email-button"
+                  variant="secondary"
+                  size="sm"
+                  onPress={onEmailSupport}
+                >
+                  Email support
+                </Button>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
       ) : null}
 
       <View className="gap-2 pt-1">
         <Button
           testID="feedback-submit-button"
-          loading={status === 'sending'}
+          loading={isSending}
           disabled={!message.trim() || encoding > 0}
           onPress={() => {
             handleSubmit().catch(() => {});
