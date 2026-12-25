@@ -2929,7 +2929,12 @@ class AudioManager {
     try {
       const refresh = refreshEnterpriseIdentityForUse();
       if (refresh) {
-        await refresh;
+        await refresh.catch((error) => {
+          // Rejects only when the account or workspace changed meanwhile.
+          throw Object.assign(error, {
+            messageKey: "hooks.audioRecording.workspaceChanged.description",
+          });
+        });
         if (wasCancelled()) {
           pipeline.resultHandled = this._keepRouteFencedDictation(
             pipeline.sameOwner,

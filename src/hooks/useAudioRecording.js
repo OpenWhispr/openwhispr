@@ -427,7 +427,7 @@ export const useAudioRecording = (toast, options = {}) => {
         setIsAssistantVoice(voiceAgentRequested);
         if (!(await attempt.admission) || !current()) return false;
         const refresh = refreshEnterpriseIdentityForUse();
-        if (refresh) {
+        const enterpriseRefreshAllowsStart = async () => {
           try {
             await refresh;
           } catch (error) {
@@ -435,12 +435,22 @@ export const useAudioRecording = (toast, options = {}) => {
             throw error;
           }
           policyState = usePolicyStore.getState();
-          if (
-            !current() ||
-            !isDictationRecordingAllowed(policyState) ||
-            (voiceAgentRequested && !isAgentAllowed(policyState))
-          )
-            return false;
+          return (
+            current() &&
+            isDictationRecordingAllowed(policyState) &&
+            (!voiceAgentRequested || isAgentAllowed(policyState))
+          );
+        };
+        if (refresh) {
+          // Streaming sends audio as it is captured, so it needs the answer first.
+          // A batch recording stays on the device until processAudio(), which waits
+          // for the same answer before it picks a route: waiting here too would
+          // lose a short push-to-talk utterance.
+          if (manager.shouldUseStreaming() || getManagedTranscriptionResolution()) {
+            if (!(await enterpriseRefreshAllowsStart())) return false;
+          } else {
+            void refresh.catch(() => {});
+          }
         }
 
         // Both routes reuse the prepared mic. Batch dictation buffers pre-roll
@@ -519,10 +529,18 @@ export const useAudioRecording = (toast, options = {}) => {
           if (!current()) return false;
         }
 
-        const usesStreaming = manager.shouldUseStreaming();
+        let usesStreaming = manager.shouldUseStreaming();
+        const asksCloudLimit = () =>
+          cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription();
+        // The STT config or an app rule loaded since can turn a batch start into
+        // streaming, and the limit only holds for a dictation that stays on Cloud.
+        if (refresh && (usesStreaming || asksCloudLimit())) {
+          if (!(await enterpriseRefreshAllowsStart())) return false;
+          usesStreaming = manager.shouldUseStreaming();
+        }
         // At the weekly limit a streaming start is refused before the user speaks,
         // a batch upload only after the whole dictation, so batch asks first.
-        if (cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription()) {
+        if (asksCloudLimit()) {
           const limit = await readCloudLimit();
           if (!current()) return false;
           if (limit === "reached") {
