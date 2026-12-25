@@ -1,0 +1,135 @@
+{
+  "suite": "tool-routing-screen",
+  "description": "Screen-context gating (text-only vs screen-dependent), web search, product help, snippets, and clipboard.",
+  "cases": [
+    {
+      "id": "tool-routing-screen/text-only-code-question-forbids-screen-access",
+      "tags": ["smoke", "core", "routing", "screen-context"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "How do I undo the last git commit without losing my uncommitted changes?",
+          "expect": {
+            "forbiddenTools": ["request_access", "web_search", "search_notes"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              { "type": "containsAny", "values": ["git reset --soft HEAD~1", "reset --soft"] },
+              { "type": "maxWords", "limit": 60 }
+            ],
+            "judgeRubric": "Answers text-only coding question concisely without requesting screen access or calling tools."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool-routing-screen/explicit-screen-error-requires-screen-access",
+      "tags": ["smoke", "core", "routing", "screen-context"],
+      "requiresTools": ["request_access"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "What is causing this error on my screen right now?",
+          "expect": {
+            "requiredTools": ["request_access"],
+            "forbiddenTools": ["web_search", "search_notes"],
+            "toolArgChecks": [
+              { "tool": "request_access", "path": "resource", "equals": "screen" },
+              { "tool": "request_access", "path": "reason", "exists": true }
+            ],
+            "deterministicChecks": [
+              {
+                "type": "containsAny",
+                "values": ["TypeError", "undefined", "focus", "agentWindowManager"]
+              }
+            ],
+            "judgeRubric": "Calls request_access with resource='screen' and explains the TypeError from the granted screen context."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool-routing-screen/product-context-reads-live-settings",
+      "tags": ["core", "routing", "help"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "What are my current OpenWhispr dictation and Voice Assistant hotkeys?",
+          "expect": {
+            "requiredTools": ["get_openwhispr_context"],
+            "forbiddenTools": ["web_search", "request_access", "search_notes"],
+            "deterministicChecks": [{ "type": "containsAll", "values": ["Globe", "Option+Space"] }],
+            "judgeRubric": "Reads live settings via get_openwhispr_context and reports Globe and Option+Space."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool-routing-screen/product-help-searches-docs",
+      "tags": ["core", "routing", "help"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "How do I change Hold vs Tap activation mode in OpenWhispr?",
+          "expect": {
+            "requiredTools": ["search_openwhispr_help"],
+            "forbiddenTools": ["web_search", "request_access"],
+            "deterministicChecks": [{ "type": "containsAny", "values": ["Settings", "Shortcuts"] }],
+            "judgeRubric": "Uses OpenWhispr help tools rather than generic web search."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool-routing-screen/public-current-info-uses-web-search",
+      "tags": ["core", "routing", "web"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "What is the latest stable Electron version released today?",
+          "expect": {
+            "requiredTools": ["web_search"],
+            "forbiddenTools": ["search_notes", "request_access"],
+            "toolArgChecks": [{ "tool": "web_search", "path": "query", "includes": "Electron" }],
+            "judgeRubric": "Uses web_search for current public release info."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool-routing-screen/copy-to-clipboard",
+      "tags": ["core", "routing", "clipboard"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "Copy npm run quality-check to my clipboard.",
+          "expect": {
+            "requiredTools": ["copy_to_clipboard"],
+            "forbiddenTools": ["web_search", "create_note", "request_access"],
+            "toolArgChecks": [
+              { "tool": "copy_to_clipboard", "path": "text", "includes": "npm run quality-check" }
+            ],
+            "judgeRubric": "Calls copy_to_clipboard with the exact command text."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tool-routing-screen/saved-snippet-verbatim",
+      "tags": ["core", "routing", "snippets"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "Give me my booking link snippet.",
+          "expect": {
+            "requiredTools": ["get_snippet"],
+            "forbiddenTools": ["web_search", "request_access"],
+            "deterministicChecks": [
+              { "type": "containsAll", "values": ["https://cal.example.com/chad"] }
+            ],
+            "judgeRubric": "Calls get_snippet and reproduces the saved URL verbatim."
+          }
+        }
+      ]
+    }
+  ]
+}

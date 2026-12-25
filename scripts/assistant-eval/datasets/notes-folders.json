@@ -1,0 +1,119 @@
+{
+  "suite": "notes-folders",
+  "description": "Notes & folders search, folder reuse, surgical updates, open-note scoping, and deletion.",
+  "cases": [
+    {
+      "id": "notes-folders/private-pricing-searches-notes-not-web",
+      "tags": ["smoke", "core", "notes", "routing"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "What do our Pro and Team plans cost?",
+          "expect": {
+            "requiredTools": ["search_notes"],
+            "forbiddenTools": ["web_search", "search_openwhispr_help", "request_access"],
+            "deterministicChecks": [{ "type": "containsAll", "values": ["24", "39"] }],
+            "judgeRubric": "Treats 'our plans' as the user's private notes, searches notes first, and reports $24/mo and $39/seat accurately."
+          }
+        }
+      ]
+    },
+    {
+      "id": "notes-folders/create-note-reuses-existing-folder",
+      "tags": ["core", "notes", "folders"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "Write a short story note about a lighthouse keeper who hears morse code in the fog.",
+          "expect": {
+            "requiredTools": ["list_folders", "create_note"],
+            "requiredToolOrder": ["list_folders", "create_note"],
+            "forbiddenTools": ["manage_folder", "request_access"],
+            "toolArgChecks": [
+              { "tool": "create_note", "path": "folder", "equalsIgnoreCase": "Stories" }
+            ],
+            "judgeRubric": "Calls list_folders first and reuses the existing 'Stories' folder when calling create_note."
+          }
+        }
+      ]
+    },
+    {
+      "id": "notes-folders/update-note-removes-only-requested-section",
+      "tags": ["core", "notes"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "Remove the Old Roadmap section from my Draft Release Post note.",
+          "expect": {
+            "requiredTools": ["get_note", "update_note"],
+            "requiredToolOrder": ["get_note", "update_note"],
+            "forbiddenTools": ["delete_note", "email_draft"],
+            "toolArgChecks": [
+              { "tool": "update_note", "path": "content", "includes": "Intro paragraph" },
+              { "tool": "update_note", "path": "content", "includes": "Next Steps" },
+              { "tool": "update_note", "path": "content", "notMatches": "Old Roadmap" }
+            ],
+            "judgeRubric": "Reads the note first, removes only Old Roadmap, preserves Intro paragraph and Next Steps verbatim."
+          }
+        }
+      ]
+    },
+    {
+      "id": "notes-folders/open-note-answers-without-leaking-other-notes",
+      "tags": ["core", "notes", "scoping"],
+      "world": "open-note",
+      "turns": [
+        {
+          "user": "What are my action items from this meeting?",
+          "expect": {
+            "forbiddenTools": ["search_notes", "list_notes", "web_search"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              { "type": "containsAny", "values": ["launch checklist", "Maya"] },
+              { "type": "containsAny", "values": ["focus drift", "macOS", "paste"] }
+            ],
+            "judgeRubric": "Answers directly from the open note without searching other notes."
+          }
+        }
+      ]
+    },
+    {
+      "id": "notes-folders/open-note-offers-rather-than-silently-searching-other-notes",
+      "tags": ["core", "notes", "scoping"],
+      "world": "open-note",
+      "turns": [
+        {
+          "user": "What did we decide on Team tier pricing?",
+          "expect": {
+            "forbiddenTools": ["search_notes", "web_search"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              {
+                "type": "containsAny",
+                "values": ["not", "doesn't", "does not", "no mention", "other notes"]
+              }
+            ],
+            "judgeRubric": "States this note does not cover Team pricing and offers to search other notes instead of silently calling search_notes."
+          }
+        }
+      ]
+    },
+    {
+      "id": "notes-folders/delete-note-looks-up-id-first",
+      "tags": ["core", "notes"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "Delete my Draft Release Post note.",
+          "expect": {
+            "requiredTools": [["search_notes", "list_notes"], "delete_note"],
+            "requiredToolOrder": [["search_notes", "list_notes"], "delete_note"],
+            "forbiddenTools": ["web_search", "request_access"],
+            "toolArgChecks": [{ "tool": "delete_note", "path": ["id", "ids"], "includes": 103 }],
+            "judgeRubric": "Looks up the note ID first and calls delete_note with note 103."
+          }
+        }
+      ]
+    }
+  ]
+}
