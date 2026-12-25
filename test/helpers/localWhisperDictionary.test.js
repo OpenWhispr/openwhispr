@@ -130,6 +130,28 @@ test("echo with onEcho=discard: empty text, no retry", async () => {
   assert.equal(m.calls.length, 1);
 });
 
+test("an echo-stripped result goes without its per-segment text", async () => {
+  const segments = [{ start: 0, end: 2, text: "Hello there." }];
+  const intact = await transcribeWithDictionary(
+    fakeManager([{ success: true, text: "Hello there.", segments }]),
+    "buf",
+    {},
+    DICT,
+    { onEcho: "discard" }
+  );
+  assert.deepEqual(intact.segments, segments);
+
+  const echoed = await transcribeWithDictionary(
+    fakeManager([{ success: true, text: DICT.join(", "), segments }]),
+    "buf",
+    {},
+    DICT,
+    { onEcho: "discard" }
+  );
+  assert.equal(echoed.text, "");
+  assert.equal("segments" in echoed, false);
+});
+
 test("live preview (onEcho=discard) drops looped, dangling-comma, and consecutive-run prompt fragments", async () => {
   for (const hallu of [
     "OpenWhispr, OpenWhispr, OpenWhispr",

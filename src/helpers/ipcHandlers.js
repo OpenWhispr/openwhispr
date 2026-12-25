@@ -425,6 +425,7 @@ const {
   silenceEchoWindows,
   takeReadyLocalChunk,
   deduplicateChunkSeam,
+  segmentsToSentenceTimings,
   MAX_FRESH_CHUNK_MS,
 } = require("./meetingLocalChunk");
 const {
@@ -15920,6 +15921,8 @@ class IPCHandlers {
           // re-decodes, and meeting chunks already have RMS-gate, VAD, and
           // holdback/dedup hallucination protection.
           skipDecoderThresholds: true,
+          // One timed row per whisper segment, as Parakeet gives per sentence
+          segments: true,
           ...this._resolveWhisperVadOptions("meeting"),
         };
         if (
@@ -15970,13 +15973,18 @@ class IPCHandlers {
 
         if (result?.success && result.text?.trim()) {
           const lastTextBySource = (meetingLocalBuffers.lastText ??= { mic: "", system: "" });
+          const resultTimings =
+            result.sentenceTimings ??
+            (typeof segmentsToSentenceTimings === "function"
+              ? segmentsToSentenceTimings(result.segments)
+              : undefined);
           const deduped =
             chunk.overlapMs > 0 && typeof deduplicateChunkSeam === "function"
               ? deduplicateChunkSeam(lastTextBySource[source], result.text, {
                   overlapMs: chunk.overlapMs,
-                  sentenceTimings: result.sentenceTimings,
+                  sentenceTimings: resultTimings,
                 })
-              : { text: result.text.trim(), sentenceTimings: result.sentenceTimings };
+              : { text: result.text.trim(), sentenceTimings: resultTimings };
           if (!deduped.text) {
             lastTextBySource[source] = "";
             return true;
