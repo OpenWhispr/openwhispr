@@ -217,6 +217,7 @@ test("the helper is launched with the stored lookback", () => {
         launches.push({ command, args });
         const child = new EventEmitter();
         child.stdout = new EventEmitter();
+        child.stdout.setEncoding = () => {};
         child.stderr = new EventEmitter();
         child.stdin = { write() {} };
         child.kill = () => {};
@@ -246,4 +247,40 @@ test("EventKit can report invited people without exposing their roster", () => {
     attendees_omitted: true,
   });
   assert.equal(mapped.attendees_omitted, true);
+});
+
+test("helper stdout preserves multi-byte UTF-8 characters split across chunks", () => {
+  const { EventEmitter } = require("node:events");
+  const { PassThrough } = require("node:stream");
+  const stdout = new PassThrough();
+  const AppleCalendarManager = loadManager({
+    electron: { app: { isPackaged: true }, BrowserWindow: { getAllWindows: () => [] } },
+    child_process: {
+      spawn: () => {
+        const child = new EventEmitter();
+        child.stdout = stdout;
+        child.stderr = new EventEmitter();
+        child.stdin = { write() {} };
+        child.kill = () => {};
+        return child;
+      },
+    },
+    "./binaryResolver": { resolveBundledBinary: () => "/bundle/macos-calendar-listener" },
+  });
+
+  const manager = new AppleCalendarManager({}, {});
+  const messages = [];
+  manager._handleMessage = (msg) => messages.push(msg);
+  assert.equal(manager._spawnHelper(false), true);
+
+  const expected = { type: "event", title: "Réunion 日本語 🗓️" };
+  const payload = Buffer.from(`${JSON.stringify(expected)}\n`, "utf8");
+  const splitJapanese = payload.indexOf(Buffer.from("日", "utf8")) + 1;
+  const splitEmoji = payload.indexOf(Buffer.from("🗓", "utf8")) + 2;
+
+  stdout.write(payload.subarray(0, splitJapanese));
+  stdout.write(payload.subarray(splitJapanese, splitEmoji));
+  stdout.write(payload.subarray(splitEmoji));
+
+  assert.deepEqual(messages, [expected]);
 });

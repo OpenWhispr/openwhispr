@@ -1243,17 +1243,22 @@ class LlamaServerManager {
           timeout: timeoutMs,
         },
         (res) => {
-          let data = "";
+          const chunks = [];
           res.on("data", (chunk) => {
-            data += chunk;
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
           });
           res.on("end", () => {
+            if (settled) return;
             if (res.statusCode !== 200) return finish(null);
             try {
-              finish(JSON.parse(data));
+              finish(JSON.parse(Buffer.concat(chunks).toString("utf8")));
             } catch {
               finish(null);
             }
+          });
+          res.on("error", () => finish(null));
+          res.on("close", () => {
+            if (!res.complete) finish(null);
           });
         }
       );
@@ -1267,15 +1272,15 @@ class LlamaServerManager {
       };
 
       onAbort = () => {
-        req.destroy();
         finish(null);
+        req.destroy();
       };
       signal?.addEventListener("abort", onAbort, { once: true });
 
       req.on("error", () => finish(null));
       req.on("timeout", () => {
-        req.destroy();
         finish(onTimeout);
+        req.destroy();
       });
       onRequest?.(req, req);
       if (payload) req.write(payload);
@@ -1378,6 +1383,13 @@ class LlamaServerManager {
     let req;
     return new Promise((resolve, reject) => {
       const startTime = Date.now();
+      let settled = false;
+      const finish = (err, value) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(value);
+      };
 
       req = http.request(
         {
@@ -1393,18 +1405,20 @@ class LlamaServerManager {
           timeout: 300000,
         },
         (res) => {
-          let data = "";
+          const chunks = [];
           res.on("data", (chunk) => {
-            data += chunk;
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
           });
           res.on("end", () => {
+            if (settled) return;
+            const data = Buffer.concat(chunks).toString("utf8");
             debugLogger.debug("llama-server inference completed", {
               statusCode: res.statusCode,
               elapsed: Date.now() - startTime,
             });
 
             if (res.statusCode !== 200) {
-              reject(buildResponseError(res.statusCode, data));
+              finish(buildResponseError(res.statusCode, data));
               return;
             }
 
@@ -1424,7 +1438,7 @@ class LlamaServerManager {
                 // The renderer maps the code to the cleanup toast's wording (#2091).
                 const error = new Error("Model output was truncated");
                 error.code = "OUTPUT_TRUNCATED";
-                reject(error);
+                finish(error);
                 return;
               }
               if (truncated) {
@@ -1434,14 +1448,14 @@ class LlamaServerManager {
               }
               if (options.responseFormat) {
                 if (choice?.finish_reason !== "stop") {
-                  reject(
+                  finish(
                     Object.assign(new Error("Model completion could not be verified"), {
                       code: "OUTPUT_COMPLETION_UNVERIFIED",
                     })
                   );
                   return;
                 }
-                resolve(typeof message?.content === "string" ? message.content : "");
+                finish(null, typeof message?.content === "string" ? message.content : "");
                 return;
               }
               // Some builds still route a suppressed-thinking answer into
@@ -1449,20 +1463,28 @@ class LlamaServerManager {
               // reasoning itself, which must never stand in for the answer.
               const text =
                 message?.content || (suppressThinking && message?.reasoning_content) || "";
-              resolve(text.trim());
+              finish(null, text.trim());
             } catch (e) {
-              reject(new Error(`Failed to parse llama-server response: ${e.message}`));
+              finish(new Error(`Failed to parse llama-server response: ${e.message}`));
+            }
+          });
+          res.on("error", (error) => {
+            finish(new Error(`llama-server request failed: ${error.message}`));
+          });
+          res.on("close", () => {
+            if (!res.complete) {
+              finish(new Error("llama-server request failed: response closed prematurely"));
             }
           });
         }
       );
 
       req.on("error", (error) => {
-        reject(new Error(`llama-server request failed: ${error.message}`));
+        finish(new Error(`llama-server request failed: ${error.message}`));
       });
       req.on("timeout", () => {
+        finish(new Error("llama-server request timed out"));
         req.destroy();
-        reject(new Error("llama-server request timed out"));
       });
 
       this.activeRequest = req;

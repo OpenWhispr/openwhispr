@@ -1478,23 +1478,40 @@ function handleUpgradeDeepLink() {
 
 function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = "";
+    const chunks = [];
+    let receivedBytes = 0;
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(value);
+    };
     req.on("data", (chunk) => {
-      raw += chunk;
-      if (raw.length > 32 * 1024) {
-        reject(new Error("Request body too large"));
+      if (settled) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      receivedBytes += buffer.length;
+      if (receivedBytes > 32 * 1024) {
+        finish(new Error("Request body too large"));
         req.destroy();
+        return;
       }
+      chunks.push(buffer);
     });
     req.on("end", () => {
-      if (!raw) return resolve({});
+      if (settled) return;
+      const raw = Buffer.concat(chunks, receivedBytes).toString("utf8");
+      if (!raw) return finish(null, {});
       try {
-        resolve(JSON.parse(raw));
+        finish(null, JSON.parse(raw));
       } catch {
-        reject(new Error("Invalid JSON payload"));
+        finish(new Error("Invalid JSON payload"));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => finish(err));
+    req.on("close", () => {
+      if (!settled && !req.complete) finish(new Error("Request aborted"));
+    });
   });
 }
 

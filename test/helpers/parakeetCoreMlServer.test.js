@@ -579,3 +579,159 @@ test("ParakeetCoreMlServer switches between running CoreML models without self-a
   ]);
   assert.equal(server.ready, true);
 });
+
+test("ParakeetCoreMlServer rejects without retrying on clean mid-body EOF on a reused keep-alive socket", async (t) => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  let requests = 0;
+  const timers = new Set();
+  const stub = http.createServer((req, res) => {
+    requests += 1;
+    req.resume();
+    req.on("end", () => {
+      if (requests === 1) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ text: "warm", processingMs: 5 }));
+        return;
+      }
+      res.socket?.setNoDelay(true);
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
+      res.flushHeaders();
+      res.write('{"text":"par', () => {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          res.socket?.destroy();
+        }, 10);
+        timer.unref();
+        timers.add(timer);
+      });
+    });
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const timer of timers) clearTimeout(timer);
+    stub.closeAllConnections();
+    return new Promise((resolve) => stub.close(resolve));
+  });
+
+  const server = new ParakeetCoreMlServer();
+  server.port = stub.address().port;
+  server.ready = true;
+  t.after(() => server.stop());
+
+  assert.equal((await server.transcribe(Buffer.alloc(16000 * 4), 16000)).text, "warm");
+  await assert.rejects(() => server.transcribe(Buffer.alloc(16000 * 4), 16000));
+  assert.equal(requests, 2);
+});
+
+test("ParakeetCoreMlServer does not dispatch a phantom retry when a reused keep-alive socket times out", async (t) => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  let requests = 0;
+  const stub = http.createServer((req, res) => {
+    requests += 1;
+    req.resume();
+    req.on("end", () => {
+      if (requests === 1) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ text: "warm", processingMs: 5 }));
+      }
+      // Second request intentionally stalls before headers to trigger timeout.
+    });
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    stub.closeAllConnections();
+    return new Promise((resolve) => stub.close(resolve));
+  });
+
+  const server = new ParakeetCoreMlServer();
+  server.port = stub.address().port;
+  server.ready = true;
+  t.after(() => server.stop());
+
+  assert.equal((await server.transcribe(Buffer.alloc(16000 * 4), 16000)).text, "warm");
+  await assert.rejects(
+    () => server._postTranscribe("/transcribe", Buffer.alloc(64), "application/octet-stream", 40),
+    /timed out/
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(requests, 2, "timeout on a reused socket must not trigger a background retry");
+});
+
+test("ParakeetCoreMlServer warmUp settles false and clears _warmingUp on premature close after headers", async (t) => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  let requests = 0;
+  const timers = new Set();
+  const stub = http.createServer((req, res) => {
+    requests += 1;
+    req.resume();
+    req.on("end", () => {
+      if (requests === 1) {
+        res.socket?.setNoDelay(true);
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
+        res.flushHeaders();
+        res.write('{"ok":', () => {
+          const timer = setTimeout(() => {
+            timers.delete(timer);
+            res.socket?.destroy();
+          }, 10);
+          timer.unref();
+          timers.add(timer);
+        });
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const timer of timers) clearTimeout(timer);
+    stub.closeAllConnections();
+    return new Promise((resolve) => stub.close(resolve));
+  });
+
+  const server = new ParakeetCoreMlServer();
+  server.port = stub.address().port;
+  server.ready = true;
+  t.after(() => server.stop());
+
+  assert.equal(await server.warmUp(), false);
+  assert.equal(server._warmingUp, false);
+  assert.equal(await server.warmUp(), true);
+});
+
+test("ParakeetCoreMlServer rejects on premature res close without end or error", async (t) => {
+  const { EventEmitter } = require("node:events");
+  const originalRequest = http.request;
+  let requests = 0;
+  http.request = (_options, cb) => {
+    requests += 1;
+    const req = new EventEmitter();
+    req.reusedSocket = true;
+    req.destroy = () => {};
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.complete = false;
+      cb(res);
+      res.emit("data", Buffer.from('{"text":"par'));
+      res.emit("close");
+    };
+    return req;
+  };
+  t.after(() => {
+    http.request = originalRequest;
+  });
+
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const server = new ParakeetCoreMlServer();
+  server.port = 6030;
+  server.ready = true;
+  t.after(() => server.stop());
+
+  await assert.rejects(
+    () => server.transcribe(Buffer.alloc(16000 * 4), 16000),
+    /response closed prematurely/
+  );
+  assert.equal(requests, 1);
+});
