@@ -1968,3 +1968,26 @@ test("handleMapSpeaker All turns preserves individually locked rows while still 
     await unmount();
   }
 });
+
+test("Enter confirms IME composition in the title before moving focus to the body", async (t) => {
+  const { render, latest, unmount } = await loadNoteEditor(t);
+  await render(null, { note: { ...NOTE, title: "주간 회의" } });
+  let title;
+  walk(latest(), (node) => {
+    if (node.props.contentEditable) title = node;
+  });
+  const focus = t.mock.fn();
+  bodyEditor(latest()).props.editorRef.current = { commands: { focus } };
+  const preventDefault = t.mock.fn();
+  const enter = (isComposing) =>
+    title.props.onKeyDown({ key: "Enter", nativeEvent: { isComposing }, preventDefault });
+
+  enter(true);
+  assert.equal(focus.mock.callCount(), 0);
+  assert.equal(preventDefault.mock.callCount(), 0);
+
+  enter(false);
+  assert.equal(focus.mock.callCount(), 1);
+  assert.equal(preventDefault.mock.callCount(), 1);
+  await unmount();
+});
