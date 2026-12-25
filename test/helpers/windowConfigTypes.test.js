@@ -229,6 +229,11 @@ test("a stale SWAYSOCK does not change Hyprland window types", () => {
   );
 });
 
+test("the dictation window is created without fullscreen, under the name Electron reads", () => {
+  const { MAIN_WINDOW_CONFIG } = loadWindowConfig({ platform: "darwin", environment: {} });
+  assert.equal(MAIN_WINDOW_CONFIG.fullscreenable, false);
+});
+
 test("macOS setupAlwaysOnTop applies visibleOnFullScreen once even when visibleOnAllWorkspaces started true", () => {
   const windowConfig = loadWindowConfig({ platform: "darwin", environment: {} });
   const workspaceCalls = [];

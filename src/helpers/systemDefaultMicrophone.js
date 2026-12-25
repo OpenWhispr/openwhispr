@@ -221,7 +221,9 @@ function createSystemDefaultMicrophoneResolver({
     return cache;
   };
 
-  // A successful lookup stays valid until a renderer sees a devicechange and
+  // On macOS only the Settings label uses the answer, and the lookup is a fast
+  // native binary, so it always runs: the default can change in System Settings.
+  // Elsewhere a successful lookup stays valid until a renderer sees a devicechange and
   // asks for a refresh: on Windows each lookup is a PowerShell process compiling
   // C# (~2s), far too slow to sit on the hotkey path. Every caller shares an
   // in-flight lookup, so all windows use one process and those that wait see the
@@ -232,7 +234,11 @@ function createSystemDefaultMicrophoneResolver({
   // devicechange it can still name the previous default.
   return async ({ refresh = false, wait = true } = {}) => {
     if (!inflight) {
-      if (!refresh && cache && (cache.source === "system" || now() - cachedAt < FAILURE_RETRY_MS)) {
+      const cacheValid =
+        cache?.source === "system"
+          ? platform !== "darwin"
+          : cache && now() - cachedAt < FAILURE_RETRY_MS;
+      if (!refresh && cacheValid) {
         return cache;
       }
       inflight = lookup().finally(() => {

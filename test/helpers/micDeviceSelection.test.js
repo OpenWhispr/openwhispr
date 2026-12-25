@@ -83,3 +83,53 @@ test("treats an empty or Chromium alias saved ID as the system default", async (
     status: "default",
   });
 });
+
+test("falls back to normalized label matching when OS prefix/suffix formatting changes", async () => {
+  const { resolveMicDeviceSelection } = await load();
+  const airpods = mic("new-airpods-id", "AirPods Pro");
+  const shure = mic("new-shure-id", "Default - Shure MV7");
+  const macbook = mic("new-macbook-id", "MacBook Pro Microphone (Built-in)");
+
+  assert.deepEqual(
+    resolveMicDeviceSelection([airpods], "old-airpods-id", "AirPods Pro (Bluetooth)"),
+    { device: airpods, status: "remapped" }
+  );
+  assert.deepEqual(resolveMicDeviceSelection([shure], "old-shure-id", "Shure MV7"), {
+    device: shure,
+    status: "remapped",
+  });
+  assert.deepEqual(
+    resolveMicDeviceSelection([macbook], "old-macbook-id", "MacBook Pro Microphone"),
+    { device: macbook, status: "remapped" }
+  );
+});
+
+test("prioritizes an exact label match over a normalized label match", async () => {
+  const { resolveMicDeviceSelection } = await load();
+  const bluetooth = mic("bt-id", "AirPods (Bluetooth)");
+  const plain = mic("plain-id", "AirPods");
+
+  assert.deepEqual(resolveMicDeviceSelection([plain, bluetooth], "old-id", "AirPods (Bluetooth)"), {
+    device: bluetooth,
+    status: "remapped",
+  });
+});
+
+test("marks multiple devices sharing a normalized label as ambiguous", async () => {
+  const { resolveMicDeviceSelection } = await load();
+  const devices = [mic("bt-id", "AirPods (Bluetooth)"), mic("default-id", "Default - AirPods")];
+
+  assert.deepEqual(resolveMicDeviceSelection(devices, "old-id", "AirPods"), {
+    device: null,
+    status: "ambiguous",
+  });
+});
+
+test("treats a suffix-only saved label with empty normalized text as missing", async () => {
+  const { resolveMicDeviceSelection } = await load();
+
+  assert.deepEqual(
+    resolveMicDeviceSelection([mic("new-id", "(Bluetooth)")], "old-id", "(Built-in)"),
+    { device: null, status: "missing" }
+  );
+});
