@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet, useColorScheme } from 'react-native';
+import { Image, ScrollView, StyleSheet, useColorScheme } from 'react-native';
 
 const mockPrepare = jest.fn(async () => true);
 jest.mock('../../../modules/android-dictation/src/themeFade', () => ({
@@ -154,7 +154,7 @@ import { Onboarding } from '../Onboarding';
 import { GLASS_GRADIENT, Screen, GlassButton } from '../onboarding/kit';
 import { PracticeBubble } from '../onboarding/PracticeBubble';
 import { PracticeMenu } from '../onboarding/practiceParts';
-import { PitchScreen } from '../onboarding/IntroScreens';
+import { PitchScreen, SplashScreen } from '../onboarding/IntroScreens';
 import { AccessibilityScreen, MicrophoneScreen } from '../onboarding/PermissionScreens';
 
 type ReactTestInstance = ReturnType<typeof screen.getByText>;
@@ -342,6 +342,7 @@ describe.each([
       <PracticeMenu
         target="assistant"
         language="Spanish"
+        columnWidth={393}
         offsetX={16}
         onPick={jest.fn()}
         onClose={jest.fn()}
@@ -376,6 +377,41 @@ describe.each([
       [lightTheme.brandLight, lightTheme.accent, lightTheme.brandDeep].join(' '),
     );
     expect(textColour('pitch')).toBe(lightTheme.onGlass);
+  });
+});
+
+describe('resizing Android setup', () => {
+  it('keeps the welcome text and start button in flow when resized to a desktop window', () => {
+    const start = jest.fn();
+    inTheme('light', () => <SplashScreen onStart={start} />);
+    const root = screen.UNSAFE_getByType(SplashScreen).children[0] as ReactTestInstance;
+    const resize = (width: number, height: number) =>
+      fireEvent(root, 'layout', { nativeEvent: { layout: { width, height } } });
+    resize(393, 852);
+    expect(screen.UNSAFE_queryByType(ScrollView)).toBeNull();
+    resize(1280, 720);
+    const wide = screen.UNSAFE_getByType(ScrollView);
+    expect(wide.props.contentContainerStyle).toEqual(
+      expect.arrayContaining([expect.objectContaining({ flexDirection: 'row' })]),
+    );
+    expect(flat(screen.UNSAFE_getByType(Image).props.style).width).toBeLessThan(200);
+    expect(screen.getByText('splashTitle')).toBeTruthy();
+    resize(400, 360);
+    expect(
+      flat(screen.UNSAFE_getByType(ScrollView).props.contentContainerStyle).flexDirection,
+    ).not.toBe('row');
+    fireEvent.press(screen.getByRole('button', { name: 'getStarted' }));
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pitch scrollable while the next button stays outside the scrolling area', () => {
+    const next = jest.fn();
+    inTheme('light', () => <PitchScreen onBack={jest.fn()} onNext={next} />);
+    const body = screen.UNSAFE_getByType(ScrollView);
+    expect(flat(body.props.contentContainerStyle)).toMatchObject({ flexGrow: 1 });
+    expect(body.findAllByProps({ accessibilityLabel: 'next' })).toHaveLength(0);
+    fireEvent.press(screen.getByRole('button', { name: 'next' }));
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });
 

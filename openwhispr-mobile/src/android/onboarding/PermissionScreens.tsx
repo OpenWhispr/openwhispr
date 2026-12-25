@@ -254,7 +254,7 @@ function OverlayArt() {
   const scale = width / ART.width;
   return (
     <View
-      style={{ width: '100%', aspectRatio: ART.width / ART.height, marginTop: 8 }}
+      style={[s.illustration, { aspectRatio: ART.width / ART.height, marginTop: 8 }]}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
       importantForAccessibility="no-hide-descendants"
     >

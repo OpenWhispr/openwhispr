@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { makeStyles } from '../ThemeProvider';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, {
@@ -188,16 +188,16 @@ export function ReadyScreen({ onDone, onDevice }: { onDone: () => void; onDevice
   const s = useOnboardingStyles();
   return (
     <SafeAreaView style={s.page} edges={['top', 'bottom']}>
-      <View style={{ flex: 1, justifyContent: 'center', gap: 28 }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 28 }}>
         <Marquee apps={TOP_ROW} />
-        <View style={{ paddingHorizontal: 24, gap: 12 }}>
+        <View style={{ paddingHorizontal: 24, gap: 12, alignSelf: 'center', maxWidth: 640 }}>
           <AccentText center text={t('readyTitle')} />
           <Text textBreakStrategy="balanced" style={[s.body, { textAlign: 'center' }]}>
             {t(onDevice ? 'readyBodyDevice' : 'readyBody')}
           </Text>
         </View>
         <Marquee apps={BOTTOM_ROW} reverse />
-      </View>
+      </ScrollView>
       <View style={s.footer}>
         <GlassButton label={t('done')} onPress={onDone} />
       </View>

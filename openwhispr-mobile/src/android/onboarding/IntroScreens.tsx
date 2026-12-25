@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { AppState, Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  AppState,
+  Image,
+  ScrollView,
+  StyleSheet,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
@@ -8,6 +16,7 @@ import {
   AccentText,
   BubbleIcon,
   GlassButton,
+  Halo,
   Screen,
   WhiteButton,
   onboardingColorsFor,
@@ -44,8 +53,8 @@ export function BrandBackground({ children }: { children: React.ReactNode }) {
 
 const SPLASH_BG = require('./assets/splash-bg.jpg');
 
-// Laid out on the Figma frame (393 x 852): the background art, rings included, is exported
-// from it, and the icon and copy sit at the same fractions of the screen.
+// The exported phone artwork assumes a 393 x 852 frame. In short or wide windows
+// keep the rings with the icon and let the text and button flow and scroll together.
 export function SplashScreen({ onStart }: { onStart: () => void }) {
   const t = useOnboardingT();
   const s = useOnboardingStyles();
@@ -53,22 +62,65 @@ export function SplashScreen({ onStart }: { onStart: () => void }) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const y = (value: number) => (size.height * value) / 852;
   const icon = (size.width * 112) / 393;
+  const wide = size.width >= 720;
+  const reflow = size.height > 0 && (size.width > 480 || size.height < 680);
+  const copy = (
+    <>
+      <AccentText
+        center
+        text={t('splashTitle')}
+        accent={LIGHT_ACCENT}
+        style={{ color: brand.onGlass, fontSize: 36, lineHeight: 42 }}
+      />
+      <Text
+        textBreakStrategy="balanced"
+        style={[s.body, { color: 'rgba(255,255,255,0.78)', textAlign: 'center' }]}
+      >
+        {t('splashBody')}
+      </Text>
+    </>
+  );
+  const start = <WhiteButton label={t('getStarted')} onPress={onStart} />;
   return (
     <View
       style={{ flex: 1, backgroundColor: brand.accent }}
       onLayout={(event) => setSize(event.nativeEvent.layout)}
     >
       <StatusBar style="light" />
-      {size.height > 0 ? (
-        <Image
-          source={SPLASH_BG}
-          style={{ position: 'absolute', top: 0, left: 0, width: size.width, height: size.height }}
-          resizeMode="cover"
-          accessible={false}
-        />
-      ) : null}
-      {size.height > 0 ? (
+      {reflow ? (
+        <BrandBackground>
+          <SafeAreaView style={{ flex: 1 }}>
+            <ScrollView contentContainerStyle={[local.welcome, wide && { flexDirection: 'row' }]}>
+              <View style={[s.center, { width: wide ? 260 : 128, height: wide ? 260 : 128 }]}>
+                <Halo size={wide ? 260 : 128} color="rgba(255,255,255,0.08)" />
+                <Halo size={wide ? 200 : 104} color="rgba(255,255,255,0.12)" />
+                <Image
+                  source={APP_ICON}
+                  style={{ width: wide ? 136 : 76, height: wide ? 136 : 76 }}
+                  accessible={false}
+                />
+              </View>
+              <View style={[local.welcomeCopy, wide && { flex: 1 }]}>
+                {copy}
+                <View style={{ marginTop: 12 }}>{start}</View>
+              </View>
+            </ScrollView>
+          </SafeAreaView>
+        </BrandBackground>
+      ) : size.height > 0 ? (
         <>
+          <Image
+            source={SPLASH_BG}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: size.width,
+              height: size.height,
+            }}
+            resizeMode="cover"
+            accessible={false}
+          />
           <Image
             source={APP_ICON}
             style={[
@@ -78,29 +130,16 @@ export function SplashScreen({ onStart }: { onStart: () => void }) {
             accessible={false}
           />
           <View style={{ position: 'absolute', top: y(508), left: 16, right: 16, gap: 12 }}>
-            <AccentText
-              center
-              text={t('splashTitle')}
-              accent={LIGHT_ACCENT}
-              style={{ color: brand.onGlass, fontSize: 36, lineHeight: 42 }}
-            />
-            <Text
-              textBreakStrategy="balanced"
-              style={[s.body, { color: 'rgba(255,255,255,0.78)', textAlign: 'center' }]}
-            >
-              {t('splashBody')}
-            </Text>
+            {copy}
           </View>
+          <SafeAreaView
+            style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
+            edges={['bottom']}
+          >
+            <View style={s.footer}>{start}</View>
+          </SafeAreaView>
         </>
       ) : null}
-      <SafeAreaView
-        style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
-        edges={['bottom']}
-      >
-        <View style={s.footer}>
-          <WhiteButton label={t('getStarted')} onPress={onStart} />
-        </View>
-      </SafeAreaView>
     </View>
   );
 }
@@ -114,7 +153,7 @@ export function PitchScreen({ onBack, onNext }: { onBack: () => void; onNext: ()
   return (
     <Screen
       onBack={onBack}
-      scroll={false}
+      contentStyle={{ flexGrow: 1 }}
       footer={<GlassButton label={t('next')} onPress={onNext} />}
     >
       <View style={local.pitch}>
@@ -228,7 +267,7 @@ export function HowItWorksScreen({ onBack, onNext }: { onBack: () => void; onNex
         {t('howBody')}
       </Text>
       <View
-        style={local.video}
+        style={[s.illustration, local.video]}
         accessible
         accessibilityLabel={`${t('howStep1')}. ${t('howStep2')}. ${plain(t('howStep3'))}.`}
       >
@@ -245,6 +284,14 @@ export function HowItWorksScreen({ onBack, onNext }: { onBack: () => void; onNex
 }
 
 const useStyles = makeStyles((t) => ({
+  welcome: {
+    flexGrow: 1,
+    padding: 24,
+    gap: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  welcomeCopy: { width: '100%', maxWidth: 440, gap: 12 },
   glow: {
     position: 'absolute',
     width: 420,
@@ -261,14 +308,14 @@ const useStyles = makeStyles((t) => ({
     shadowOffset: { width: 0, height: 16 },
   },
   pitch: {
-    flex: 1,
+    flexGrow: 1,
+    gap: 16,
     borderRadius: 32,
     overflow: 'hidden',
     padding: 24,
     marginBottom: 8,
   },
   video: {
-    width: '100%',
     aspectRatio: 1082 / 1260,
     borderRadius: 24,
     overflow: 'hidden',

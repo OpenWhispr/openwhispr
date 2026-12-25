@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Appearance,
-  Dimensions,
   Image,
   Keyboard,
   Pressable,
@@ -9,6 +8,7 @@ import {
   StyleSheet,
   View,
   type KeyboardEvent,
+  type LayoutChangeEvent,
   type LayoutRectangle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -69,14 +69,9 @@ export function AppCard({
   );
 }
 
-// Where the keyboard's top edge was last seen, in screen coordinates. The guidance and the
-// bubble (or the button) stay pinned there even while the keyboard is closed, as in Wispr Flow.
-let rememberedKeyboardTop: number | null = null;
-function anchorTop(current: number | null): number {
-  if (current !== null) return current;
-  if (rememberedKeyboardTop !== null) return rememberedKeyboardTop;
-  return Dimensions.get('screen').height * 0.58;
-}
+// A remembered keyboard edge only applies to the same window size. With a hardware
+// keyboard, leave room for both the field and the practice menu in short windows.
+let rememberedKeyboard: { top: number; width: number; height: number } | null = null;
 
 /** How long after a light/dark switch a keyboard closing may be the keyboard restarting. */
 export const KEYBOARD_RESTART_MS = 1500;
@@ -92,20 +87,27 @@ export function useKeyboardAnchor(onHide?: () => void) {
   hideRef.current = onHide;
   const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
   const [overlayBottom, setOverlayBottom] = useState(16);
+  const [width, setWidth] = useState(0);
 
   const place = useCallback((top: number | null) => {
-    if (top === null) return;
-    root.current?.measureInWindow((_x, y, _w, height) => {
+    root.current?.measureInWindow((_x, y, w, height) => {
+      if (!mounted.current || !height) return;
+      if (top !== null) rememberedKeyboard = { top, width: w, height };
+      const known = rememberedKeyboard;
+      const edge = known && known.width === w && known.height === height ? known.top : null;
+      if (edge === null) {
+        setOverlayBottom(height < 680 || w > 480 ? 16 : height * 0.42);
+        return;
+      }
       // The keyboard reports screen coordinates; window coordinates start below the status bar.
       const bottom = y + height + (StatusBar.currentHeight ?? 0);
-      if (mounted.current) setOverlayBottom(Math.max(12, bottom - top + 12));
+      setOverlayBottom(Math.max(12, bottom - edge + 12));
     });
   }, []);
 
   useEffect(() => {
     mounted.current = true;
     const show = Keyboard.addListener('keyboardDidShow', (event: KeyboardEvent) => {
-      rememberedKeyboardTop = event.endCoordinates.screenY;
       setKeyboardTop(event.endCoordinates.screenY);
       place(event.endCoordinates.screenY);
     });
@@ -134,7 +136,6 @@ export function useKeyboardAnchor(onHide?: () => void) {
     // The keyboard can stay open from the previous practice, so no show event arrives.
     const open = Keyboard.isVisible() ? Keyboard.metrics() : undefined;
     if (open) {
-      rememberedKeyboardTop = open.screenY;
       setKeyboardTop(open.screenY);
       place(open.screenY);
     }
@@ -149,7 +150,7 @@ export function useKeyboardAnchor(onHide?: () => void) {
 
   // Measure again once the screen has laid out: the first measurement can run before layout.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => place(anchorTop(keyboardTop)));
+    const frame = requestAnimationFrame(() => place(keyboardTop));
     return () => cancelAnimationFrame(frame);
   }, [keyboardTop, place]);
 
@@ -157,7 +158,11 @@ export function useKeyboardAnchor(onHide?: () => void) {
     root,
     keyboardTop,
     overlayBottom,
-    onLayout: () => place(anchorTop(keyboardTop)),
+    width,
+    onLayout: (event: LayoutChangeEvent) => {
+      setWidth(event.nativeEvent.layout.width);
+      place(keyboardTop);
+    },
   };
 }
 
@@ -218,12 +223,14 @@ export function PracticeMenu({
   target,
   language,
   offsetX,
+  columnWidth,
   onPick,
   onClose,
 }: {
   target: MenuRow;
   language: string;
   offsetX: number;
+  columnWidth: number;
   onPick: () => void;
   onClose: () => void;
 }) {
@@ -233,18 +240,11 @@ export function PracticeMenu({
   const [menu, setMenu] = useState<LayoutRectangle | null>(null);
   const [row, setRow] = useState<LayoutRectangle | null>(null);
   const [tag, setTag] = useState<{ width: number; height: number } | null>(null);
-  const [screenWidth, setScreenWidth] = useState(Dimensions.get('window').width);
-  useEffect(() => {
-    const subscription = Dimensions.addEventListener('change', ({ window }) =>
-      setScreenWidth(window.width),
-    );
-    return () => subscription.remove();
-  }, []);
 
   let placement: TagPlacement | null = null;
-  if (menu && row && tag) {
+  if (menu && row && tag && columnWidth > 0) {
     const onScreen: Frame = { ...menu, x: menu.x + offsetX };
-    const placed = placeCoachTag(onScreen, row, tag, screenWidth);
+    const placed = placeCoachTag(onScreen, row, tag, columnWidth);
     placement = { ...placed, x: placed.x - offsetX };
   }
   const inside = placement?.mode === 'inside';

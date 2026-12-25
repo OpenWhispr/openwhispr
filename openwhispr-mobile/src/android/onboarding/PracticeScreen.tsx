@@ -142,7 +142,7 @@ export function PracticeScreen({ onBack, onNext }: { onBack: () => void; onNext:
 
   return (
     <SafeAreaView style={s.page} edges={['top', 'bottom', 'left', 'right']}>
-      <View ref={anchor.root} style={{ flex: 1 }} onLayout={anchor.onLayout}>
+      <View ref={anchor.root} style={s.column} onLayout={anchor.onLayout}>
         <Pressable style={{ flex: 1 }} onPress={() => Keyboard.dismiss()} accessible={false}>
           <View style={s.header}>
             <CircleButton icon="back" label={t('back')} onPress={onBack} />
@@ -167,6 +167,7 @@ export function PracticeScreen({ onBack, onNext }: { onBack: () => void; onNext:
                     onFocus={() => setPhase((value) => (value === 'blank' ? 'focused' : value))}
                     onBlur={onBlur}
                     showSoftInputOnFocus
+                    disableFullscreenUI
                     style={fieldText}
                   />
                 )}

@@ -289,37 +289,31 @@ export function Screen({
   right,
   children,
   footer,
-  scroll = true,
   contentStyle,
 }: {
   onBack?: () => void;
   right?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
-  scroll?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
 }) {
   const t = useOnboardingT();
   const s = useOnboardingStyles();
-  const body = scroll ? (
-    <ScrollView
-      contentContainerStyle={[s.content, contentStyle]}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-    >
-      {children}
-    </ScrollView>
-  ) : (
-    <View style={[s.content, { flex: 1 }, contentStyle]}>{children}</View>
-  );
   return (
     <SafeAreaView style={s.page} edges={['top', 'bottom', 'left', 'right']}>
-      <View style={s.header}>
-        {onBack ? <CircleButton icon="back" label={t('back')} onPress={onBack} /> : <View />}
-        {right ?? <View />}
+      <View style={s.column}>
+        <View style={s.header}>
+          {onBack ? <CircleButton icon="back" label={t('back')} onPress={onBack} /> : <View />}
+          {right ?? <View />}
+        </View>
+        <ScrollView
+          contentContainerStyle={[s.content, contentStyle]}
+          keyboardShouldPersistTaps="handled"
+        >
+          {children}
+        </ScrollView>
+        {footer ? <View style={s.footer}>{footer}</View> : null}
       </View>
-      {body}
-      {footer ? <View style={s.footer}>{footer}</View> : null}
     </SafeAreaView>
   );
 }
@@ -417,6 +411,8 @@ export const useOnboardingStyles = makeStyles((t) => {
   const c = onboardingColorsFor(t);
   return {
     page: { flex: 1, backgroundColor: c.canvas },
+    column: { flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center' },
+    illustration: { width: '100%', maxWidth: 400, alignSelf: 'center' },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -426,7 +422,15 @@ export const useOnboardingStyles = makeStyles((t) => {
       minHeight: 52,
     },
     content: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 24, gap: 16 },
-    footer: { paddingHorizontal: 16, paddingBottom: 12, paddingTop: 8, gap: 4 },
+    footer: {
+      width: '100%',
+      maxWidth: 640,
+      alignSelf: 'center',
+      paddingHorizontal: 16,
+      paddingBottom: 12,
+      paddingTop: 8,
+      gap: 4,
+    },
     title: {
       fontSize: 32,
       lineHeight: 38,
@@ -452,7 +456,13 @@ export const useOnboardingStyles = makeStyles((t) => {
       borderColor: 'rgba(255,255,255,0.18)',
       borderTopColor: 'rgba(255,255,255,0.6)',
     },
-    glassLabel: { color: t.tokens.onGlass, fontSize: 17, fontFamily: AppFont.medium },
+    glassLabel: {
+      width: '100%',
+      textAlign: 'center',
+      color: t.tokens.onGlass,
+      fontSize: 17,
+      fontFamily: AppFont.medium,
+    },
     whiteRim: {
       ...StyleSheet.absoluteFillObject,
       borderRadius: 999,
