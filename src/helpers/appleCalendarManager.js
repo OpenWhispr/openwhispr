@@ -174,6 +174,7 @@ class AppleCalendarManager {
       this._helperProcess = child;
 
       let buffer = "";
+      child.stdout.setEncoding("utf8");
       child.stdout.on("data", (data) => {
         if (this._helperProcess !== child) return;
         buffer += data.toString();

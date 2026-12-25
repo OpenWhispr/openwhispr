@@ -564,6 +564,7 @@ function loadMainOAuthHarness({
   let bridgeRequestHandler = null;
   const authSessionUrl = require("../../src/helpers/authSessionUrl");
   const context = {
+    Buffer,
     URL,
     AbortSignal,
     resolveAuthUrl: () => authUrl,
@@ -613,7 +614,7 @@ function loadMainOAuthHarness({
     },
   };
   const exported = vm.runInNewContext(
-    `${source.slice(start, end)}\n({ applySessionTokenAndRefresh, fetchSessionUser, completeDesktopOAuthSignIn, handleOAuthDeepLink, startAuthBridgeServer })`,
+    `${source.slice(start, end)}\n({ applySessionTokenAndRefresh, fetchSessionUser, completeDesktopOAuthSignIn, handleOAuthDeepLink, parseJsonBody, startAuthBridgeServer })`,
     context
   );
   return {
@@ -998,4 +999,63 @@ test("main.js startAuthBridgeServer enforces method, path, token rejection, body
     body: { code: VALID_CODE, state: failAttempt.state },
   });
   assert.equal(failed.statusCode, 403);
+});
+
+test("main.js parseJsonBody decodes split UTF-8, counts UTF-8 bytes, and prevents double-settling", async () => {
+  const { parseJsonBody } = loadMainOAuthHarness({
+    authUrl: AUTH_URL,
+    netFetch: async () => Response.json({}),
+    tokenStore: { get: () => null, set: () => ({ success: true }) },
+    windowManager: null,
+    gate: createOAuthSignInGate(),
+  });
+
+  const sendChunks = (chunks, { trailingError } = {}) => {
+    const req = new EventEmitter();
+    req.destroyed = false;
+    req.destroy = () => {
+      req.destroyed = true;
+    };
+    const promise = parseJsonBody(req);
+    queueMicrotask(() => {
+      for (const chunk of chunks) req.emit("data", chunk);
+      if (trailingError) req.emit("error", trailingError);
+      req.emit("end");
+    });
+    return { req, promise };
+  };
+
+  // Empty body -> {}
+  assert.deepEqual(structuredClone(await sendChunks([]).promise), {});
+
+  // Split 3-byte Japanese and 4-byte emoji across chunks
+  const expected = { note: "日本語のテスト 🎙️" };
+  const payload = Buffer.from(JSON.stringify(expected), "utf8");
+  const emojiStart = payload.indexOf(Buffer.from("🎙", "utf8"));
+  assert.deepEqual(
+    structuredClone(
+      await sendChunks([payload.subarray(0, emojiStart + 2), payload.subarray(emojiStart + 2)])
+        .promise
+    ),
+    expected
+  );
+
+  // Exceeds 32 KB in UTF-8 bytes even though UTF-16 length is under 32 KB
+  const oversized = JSON.stringify({ text: "😀".repeat(10_000) });
+  assert.ok(oversized.length < 32 * 1024);
+  assert.ok(Buffer.byteLength(oversized, "utf8") > 32 * 1024);
+  const { req: oversizedReq, promise: oversizedPromise } = sendChunks([oversized], {
+    trailingError: new Error("late socket error"),
+  });
+  await assert.rejects(() => oversizedPromise, /^Error: Request body too large$/);
+  assert.equal(oversizedReq.destroyed, true);
+
+  // Exact 32 KB UTF-8 byte boundary succeeds
+  const wrapperBytes = Buffer.byteLength('{"text":""}');
+  const exact = JSON.stringify({ text: "a".repeat(32 * 1024 - wrapperBytes) });
+  assert.equal(Buffer.byteLength(exact, "utf8"), 32 * 1024);
+  assert.deepEqual(structuredClone(await sendChunks([exact]).promise), JSON.parse(exact));
+
+  // Invalid JSON rejects
+  await assert.rejects(() => sendChunks([Buffer.from("{bad")]).promise, /Invalid JSON payload/);
 });

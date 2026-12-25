@@ -1385,6 +1385,22 @@ class WhisperServerManager extends EventEmitter {
       }
 
       const startTime = Date.now();
+      let settled = false;
+      let onAbort;
+      const removeAbortListener = () => signal?.removeEventListener("abort", onAbort);
+      const finish = (err, value) => {
+        if (settled) return;
+        settled = true;
+        removeAbortListener();
+        if (err) reject(err);
+        else resolve(value);
+      };
+      const rejectConnectionError = (error) => {
+        const err = new Error(`whisper-server request failed: ${error.message}`);
+        err.isConnectionError = true;
+        if (error.code !== undefined) err.code = error.code;
+        finish(err);
+      };
 
       const req = http.request(
         {
@@ -1404,7 +1420,6 @@ class WhisperServerManager extends EventEmitter {
             data += chunk;
           });
           res.on("end", () => {
-            removeAbortListener();
             debugLogger.debug("whisper-server transcription completed", {
               statusCode: res.statusCode,
               elapsed: Date.now() - startTime,
@@ -1413,14 +1428,20 @@ class WhisperServerManager extends EventEmitter {
             });
 
             if (res.statusCode !== 200) {
-              reject(new Error(`whisper-server returned status ${res.statusCode}: ${data}`));
+              finish(new Error(`whisper-server returned status ${res.statusCode}: ${data}`));
               return;
             }
 
             try {
-              resolve(JSON.parse(data));
+              finish(null, JSON.parse(data));
             } catch (e) {
-              reject(new Error(`Failed to parse whisper-server response: ${e.message}`));
+              finish(new Error(`Failed to parse whisper-server response: ${e.message}`));
+            }
+          });
+          res.on("error", rejectConnectionError);
+          res.on("close", () => {
+            if (!res.complete) {
+              rejectConnectionError(new Error("response closed prematurely"));
             }
           });
         }
@@ -1429,24 +1450,16 @@ class WhisperServerManager extends EventEmitter {
       // whisper-server has no mid-inference cancellation: destroying the
       // request frees this pipeline immediately, but the server finishes its
       // in-flight decode on its own.
-      const onAbort = () => {
+      onAbort = () => {
+        finish(createAbortError("whisper-server request cancelled"));
         req.destroy();
-        reject(createAbortError("whisper-server request cancelled"));
       };
       signal?.addEventListener("abort", onAbort, { once: true });
-      const removeAbortListener = () => signal?.removeEventListener("abort", onAbort);
 
-      req.on("error", (error) => {
-        removeAbortListener();
-        const err = new Error(`whisper-server request failed: ${error.message}`);
-        err.isConnectionError = true;
-        err.code = error.code;
-        reject(err);
-      });
+      req.on("error", rejectConnectionError);
       req.on("timeout", () => {
-        removeAbortListener();
+        finish(new Error("whisper-server request timed out"));
         req.destroy();
-        reject(new Error("whisper-server request timed out"));
       });
 
       req.write(body);

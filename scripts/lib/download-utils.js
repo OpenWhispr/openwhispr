@@ -68,9 +68,12 @@ function fetchJsonResponse(url, redirectCount = 0) {
           return;
         }
 
-        let data = "";
-        res.on("data", (chunk) => (data += chunk));
+        const chunks = [];
+        res.on("data", (chunk) =>
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        );
         res.on("end", () => {
+          const data = Buffer.concat(chunks).toString("utf8");
           try {
             resolve({ json: JSON.parse(data), headers: res.headers });
           } catch (e) {

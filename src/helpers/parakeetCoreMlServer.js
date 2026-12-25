@@ -480,6 +480,12 @@ class ParakeetCoreMlServer {
               finish(new Error(`Invalid JSON from parakeet-coreml: ${parseErr.message}`));
             }
           });
+          res.on("error", (err) => finish(err));
+          res.on("close", () => {
+            if (!res.complete) {
+              finish(new Error("parakeet-coreml response closed prematurely"));
+            }
+          });
         }
       );
 
