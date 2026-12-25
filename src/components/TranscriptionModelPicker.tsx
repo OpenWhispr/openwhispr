@@ -994,19 +994,24 @@ export default function TranscriptionModelPicker({
       owner !== null &&
       owner === selectionOwnerRef.current &&
       request === localModelsRequestRef.current;
+    // A list that was never applied, or has unreadable models, is read again on the next reveal.
+    const markForRetry = () => {
+      if (request === localModelsRequestRef.current) hasLoadedRef.current = false;
+    };
     const load = async () => {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return markForRetry();
       try {
         const result = await window.electronAPI?.listWhisperModels();
-        if (!isCurrent()) return;
+        if (!isCurrent()) return markForRetry();
         if (result?.success && Array.isArray(result.models)) {
           setLocalModels(result.models);
+          if (result.models.some((model) => model.success === false)) markForRetry();
           validateAndSelectModel(result.models);
         } else {
-          hasLoadedRef.current = false;
+          markForRetry();
         }
       } catch (error) {
-        if (isCurrent()) hasLoadedRef.current = false;
+        markForRetry();
         logger.error("Failed to load models", { error }, "models");
       }
     };
@@ -1024,19 +1029,23 @@ export default function TranscriptionModelPicker({
       owner !== null &&
       owner === selectionOwnerRef.current &&
       request === parakeetModelsRequestRef.current;
+    const markForRetry = () => {
+      if (request === parakeetModelsRequestRef.current) hasLoadedParakeetRef.current = false;
+    };
     const load = async () => {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return markForRetry();
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        if (!isCurrent()) return;
+        if (!isCurrent()) return markForRetry();
         if (result?.success && Array.isArray(result.models)) {
           setParakeetModels(result.models);
+          if (result.models.some((model) => model.success === false)) markForRetry();
           validateAndSelectModel(result.models, true);
         } else {
-          hasLoadedParakeetRef.current = false;
+          markForRetry();
         }
       } catch (error) {
-        if (isCurrent()) hasLoadedParakeetRef.current = false;
+        markForRetry();
         logger.error("Failed to load Parakeet models", { error }, "models");
       }
     };
