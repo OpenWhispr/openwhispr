@@ -54,6 +54,8 @@ export interface UserConfig {
   hardwareKeyboardNudgeDismissedAt?: string;
   // One-time Home nudge asking active users to star the open-source repo on GitHub.
   githubStarNudgeDismissedAt?: string;
+  // When Apple's rating prompt was last requested (src/lib/appReview.ts).
+  appReviewRequestedAt?: string;
   wrapped2026BannerDismissedAt?: string;
   keyboardTone?: KeyboardTone;
   // User-created keyboard style rules (custom instructions, preset tones, raw mode, overrides).
