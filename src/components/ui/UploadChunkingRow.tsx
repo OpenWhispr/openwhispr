@@ -57,6 +57,7 @@ export function UploadChunkingRow({
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <Input
+              dir="ltr"
               type="number"
               aria-label={lengthLabel}
               min={MIN_UPLOAD_CHUNK_SECONDS}
