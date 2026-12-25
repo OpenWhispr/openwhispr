@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 import {
   LEGACY_ONBOARDING_STEP_KEY,
   ONBOARDING_SESSION_KEY,
   createOnboardingSession,
+  isOnboardingInProgress,
   migrateLegacyOnboardingStep,
   parseOnboardingSession,
   type OnboardingAuthPath,
@@ -34,14 +35,32 @@ function readInitialSession(): OnboardingSession {
   return session;
 }
 
+function saveSession(session: OnboardingSession): void {
+  localStorage.setItem(ONBOARDING_SESSION_KEY, JSON.stringify(session));
+  // AppRouter uses presence of this legacy key to distinguish an OAuth
+  // callback from a returning user. Keep it until finalization is atomic.
+  localStorage.setItem(LEGACY_ONBOARDING_STEP_KEY, session.currentStepId);
+}
+
 export function useOnboardingSession() {
   const [session, setSession] = useState<OnboardingSession>(readInitialSession);
+  // A returning user can land here for a moment while their sign-in resolves.
+  // Saved progress would keep them here, so a new session is saved only once
+  // something in it differs from how it opened, or sign-in starts.
+  const [openedWith] = useState(() =>
+    isOnboardingInProgress(localStorage) ? null : JSON.stringify(session)
+  );
+  const startedRef = useRef(openedWith === null);
 
   useEffect(() => {
-    localStorage.setItem(ONBOARDING_SESSION_KEY, JSON.stringify(session));
-    // AppRouter uses presence of this legacy key to distinguish an OAuth
-    // callback from a returning user. Keep it until finalization is atomic.
-    localStorage.setItem(LEGACY_ONBOARDING_STEP_KEY, session.currentStepId);
+    if (!startedRef.current && JSON.stringify(session) === openedWith) return;
+    startedRef.current = true;
+    saveSession(session);
+  }, [openedWith, session]);
+
+  const persistSession = useCallback(() => {
+    startedRef.current = true;
+    saveSession(session);
   }, [session]);
 
   const goTo = useCallback((stepId: OnboardingStepId) => {
@@ -91,6 +110,7 @@ export function useOnboardingSession() {
   return {
     session,
     setSession,
+    persistSession,
     goTo,
     goBack,
     setAuthPath,

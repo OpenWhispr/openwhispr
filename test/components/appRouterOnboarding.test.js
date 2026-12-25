@@ -8,9 +8,10 @@ const {
   installHostDom,
 } = require("../lib/rendererTestHarness");
 
-async function createRouterHarness(t, initialStorage = {}) {
+async function createRouterHarness(t, initialStorage = {}, options = {}) {
   let root;
   const noteFilesRequests = [];
+  const markCompletedCalls = [];
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
@@ -23,12 +24,20 @@ async function createRouterHarness(t, initialStorage = {}) {
           noteFilesRequests.push(args);
           return Promise.resolve({ success: true });
         },
+        markOnboardingCompleted: (payload) => {
+          markCompletedCalls.push(payload);
+          return Promise.resolve();
+        },
+        getOnboardingCompletionState:
+          options.getOnboardingCompletionState ??
+          (() =>
+            Promise.resolve(options.savedOnboarding ?? { completed: false, authSkipped: false })),
       },
     },
   });
   const container = installHostDom(t);
   const state = {
-    auth: { isLoaded: true, isSignedIn: false, isGracePeriodOnly: false },
+    auth: { isLoaded: true, isSignedIn: false, isGracePeriodOnly: false, ...options.auth },
     policy: {
       deviceReady: true,
       status: "managed",
@@ -36,6 +45,7 @@ async function createRouterHarness(t, initialStorage = {}) {
       requireSignIn: true,
       workspaceRequired: false,
       accountId: null,
+      ...options.policy,
     },
   };
   globalThis.__appRouterOnboardingTest = state;
@@ -49,6 +59,7 @@ async function createRouterHarness(t, initialStorage = {}) {
       "/components/onboarding/PermissionGuideOverlay": `export function PermissionGuideOverlay() { return null; }`,
       "/components/ReauthenticationScreen.tsx": `
         export default function ReauthenticationScreen({ requiredByDevice, onContinueWithoutAccount }) {
+          globalThis.__appRouterOnboardingTest.continueWithoutAccount = onContinueWithoutAccount;
           return requiredByDevice && !onContinueWithoutAccount ? "required-sign-in" : "optional-sign-in";
         }
       `,
@@ -79,9 +90,11 @@ async function createRouterHarness(t, initialStorage = {}) {
       // Keep the flow's real persistence hook: OAuth reloads depend on its markers.
       "/components/OnboardingFlow.tsx": `
         import { useOnboardingSession } from "/components/onboarding/useOnboardingSession.ts";
-        export default function OnboardingFlow() {
-          const { session } = useOnboardingSession();
-          return "onboarding:" + session.currentStepId;
+        export default function OnboardingFlow({ onComplete }) {
+          globalThis.__appRouterOnboardingTest.completeOnboarding = onComplete;
+          const sessionApi = useOnboardingSession();
+          globalThis.__appRouterOnboardingTest.sessionApi = sessionApi;
+          return "onboarding:" + sessionApi.session.currentStepId;
         }
       `,
     },
@@ -115,8 +128,13 @@ async function createRouterHarness(t, initialStorage = {}) {
     flow,
     render,
     reloadAfterSignIn,
+    auth: state.auth,
     policy: state.policy,
+    getSessionApi: () => state.sessionApi,
+    completeOnboarding: () => React.act(async () => state.completeOnboarding()),
+    continueWithoutAccount: () => React.act(async () => state.continueWithoutAccount()),
     noteFilesRequests,
+    markCompletedCalls,
   };
 }
 
@@ -188,3 +206,250 @@ test("required reauthentication does not restart completed guest onboarding", as
   assert.equal(storage.getItem("onboardingCompleted"), "true");
   assert.equal(storage.getItem(flow.ONBOARDING_SESSION_KEY), null);
 });
+
+test("returning free/local/guest user whose localStorage lost onboardingCompleted skips onboarding", async (t) => {
+  const { container, storage, flow, render, markCompletedCalls } = await createRouterHarness(
+    t,
+    {},
+    {
+      policy: { status: "unmanaged", requireSignIn: false },
+      savedOnboarding: { completed: true, authSkipped: true },
+    }
+  );
+  await render();
+  assert.equal(container.textContent, "control-panel");
+  assert.equal(storage.getItem("onboardingCompleted"), "true");
+  assert.equal(storage.getItem("authenticationSkipped"), "true");
+  assert.equal(storage.getItem("skipAuth"), "true");
+  assert.equal(storage.getItem(flow.ONBOARDING_SESSION_KEY), null);
+  assert.equal(storage.getItem(flow.LEGACY_ONBOARDING_STEP_KEY), null);
+  assert.deepEqual(markCompletedCalls, [{ authSkipped: true }]);
+});
+
+test("returning signed-out account user with a saved completion sees reauthentication, not onboarding", async (t) => {
+  const { container, storage, render, continueWithoutAccount, markCompletedCalls } =
+    await createRouterHarness(
+      t,
+      {},
+      {
+        policy: { status: "unmanaged", requireSignIn: false },
+        savedOnboarding: { completed: true, authSkipped: false },
+      }
+    );
+  await render();
+  assert.equal(container.textContent, "optional-sign-in");
+  assert.equal(storage.getItem("onboardingCompleted"), "true");
+  assert.equal(storage.getItem("authenticationSkipped"), null);
+  assert.deepEqual(markCompletedCalls, [{ authSkipped: false }]);
+
+  await continueWithoutAccount();
+  assert.equal(container.textContent, "control-panel");
+  assert.equal(storage.getItem("authenticationSkipped"), "true");
+  assert.deepEqual(markCompletedCalls.at(-1), { authSkipped: true });
+});
+
+test("a new user goes through onboarding, and only finishing it is recorded", async (t) => {
+  const { container, storage, render, completeOnboarding, markCompletedCalls } =
+    await createRouterHarness(t, {}, { policy: { status: "unmanaged", requireSignIn: false } });
+  await render();
+  assert.equal(container.textContent, "onboarding:auth");
+  assert.deepEqual(markCompletedCalls, []);
+
+  storage.setItem("authenticationSkipped", "true");
+  await completeOnboarding();
+  assert.equal(container.textContent, "control-panel");
+  assert.deepEqual(markCompletedCalls, [{ authSkipped: true }]);
+});
+
+test("onboarding still opens when main can't say whether it was finished", async (t) => {
+  const { container, render } = await createRouterHarness(
+    t,
+    {},
+    {
+      policy: { status: "unmanaged", requireSignIn: false },
+      getOnboardingCompletionState: () => Promise.reject(new Error("no handler")),
+    }
+  );
+  await render();
+  assert.equal(container.textContent, "onboarding:auth");
+});
+
+test("transient unauthenticated render does not permanently latch onboarding progress", async (t) => {
+  const { container, storage, flow, auth, render, getSessionApi } = await createRouterHarness(
+    t,
+    {},
+    {
+      auth: { isLoaded: true, isSignedIn: false, isGracePeriodOnly: false },
+      policy: { status: "unmanaged", requireSignIn: false },
+    }
+  );
+  await render();
+  assert.equal(container.textContent, "onboarding:auth");
+  assert.equal(
+    storage.getItem(flow.ONBOARDING_SESSION_KEY),
+    null,
+    "passive mount must not write onboardingSessionV2"
+  );
+  assert.equal(
+    storage.getItem(flow.LEGACY_ONBOARDING_STEP_KEY),
+    null,
+    "passive mount must not write onboardingCurrentStep"
+  );
+
+  // The auth step hands back its unchanged draft, debounced or as it unmounts.
+  await React.act(async () => {
+    getSessionApi().setSession((current) => ({
+      ...current,
+      resume: { ...current.resume, auth: { ...current.resume.auth, email: "", fullName: "" } },
+    }));
+  });
+  assert.equal(storage.getItem(flow.ONBOARDING_SESSION_KEY), null);
+
+  // Auth recovers on a subsequent render: AppRouter must clear showOnboarding and open the app.
+  auth.isSignedIn = true;
+  await render();
+  assert.equal(container.textContent, "control-panel");
+  assert.equal(storage.getItem("onboardingCompleted"), "true");
+  assert.equal(storage.getItem(flow.ONBOARDING_SESSION_KEY), null);
+  assert.equal(storage.getItem(flow.LEGACY_ONBOARDING_STEP_KEY), null);
+});
+
+test("useOnboardingSession persists only after user action and stops after clearSession", async (t) => {
+  const { storage, flow, render, getSessionApi } = await createRouterHarness(
+    t,
+    {},
+    {
+      policy: { status: "unmanaged", requireSignIn: false },
+    }
+  );
+  await render();
+  assert.equal(storage.getItem(flow.ONBOARDING_SESSION_KEY), null);
+  assert.equal(storage.getItem(flow.LEGACY_ONBOARDING_STEP_KEY), null);
+
+  await React.act(async () => {
+    getSessionApi().persistSession();
+  });
+  assert.equal(
+    flow.parseOnboardingSession(storage.getItem(flow.ONBOARDING_SESSION_KEY)).currentStepId,
+    "auth"
+  );
+  assert.equal(storage.getItem(flow.LEGACY_ONBOARDING_STEP_KEY), "auth");
+
+  await React.act(async () => {
+    getSessionApi().setAuthPath("guest");
+    getSessionApi().goTo("permissions");
+  });
+  assert.equal(
+    flow.parseOnboardingSession(storage.getItem(flow.ONBOARDING_SESSION_KEY)).currentStepId,
+    "permissions"
+  );
+  assert.equal(storage.getItem(flow.LEGACY_ONBOARDING_STEP_KEY), "permissions");
+
+  await React.act(async () => {
+    getSessionApi().clearSession();
+  });
+  assert.equal(storage.getItem(flow.ONBOARDING_SESSION_KEY), null);
+  assert.equal(storage.getItem(flow.LEGACY_ONBOARDING_STEP_KEY), null);
+});
+
+test("intentional onboarding reset still enters onboarding even with a saved completion", async (t) => {
+  const { container, storage, flow, render } = await createRouterHarness(
+    t,
+    { onboardingCurrentStep: "0" },
+    {
+      auth: { isLoaded: true, isSignedIn: true, isGracePeriodOnly: false },
+      policy: { status: "unmanaged", requireSignIn: false },
+      savedOnboarding: { completed: true, authSkipped: true },
+    }
+  );
+  await render();
+  assert.equal(container.textContent, "onboarding:auth");
+  assert.equal(storage.getItem("onboardingCompleted"), null);
+  assert.equal(
+    flow.parseOnboardingSession(storage.getItem(flow.ONBOARDING_SESSION_KEY)).currentStepId,
+    "auth"
+  );
+});
+
+test("signing in from the first step continues onboarding instead of skipping it", async (t) => {
+  const { container, auth, render, getSessionApi } = await createRouterHarness(
+    t,
+    {},
+    { policy: { status: "unmanaged", requireSignIn: false } }
+  );
+  await render();
+  await React.act(async () => getSessionApi().persistSession());
+
+  auth.isSignedIn = true;
+  await render();
+  assert.equal(container.textContent, "onboarding:auth");
+});
+
+test("a guest who signed in later is saved as having an account", async (t) => {
+  const { container, render, markCompletedCalls } = await createRouterHarness(
+    t,
+    { onboardingCompleted: "true", authenticationSkipped: "true", skipAuth: "true" },
+    { auth: { isSignedIn: true }, policy: { status: "unmanaged", requireSignIn: false } }
+  );
+  await render();
+  assert.equal(container.textContent, "control-panel");
+  assert.deepEqual(markCompletedCalls, [{ authSkipped: false }]);
+});
+
+test("the first thing a user does in onboarding is saved", async (t) => {
+  const { storage, flow, render, getSessionApi } = await createRouterHarness(
+    t,
+    {},
+    { policy: { status: "unmanaged", requireSignIn: false } }
+  );
+  await render();
+  await React.act(async () => getSessionApi().setAuthPath("guest"));
+  assert.equal(
+    flow.parseOnboardingSession(storage.getItem(flow.ONBOARDING_SESSION_KEY)).authPath,
+    "guest"
+  );
+});
+
+test("no screen shows until main says whether onboarding was finished", async (t) => {
+  let answer;
+  const { container, render } = await createRouterHarness(
+    t,
+    {},
+    {
+      policy: { status: "unmanaged", requireSignIn: false },
+      getOnboardingCompletionState: () => new Promise((resolve) => (answer = resolve)),
+    }
+  );
+  await render();
+  assert.doesNotMatch(container.textContent, /onboarding:|control-panel|sign-in/);
+
+  await React.act(async () => answer({ completed: true, authSkipped: true }));
+  assert.equal(container.textContent, "control-panel");
+});
+
+for (const authSkipped of [true, false]) {
+  test(`Reset app data brings onboarding back (${authSkipped ? "guest" : "account"})`, async (t) => {
+    const { container, storage, auth, render } = await createRouterHarness(
+      t,
+      { onboardingCompleted: "true", ...(authSkipped && { authenticationSkipped: "true" }) },
+      {
+        auth: { isSignedIn: !authSkipped },
+        policy: { status: "unmanaged", requireSignIn: false },
+        savedOnboarding: { completed: true, authSkipped },
+      }
+    );
+    await render();
+    assert.equal(container.textContent, "control-panel");
+
+    // Main clears the sign-in and localStorage, and the session check that
+    // follows routes this window again before the app relaunches.
+    auth.isLoaded = false;
+    auth.isSignedIn = false;
+    await render();
+    storage.clear();
+    auth.isLoaded = true;
+    await render();
+    assert.equal(storage.getItem("onboardingCompleted"), null);
+    assert.equal(storage.getItem("authenticationSkipped"), null);
+  });
+}

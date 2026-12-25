@@ -62,6 +62,7 @@ const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
 const oauthDeepLinkGuard = require("./oauthDeepLinkGuard");
 const accountScopeBinding = require("./accountScopeBinding");
+const onboardingState = require("./onboardingState");
 const {
   getAuthBasePath,
   getRendererAuthUrl: getRendererAuthUrlFor,
@@ -3463,6 +3464,16 @@ class IPCHandlers {
       }
       return result;
     });
+
+    ipcMain.handle("onboarding-get-completion-state", () => onboardingState.getOnboardingState());
+
+    ipcMain.handle("onboarding-mark-completed", (_event, state) => {
+      // Reset signs the user out, and the route that follows would write the marker back.
+      if (this.isAppResetting) return;
+      onboardingState.markOnboardingCompleted({ authSkipped: state?.authSkipped === true });
+    });
+
+    ipcMain.handle("onboarding-clear-completed", () => onboardingState.clearOnboardingCompleted());
 
     ipcMain.handle("onboarding-demo-begin", (_event, session) => {
       if (
@@ -7701,6 +7712,11 @@ class IPCHandlers {
         accountScopeBinding.clear();
       } catch (e) {
         errors.push(`Account scope binding: ${e.message}`);
+      }
+      try {
+        onboardingState.clearOnboardingCompleted();
+      } catch (e) {
+        errors.push(`Onboarding completion marker: ${e.message}`);
       }
       try {
         for (const fileName of [

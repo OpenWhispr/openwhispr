@@ -99,6 +99,20 @@ test("onboarding active bridge invokes only its allowlisted channel", async () =
   ]);
 });
 
+test("onboarding completion state bridge invokes only its allowlisted channels", async () => {
+  const { api, invocations } = loadPreloadApi();
+
+  await api.getOnboardingCompletionState();
+  await api.markOnboardingCompleted({ authSkipped: true });
+  await api.clearOnboardingCompleted();
+
+  assert.deepEqual(invocations, [
+    ["onboarding-get-completion-state"],
+    ["onboarding-mark-completed", { authSkipped: true }],
+    ["onboarding-clear-completed"],
+  ]);
+});
+
 test("macOS accessibility readiness forwards an optional account scope", () => {
   const { api, sends } = loadPreloadApi();
   const expectedAccountScope = { accountId: "account-a", authGeneration: 3 };

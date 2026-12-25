@@ -116,6 +116,7 @@ test("verification success completes auth and backing out signs out before retur
       authCompleteCount += 1;
     },
     onContinueWithoutAccount: noop,
+    onBeginAuth: () => {},
   };
   const render = () => {
     globalThis.__compactAuthTestState.cursor = 0;
@@ -126,6 +127,7 @@ test("verification success completes auth and backing out signs out before retur
   assert.equal(authStep.type.name, "AuthenticationStep");
   assert.equal(authStep.props.onAuthComplete, props.onAuthComplete);
   assert.equal(authStep.props.onContinueWithoutAccount, props.onContinueWithoutAccount);
+  assert.equal(authStep.props.onBeginAuth, props.onBeginAuth);
 
   authStep.props.onNeedsVerification("person@example.com");
   const verificationStep = render();
