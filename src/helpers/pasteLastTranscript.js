@@ -60,7 +60,13 @@ async function pasteLastTranscript({ databaseManager, clipboardManager, selectio
       { pasted: result?.pasted !== false, reason: result?.reason, remote },
       "clipboard"
     );
-    return result?.pasted === false ? failure() : "pasted";
+    if (result?.pasted === false) return failure();
+    // macOS reports only later that nothing in front took the text.
+    if (await result?.notRead) {
+      await result.restoreComplete;
+      return failure();
+    }
+    return "pasted";
   } catch (error) {
     debugLogger.warn("Paste last transcript failed", { error: error.message }, "clipboard");
     return failure();

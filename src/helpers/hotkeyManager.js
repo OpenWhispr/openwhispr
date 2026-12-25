@@ -21,7 +21,15 @@ const FALLBACK_HOTKEYS = ["F8", "F9", "Control+Shift+Space"];
 // Default hotkey for dictation if no saved value exists
 const DEFAULT_HOTKEY = "Control+Super";
 
-const TERMINAL_PASTE_ACCELERATORS = new Set(["Control+Shift+V", "CommandOrControl+Shift+V"]);
+// The chords we inject to paste into terminals, Konsole and Electron apps.
+const PASTE_CHORDS = new Set(["control+shift+v", "insert+shift"]);
+function isPasteChord(hotkey) {
+  const keys = String(hotkey ?? "")
+    .toLowerCase()
+    .split("+")
+    .map((key) => (key === "ctrl" || key === "commandorcontrol" ? "control" : key));
+  return PASTE_CHORDS.has(keys.sort().join("+"));
+}
 
 // Dictation has a dedicated native path because it also supports push-to-talk.
 const LINUX_NATIVE_TAP_SLOTS = new Set([
@@ -314,6 +322,14 @@ class HotkeyManager extends EventEmitter {
       return {
         success: false,
         error: i18nMain.t("hotkey.errors.rightModifierNeedsListener", { hotkey }),
+      };
+    }
+    // releasePasteChord() can't let go of a shortcut the desktop holds, so this one
+    // would catch the keys it pastes with.
+    if (slotName === "pasteLast" && this.isUsingNativeShortcut() && isPasteChord(hotkey)) {
+      return {
+        success: false,
+        error: i18nMain.t("hotkey.errors.osReserved", { hotkey }),
       };
     }
     if (
@@ -663,16 +679,16 @@ class HotkeyManager extends EventEmitter {
   }
 
   /**
-   * Releases any shortcut on the chord that pastes into terminals, and returns a
-   * function that takes it back, or null if there was none. A global shortcut catches our own injected keys
-   * too: the terminal would never see them, and a shortcut that pastes would
-   * start itself again.
+   * Releases any shortcut on a chord we paste with, and returns a function that
+   * takes it back, or null if there was none. A global shortcut catches our own
+   * injected keys too: the target would never see them, and a shortcut that
+   * pastes would start itself again.
    */
   releasePasteChord() {
     const released = [];
     for (const [slotName, slot] of this.slots) {
       (slot.accelerators ?? []).forEach((accelerator, i) => {
-        if (!TERMINAL_PASTE_ACCELERATORS.has(accelerator)) return;
+        if (!isPasteChord(accelerator)) return;
         globalShortcut.unregister(accelerator);
         released.push({ slotName, accelerator, hotkey: slot.hotkeys[i], callback: slot.callback });
       });
