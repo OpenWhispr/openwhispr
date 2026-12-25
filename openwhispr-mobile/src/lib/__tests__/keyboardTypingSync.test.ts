@@ -202,6 +202,21 @@ describe('startKeyboardTypingSync', () => {
     stopAgain();
   });
 
+  it('mirrors and adopts Simplified Chinese (pinyin)', async () => {
+    setConfig({ keyboardTypingLanguage: 'zh' });
+    const stop = startKeyboardTypingSync();
+    await settle();
+    expect(store.keyboard_typing_language).toBe('zh');
+    stop();
+
+    setConfig({ keyboardTypingLanguage: 'en' });
+    store.keyboard_typing_language = 'zh';
+    const stopAgain = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('zh');
+    stopAgain();
+  });
+
   it('adopts a language the keyboard wrote while config had none', async () => {
     store.keyboard_typing_language = 'de';
     const stop = startKeyboardTypingSync();

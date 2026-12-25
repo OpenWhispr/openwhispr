@@ -143,6 +143,46 @@ private extension KeyboardViewController {
   func uiTestSyncGeometry() {
     view.layoutIfNeeded()
     _ = loadedTypingEngine()
+    _ = loadedPinyinEngine()
+  }
+  var uiTestPinyinCandidates: [String] { candidateBar.titles }
+  var uiTestCandidateBarShown: Bool { !suggestionBar.isHidden && !candidateBar.isHidden && suggestionBar.superview != nil }
+  var uiTestCandidateScrollCancelsButtons: Bool {
+    guard let scroll = candidateBar.subviews.compactMap({ $0 as? UIScrollView }).first else { return false }
+    return scroll.touchesShouldCancel(in: UIButton(type: .custom))
+  }
+  func uiTestSetAutocorrect(_ enabled: Bool) { setTypingAid(TypingSettings.autocorrectKey, enabled: enabled) }
+  func uiTestPickPinyinCandidate(_ text: String) -> Bool {
+    guard let index = candidateBar.titles.firstIndex(of: text) else { return false }
+    handlePinyinCandidatePicked(index)
+    return true
+  }
+  func uiTestSwipePinyin(_ word: String) {
+    guard let geometry = loadedPinyinEngine()?.decoder.geometry else { return }
+    let centres = word.utf16.compactMap { geometry.centre($0) }
+    guard centres.count >= 2 else { return }
+    var path: [CGPoint] = []
+    for (from, to) in zip(centres, centres.dropFirst()) {
+      for step in 0..<8 {
+        let t = CGFloat(step) / 8
+        path.append(CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+      }
+    }
+    path.append(centres.last!)
+    commitSwipe(path: path)
+  }
+  func uiTestTapShortcut(_ output: String) -> Bool {
+    guard let button = shortcutButtons.first(where: { !$0.isHidden && $0.output == output }) else { return false }
+    handleShortcutTapped(button)
+    return true
+  }
+  func uiTestPerformRepeatingDelete(times: Int) {
+    deleteRepeatCount = 0
+    for _ in 0..<times {
+      performRepeatingDelete()
+      deleteRepeatTimer?.invalidate()
+      deleteRepeatTimer = nil
+    }
   }
   func uiTestTrackpad(_ step: (inout TrackpadGesture) -> TrackpadOutput) {
     applyTrackpad(step(&trackpadGesture))
@@ -244,6 +284,169 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let restoredY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
     checks.check("typing after the host restores the height uses the restored key centres",
                  keyboard.uiTestTypingGeometry?.centres["a"]?.y == restoredY)
+  }
+
+  // Chinese: pinyin is shown as marked text, candidates fill the bar, the space bar takes
+  // the best one.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese)
+    checks.check("Chinese doesn't start with shift on", !keyboard.touchTestShift)
+    keyboard.uiTestType("nihao")
+    checks.check("pinyin shows as marked text (got \(proxy.markedText))", proxy.markedText.replacingOccurrences(of: " ", with: "") == "nihao" && proxy.inserted.isEmpty)
+    checks.check("the bar offers what it may stand for", keyboard.uiTestPinyinCandidates.first == "你好" && keyboard.uiTestPinyinCandidates.contains("你"))
+    keyboard.uiTestType(" ")
+    checks.check("space takes the best candidate (got \(proxy.documentContextBeforeInput ?? "nil"))", proxy.documentContextBeforeInput == "你好" && proxy.markedText.isEmpty)
+    checks.check("then the bar predicts what comes next", !keyboard.uiTestPinyinCandidates.isEmpty)
+    keyboard.uiTestType("wo")
+    keyboard.touchTestTapDelete()
+    checks.check("backspace takes a letter of the reading", proxy.markedText == "w" && proxy.documentContextBeforeInput == "你好w")
+    keyboard.touchTestTapDelete()
+    checks.check("and the last one leaves the text alone", proxy.markedText.isEmpty && proxy.documentContextBeforeInput == "你好")
+    keyboard.touchTestTapDelete()
+    checks.check("with nothing typed, backspace deletes a character", proxy.documentContextBeforeInput == "你")
+    keyboard.uiTestType("haoma")
+    checks.check("picking a part keeps the rest", keyboard.uiTestPickPinyinCandidate("好") && proxy.markedText == "ma" && proxy.documentContextBeforeInput == "你好ma")
+    keyboard.uiTestType("?")
+    checks.check("punctuation takes the reading and comes out Chinese (got \(proxy.documentContextBeforeInput ?? "nil"))", proxy.documentContextBeforeInput == "你好吗？")
+    keyboard.uiTestType("ok")
+    keyboard.uiTestTapReturn()
+    checks.check("return keeps the letters as typed", proxy.documentContextBeforeInput == "你好吗？ok" && proxy.markedText.isEmpty)
+    keyboard.uiTestType("  ")
+    checks.check("two spaces stay two spaces", proxy.documentContextBeforeInput == "你好吗？ok  ")
+  }
+  // A password or ASCII-only field gets the letters, not Chinese; search/autocorrect-off fields still compose.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese) { $0.isSecureTextEntry = true; $0.autocapitalizationType = .none }
+    keyboard.uiTestType("ni ")
+    checks.check("no pinyin in a password field (got \(proxy.documentContextBeforeInput ?? "nil"))", proxy.documentContextBeforeInput == "ni " && proxy.markedText.isEmpty)
+  }
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese) { $0.keyboardType = .asciiCapable; $0.autocapitalizationType = .none }
+    keyboard.uiTestType("ni ")
+    checks.check("no pinyin in an ASCII-capable field", proxy.documentContextBeforeInput == "ni " && proxy.markedText.isEmpty)
+  }
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese) {
+      $0.autocorrectionType = .no
+      $0.spellCheckingType = .no
+    }
+    keyboard.uiTestType("nihao ")
+    checks.check("Chinese still composes when autocorrection and spell checking are off",
+                 proxy.documentContextBeforeInput == "你好" && proxy.markedText.isEmpty)
+  }
+  // Async / non-reporting host: word 2 must keep composing Chinese without flipping Shift ON.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese) {
+      $0.tracksText = false
+      $0.autocapitalizationType = .sentences
+    }
+    keyboard.uiTestType("ni ")
+    checks.check("async host keeps Shift off after first Chinese word", !keyboard.touchTestShift)
+    keyboard.uiTestType("hao")
+    checks.check("async host keeps composing Chinese on word 2 (got \(proxy.markedText))",
+                 proxy.markedText == "hao" && keyboard.uiTestPinyinCandidates.contains("好"))
+  }
+  // Candidate bar scroll view must cancel UIButton touches so horizontal scrolling works on iOS.
+  do {
+    let (keyboard, _, _) = makeTypingKeyboard(language: .chinese)
+    checks.check("candidate bar scroll view cancels UIButton touches for horizontal scrolling",
+                 keyboard.uiTestCandidateScrollCancelsButtons)
+  }
+  // Turning off Word suggestions still shows candidates while composing (both strip and row styles).
+  for style in [SuggestionBarStyle.strip, .row] {
+    let (keyboard, _, _) = makeTypingKeyboard(language: .chinese, barStyle: style, suggestions: false)
+    keyboard.uiTestType("shi")
+    checks.check("suggestions off (\(style.rawValue)): candidate bar still shows while composing",
+                 keyboard.uiTestCandidateBarShown && keyboard.uiTestPinyinCandidates.contains("是"))
+    keyboard.uiTestType(" ")
+    checks.check("suggestions off (\(style.rawValue)): idle predictions stay hidden after commit",
+                 keyboard.uiTestPinyinCandidates.isEmpty)
+  }
+  // Language switches sync Shift state in both directions (en → zh and zh → en).
+  do {
+    let (keyboard, _, _) = makeTypingKeyboard(language: .english)
+    checks.check("English starts with Shift on", keyboard.touchTestShift)
+    if let defaults = keyboard.typingPreferencesOverride?.defaults {
+      TypingSettings.store(language: .chinese, in: defaults)
+      keyboard.viewWillAppear(false)
+      checks.check("switching English → Chinese turns Shift off", !keyboard.touchTestShift)
+      TypingSettings.store(language: .english, in: defaults)
+      keyboard.viewWillAppear(false)
+      checks.check("switching Chinese → English turns Shift back on", keyboard.touchTestShift)
+    } else {
+      checks.check("typingPreferencesOverride provides defaults", false)
+    }
+  }
+  // .allCharacters must not turn Shift on after the first pinyin letter.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese) { $0.autocapitalizationType = .allCharacters }
+    keyboard.uiTestType("nihao")
+    checks.check(".allCharacters stays lowercase across pinyin letters (got \(proxy.markedText))",
+                 !keyboard.touchTestShift && proxy.markedText.replacingOccurrences(of: " ", with: "") == "nihao")
+  }
+  // Chinese extras: ü accent → v, .webSearch "." stays ASCII, Return enabled while composing,
+  // repeat delete doesn't wipe clause, trackpad commits & resyncs, autocorrect toggle controls slips,
+  // swipe + homophone replacement, rapid field switch & disappear clear candidates.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese)
+    keyboard.uiTestType("l")
+    keyboard.uiTestTypeAccent("ü")
+    keyboard.uiTestPump()
+    checks.check("long-press u → ü joins pinyin as v (got \(proxy.markedText))",
+                 proxy.markedText == "lv" && keyboard.uiTestPinyinCandidates.contains("绿"))
+    keyboard.uiTestType(" ")
+    // Replacing selected text keeps candidates visible even while selectedText lags.
+    proxy.selectedText = "old"
+    keyboard.uiTestType("wo")
+    checks.check("composing over lagging selection still shows candidates",
+                 keyboard.uiTestPinyinCandidates.contains("我"))
+    proxy.selectedText = nil
+    // Return stays enabled while composing even if host reports hasText = false.
+    proxy.enablesReturnKeyAutomatically = true
+    proxy.hasText = false
+    checks.check("return stays enabled while composing pinyin", !keyboard.uiTestReturnDisabled)
+    proxy.hasText = true
+    // Trackpad commits composition cleanly before moving cursor.
+    keyboard.uiTestTrackpad { $0.began(at: .zero, time: 0) }
+    keyboard.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    checks.check("trackpad .began commits active pinyin composition", proxy.markedText.isEmpty && (proxy.documentContextBeforeInput?.hasSuffix("我") == true))
+    keyboard.uiTestTrackpad { $0.ended(at: .zero, time: TrackpadGesture.holdThreshold + 0.2) }
+    // Repeat backspace past 18 ticks deletes character-by-character, not an entire Chinese clause.
+    proxy.documentContextBeforeInput = "今天天气很好我们一起去公园散步然后吃晚饭吧开心极了真的"
+    keyboard.uiTestPerformRepeatingDelete(times: 20)
+    checks.check("repeat backspace in Chinese deletes one character per tick past 18 (left \(proxy.documentContextBeforeInput?.count ?? -1))",
+                 proxy.documentContextBeforeInput?.count == 7)
+    // Autocorrect toggle wires to PinyinDecoder.allowsSlips.
+    keyboard.uiTestSetAutocorrect(false)
+    keyboard.uiTestType("nihso")
+    checks.check("turning off Autocorrect disables pinyin slip repair", keyboard.uiTestPinyinCandidates.first != "你好")
+    keyboard.uiTestSetAutocorrect(true)
+    keyboard.viewWillDisappear(false)
+    checks.check("viewWillDisappear cancels composition and clears candidate bar",
+                 proxy.markedText.isEmpty && keyboard.uiTestPinyinCandidates.isEmpty)
+  }
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese)
+    keyboard.uiTestType("ni")
+    // Rapid field switch within 0.4s clears old candidates immediately.
+    proxy.documentIdentifier = UUID()
+    proxy.documentContextBeforeInput = ""
+    keyboard.textDidChange(nil)
+    checks.check("rapid field switch clears stale pinyin candidates", keyboard.uiTestPinyinCandidates.isEmpty)
+    // Chinese swipe inserts a word and offers homophone alternatives.
+    keyboard.uiTestSwipePinyin("shijian")
+    let firstSwiped = proxy.documentContextBeforeInput ?? ""
+    checks.check("Chinese swipe inserts a Chinese word", !firstSwiped.isEmpty && PinyinSession.isChinese(firstSwiped.first!))
+    if let alt = keyboard.uiTestPinyinCandidates.first(where: { $0 != firstSwiped && $0.count == firstSwiped.count }) {
+      checks.check("picking swipe alternative replaces the swiped word",
+                   keyboard.uiTestPickPinyinCandidate(alt) && proxy.documentContextBeforeInput == alt)
+    }
+  }
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese) { $0.keyboardType = .webSearch }
+    keyboard.uiTestType("baidu")
+    checks.check(".webSearch dot shortcut stays ASCII '.'",
+                 keyboard.uiTestTapShortcut(".") && proxy.documentContextBeforeInput?.hasSuffix(".") == true)
   }
 
   // Autocorrect at a word boundary, and backspace taking it back.
@@ -1320,7 +1523,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     ("password", { $0.textContentType = .password }),
     ("one-time code", { $0.textContentType = .oneTimeCode }),
     ("email content", { $0.textContentType = .emailAddress }),
-    ("secure entry", { $0.isSecureTextEntry = true }),
+    ("secure entry", { $0.isSecureTextEntry = true; $0.autocapitalizationType = .none }),
   ]
   for (name, configure) in plainFields {
     let (keyboard, proxy, _) = makeTypingKeyboard { proxy in
@@ -2026,6 +2229,7 @@ private enum KeyboardScreenshots {
     let layouts: [(String, TypingLanguage, KeyLayoutKind)] = [
       ("en", .english, .qwerty), ("de", .german, .qwertz),
       ("de-no-umlauts", .german, .qwertzWithoutUmlauts), ("en-qwertz", .english, .qwertz),
+      ("zh", .chinese, .qwerty),
     ]
     for device in devices where devicePrefix == nil || device.name == devicePrefix {
       for (layoutName, language, layout) in layouts {
@@ -2079,7 +2283,8 @@ private enum KeyboardScreenshots {
     keyboard.viewWillAppear(false)
     keyboard.uiTestSyncGeometry()
     switch state {
-    case "typing", "row-typing": keyboard.uiTestType(language == .german ? "Hal" : "Hel")
+    case "typing", "row-typing":
+      keyboard.uiTestType(language == .chinese ? "nihaoma" : (language == .german ? "Hal" : "Hel"))
     case "emoji": keyboard.uiTestTapEmojiKey()
     case "accents": keyboard.uiTestShowAccents(for: "e")
     default: break

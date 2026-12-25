@@ -15,7 +15,7 @@ extension TypingTests {
     runSessionTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     // The keyboard asks for the word list to be read ahead as it appears.
     let commonWords: [TypingLanguage: String] = [.english: "the", .german: "der", .spanish: "que", .french: "que"]
-    for language in TypingLanguage.allCases {
+    for language in TypingLanguage.alphabetic {
       let lexicon = BenchEnvironment(plugin: plugin, language: language, layout: .qwerty, split: "dev").lexicon()
       check("\(language.rawValue) lexicon accepts the read-ahead hint", lexicon.prefetch())
       check("\(language.rawValue) lexicon still answers after it", lexicon.id(of: commonWords[language] ?? "") != nil)
@@ -596,7 +596,7 @@ extension TypingTests {
   private static func runHeldUmlautTests(plugin: URL) {
     let layout = KeyLayoutKind.qwertzWithoutUmlauts
     check("no umlaut keys: the stored value", KeyLayoutKind(rawValue: "qwertz_no_umlauts") == layout)
-    for language in TypingLanguage.allCases where language != .german {
+    for language in TypingLanguage.alphabetic where language != .german {
       check(
         "no umlaut keys: \(language.rawValue) has its QWERTZ rows",
         KeyRows.letters(language: language, layout: layout) == KeyRows.letters(language: language, layout: .qwertz)
@@ -668,7 +668,7 @@ extension TypingTests {
     }
 
     // Held letters are German's alone, and their words pull on the key they are held on.
-    for language in TypingLanguage.allCases {
+    for language in TypingLanguage.alphabetic {
       let held = KeyGeometry.nominal(language: language, layout: layout).heldLetters
       check("held letters: \(language.rawValue)", held.isEmpty == (language != .german))
     }

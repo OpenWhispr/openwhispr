@@ -236,12 +236,28 @@ private final class TestTextProxy: NSObject, UITextDocumentProxy {
     documentContextBeforeInput = String(utf16CodeUnits: before, count: before.count)
     documentContextAfterInput = String(utf16CodeUnits: after, count: after.count)
   }
-  func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
-  func unmarkText() {}
+  /// The provisional text a composing keyboard (pinyin) shows; the next insert replaces it.
+  private(set) var markedText = ""
+  private func dropMarkedText() {
+    if tracksText, !markedText.isEmpty, var before = documentContextBeforeInput, before.hasSuffix(markedText) {
+      before.removeLast(markedText.count)
+      documentContextBeforeInput = before
+    }
+    markedText = ""
+  }
+  func setMarkedText(_ markedText: String, selectedRange: NSRange) {
+    dropMarkedText()
+    self.markedText = markedText
+    guard tracksText else { return }
+    documentContextBeforeInput = (documentContextBeforeInput ?? "") + markedText
+    hasText = !(documentContextBeforeInput ?? "").isEmpty
+  }
+  func unmarkText() { markedText = "" }
   /// When insertText last returned, for the simulator harness's latency measurement.
   private(set) var lastInsertAt: CFTimeInterval = 0
   func insertText(_ text: String) {
     defer { lastInsertAt = CACurrentMediaTime() }
+    dropMarkedText()
     inserted.append(text)
     guard tracksText else { return }
     documentContextBeforeInput = (documentContextBeforeInput ?? "") + text
@@ -249,6 +265,7 @@ private final class TestTextProxy: NSObject, UITextDocumentProxy {
   }
   func deleteBackward() {
     deletes += 1
+    if !markedText.isEmpty { markedText.removeLast() }
     guard tracksText, var before = documentContextBeforeInput, !before.isEmpty else { return }
     before.removeLast()
     documentContextBeforeInput = before

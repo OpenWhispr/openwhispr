@@ -90,7 +90,15 @@ final class HitTargetModel {
         elided += lexicon.probability(ofWordsIn: id..<(id + 1), after: previousID)
       }
     }
-    let total = continuing + elided + parameters.unknownMass
+    // Pinyin runs its words together: after a reading that is a word, the next letter may
+    // just as well start the next word.
+    var ended = 0.0
+    if lexicon.readingKeys {
+      for node in prefixNodes {
+        ended += lexicon.probability(ofWordsIn: lexicon.terminals(of: node), after: previousID)
+      }
+    }
+    let total = continuing + elided + ended + parameters.unknownMass
     guard total > 0 else { return codes[nearest] }
 
     let sigma = parameters.sigma * Double(geometry.pitch)
@@ -115,6 +123,9 @@ final class HitTargetModel {
         if let held, !lexicon.writesDoubleS || held != 0xDF, let child = lexicon.child(of: node, character: held) {
           mass += lexicon.probability(ofWordsIn: lexicon.words(under: child), after: previousID)
         }
+      }
+      if ended > 0, let child = lexicon.child(of: TypingLexicon.root, character: codes[index]) {
+        mass += ended * lexicon.mass(lexicon.words(under: child))
       }
       let known = (mass + parameters.unknownMass * equalShare) / total
       let prior = (1 - parameters.floor) * known + parameters.floor * equalShare

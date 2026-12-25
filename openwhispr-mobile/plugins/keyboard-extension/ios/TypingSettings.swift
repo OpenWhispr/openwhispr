@@ -60,8 +60,9 @@ struct TypingSettings: Equatable {
   static let defaultBarStyle = SuggestionBarStyle.strip
 
   /// Unset values fall back to the device: typing help when one of its preferred languages
-  /// has a word list (English, German, Spanish, French), the rows of the first that has, and
-  /// the layout that language usually has where the device says the user is.
+  /// has a word list (English, German, Spanish, French and Simplified Chinese), the rows of
+  /// the first that has, and the layout that language usually has where the device says the
+  /// user is.
   init(
     defaults: UserDefaults?,
     preferredLanguages: [String] = Locale.preferredLanguages
@@ -82,8 +83,11 @@ struct TypingSettings: Equatable {
       ? .french
       : (storedLanguage.flatMap(TypingLanguage.init(rawValue:)) ?? TypingLanguage.preferred(from: preferredLanguages))
     self.language = language
-    layout = defaults?.string(forKey: TypingSettings.layoutKey).flatMap(KeyLayoutKind.init(rawValue:))
-      ?? (swissFrenchKeys ? .qwertz : language.defaultLayout(from: preferredLanguages))
+    // Pinyin always types on QWERTY, keeping any stored Latin layout intact when switching back.
+    layout = language.composesReadings
+      ? .qwerty
+      : (defaults?.string(forKey: TypingSettings.layoutKey).flatMap(KeyLayoutKind.init(rawValue:))
+        ?? (swissFrenchKeys ? .qwertz : language.defaultLayout(from: preferredLanguages)))
     hapticsEnabled = defaults?.string(forKey: TypingSettings.hapticsKey) != "0"
     barStyle = defaults?.string(forKey: TypingSettings.barStyleKey).flatMap(SuggestionBarStyle.init(rawValue:))
       ?? TypingSettings.defaultBarStyle
