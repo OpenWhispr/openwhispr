@@ -33,10 +33,18 @@ export interface MessageError {
  * Where an assistant turn is. `running` while it streams; `waiting` while it
  * is paused on the user's answer; `interrupted` when that wait ended without
  * an answer (the app closed or the chat went away); `step_limit` when it
- * stopped at the tool-step cap with work left.
+ * stopped at the tool-step cap with work left; `output_limit` when the
+ * model hit its output token limit.
  */
 export type AssistantTurnStatus =
-  "running" | "complete" | "stopped" | "error" | "waiting" | "interrupted" | "step_limit";
+  | "running"
+  | "complete"
+  | "stopped"
+  | "error"
+  | "waiting"
+  | "interrupted"
+  | "step_limit"
+  | "output_limit";
 
 export interface AssistantTurn {
   /** Epoch milliseconds. */
