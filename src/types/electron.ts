@@ -2472,6 +2472,8 @@ declare global {
           remoteTranscriptionType?: SelfHostedType;
           remoteTranscriptionUrl?: string;
           remoteTranscriptionModel?: string;
+          remoteTranscriptionConvertToWav?: boolean;
+          customTranscriptionConvertToWav?: boolean;
           managed?: {
             kind: "managed";
             provider: "azure" | "openai-compatible";
@@ -4265,6 +4267,7 @@ declare global {
         transcriptionMode?: string;
         remoteTranscriptionUrl?: string;
         remoteTranscriptionModel?: string;
+        convertToWav?: boolean;
         managed?: {
           kind: "managed";
           provider: "azure" | "openai-compatible";

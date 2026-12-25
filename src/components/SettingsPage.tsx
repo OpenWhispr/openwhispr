@@ -217,6 +217,8 @@ function TranscriptionSection({
     setRemoteTranscriptionUrl,
     remoteTranscriptionModel,
     setRemoteTranscriptionModel,
+    remoteTranscriptionConvertToWav,
+    setRemoteTranscriptionConvertToWav,
     showTranscriptionPreview,
     setShowTranscriptionPreview,
   } = useSettingsStore(
@@ -245,6 +247,8 @@ function TranscriptionSection({
       setRemoteTranscriptionUrl: s.setRemoteTranscriptionUrl,
       remoteTranscriptionModel: s.remoteTranscriptionModel,
       setRemoteTranscriptionModel: s.setRemoteTranscriptionModel,
+      remoteTranscriptionConvertToWav: s.remoteTranscriptionConvertToWav,
+      setRemoteTranscriptionConvertToWav: s.setRemoteTranscriptionConvertToWav,
       showTranscriptionPreview: s.showTranscriptionPreview,
       setShowTranscriptionPreview: s.setShowTranscriptionPreview,
     }))
@@ -534,6 +538,8 @@ function TranscriptionSection({
               onModelChange={setRemoteTranscriptionModel}
               headers={selfHostedHeaders}
               onHeadersChange={(rows) => setSelfHostedSttHeaders("dictation", rows)}
+              convertToWav={remoteTranscriptionConvertToWav}
+              onConvertToWavChange={setRemoteTranscriptionConvertToWav}
             />
           )}
         </>

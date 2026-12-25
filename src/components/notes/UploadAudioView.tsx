@@ -360,6 +360,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,
+    remoteTranscriptionConvertToWav,
+    customTranscriptionConvertToWav,
   } = useSettingsStore(
     useShallow((settings) =>
       selectResolvedUploadTranscription(selectPolicyEffectiveSettings(settings, policyState))
@@ -684,6 +686,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,
+    remoteTranscriptionConvertToWav,
+    customTranscriptionConvertToWav,
   });
 
   // The speaker count caps the local diarizer, which a provider that labels speakers replaces.

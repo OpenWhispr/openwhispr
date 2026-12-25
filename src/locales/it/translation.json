@@ -1287,6 +1287,10 @@
       "smartDescription": "Rimuove intercalari, applica le autocorrezioni e formatta direttamente senza un passaggio di pulizia separato. Può riformulare o omettere parte di ciò che hai detto.",
       "cleanupTitle": "Pulizia standard della dettatura",
       "cleanupDescription": "Gestita da Gemini Smart. Un modello di pulizia separato viene usato solo per istruzioni personalizzate, tono e stile o riscritture."
+    },
+    "convertToWav": {
+      "title": "Converti audio in WAV (16 kHz mono)",
+      "description": "Ricodifica l'audio non WAV/MP3/FLAC prima del caricamento per endpoint che rifiutano WebM/Opus o altri contenitori."
     }
   },
   "hooks": {

@@ -1287,6 +1287,10 @@
       "smartDescription": "Supprime les hésitations, corrige les reprises et met en forme directement sans nettoyage supplémentaire. Peut reformuler ou omettre certains passages.",
       "cleanupTitle": "Nettoyage standard de la dictée",
       "cleanupDescription": "Assuré par Gemini Smart. Un modèle de nettoyage séparé ne s’exécute que pour les instructions personnalisées, le ton et le style ou les réécritures."
+    },
+    "convertToWav": {
+      "title": "Convertir l’audio en WAV (16 kHz mono)",
+      "description": "Réencoder l’audio hors WAV/MP3/FLAC avant l’envoi pour les points de terminaison qui refusent WebM/Opus ou d’autres conteneurs."
     }
   },
   "hooks": {

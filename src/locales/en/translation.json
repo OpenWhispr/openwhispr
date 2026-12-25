@@ -1287,6 +1287,10 @@
       "smartDescription": "Cleans up filler words, self-corrections, and formatting directly without a separate cleanup pass. May reword or omit parts of what you said.",
       "cleanupTitle": "Standard dictation cleanup",
       "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts, Tone & Style or rewrites."
+    },
+    "convertToWav": {
+      "title": "Convert audio to WAV (16 kHz mono)",
+      "description": "Re-encode non-WAV/MP3/FLAC audio before upload for endpoints that reject WebM/Opus or other containers."
     }
   },
   "hooks": {

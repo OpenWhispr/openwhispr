@@ -223,6 +223,9 @@ jest.mock('@/components/features/KeyboardFullAccessBanner', () => ({
 jest.mock('@/components/features/HardwareKeyboardNudgeBanner', () => ({
   HardwareKeyboardNudgeBanner: () => null,
 }));
+jest.mock('@/components/features/GitHubStarNudgeBanner', () => ({
+  GitHubStarNudgeBanner: () => null,
+}));
 jest.mock('@/components/ui/SwipeableCard', () => ({
   SwipeableCard: ({ children }: { children: React.ReactNode }) => children,
 }));
