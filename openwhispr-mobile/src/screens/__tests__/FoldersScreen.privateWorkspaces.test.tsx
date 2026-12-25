@@ -29,7 +29,11 @@ jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
 }));
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: null }) },
+  useAuthStore: Object.assign(
+    (selector: (state: { user: null; isGuest: boolean }) => unknown) =>
+      selector({ user: null, isGuest: false }),
+    { getState: () => ({ user: null, isGuest: false }) },
+  ),
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: { autoGenerateNoteTitle: false } }) },
@@ -160,7 +164,7 @@ it.each(['error', 'needs_reconnect'] as const)(
 
 it('shows the active workspace’s Private and team spaces, and switches between workspaces', () => {
   const screen = render(<FoldersScreen />);
-  expect(screen.getByLabelText('Folders, Workspace: Mine')).toBeTruthy();
+  expect(screen.getByLabelText('Workspace: Mine')).toBeTruthy();
   expect(screen.getAllByText('Personal')).toHaveLength(1);
   expect(screen.queryByText('Groceries')).not.toBeNull();
   expect(screen.queryByText('Roadmap notes')).toBeNull();
@@ -170,7 +174,7 @@ it('shows the active workspace’s Private and team spaces, and switches between
   act(() => {
     fireEvent.press(screen.getByTestId(`menu-${ACME}`));
   });
-  expect(screen.getByLabelText('Folders, Workspace: Acme')).toBeTruthy();
+  expect(screen.getByLabelText('Workspace: Acme')).toBeTruthy();
   expect(screen.getAllByText('Personal')).toHaveLength(1);
   expect(screen.queryByText('Roadmap notes')).not.toBeNull();
   expect(screen.queryByText('Groceries')).toBeNull();
@@ -195,7 +199,7 @@ it('keeps today’s single Private list when the API has no per-workspace Privat
   mockRepo.setSyncState('private_workspace_placement', 'false');
   const screen = render(<FoldersScreen />);
   expect(screen.queryByLabelText(/Workspace:/)).toBeNull();
-  expect(screen.getByRole('header', { name: 'Folders' })).toBeTruthy();
+  expect(screen.queryByRole('header', { name: 'Folders' })).toBeNull();
   expect(screen.queryByText('Family')).not.toBeNull();
   expect(screen.queryByText('Engineering')).not.toBeNull();
 });
@@ -204,20 +208,20 @@ it('keeps legacy folders selectable beside a single workspace before a default e
   mockRepo.setSyncState('private_default_workspace_id', '');
   mockRepo.setSyncState('private_workspaces', JSON.stringify([{ id: ACME, name: 'Acme' }]));
   const screen = render(<FoldersScreen />);
-  expect(screen.getByLabelText('Folders, Workspace: Personal')).toBeTruthy();
+  expect(screen.getByLabelText('Workspace: Personal')).toBeTruthy();
   expect(screen.queryByText('Groceries')).not.toBeNull();
   expect(screen.queryByText('Roadmap notes')).toBeNull();
   expect(screen.queryByText('Family')).not.toBeNull();
   expect(screen.queryByText('Engineering')).not.toBeNull();
 
   fireEvent.press(screen.getByTestId(`menu-${ACME}`));
-  expect(screen.getByLabelText('Folders, Workspace: Acme')).toBeTruthy();
+  expect(screen.getByLabelText('Workspace: Acme')).toBeTruthy();
   expect(screen.queryByText('Roadmap notes')).not.toBeNull();
   expect(screen.queryByText('Groceries')).toBeNull();
   expect(screen.queryByText('Engineering')).not.toBeNull();
 
   fireEvent.press(screen.getByTestId('menu-unassigned-private'));
-  expect(screen.getByLabelText('Folders, Workspace: Personal')).toBeTruthy();
+  expect(screen.getByLabelText('Workspace: Personal')).toBeTruthy();
   expect(screen.queryByText('Groceries')).not.toBeNull();
   expect(screen.queryByText('Family')).not.toBeNull();
   expect(screen.queryByText('Engineering')).not.toBeNull();
@@ -234,7 +238,7 @@ it('carries the selection from the Account row to Folders and back', () => {
   fireEvent.press(account.getByTestId(`menu-${ACME}`));
 
   const folders = render(<FoldersScreen />);
-  expect(folders.getByRole('button', { name: 'Folders, Workspace: Acme' })).toBeTruthy();
+  expect(folders.getByRole('button', { name: 'Workspace: Acme' })).toBeTruthy();
   expect(folders.getByTestId(`menu-${ACME}`).props.accessibilityState.selected).toBe(true);
   expect(folders.getByText('Roadmap notes')).toBeTruthy();
   fireEvent.press(folders.getByTestId(`menu-${OWN}`));

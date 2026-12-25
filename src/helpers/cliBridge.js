@@ -9,6 +9,8 @@ const { broadcastToWindows } = require("./windowBroadcast");
 const { NOTE_TEXT_FIELDS } = require("./noteFieldSync");
 const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
 const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
+const { isScreenContextBlocked } = require("./workspacePolicyManager");
+const { cropCaptureRegion, deleteCaptureFiles } = require("./captureStorage");
 
 const PORT_RANGE_START = 8200;
 const PORT_RANGE_END = 8219;
@@ -318,6 +320,10 @@ class CliBridge {
       sendV1Error(res, 400, "validation_error", err.message);
       return;
     }
+    if (err.code === "LOCAL_MODEL_BUSY") {
+      sendV1Error(res, 409, "conflict", err.message);
+      return;
+    }
     // The cloud /v1 API answers every organization policy denial this way.
     if (
       isAudioPolicyRefusal(err) ||
@@ -378,6 +384,22 @@ class CliBridge {
       return id;
     };
 
+    // Stored screenshots are screen context: no verdict yet reads as blocked.
+    // Deleting stays open so a user can always remove what is stored.
+    const requireCaptureReadAllowed = () => {
+      const held = ipc.effectivePolicyManager?.getCurrent?.();
+      if (
+        held &&
+        held.status !== "error" &&
+        held.status !== "loading" &&
+        !isScreenContextBlocked(held)
+      )
+        return;
+      const err = new Error("Screen captures are disabled by organization policy");
+      err.code = "DEVICE_POLICY_BLOCKED";
+      throw err;
+    };
+
     const requireWordList = (value, field) => {
       if (value === undefined || value === null) return [];
       if (!Array.isArray(value) || value.some((w) => typeof w !== "string")) {
@@ -432,9 +454,12 @@ class CliBridge {
 
     // Picks the requested model, or the one the app is set to use, and refuses
     // anything not on disk so the engines' own errors stay genuine failures.
-    const requireLocalModel = async (models, requested) => {
+    const requireLocalModel = async (models, requested, scope = "transcription") => {
+      const isCleanup = scope === "llm";
+      const field = isCleanup ? "cleanupModel" : "model";
+      const settingsPath = isCleanup ? "AI Models" : "Speech to Text";
       if (requested !== undefined && typeof requested !== "string") {
-        const err = new Error("'model' must be a string");
+        const err = new Error(`'${field}' must be a string`);
         err.code = "VALIDATION";
         throw err;
       }
@@ -444,23 +469,33 @@ class CliBridge {
       if (!match) {
         const err = new Error(
           requested
-            ? `Unknown model '${requested}'. Known models: ${models.map((m) => m.model).join(", ")}`
-            : "No local transcription model is selected. Choose one in OpenWhispr under Settings → Speech to Text, or pass 'model'."
+            ? `Unknown ${isCleanup ? "cleanup model" : "model"} '${requested}'. Known models: ${models.map((m) => m.model).join(", ")}`
+            : `No local ${isCleanup ? "cleanup" : "transcription"} model is selected. Choose one in OpenWhispr under Settings → ${settingsPath}, or pass '${field}'.`
         );
         err.code = "VALIDATION";
         throw err;
       }
-      const lease = await ipc._localModelPolicy.authorize("transcription", match.model);
+      const lease = await ipc._localModelPolicy.authorize(scope, match.model);
       ipc._localModelPolicy.release(lease);
       if (match.error) throw Object.assign(new Error(match.error), { code: match.code });
       if (!match.downloaded) {
         const err = new Error(
-          `Model '${match.model}' is not downloaded. Open OpenWhispr and download it under Settings → Speech to Text.`
+          `${isCleanup ? "Cleanup model" : "Model"} '${match.model}' is not downloaded. Open OpenWhispr and download it under Settings → ${settingsPath}.`
         );
         err.code = "VALIDATION";
         throw err;
       }
       return match;
+    };
+
+    const filterPolicyAllowedModels = async (scope, models) => {
+      await ipc._localModelPolicy.resolve();
+      return models.filter((model) => {
+        const denied = ipc._localModelPolicy.failure(scope, model.model);
+        if (denied && !["POLICY_MODEL_BLOCKED", "POLICY_LOCAL_MODE_BLOCKED"].includes(denied.code))
+          throw denied;
+        return !denied;
+      });
     };
 
     const requireSuccess = (result, message) => {
@@ -702,45 +737,86 @@ class CliBridge {
           },
         };
       }),
-      exact("GET", "/v1/transcribe/models", async () => {
-        await ipc._localModelPolicy.resolve();
-        return {
-          data: ipc.listLocalTranscriptionModels().filter((model) => {
-            const denied = ipc._localModelPolicy.failure("transcription", model.model);
-            if (
-              denied &&
-              !["POLICY_MODEL_BLOCKED", "POLICY_LOCAL_MODE_BLOCKED"].includes(denied.code)
-            )
-              throw denied;
-            return !denied;
-          }),
-        };
-      }),
+      exact("GET", "/v1/transcribe/models", async () => ({
+        data: await filterPolicyAllowedModels("transcription", ipc.listLocalTranscriptionModels()),
+      })),
+      exact("GET", "/v1/cleanup/models", async () => ({
+        data: await filterPolicyAllowedModels("llm", await ipc.listLocalCleanupModels()),
+      })),
       // The CLI runs on this machine, so it sends a path and the app reads the
       // file itself: no audio crosses the bridge and the user's downloaded
       // models do the work.
       exact("POST", "/v1/transcribe", async ({ body }) => {
+        if (body?.cleanup !== undefined && typeof body.cleanup !== "boolean") {
+          const err = new Error("'cleanup' must be a boolean");
+          err.code = "VALIDATION";
+          throw err;
+        }
+        if (body?.cleanupModel !== undefined && typeof body.cleanupModel !== "string") {
+          const err = new Error("'cleanupModel' must be a string");
+          err.code = "VALIDATION";
+          throw err;
+        }
+        const useCleanup =
+          body?.cleanup === true || (body?.cleanup !== false && Boolean(body?.cleanupModel));
         const real = requireAudioFile(body?.path);
         const { provider, model } = await requireLocalModel(
           ipc.listLocalTranscriptionModels(),
           body?.model
         );
+        const cleanupTarget = useCleanup
+          ? await requireLocalModel(await ipc.listLocalCleanupModels(), body?.cleanupModel, "llm")
+          : null;
         const language =
           typeof body?.language === "string" && body.language ? body.language : undefined;
-        const result = await ipc._audioFeaturePolicy.run({}, "upload", (signal) => {
+        const result = await ipc._audioFeaturePolicy.run({}, "upload", async (signal) => {
           ipc.approveAudioPath(real);
-          return ipc.transcribeLocalFile(real, { provider, model, language, signal });
+          const sttResult = await ipc.transcribeLocalFile(real, {
+            provider,
+            model,
+            language,
+            signal,
+          });
+          if (!sttResult?.success || !cleanupTarget || !sttResult.text?.trim()) {
+            return sttResult;
+          }
+          const llmResult = await ipc.cleanupLocalTranscript(sttResult.text, {
+            model: cleanupTarget.model,
+            language,
+            signal,
+          });
+          return { ...sttResult, cleaned: llmResult };
         });
         if (!result?.success) {
           if (result?.code === "NO_SPEECH_DETECTED" || result?.message === "No audio detected") {
-            return { data: { text: "", provider, model, warning: "No speech detected" } };
+            return {
+              data: {
+                text: "",
+                provider,
+                model,
+                ...(cleanupTarget ? { rawText: "", cleanupModel: cleanupTarget.model } : {}),
+                warning: "No speech detected",
+              },
+            };
           }
           throw Object.assign(
             new Error(result?.error || result?.message || "Local transcription failed"),
             { code: result?.code }
           );
         }
-        return { data: { text: result.text, provider, model } };
+        if (!cleanupTarget) {
+          return { data: { text: result.text, provider, model } };
+        }
+        return {
+          data: {
+            text: result.cleaned ? result.cleaned.text : result.text,
+            rawText: result.text,
+            provider,
+            model,
+            cleanupModel: cleanupTarget.model,
+            ...(result.cleaned?.warning ? { warning: result.cleaned.warning } : {}),
+          },
+        };
       }),
       exact("GET", "/v1/transcriptions/list", ({ query }) => {
         const limit = parsePositiveIntQuery(query, "limit", 50);
@@ -783,6 +859,84 @@ class CliBridge {
           provider: null,
           model: null,
         });
+        return NO_CONTENT;
+      }),
+      exact("GET", "/v1/captures/list", ({ query }) => {
+        requireCaptureReadAllowed();
+        const limit = parsePositiveIntQuery(query, "limit", 50);
+        const host = query.get("host") || null;
+        return {
+          data: db.getCaptures({ limit, host }),
+          has_more: false,
+          next_cursor: null,
+        };
+      }),
+      param("GET", "/v1/captures/", "", "id", ({ params }) => {
+        requireCaptureReadAllowed();
+        const id = requireId(params, "capture");
+        const capture = db.getCapture(id);
+        if (!capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        return { data: capture };
+      }),
+      param("POST", "/v1/captures/", "/zoom", "id", ({ params, body }) => {
+        requireCaptureReadAllowed();
+        const id = requireId(params, "capture");
+        const capture = db.getCapture(id);
+        if (!capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        const { x, y, w, h, raw } = body || {};
+        if (
+          typeof x !== "number" ||
+          typeof y !== "number" ||
+          typeof w !== "number" ||
+          typeof h !== "number" ||
+          !Number.isFinite(x) ||
+          !Number.isFinite(y) ||
+          !Number.isFinite(w) ||
+          !Number.isFinite(h) ||
+          x < 0 ||
+          y < 0 ||
+          w <= 0 ||
+          h <= 0
+        ) {
+          const err = new Error("Provide numeric non-negative x, y and positive w, h coordinates");
+          err.code = "VALIDATION";
+          throw err;
+        }
+        const usedRaw = raw === true && Boolean(capture.raw_image_path);
+        const sourcePath = usedRaw ? capture.raw_image_path : capture.image_path;
+        const cropped = cropCaptureRegion(sourcePath, { x, y, w, h });
+        return {
+          data: {
+            capture_id: id,
+            raw: usedRaw,
+            path: cropped.path,
+            x: cropped.x,
+            y: cropped.y,
+            width: cropped.width,
+            height: cropped.height,
+            source_width: cropped.sourceWidth,
+            source_height: cropped.sourceHeight,
+          },
+        };
+      }),
+      param("DELETE", "/v1/captures/", "", "id", ({ params }) => {
+        const id = requireId(params, "capture");
+        const result = db.deleteCapture(id);
+        if (!result?.success || !result.capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        deleteCaptureFiles([result.capture.image_path, result.capture.raw_image_path]);
+        setImmediate(() => broadcastToWindows("saved-captures-changed"));
         return NO_CONTENT;
       }),
     ];

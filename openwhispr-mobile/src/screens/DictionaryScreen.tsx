@@ -11,13 +11,12 @@ import { useDictionaryStore, type DictionaryEntry } from '@/store/useDictionaryS
 import { safeHaptics, formatRelativeTime } from '@/lib/utils';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import { isMovedToSharedList, sharedWordKey } from '@/lib/sharedDictionaryHints';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { readableColumn } from '@/components/ui/readableColumn';
 
 type Filter = 'all' | 'manual' | 'learned';
 
-const PURPLE = iosColor('systemPurple');
-const LINK = iosColor('link');
 const RECENT_LIMIT = 5;
 
 function sourceLabel(entry: DictionaryEntry): string {
@@ -41,7 +40,8 @@ function alphabetize(entries: DictionaryEntry[]): { title: string; data: Diction
 }
 
 function DictionaryRow({ entry, onDelete }: { entry: DictionaryEntry; onDelete: () => void }) {
-  const dotColor = entry.source === 'manual' ? LINK : PURPLE;
+  const { palette } = useThemePalette();
+  const dotColor = entry.source === 'manual' ? palette.brandText : palette.accentSolid;
   // A word moved into a shared list whose only copy the member hid: it shows here, but doesn't
   // apply (dictationHints leaves it out), so say so.
   const hiddenForYou = useSharedDictionaryStore(
@@ -78,11 +78,15 @@ function SectionHeader({ title, count }: { title: string; count: number }) {
 }
 
 function SectionCard({ children }: { children: React.ReactNode }) {
+  const { isDark } = useThemePalette();
   return (
-    <View className="mx-4 mb-2 bg-secondarySystemGroupedBackground" style={styles.cardShadow}>
+    <View
+      style={[{ borderRadius: CARD_RADIUS, borderCurve: 'continuous' }, !isDark && CARD_SHADOW]}
+      className="mx-4 mb-2 bg-surface-primary"
+    >
       <View
-        className="overflow-hidden rounded-[14px] border border-separator"
-        style={styles.cardInner}
+        style={{ borderCurve: 'continuous' }}
+        className="overflow-hidden rounded-[16px] border border-border-default"
       >
         {children}
       </View>
@@ -108,8 +112,8 @@ function FilterChip({
         borderCurve: 'continuous',
         opacity: pressed ? 0.7 : 1,
       })}
-      className={`flex-row items-center rounded-md px-3.5 py-2 ${
-        active ? 'bg-brand' : 'bg-tertiarySystemFill'
+      className={`flex-row items-center rounded-full px-3.5 py-2 ${
+        active ? 'bg-brand' : 'border border-border-default bg-surface-primary'
       }`}
     >
       <Text className={`text-[14px] font-medium ${active ? 'text-white' : 'text-secondaryLabel'}`}>
@@ -130,7 +134,7 @@ function FilterChip({
 }
 
 function RowDivider() {
-  return <View style={styles.divider} />;
+  return <View style={styles.divider} className="bg-border-default" />;
 }
 
 function EntryList({
@@ -208,7 +212,7 @@ function EmptyState({ onAdd, moved }: { onAdd: () => void; moved: string[] }) {
           borderCurve: 'continuous',
           opacity: pressed ? 0.85 : 1,
         })}
-        className="flex-row items-center gap-2 rounded-xl bg-link px-4 py-2.5"
+        className="flex-row items-center gap-2 rounded-xl bg-brand px-4 py-2.5"
       >
         <SystemIcon name="plus" mdName="Plus" size={15} color="#fff" />
         <Text className="text-[15px] font-semibold text-white">Add your first word</Text>
@@ -402,14 +406,5 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     marginLeft: 31,
-    backgroundColor: iosColor('separator'),
-  },
-  cardShadow: {
-    borderRadius: 14,
-    borderCurve: 'continuous',
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.10)',
-  },
-  cardInner: {
-    borderCurve: 'continuous',
   },
 });

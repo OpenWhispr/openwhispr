@@ -3,13 +3,16 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text } from '@/components/ui/Text';
-import { BRAND_GRADIENT, CHAT_COLORS } from '@/config/colors';
+import { BRAND_GRADIENT } from '@/config/colors';
+import { getChatColorsForScheme, useThemePalette } from '@/hooks/useThemePalette';
 import { useLoopValue } from './useChatMotion';
 
 const TRACK_HEIGHT = 3;
 const BAR_SHARE = 0.4;
 
 function SweepingProgress(): React.JSX.Element {
+  const { scheme } = useThemePalette();
+  const chatColors = getChatColorsForScheme(scheme);
   const reducedMotion = useReducedMotion();
   const sweep = useLoopValue(1400, false);
   // The track spans the card, so the sweep is sized from its measured width.
@@ -25,7 +28,7 @@ function SweepingProgress(): React.JSX.Element {
   return (
     <View
       className="overflow-hidden rounded-full"
-      style={styles.track}
+      style={[styles.track, { backgroundColor: chatColors.neutralTrack }]}
       onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
     >
       <Animated.View style={[styles.bar, { width: barWidth }, style]}>
@@ -53,7 +56,7 @@ export function ChatSlowNotice(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  track: { height: TRACK_HEIGHT, backgroundColor: CHAT_COLORS.neutralTrack },
+  track: { height: TRACK_HEIGHT },
   bar: { height: TRACK_HEIGHT, borderRadius: TRACK_HEIGHT / 2, overflow: 'hidden' },
   fill: { flex: 1 },
 });

@@ -83,6 +83,11 @@ jest.mock('@/lib/inferenceRouting', () => ({
   })),
 }));
 
+jest.mock('@/store/useGoogleCalendarStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return { useGoogleCalendarStore: create(() => ({ accounts: [] })) };
+});
+
 jest.mock('@/lib/keyboardLocalEngine', () => ({
   readKeyboardLocalEngine: jest.fn(() => null),
   refreshKeyboardLocalEngine: jest.fn(),
@@ -128,8 +133,28 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       onCloud: true,
       dictionary: { personal: ['Kubernetes'], shared: ['Gizmo'] },
       language: 'en',
+      usesCalendar: true,
     });
     expect(gathered.dictionary.personal).toContain('my email');
+  });
+
+  it.each([
+    [
+      'the switch is off',
+      () => useConfigStore.setState({ config: { ...baseConfig, dictationAgentUseNotes: false } }),
+    ],
+    [
+      'Chat is off',
+      () => useConfigStore.setState({ config: { ...baseConfig, noteChatEnabled: false } }),
+    ],
+    [
+      'the assistant is not on Cloud',
+      () => useAuthStore.setState({ user: { ...baseUser, isAnonymous: true } }),
+    ],
+  ])('keeps the calendar from the keyboard when %s', (_label, arrange) => {
+    arrange();
+
+    expect(gatherKeyboardDirectInputs().assistant.usesCalendar).toBe(false);
   });
 
   it('disables Cloud assistant for guests, switched-off agent, Providers mode, and provider-key agent routes', () => {
@@ -138,6 +163,7 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       onCloud: false,
       dictionary: { personal: [], shared: [] },
       language: 'en',
+      usesCalendar: false,
     });
 
     useAuthStore.setState({ user: baseUser });

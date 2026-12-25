@@ -1,7 +1,8 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { CHAT_COLORS } from '@/config/colors';
+import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
+import { useThemePalette } from '@/hooks/useThemePalette';
 
 export type ChatUnansweredReason = 'failed' | 'stopped' | 'unanswered';
 
@@ -23,19 +24,21 @@ export function ChatErrorRow({
   onRetry,
   onEdit,
 }: ChatErrorRowProps): React.JSX.Element {
+  const { palette } = useThemePalette();
   const failed = reason === 'failed';
   return (
     <View className="flex-row gap-3" accessibilityRole={failed ? 'alert' : undefined}>
       <View
-        className="h-8 w-8 items-center justify-center rounded-[10px]"
-        style={failed ? styles.icon : styles.neutralIcon}
+        className={`h-8 w-8 items-center justify-center rounded-[10px] border ${
+          failed ? 'border-red-border bg-red-surface' : 'border-border-default bg-surface-tertiary'
+        }`}
       >
         {failed ? (
           <SystemIcon
             name="exclamationmark.triangle"
             mdName="TriangleAlert"
             size={16}
-            color={CHAT_COLORS.errorForeground}
+            color="redSolid"
           />
         ) : (
           <SystemIcon name="info.circle" mdName="Info" size={16} color="secondaryLabel" />
@@ -53,14 +56,14 @@ export function ChatErrorRow({
             accessibilityState={{ disabled }}
             disabled={disabled}
             onPress={onRetry}
-            className="min-h-[44px] flex-row items-center justify-center gap-1.5 rounded-[10px] px-4 active:opacity-70"
-            style={styles.primary}
+            className="relative min-h-[44px] flex-row items-center justify-center gap-1.5 overflow-hidden rounded-full bg-brand px-4 active:opacity-80"
           >
+            <GradientGlassSurface />
             <SystemIcon
               name="arrow.clockwise"
               mdName="RotateCcw"
               size={14}
-              color={CHAT_COLORS.onGradient}
+              color={palette.textOnSolid}
             />
             <Text className="text-[15px] font-medium text-white">Retry</Text>
           </Pressable>
@@ -70,8 +73,7 @@ export function ChatErrorRow({
             accessibilityState={{ disabled }}
             disabled={disabled}
             onPress={onEdit}
-            className="min-h-[44px] items-center justify-center rounded-[10px] bg-secondarySystemGroupedBackground px-4 active:opacity-70"
-            style={styles.secondary}
+            className="min-h-[44px] items-center justify-center rounded-full border border-border-default bg-surface-primary px-4 active:opacity-70"
           >
             <Text className="text-[15px] font-medium text-label">Edit question</Text>
           </Pressable>
@@ -90,9 +92,5 @@ const TITLES: Record<ChatUnansweredReason, string> = {
 const SAVED = 'Your question is saved.';
 
 const styles = StyleSheet.create({
-  icon: { backgroundColor: CHAT_COLORS.errorBackground },
-  neutralIcon: { backgroundColor: CHAT_COLORS.neutralTrack },
-  primary: { backgroundColor: CHAT_COLORS.darkFill },
-  secondary: { borderWidth: StyleSheet.hairlineWidth, borderColor: CHAT_COLORS.hairline },
   disabled: { opacity: 0.4 },
 });

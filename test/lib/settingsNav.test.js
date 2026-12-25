@@ -213,6 +213,28 @@ test("a meeting's refusal opens Speech-to-Text on its Note Recording tab", async
   assert.equal(nav.LEGACY_SUB_TAB.noteRecording, "noteRecording");
 });
 
+test("desktop model guidance opens the effective assistant's local model picker", async () => {
+  const nav = await load();
+  const { isProviderSettingsTarget } = await import("../../src/helpers/providerHttpErrors.js");
+  for (const [target, tab] of [
+    ["dictationAgent", "dictationAgent"],
+    ["agentMode", "chatIntelligence"],
+  ]) {
+    assert.equal(isProviderSettingsTarget(target), true);
+    assert.equal(nav.SECTION_ALIASES[target], "llms");
+    assert.equal(nav.LEGACY_SUB_TAB[target], tab);
+  }
+});
+
+test("dictationCleanup opens LLMs on its Dictation Cleanup tab", async () => {
+  const nav = await load();
+  const { isProviderSettingsTarget } = await import("../../src/helpers/providerHttpErrors.js");
+
+  assert.equal(isProviderSettingsTarget("dictationCleanup"), true);
+  assert.equal(nav.SECTION_ALIASES.dictationCleanup, "llms");
+  assert.equal(nav.LEGACY_SUB_TAB.dictationCleanup, "dictationCleanup");
+});
+
 const BILLING_WORKSPACE_ID = "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b";
 
 test("parsePlansBillingTarget: plansBilling is Personal, a workspace target names its id", async () => {

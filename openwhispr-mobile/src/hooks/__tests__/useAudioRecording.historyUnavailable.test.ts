@@ -12,6 +12,7 @@ jest.mock('@/lib/captureLease', () => ({
   acquireCaptureLease: jest.fn(),
   releaseCaptureLease: jest.fn(),
   isCaptureLeaseHeld: jest.fn(() => false),
+  isDictationLeaseHeld: jest.fn(() => false),
 }));
 
 // permissions.ts re-exports the alert helper, which reaches nativewind through

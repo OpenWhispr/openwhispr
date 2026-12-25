@@ -73,7 +73,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function scenario(t, { decode, stream, online = false } = {}) {
+function scenario(t, { decode, stream, online = false, vadModelPath = null } = {}) {
   const timers = new Map();
   t.mock.method(global, "setInterval", (callback) => {
     const id = { unref() {} };
@@ -104,6 +104,7 @@ function scenario(t, { decode, stream, online = false } = {}) {
         calls.hidden++;
       },
     },
+    ...(vadModelPath ? { diarizationManager: { getVadModelPath: () => vadModelPath } } : {}),
   };
   const IPCHandlers = require(handlersModulePath);
   IPCHandlers.prototype.setupHandlers.call(
@@ -124,12 +125,20 @@ function scenario(t, { decode, stream, online = false } = {}) {
       language: "en",
       display: true,
     });
-  const audio = () => {
-    const pcm = Buffer.alloc(1600);
-    for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(8000, i);
-    listeners.get("dictation-preview-audio")({}, pcm);
+  const audio = (pcm) => {
+    const chunk =
+      pcm ||
+      (() => {
+        const buf = Buffer.alloc(1600);
+        for (let i = 0; i < buf.length; i += 2) buf.writeInt16LE(8000, i);
+        return buf;
+      })();
+    listeners.get("dictation-preview-audio")({}, chunk);
   };
-  t.after(() => invoke("dismiss-dictation-preview"));
+  t.after(async () => {
+    await invoke("dismiss-dictation-preview");
+    await target._releaseLocalSpeechVad?.();
+  });
   return {
     calls,
     target,
@@ -188,6 +197,7 @@ for (const change of ["stop", "invalid", "local revoked"]) {
     await s.tick();
     assert.equal(s.calls.decode.length, 1);
     assert.deepEqual(s.calls.appended, []);
+    assert.deepEqual(s.calls.shown, [""]);
     if (change === "stop") assert.equal(s.calls.held.length, 1);
     else {
       assert.equal(s.calls.hidden, 1);
@@ -214,9 +224,10 @@ test("a cancelled preview cannot append or release the next session's in-flight 
   await s.tick();
   assert.equal(requests, 2, "old completion must not clear the current busy guard");
   assert.deepEqual(s.calls.appended, []);
+  assert.deepEqual(s.calls.shown, ["", ""]);
   current.resolve({ success: true, text: "current session" });
   await currentTick;
-  assert.deepEqual(s.calls.appended, ["current session"]);
+  assert.deepEqual(s.calls.shown, ["", "", "current session"]);
   assert.deepEqual(
     s.calls.decode.map(({ options }) => options.model),
     ["orukeet-v0.1.0", "parakeet-tdt-0.6b-v3"]
@@ -470,4 +481,194 @@ test("update-dictation-preview ignores empty partials by default, but opens a se
 
   await s.invoke("complete-dictation-preview", { text: "Short cloud take" });
   assert.deepEqual(s.calls.completed, ["Short cloud take"]);
+});
+
+test("update-dictation-preview clears an active preview session when Gemini Smart sends empty text", async (t) => {
+  const s = scenario(t);
+
+  await s.invoke("update-dictation-preview", "Hello world. Delete everything");
+  assert.deepEqual(s.calls.shown, ["Hello world. Delete everything"]);
+
+  await s.invoke("update-dictation-preview", "");
+  assert.deepEqual(s.calls.shown, ["Hello world. Delete everything", ""]);
+});
+
+test("Ribbon 1 rolling preview refines active speech in place and commits on natural pause without redundant re-decode", async (t) => {
+  let step = 0;
+  const outputs = ["Hello", "Hello world.", "Second sentence."];
+  const s = scenario(t, {
+    decode: async () => ({ success: true, text: outputs[step++] || "" }),
+  });
+
+  await s.start("openwhispr-ribbon-1");
+
+  const speechPcm = Buffer.alloc(16000 * 2 * 0.4); // 400 ms loud
+  for (let i = 0; i < speechPcm.length; i += 2) speechPcm.writeInt16LE(7000, i);
+  const silencePcm = Buffer.alloc(16000 * 2 * 0.7); // 700 ms silence (> 600 ms pauseCommitMs)
+
+  s.audio(speechPcm);
+  await s.tick();
+  assert.equal(s.calls.decode.length, 1);
+  assert.deepEqual(s.calls.shown, ["", "Hello"]);
+
+  // Second speech chunk grows the rolling WAV and updates preview in place.
+  s.audio(speechPcm);
+  await s.tick();
+  assert.equal(s.calls.decode.length, 2);
+  assert.ok(s.calls.decode[1].audio.length > s.calls.decode[0].audio.length);
+  assert.deepEqual(s.calls.shown, ["", "Hello", "Hello world."]);
+
+  // Natural pause (> 600 ms) commits the settled utterance with zero extra decode!
+  s.audio(silencePcm);
+  await s.tick();
+  assert.equal(s.calls.decode.length, 2, "settled natural pause must not trigger redundant decode");
+
+  // Staying silent triggers zero further decodes.
+  s.audio(silencePcm);
+  await s.tick();
+  assert.equal(s.calls.decode.length, 2);
+
+  // Next spoken utterance starts fresh and joins onto committed text.
+  s.audio(speechPcm);
+  await s.tick();
+  assert.equal(s.calls.decode.length, 3);
+  assert.deepEqual(s.calls.shown, ["", "Hello", "Hello world.", "Hello world. Second sentence."]);
+});
+
+test("Ribbon 1 preview skips quiet 60Hz room hum above 0.002 RMS instead of hallucinating repeated chunks", async (t) => {
+  const s = scenario(t, { decode: async () => ({ success: true, text: "Yeah." }) });
+  await s.start("openwhispr-ribbon-1");
+
+  const samples = 24000;
+  const raw = new Float64Array(samples);
+  let sumSq = 0;
+  for (let i = 0; i < samples; i += 1) {
+    raw[i] =
+      Math.sin((2 * Math.PI * 60 * i) / 16000) + 0.5 * Math.sin((2 * Math.PI * 120 * i) / 16000);
+    sumSq += raw[i] * raw[i];
+  }
+  const scale = 0.003 / Math.sqrt(sumSq / samples);
+  const humPcm = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i += 1) {
+    humPcm.writeInt16LE(Math.round(raw[i] * scale * 32767), i * 2);
+  }
+
+  for (let chunk = 0; chunk < 4; chunk += 1) {
+    s.audio(humPcm);
+    await s.tick();
+  }
+
+  assert.equal(s.calls.decode.length, 0);
+  assert.deepEqual(s.calls.shown, [""]);
+  assert.deepEqual(s.calls.appended, []);
+});
+
+test("Cohere 2B uses VAD-gated non-accumulating chunks so stop never waits behind a 14s CPU window", async (t) => {
+  const s = scenario(t, {
+    decode: async (wav) => ({ success: true, text: `len=${wav.length}` }),
+  });
+
+  await s.invoke("start-dictation-preview", {
+    provider: "cohere",
+    model: "cohere-transcribe-2.0",
+    language: "en",
+    display: true,
+  });
+
+  s.audio();
+  await s.tick();
+  const firstWavLen = s.calls.decode[0].audio.length;
+
+  s.audio();
+  await s.tick();
+  const secondWavLen = s.calls.decode[1].audio.length;
+  assert.equal(secondWavLen, firstWavLen, "Cohere chunks must flush per tick, not accumulate");
+});
+
+test("real Silero VAD skips loud non-speech room noise in Ribbon 1 preview and final dictation speechGate while leaving direct calls untouched", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { pcm16ToWav } = require("../../src/utils/audioUtils");
+  const candidates = [
+    path.resolve(
+      __dirname,
+      "..",
+      "..",
+      "resources",
+      "bin",
+      "diarization-models",
+      "silero_vad.onnx"
+    ),
+    path.resolve(
+      __dirname,
+      "..",
+      "..",
+      "..",
+      "..",
+      "Root",
+      "openwhispr",
+      "resources",
+      "bin",
+      "diarization-models",
+      "silero_vad.onnx"
+    ),
+  ];
+  const vadModelPath = candidates.find((p) => fs.existsSync(p));
+  let hasOrt = false;
+  try {
+    require("onnxruntime-node");
+    hasOrt = true;
+  } catch {
+    // Skip when onnxruntime-node has no binding on this platform.
+  }
+  if (!hasOrt || !vadModelPath) {
+    t.skip("onnxruntime-node or silero_vad.onnx unavailable");
+    return;
+  }
+
+  const s = scenario(t, {
+    vadModelPath,
+    decode: async () => ({ success: true, text: "Yeah." }),
+  });
+  await s.start("openwhispr-ribbon-1");
+
+  // High-energy non-speech room rumble + sharp clicks (~0.015 RMS, high peak).
+  let seed = 13 >>> 0;
+  const rand = () => {
+    seed = (1664525 * seed + 1013904223) >>> 0;
+    return (seed / 0xffffffff) * 2 - 1;
+  };
+  const samples = 24000;
+  const noisePcm = Buffer.alloc(samples * 2);
+  let lp = 0;
+  for (let i = 0; i < samples; i += 1) {
+    lp = 0.9 * lp + 0.1 * rand();
+    let v = 0.04 * lp + 0.01 * Math.sin((2 * Math.PI * 60 * i) / 16000);
+    if (i >= 8000 && i < 8120) v += 0.4 * Math.exp(-(i - 8000) / 20) * rand();
+    noisePcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), i * 2);
+  }
+
+  for (let chunk = 0; chunk < 4; chunk += 1) {
+    s.audio(noisePcm);
+    await s.tick();
+  }
+  assert.equal(s.calls.decode.length, 0);
+
+  // Final dictation with speechGate: true skips the non-speech WAV.
+  const gatedResult = await s.invoke("transcribe-local-parakeet", pcm16ToWav(noisePcm), {
+    model: "openwhispr-ribbon-1",
+    language: "en",
+    speechGate: true,
+  });
+  assert.equal(gatedResult.success, false);
+  assert.equal(gatedResult.code, "NO_SPEECH_DETECTED");
+  assert.equal(s.calls.decode.length, 0);
+
+  // Direct/CLI call without speechGate still reaches parakeetManager untouched.
+  const directResult = await s.invoke("transcribe-local-parakeet", pcm16ToWav(noisePcm), {
+    model: "openwhispr-ribbon-1",
+    language: "en",
+  });
+  assert.equal(directResult.success, true);
+  assert.equal(s.calls.decode.length, 1);
 });

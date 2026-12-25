@@ -453,6 +453,7 @@ describe('drainKeyboardDirectOutbox', () => {
         text: 'send it to my email',
         originalText: 'send it to my email',
         provider: 'local',
+        localOnly: true,
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
@@ -695,5 +696,44 @@ describe('clearKeyboardDirectOutbox', () => {
     } finally {
       stop();
     }
+  });
+
+  it('restores a failed direct take from its frozen styleRule snapshot without leaking stale tone', async () => {
+    const h = harness({
+      'job-failed-rule.json': JSON.stringify(
+        record({
+          jobId: 'job-failed-rule',
+          status: 'failed',
+          tone: 'formal',
+          styleRuleId: 'rule-deleted',
+          styleRule: {
+            id: 'rule-deleted',
+            mode: 'custom',
+            customStyle: 'Use tight bullet points',
+            language: 'en-GB',
+            translationTarget: 'es',
+          },
+          text: undefined,
+          originalText: undefined,
+        }),
+      ),
+      'job-failed-rule.m4a': 'audio-bytes',
+    });
+    h.deps.resolveStyleRule = () => null;
+
+    await drainKeyboardDirectOutbox(h.deps);
+
+    expect(h.failed).toHaveLength(1);
+    expect(h.failed[0]).toEqual(
+      expect.objectContaining({
+        jobId: 'job-failed-rule',
+        keyboardTone: 'default',
+        keyboardStyleRule: expect.objectContaining({
+          id: 'rule-deleted',
+          style: { mode: 'custom', instruction: 'Use tight bullet points' },
+          overrides: { language: 'en-GB', translationTarget: 'es' },
+        }),
+      }),
+    );
   });
 });

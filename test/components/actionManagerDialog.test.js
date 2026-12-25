@@ -22,7 +22,7 @@ function collect(node, result = []) {
   return result;
 }
 
-async function load(t, rows = [], initialKind = "action") {
+async function load(t, rows = [], initialKind = "action", extraProps = {}) {
   let root;
   t.after(() => root && React.act(async () => root.unmount()));
   const saves = [];
@@ -59,7 +59,7 @@ async function load(t, rows = [], initialKind = "action") {
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   let tree;
   function Harness() {
-    tree = Dialog({ open: true, onOpenChange() {}, initialKind });
+    tree = Dialog({ open: true, onOpenChange() {}, initialKind, ...extraProps });
     return null;
   }
   root = createRoot(container);
@@ -263,4 +263,153 @@ test("template section editing, ordering and saving stay separate from action de
     kind: "template",
     sections: [{ heading: "Decisions", instruction: "Cannot save without a heading" }],
   });
+});
+
+test("opening with initialActionId selects that specific item", async (t) => {
+  const first = { ...row("generateNotes"), id: 10 };
+  const second = { ...row("oneOnOne"), id: 20 };
+  const ui = await load(t, [first, second], "template", { initialActionId: 20 });
+  assert.equal(
+    ui.find((n) => n.props.placeholder === "notes.templates.namePlaceholder").props.value,
+    second.name
+  );
+});
+
+test("opening with initialCreate starts directly in creation mode", async (t) => {
+  const first = { ...row("generateNotes"), id: 10 };
+  const ui = await load(t, [first], "template", { initialCreate: true });
+  assert.equal(
+    ui.find((n) => n.props.placeholder === "notes.templates.namePlaceholder").props.value,
+    ""
+  );
+  assert.ok(ui.elements().some((n) => n.props.children === "notes.actions.save"));
+});
+
+test("open false->true with pre-populated store under StrictMode respects create, kind switch, and actionId", async (t) => {
+  let root;
+  t.after(() => root && React.act(async () => root.unmount()));
+  const template1 = { ...row("generateNotes"), id: 10 };
+  const template2 = { ...row("oneOnOne"), id: 20 };
+  const action1 = { ...row("followUpEmail"), id: 30 };
+  const action2 = { ...row("makeTodos"), id: 40 };
+  const allRows = [template1, template2, action1, action2];
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getActions: async () => allRows,
+        createAction: async (name, description, prompt, _icon, fields) => ({
+          success: true,
+          action: {
+            id: 99,
+            client_id: "custom-99",
+            name,
+            description,
+            prompt,
+            kind: fields?.kind ?? "action",
+            sections: fields?.sections ?? null,
+            output: fields?.output ?? "chat",
+            is_builtin: 0,
+            sort_order: 99,
+          },
+        }),
+        updateAction: async () => ({ success: true }),
+      },
+    },
+  });
+  const container = installHookDom(t);
+  globalThis.__actionDialogToasts = [];
+  t.after(() => delete globalThis.__actionDialogToasts);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-action-manager-transitions-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": `const t = (key) => key; export function useTranslation() { return { t }; }
+        export const initReactI18next = { type: "3rdParty", init() {} };`,
+      "/ui/useToast": `export function useToast() { return { toast: (value) => globalThis.__actionDialogToasts.push(value) }; }`,
+    },
+  });
+  const Dialog = (await vite.ssrLoadModule("/components/notes/ActionManagerDialog.tsx")).default;
+  const { initializeActions } = await vite.ssrLoadModule("/stores/actionStore.ts");
+  // Pre-populate store before dialog opens, matching PersonalNotesView + OverviewTemplatesAndActions.
+  await initializeActions();
+
+  let tree;
+  let props = { open: false, initialKind: "template", initialActionId: null, initialCreate: false };
+  function Harness() {
+    tree = Dialog({ ...props, onOpenChange() {} });
+    return null;
+  }
+  root = createRoot(container);
+  const render = () =>
+    React.act(async () =>
+      root.render(React.createElement(React.StrictMode, null, React.createElement(Harness)))
+    );
+  const elements = () => collect(tree);
+  const find = (predicate) => {
+    const node = elements().find(predicate);
+    assert.ok(node, "control exists");
+    return node;
+  };
+
+  // Mount closed first (just like PersonalNotesView).
+  await render();
+
+  // 1. Click "+ New" on Templates: must stay in create mode, NOT clobbered by template1.
+  props = { open: true, initialKind: "template", initialActionId: null, initialCreate: true };
+  await render();
+  assert.equal(
+    find((n) => n.props.placeholder === "notes.templates.namePlaceholder").props.value,
+    ""
+  );
+  assert.ok(elements().some((n) => n.props.children === "notes.actions.save"));
+
+  // Close, then 2. Click "Browse actions": must switch to Actions and select action1 (not template1).
+  props = { open: false, initialKind: "template", initialActionId: null, initialCreate: false };
+  await render();
+  props = { open: true, initialKind: "action", initialActionId: null, initialCreate: false };
+  await render();
+  assert.equal(
+    find((n) => n.props.placeholder === "notes.actions.namePlaceholder").props.value,
+    action1.name
+  );
+
+  // Close, then 3. Click "+ New" on Actions: must stay in create mode on Actions tab.
+  props = { open: false, initialKind: "template", initialActionId: null, initialCreate: false };
+  await render();
+  props = { open: true, initialKind: "action", initialActionId: null, initialCreate: true };
+  await render();
+  assert.equal(
+    find((n) => n.props.placeholder === "notes.actions.namePlaceholder").props.value,
+    ""
+  );
+  assert.ok(elements().some((n) => n.props.children === "notes.actions.save"));
+
+  // Saving the newly created action selects it instead of jumping back to action1.
+  await React.act(async () =>
+    find((n) => n.props.placeholder === "notes.actions.namePlaceholder").props.onChange({
+      target: { value: "Weekly Digest" },
+    })
+  );
+  await React.act(async () =>
+    find((n) => n.props.placeholder === "notes.actions.promptPlaceholder").props.onChange({
+      target: { value: "Summarize the week" },
+    })
+  );
+  await React.act(async () =>
+    find((n) => n.props.children === "notes.actions.save").props.onClick()
+  );
+  assert.equal(
+    find((n) => n.props.placeholder === "notes.actions.namePlaceholder").props.value,
+    "Weekly Digest"
+  );
+
+  // Close, then 4. Click specific Action pill (action2): selects action2.
+  props = { open: false, initialKind: "template", initialActionId: null, initialCreate: false };
+  await render();
+  props = { open: true, initialKind: "action", initialActionId: action2.id, initialCreate: false };
+  await render();
+  assert.equal(
+    find((n) => n.props.placeholder === "notes.actions.namePlaceholder").props.value,
+    action2.name
+  );
 });

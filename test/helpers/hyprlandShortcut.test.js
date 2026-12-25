@@ -97,6 +97,7 @@ test("exports every Hyprland D-Bus toggle", async () => {
     manager.callbacks.meeting = () => calls.push("meeting");
     manager.callbacks.voiceAgent = () => calls.push("voiceAgent");
     manager.callbacks.translation = () => calls.push("translation");
+    manager.callbacks.annotate = () => calls.push("annotate");
 
     assert.deepEqual(Object.keys(exported.iface.methods).sort(), [
       "Cancel",
@@ -104,11 +105,13 @@ test("exports every Hyprland D-Bus toggle", async () => {
       "GetStatus",
       "PttDown",
       "PttUp",
+      "RunTransform",
       "Start",
       "StartDictation",
       "Stop",
       "StopDictation",
       "Toggle",
+      "ToggleAnnotate",
       "ToggleDictation",
       "ToggleMeeting",
       "ToggleTranslation",
@@ -118,7 +121,8 @@ test("exports every Hyprland D-Bus toggle", async () => {
     exported.methods.ToggleMeeting();
     exported.methods.ToggleVoiceAgent();
     exported.methods.ToggleTranslation();
-    assert.deepEqual(calls, ["dictation", "meeting", "voiceAgent", "translation"]);
+    exported.methods.ToggleAnnotate();
+    assert.deepEqual(calls, ["dictation", "meeting", "voiceAgent", "translation", "annotate"]);
   });
 });
 
@@ -635,7 +639,12 @@ test(
 for (const filename of ["hyprland.lua", "openwhispr-binds.lua"]) {
   test(
     `reports and recovers from a non-writable symlink target directory for ${filename}`,
-    { skip: process.platform === "win32" || process.getuid?.() === 0 },
+    {
+      skip:
+        process.platform === "win32"
+          ? "Windows has no POSIX file modes"
+          : process.getuid?.() === 0 && "root ignores file modes",
+    },
     withTempHyprConfig(async (configDir) => {
       const targetDir = path.join(configDir, "dotfiles");
       fs.mkdirSync(targetDir, { recursive: true });

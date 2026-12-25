@@ -1,10 +1,15 @@
 import { PipTutorial, type PipStartOutcome } from '../../modules/pip-tutorial/src';
 import { Sentry } from '@/lib/sentry';
 
-// The bundled clip that walks through Settings ▸ Keyboards. Both the onboarding
-// install step and the Full Access recovery screen play it, because both send the
-// user somewhere we cannot follow them.
-const KEYBOARD_INSTALL_VIDEO = 'keyboard-install';
+// Bundled looping clips that walk through Settings ▸ Keyboards while the user
+// is outside our app. Onboarding shows both toggles; Full Access recovery skips
+// the initial keyboard-enable step since OpenWhispr is already added.
+const PIP_VIDEOS = {
+  install: 'keyboard-install',
+  'full-access': 'keyboard-full-access',
+} as const;
+
+export type KeyboardPipTutorialVariant = keyof typeof PIP_VIDEOS;
 
 // PiP preparation occasionally hangs on the native side. The tutorial is a nicety
 // and the Settings hand-off behind it is not, so cap the wait rather than letting
@@ -27,16 +32,19 @@ function reportFailedStart(outcome: PipFailure): void {
 }
 
 /** Resolves false (never rejects) when PiP is unsupported, unbundled, or slow. */
-export async function startKeyboardPipTutorial(): Promise<boolean> {
+export async function startKeyboardPipTutorial(
+  variant: KeyboardPipTutorialVariant = 'install',
+): Promise<boolean> {
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
   try {
     const outcome = await Promise.race([
-      PipTutorial.start(KEYBOARD_INSTALL_VIDEO),
+      PipTutorial.start(PIP_VIDEOS[variant]),
       new Promise<'js_timeout'>((resolve) => {
         timeoutHandle = setTimeout(() => resolve('js_timeout'), START_TIMEOUT_MS);
       }),
     ]);
     if (outcome === 'started') return true;
+    if (outcome === 'js_timeout') stopKeyboardPipTutorial();
     reportFailedStart(outcome);
     return false;
   } finally {

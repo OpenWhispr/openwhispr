@@ -67,6 +67,7 @@ def main():
                 "LSRequiresIPhoneOS": True,
                 "UIDeviceFamily": [1],
                 "UILaunchScreen": {},
+                "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
                 "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
                 "NSMicrophoneUsageDescription": "The harness starts the keyboard's dictation capture to measure memory.",
             }, handle)

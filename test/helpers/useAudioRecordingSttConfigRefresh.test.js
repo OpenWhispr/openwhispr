@@ -154,7 +154,8 @@ export default class FakeAudioManager {
 test("an account change replaces the STT config and drops the old account's late answer", async (t) => {
   let root = null;
   let start = null;
-  let broadcastScope = null;
+  const scopeListeners = new Set();
+  const broadcastScope = (scope) => scopeListeners.forEach((listener) => listener(scope));
   const storageEvents = new EventTarget();
   let targetHold = null;
   const fetches = [];
@@ -186,8 +187,8 @@ test("an account change replaces the STT config and drops the old account's late
         onStopDictation: noopDispose,
         getActiveAccountScope: async () => ({ accountId: "account-a", authGeneration: 1 }),
         onActiveAccountScopeChanged: (handler) => {
-          broadcastScope = handler;
-          return () => {};
+          scopeListeners.add(handler);
+          return () => scopeListeners.delete(handler);
         },
         // Each fetch waits until the test answers it, so answers can arrive out of order.
         getSttConfig: () =>
@@ -248,7 +249,7 @@ test("an account change replaces the STT config and drops the old account's late
   });
   const pendingForA = fetches.length - 1;
 
-  assert.equal(typeof broadcastScope, "function", "the hook listens for account changes");
+  assert.ok(scopeListeners.size > 0, "the hook listens for account changes");
   const fetchesBeforeSwitch = fetches.length;
   const warmsBeforeSwitch = globalThis.__sttSwitchWarms.length;
   await React.act(async () => {

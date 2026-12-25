@@ -7,12 +7,13 @@ import {
 } from './parakeetModelDownloader';
 import { LOCAL_MODEL_TITLES } from '../../lib/localModelCatalog';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
+import { localModelKeyForParakeetVersion } from './localEngine';
 import { LocalAsrResidency } from './localAsrResidency';
 import { tokenTimingsToWhisperSegments } from './parakeetSegments';
 
 export interface ParakeetTranscribeServiceOptions {
   version: ParakeetVersion;
-  /** Base ISO code hint for v3's language filter; omit for auto language ID. Ignored by v2. */
+  /** Base ISO code hint for v3's language filter; omit for auto language ID. Ignored by v2 and 110M. */
   language?: string;
   wordTimestamps?: boolean;
   segmentTimestamps?: boolean;
@@ -133,10 +134,7 @@ export class LocalParakeetService {
     if (!(await ParakeetASR.isModelDownloaded(options.version))) {
       // Message must satisfy isLocalModelMissingError so the Home screen's
       // download-or-cloud-once fallback prompt keeps working.
-      const label =
-        options.version === 'ribbon-1'
-          ? LOCAL_MODEL_TITLES['openwhispr-ribbon-1']
-          : `Parakeet ${options.version}`;
+      const label = LOCAL_MODEL_TITLES[localModelKeyForParakeetVersion(options.version)];
       throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 

@@ -72,7 +72,8 @@ test("hotkey updates use the current UI language for all shortcut backends", asy
       for (const backend of [null, "GNOME", "Hyprland", "COSMIC", "KDE D-Bus"]) {
         const manager = mockManager(backend);
         const result = await manager.updateHotkey("F8", () => {});
-        const prefix = language === "uk" ? "Гарячу клавішу змінено на F8" : "Hotkey updated to: F8";
+        const prefix =
+          language === "uk" ? "Комбінацію клавіш змінено на F8" : "Shortcut updated to: F8";
         const via = language === "uk" ? "через" : "via";
         assert.deepEqual(result, {
           success: true,
@@ -95,7 +96,7 @@ test("unexpected hotkey update failures retain the diagnostic in Ukrainian", asy
     };
     assert.deepEqual(await manager.updateHotkey("F8", () => {}), {
       success: false,
-      message: "Не вдалося змінити гарячу клавішу: test diagnostic",
+      message: "Не вдалося змінити комбінацію клавіш: test diagnostic",
     });
   } finally {
     changeLanguage(previous);

@@ -13,8 +13,8 @@ enum TrackpadOutput: Equatable {
   case ended
 }
 
-/// The space bar's touch, as on the iOS keyboard: a tap types a space, pressing and holding
-/// turns the keyboard into a trackpad, and a quick swipe across the bar does neither.
+/// The space bar's touch, as on the iOS keyboard: a tap (or quick slide) types a space, and
+/// pressing and holding turns the keyboard into a trackpad.
 ///
 /// Feed it the touch's events. A finger held still sends no events, so the caller also
 /// runs a timer for `holdThreshold` after `began` and calls `holdTimerFired`.
@@ -36,7 +36,7 @@ struct TrackpadGesture {
   private enum State {
     case idle
     case pending(start: CGPoint, time: TimeInterval)
-    /// Moved too far too early; nothing more happens for this touch.
+    /// Moved past slop before the hold completed: won't become a trackpad, still types a space.
     case swiping
     case tracking(last: CGPoint, time: TimeInterval)
   }
@@ -116,6 +116,18 @@ struct TrackpadGesture {
   mutating func cancelled() -> TrackpadOutput {
     defer { state = .idle }
     return isTracking ? .ended : .none
+  }
+
+  /// Another key went down before this space touch lifted (and before trackpad mode started):
+  /// type the space now so fast two-thumb typing stays in press order, and ignore the lift.
+  mutating func commitPendingSpace() -> TrackpadOutput {
+    switch state {
+    case .pending, .swiping:
+      state = .idle
+      return .typeSpace
+    case .idle, .tracking:
+      return .none
+    }
   }
 
   /// How many times further a drag at `speed` (points per second) carries the cursor.

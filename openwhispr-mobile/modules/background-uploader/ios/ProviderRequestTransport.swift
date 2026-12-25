@@ -5,6 +5,7 @@ struct ProviderTransportResponse {
   let body: String
   let url: String
   let headers: [String: String]
+  let promptUnsupported: Bool
 }
 
 enum ProviderTransportError: Error {
@@ -78,6 +79,21 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
     NSURLErrorClientCertificateRejected,
     NSURLErrorClientCertificateRequired,
   ]
+  // Narrow match for 400/422 error bodies where a self-hosted server explicitly
+  // rejects `prompt` (e.g. vLLM Parakeet, FastAPI/Pydantic extra_forbidden).
+  // Kept in lockstep with UNSUPPORTED_PROMPT_ERROR_RE in transcriptionPromptCap.ts
+  // so raw error bodies stay redacted while JS can still retry without `prompt`.
+  private static let unsupportedPromptErrorRegex: NSRegularExpression = {
+    let pattern =
+      #"\bprompts?\b(?:[^,{};.]|\.(?!\s)){0,40}\b(?:(?:not|(?:is|are)n't)\s+(?:a\s+)?(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|forbidden)\b|\b(?:does\s+not|do\s+not|doesn't|don't)\s+(?:take|accept|support|allow)\s+(?:(?:a|an|the|any)\s+)?(?:(?:text|initial|transcription|input|custom)\s+)?(?:hotwords\s+or\s+)?['"]?prompts?\b|\bprompts?\b["'`]?\s*(?::|is|was)\s*(?:an?\s+)?(?:unknown|unexpected|invalid\s+(?:field|parameter|argument|keyword))\b(?!\s+(?:error|end)\b)|\b(?:unsupported|unknown|unexpected|unrecognized):?\s+["'`]?prompts?\b|\b(?:extra_forbidden|(?:unsupported|unknown|unexpected|unrecognized|forbidden|extra)(?:[\s_]+(?:form|multipart|body|request|transcription|keyword))?[\s_]+(?:field|parameter|param|argument|option|input|key|name)s?)\b(?:[^,{};.]|\.(?!\s)){0,45}(?:\{['"])?\bprompts?\b|\bprompt["']?\s*\]?\s*,\s*["']?msg["']?\s*:\s*["'][^"{};.]{0,40}not\s+permitted\b|\b(?:extra_forbidden|extra\s+(?:fields|inputs)\s+(?:are\s+)?not\s+permitted)["']?\s*,\s*["']?loc["']?\s*:\s*\[[^\]]{0,30}["']prompt["']|\b(?:unsupported|unknown|unexpected|unrecognized|forbidden)(?:[\s_]+(?:form|request|keyword))?[\s_]+(?:field|parameter|param|argument|input|key)s?["']?\s*,\s*["']?(?:param|field)["']?\s*:\s*["'](?:body\.)?prompt["']"#
+    return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+  }()
+
+  static func isUnsupportedPromptError(status: Int, body: String) -> Bool {
+    guard status == 400 || status == 422, !body.isEmpty else { return false }
+    let range = NSRange(body.startIndex..., in: body)
+    return unsupportedPromptErrorRegex.firstMatch(in: body, range: range) != nil
+  }
 
   // Ten minutes in total covers a 25 MB upload over slow cellular plus a long decode.
   init(resourceTimeout: TimeInterval = 600) {
@@ -207,11 +223,21 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
       }
       guard let response = response as? HTTPURLResponse else { completion(.failure(.network)); return }
       let text = (200..<300).contains(response.statusCode) ? String(data: data ?? Data(), encoding: .utf8) ?? "" : ""
+      let rawErrorBody = (response.statusCode == 400 || response.statusCode == 422)
+        ? String(decoding: (data ?? Data()).prefix(4096), as: UTF8.self)
+        : ""
+      let promptUnsupported = Self.isUnsupportedPromptError(status: response.statusCode, body: rawErrorBody)
       var safeHeaders: [String: String] = [:]
       for name in ["Content-Type", "Retry-After"] {
         if let value = response.value(forHTTPHeaderField: name) { safeHeaders[name.lowercased()] = value }
       }
-      completion(.success(ProviderTransportResponse(status: response.statusCode, body: text, url: url.absoluteString, headers: safeHeaders)))
+      completion(.success(ProviderTransportResponse(
+        status: response.statusCode,
+        body: text,
+        url: url.absoluteString,
+        headers: safeHeaders,
+        promptUnsupported: promptUnsupported
+      )))
     }
     lock.lock()
     if let stopReason = stopReasons.removeValue(forKey: requestId) {

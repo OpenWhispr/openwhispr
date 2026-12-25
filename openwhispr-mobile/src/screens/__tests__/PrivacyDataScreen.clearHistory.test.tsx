@@ -15,13 +15,14 @@ const mockAuthState = { user: null, isGuest: true };
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: (selector: (state: unknown) => unknown) => selector(mockAuthState),
 }));
+const mockSyncState = {
+  status: 'idle',
+  lastSyncAt: null,
+  subscriptionRequired: false,
+  policyBlocked: false,
+};
 jest.mock('@/sync/useSyncStore', () => ({
-  useSyncStore: () => ({
-    status: 'idle',
-    lastSyncAt: null,
-    subscriptionRequired: false,
-    policyBlocked: false,
-  }),
+  useSyncStore: () => mockSyncState,
 }));
 jest.mock('@/sync/syncEngine', () => ({ requestSync: jest.fn() }));
 
@@ -142,8 +143,97 @@ describe('PrivacyDataScreen clear transcription history', () => {
     await act(async () => {
       await onConfirm();
     });
-    expect(mockTranscriptState.clearTranscripts).toHaveBeenCalledTimes(1);
+    expect(mockTranscriptState.clearTranscripts).toHaveBeenCalledWith({ deleteFromCloud: false });
     expect(mockSafeHaptics).toHaveBeenCalledWith('warning');
+  });
+
+  it('passes deleteFromCloud true and warns about cloud backup when signed in with Cloud Backup enabled', async () => {
+    mockAuthState.user = { id: 'u-1', isAnonymous: false } as unknown as null;
+    mockAuthState.isGuest = false;
+    mockConfigState.config = { cloudBackupEnabled: true } as unknown as null;
+    mockUsageState.usage = { isSubscribed: true } as unknown as null;
+    mockTranscriptState.transcripts = [{ id: 'a' }];
+    try {
+      render(<PrivacyDataScreen />);
+      expect(
+        screen.getByText('1 transcription will be deleted from this device and your cloud backup.'),
+      ).toBeTruthy();
+
+      fireEvent.press(screen.getByRole('button', { name: /Clear Transcription History/ }));
+      const [, message, onConfirm] = mockConfirmDestructive.mock.calls[0] as [
+        string,
+        string,
+        () => Promise<void>,
+      ];
+      expect(message).toContain('and your cloud backup');
+
+      await act(async () => {
+        await onConfirm();
+      });
+      expect(mockTranscriptState.clearTranscripts).toHaveBeenCalledWith({ deleteFromCloud: true });
+    } finally {
+      mockAuthState.user = null;
+      mockAuthState.isGuest = true;
+      mockConfigState.config = null;
+      mockUsageState.usage = null;
+    }
+  });
+
+  it.each([
+    [
+      'unsubscribed',
+      {
+        user: { id: 'u-1', isAnonymous: false },
+        usage: { isSubscribed: false },
+        policyBlocked: false,
+      },
+    ],
+    [
+      'anonymous',
+      {
+        user: { id: 'u-anon', isAnonymous: true },
+        usage: { isSubscribed: true },
+        policyBlocked: false,
+      },
+    ],
+    [
+      'policy-blocked',
+      {
+        user: { id: 'u-1', isAnonymous: false },
+        usage: { isSubscribed: true },
+        policyBlocked: true,
+      },
+    ],
+  ])('keeps Clear History local-only when user is %s', async (_label, scenario) => {
+    mockAuthState.user = scenario.user as unknown as null;
+    mockAuthState.isGuest = false;
+    mockConfigState.config = { cloudBackupEnabled: true } as unknown as null;
+    mockUsageState.usage = scenario.usage as unknown as null;
+    mockSyncState.policyBlocked = scenario.policyBlocked;
+    mockTranscriptState.transcripts = [{ id: 'a' }];
+    try {
+      render(<PrivacyDataScreen />);
+      expect(screen.getByText('1 transcription will be deleted from this device.')).toBeTruthy();
+
+      fireEvent.press(screen.getByRole('button', { name: /Clear Transcription History/ }));
+      const [, message, onConfirm] = mockConfirmDestructive.mock.calls[0] as [
+        string,
+        string,
+        () => Promise<void>,
+      ];
+      expect(message).not.toContain('and your cloud backup');
+
+      await act(async () => {
+        await onConfirm();
+      });
+      expect(mockTranscriptState.clearTranscripts).toHaveBeenCalledWith({ deleteFromCloud: false });
+    } finally {
+      mockAuthState.user = null;
+      mockAuthState.isGuest = true;
+      mockConfigState.config = null;
+      mockUsageState.usage = null;
+      mockSyncState.policyBlocked = false;
+    }
   });
 
   it('guards against double taps while clearing is in progress', async () => {

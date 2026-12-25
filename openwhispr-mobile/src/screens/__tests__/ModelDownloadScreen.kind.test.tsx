@@ -138,7 +138,8 @@ it('lists only speech models when opened from dictation with a Recommended hero 
   expect(screen.getByText('OpenWhispr Ribbon 1')).toBeTruthy();
   expect(screen.getByText('Download · 606.0 MB')).toBeTruthy();
   expect(screen.getByText('Parakeet v2')).toBeTruthy();
-  expect(screen.getAllByText('Get')).toHaveLength(3);
+  expect(screen.getByText('Parakeet 110M')).toBeTruthy();
+  expect(screen.getAllByText('Get')).toHaveLength(4);
   expect(screen.queryByText('OpenWhispr Text Edit 2B')).toBeNull();
   expect(screen.queryByText(/Neural Engine · Fastest/i)).toBeNull();
   expect(screen.queryByText('Done')).toBeNull();

@@ -86,6 +86,7 @@ test("LLM keep-alive isolates retained editors from Settings section visibility"
           autoGenerateNoteTitle: false,
           setAutoGenerateNoteTitle: (value) => set({ autoGenerateNoteTitle: value }),
           modelVersion: 0,
+          transformHotkeys: {},
         }));
         globalThis.__llmSettingsStore = useSettingsStore;
         export const selectPolicyEffectiveSettings = (state) => state;

@@ -12,10 +12,14 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
+import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { ChatUserBubble } from '@/components/chat/ChatUserBubble';
 import { MarkdownRenderer } from '@/components/notes/MarkdownRenderer';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { AppFont } from '@/lib/fonts';
 import type { ChatOverNoteMessage } from '@/lib/notes/chatOverNote';
 import type { NoteChatSuggestion } from '@/lib/notes/noteChatSuggestions';
 import { readableColumn } from '@/components/ui/readableColumn';
@@ -53,6 +57,7 @@ export function NoteChatSheet({
   onClear,
   onClose,
 }: NoteChatSheetProps) {
+  const { palette } = useThemePalette();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -91,7 +96,7 @@ export function NoteChatSheet({
             { height: sheetHeight, paddingBottom: bottomPad, borderCurve: 'continuous' },
           ]}
         >
-          <View className="mb-2 self-center h-1.5 w-9 rounded-full bg-quaternaryLabel" />
+          <View className="mb-2 h-1.5 w-9 self-center rounded-full bg-quaternaryLabel" />
           <View className="mb-3 flex-row items-center justify-between">
             <View className="flex-1 pr-3">
               <Text accessibilityRole="header" className="text-[19px] font-bold text-label">
@@ -109,7 +114,7 @@ export function NoteChatSheet({
                 accessibilityRole="button"
                 accessibilityLabel="Clear chat"
               >
-                <Text className="text-[14px] font-medium text-link">Clear</Text>
+                <Text className="text-[14px] font-medium text-brand-text">Clear</Text>
               </Pressable>
             ) : null}
             <GlassIconButton onPress={onClose} accessibilityLabel="Close chat" size={30}>
@@ -120,40 +125,26 @@ export function NoteChatSheet({
           {/* With the keyboard up the sheet is short, so an empty thread must not squeeze the chips. */}
           <ScrollView
             ref={scrollRef}
-            className={`flex-1 ${hasMessages ? 'min-h-[220px]' : ''}`}
+            className={`flex-1 ${hasMessages && keyboardHeight === 0 ? 'min-h-[220px]' : ''}`}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
           >
             {hasMessages ? (
-              <View className="gap-3 pb-3">
-                {messages.map((message) => {
-                  const isUser = message.role === 'user';
-                  return (
-                    <View
-                      key={message.id}
-                      className={`max-w-[86%] rounded-[18px] px-3 py-2 ${
-                        isUser ? 'self-end bg-brand' : 'self-start bg-secondarySystemBackground'
-                      }`}
-                      style={{ borderCurve: 'continuous' }}
-                    >
-                      {isUser ? (
-                        <Text className="text-[15px] leading-5 text-white">{message.text}</Text>
-                      ) : (
-                        <MarkdownRenderer content={message.text} />
-                      )}
+              <View className="gap-4 pb-3">
+                {messages.map((message) =>
+                  message.role === 'user' ? (
+                    <ChatUserBubble key={message.id} text={message.text} />
+                  ) : (
+                    <View key={message.id} className="self-stretch">
+                      <MarkdownRenderer content={message.text} />
                     </View>
-                  );
-                })}
+                  ),
+                )}
                 {isProcessing ? (
-                  <View
-                    className="max-w-[86%] self-start rounded-[18px] bg-secondarySystemBackground px-3 py-2"
-                    style={{ borderCurve: 'continuous' }}
-                  >
-                    <View className="flex-row items-center gap-2">
-                      <ActivityIndicator size="small" color={BRAND} />
-                      <Text className="text-[14px] text-secondaryLabel">Thinking...</Text>
-                    </View>
+                  <View className="flex-row items-center gap-2 py-1">
+                    <ActivityIndicator size="small" color={BRAND} />
+                    <Text className="text-[14px] text-secondaryLabel">Thinking...</Text>
                   </View>
                 ) : null}
               </View>
@@ -161,8 +152,8 @@ export function NoteChatSheet({
           </ScrollView>
 
           {error ? (
-            <View className="mb-2 rounded-xl bg-tertiarySystemFill px-3 py-2">
-              <Text className="text-[13px] text-secondaryLabel">{error}</Text>
+            <View className="mb-2 rounded-[12px] border border-red-border bg-red-surface px-3 py-2.5">
+              <Text className="text-[13px] text-red-text">{error}</Text>
               <Pressable
                 onPress={onRetry}
                 disabled={isProcessing}
@@ -170,7 +161,7 @@ export function NoteChatSheet({
                 accessibilityRole="button"
                 accessibilityLabel="Retry chat question"
               >
-                <Text className="text-[13px] font-semibold text-link">Retry</Text>
+                <Text className="text-[13px] font-semibold text-brand-text">Retry</Text>
               </Pressable>
             </View>
           ) : null}
@@ -192,24 +183,28 @@ export function NoteChatSheet({
                   accessibilityRole="button"
                   accessibilityLabel={suggestion.label}
                   accessibilityHint="Sends this question"
-                  className="rounded-full bg-tertiarySystemFill px-4 py-2.5 active:opacity-70 disabled:opacity-50"
+                  className="rounded-[12px] border border-border-default bg-surface-primary px-3.5 py-2 active:opacity-70 disabled:opacity-50"
                   style={{ borderCurve: 'continuous' }}
                 >
-                  <Text className="text-[15px] font-medium text-label">{suggestion.label}</Text>
+                  <Text className="text-[14px] font-medium text-label">{suggestion.label}</Text>
                 </Pressable>
               ))}
             </ScrollView>
           ) : null}
 
-          <View className="flex-row items-end gap-2 rounded-[22px] bg-secondarySystemBackground px-3 py-2">
+          <View
+            className="flex-row items-end gap-2 rounded-[22px] border border-border-default bg-surface-primary py-1.5 pl-4 pr-1.5"
+            style={{ borderCurve: 'continuous' }}
+          >
             <TextInput
               value={draft}
               onChangeText={onDraftChange}
               placeholder={canSend ? 'Ask a question...' : 'No note content to ask about'}
-              placeholderTextColor="rgba(60,60,67,0.35)"
+              placeholderTextColor={palette.textTertiary}
               multiline
               editable={canSend && !isProcessing}
-              className="max-h-[110px] flex-1 py-1 text-[16px] leading-5 text-label"
+              className="max-h-[110px] flex-1 py-1.5 text-[16px] leading-5 text-label"
+              style={{ fontFamily: AppFont.regular }}
               textAlignVertical="top"
             />
             <Pressable
@@ -217,10 +212,11 @@ export function NoteChatSheet({
               disabled={!canSubmit}
               accessibilityRole="button"
               accessibilityLabel="Send question"
-              className={`h-9 w-9 items-center justify-center rounded-full ${
+              className={`relative h-9 w-9 items-center justify-center overflow-hidden rounded-full ${
                 canSubmit ? 'bg-brand' : 'bg-tertiarySystemFill'
               }`}
             >
+              {canSubmit ? <GradientGlassSurface shape="circle" /> : null}
               <SystemIcon
                 name="arrow.up"
                 mdName="ArrowUp"

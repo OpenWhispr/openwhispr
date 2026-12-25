@@ -40,11 +40,13 @@ function runStartup({ lockAvailable, hidden, extraArgs = [], expectExit = false 
       xwaylandLaunchFlags: () => ["--ozone-platform=x11"],
     },
     "./src/helpers/hotkeyRepeatGate": { createHotkeyRepeatGate() {} },
+    "./src/helpers/transformSlots": require("../../src/helpers/transformSlots"),
     "./src/helpers/linuxGpuCompositing": { shouldDisableGpuCompositing: () => false },
     "./src/helpers/linuxCliControl": linuxCliControl,
     "./src/helpers/linuxUrlSchemeHandler": {
       registerLinuxUrlSchemeHandler: () => ({ registered: true }),
     },
+    "./src/helpers/quitSave": { createQuitSave: () => ({}) },
     "./src/helpers/protocolAppPath": { resolveProtocolAppPath: () => "/fixture/app" },
   };
   const context = {

@@ -366,4 +366,104 @@ describe('runMigrations — spaces', () => {
       raw.prepare("SELECT value FROM sync_state WHERE key='notes.last_sync_at'").get(),
     ).toEqual({ value: 'new-notes' });
   });
+  describe('sync retry and transcript timing columns', () => {
+    const columnsOf = (table: string): string[] =>
+      (raw.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+
+    it('adds them on an upgrade with defaults that leave existing notes due and timed', () => {
+      createLegacyNotesAndFolders();
+      raw.exec("INSERT INTO notes (title, content) VALUES ('Old', 'body')");
+      const { runMigrations } = loadMigrate();
+      runMigrations();
+
+      expect(
+        raw
+          .prepare(
+            'SELECT push_attempts, push_retry_at, recording_started_at, summary_status FROM notes',
+          )
+          .get(),
+      ).toEqual({
+        push_attempts: 0,
+        push_retry_at: null,
+        recording_started_at: null,
+        summary_status: null,
+      });
+      expect(columnsOf('transcript_segments')).toContain('untimed');
+    });
+
+    it('has them on a fresh install', () => {
+      const { runMigrations } = loadMigrate();
+      runMigrations();
+
+      expect(columnsOf('notes')).toEqual(
+        expect.arrayContaining([
+          'push_attempts',
+          'push_retry_at',
+          'recording_started_at',
+          'summary_status',
+        ]),
+      );
+      expect(columnsOf('transcript_segments')).toContain('untimed');
+    });
+
+    it('queues no transcript for upload on an upgrade', () => {
+      const { runMigrations } = loadMigrate();
+      runMigrations();
+      raw.exec('ALTER TABLE notes DROP COLUMN recording_started_at');
+      const noteId = raw
+        .prepare(
+          `INSERT INTO notes (title, content, note_type, pending_sync, remote_id, transcript)
+           VALUES ('Meeting', '', 'meeting', 0, 'remote', '[{"text":"hi","source":"mic"}]')`,
+        )
+        .run().lastInsertRowid;
+      raw
+        .prepare(
+          `INSERT INTO transcript_segments (note_id, start_ms, end_ms, text, pending_sync)
+           VALUES (?, 0, 900, 'hi', 0)`,
+        )
+        .run(noteId);
+
+      runMigrations();
+
+      expect(
+        raw.prepare('SELECT count(*) AS n FROM transcript_segments WHERE pending_sync = 1').get(),
+      ).toEqual({ n: 0 });
+    });
+  });
+
+  describe('transcript search index', () => {
+    const indexedIds = (pattern: string): number[] =>
+      (
+        raw.prepare('SELECT rowid FROM notes_fts WHERE transcript_text LIKE ?').all(pattern) as {
+          rowid: number;
+        }[]
+      ).map((row) => row.rowid);
+
+    it('exists after a fresh install and after an upgrade, empty', () => {
+      const { runMigrations } = loadMigrate();
+      runMigrations();
+      expect(raw.prepare('SELECT count(*) AS rows FROM notes_fts').get()).toEqual({ rows: 0 });
+      raw.close();
+
+      raw = new Database(':memory:');
+      createLegacyNotesAndFolders();
+      raw.exec("INSERT INTO notes (title, content) VALUES ('Old', 'body')");
+      jest.resetModules();
+      loadMigrate().runMigrations();
+      expect(raw.prepare('SELECT count(*) AS rows FROM notes_fts').get()).toEqual({ rows: 0 });
+    });
+
+    it('keeps what it holds on a later launch, and finds text inside a word', () => {
+      const { runMigrations } = loadMigrate();
+      runMigrations();
+      raw.exec(
+        "INSERT INTO notes_fts (rowid, transcript_text) VALUES (7, 'The JavaScript rewrite')",
+      );
+
+      runMigrations();
+
+      expect(indexedIds('%script re%')).toEqual([7]);
+      expect(indexedIds('%typescript%')).toEqual([]);
+    });
+  });
 });

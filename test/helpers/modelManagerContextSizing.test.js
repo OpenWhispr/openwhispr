@@ -628,6 +628,154 @@ test("a pre-warm never waits on another model's answer", async (t) => {
   assert.deepEqual(asked, [0]);
 });
 
+const controlPrefix = {
+  messages: [
+    { role: "system", content: "Only use the selected app." },
+    { role: "user", content: "." },
+  ],
+  tools: [
+    { type: "function", function: { name: "desktop_action", parameters: { type: "object" } } },
+  ],
+  chat_template_kwargs: { reasoning_effort: "low" },
+  think: false,
+};
+
+test("selecting control immediately after app startup can prefill the idle model", async (t) => {
+  const { modelManager, modelId, calls, restarts } = await setup(t);
+  await modelManager.stopServer();
+  assert.equal(await modelManager.prewarmServer(modelId), true);
+  const { signal } = new AbortController();
+  assert.equal(await modelManager.prewarmControl(modelId, controlPrefix, signal), true);
+  assert.equal(calls.completions, 1);
+  assert.deepEqual(restarts, [16384]);
+});
+
+test("a chat joining app startup still has priority over control prefill", async (t) => {
+  const { modelManager, serverManager, modelId, calls, restarts } = await setup(t);
+  const path = serverManager.modelPath;
+  const options = await modelManager.serverStartOptions(modelManager.findModelById(modelId));
+  await modelManager.stopServer();
+  const ready = Promise.withResolvers();
+  const spawned = Promise.withResolvers();
+  const doStart = serverManager._doStart;
+  serverManager._doStart = async (...args) => {
+    spawned.resolve();
+    await ready.promise;
+    await doStart(...args);
+  };
+  const warming = modelManager.prewarmServer(modelId);
+  await spawned.promise;
+  const chat = serverManager.start(path, options);
+  ready.resolve();
+  await Promise.all([warming, chat]);
+  const { signal } = new AbortController();
+  assert.equal(await modelManager.prewarmControl(modelId, controlPrefix, signal), false);
+  assert.equal(calls.completions, 0);
+  assert.deepEqual(restarts, [16384]);
+});
+
+test("control prefill uses the actual tool prefix once and leaves a matching chat server ready", async (t) => {
+  const { modelManager, serverManager, modelId, calls, restarts, completionBody } = await setup(t);
+  await modelManager.stopServer();
+  const { signal } = new AbortController();
+  assert.equal(await modelManager.prewarmControl(modelId, undefined, signal), true);
+  assert.equal(calls.completions, 0);
+  assert.equal(serverManager.dictationModelPath, null);
+  assert.equal(await modelManager.prewarmControl(modelId, controlPrefix, signal), true);
+  assert.deepEqual(completionBody(), {
+    ...controlPrefix,
+    temperature: 0,
+    max_tokens: 1,
+    stream: false,
+    cache_prompt: true,
+  });
+  await serverManager.start(
+    serverManager.modelPath,
+    await modelManager.serverStartOptions(modelManager.findModelById(modelId))
+  );
+  serverManager.handoffUntil = 0;
+  assert.equal(await modelManager.prewarmControl(modelId, controlPrefix, signal), true);
+  assert.equal(calls.completions, 1);
+  const changed = { ...controlPrefix, chat_template_kwargs: { enable_thinking: false } };
+  assert.equal(await modelManager.prewarmControl(modelId, changed, signal), true);
+  assert.equal(calls.completions, 2);
+  assert.deepEqual(restarts, [16384]);
+});
+
+test("control preparation never replaces a loaded model, an active dictation or an inference", async (t) => {
+  const { modelManager, serverManager, modelId, calls, restarts } = await setup(t);
+  const { signal } = new AbortController();
+  const warm = () => modelManager.prewarmControl(modelId, controlPrefix, signal);
+  const requestedPath = serverManager.modelPath;
+  serverManager.modelPath = "/other/model.gguf";
+  modelManager.currentServerModelId = "different";
+  assert.equal(await warm(), false);
+  assert.equal(modelManager.currentServerModelId, "different");
+  serverManager.modelPath = requestedPath;
+  serverManager.speculativePromptLookup = true;
+  const recording = new AbortController();
+  serverManager.holdForDictation(requestedPath, recording.signal);
+  assert.equal(await warm(), false);
+  recording.abort();
+  await serverManager.withInferenceReservation(signal, async (reservation) => {
+    reservation.acquire(requestedPath);
+    assert.equal(await warm(), false);
+  });
+  assert.deepEqual(restarts, []);
+  assert.equal(calls.completions, 0);
+});
+
+test("control prefill yields when chat takes the server during the slot check", async (t) => {
+  const { serverManager } = await setup(t);
+  t.mock.method(serverManager, "_requestJson", async (route) => {
+    assert.equal(route, "/slots");
+    serverManager._handOff();
+    return [];
+  });
+  assert.equal(await serverManager.prewarmControl(controlPrefix), false);
+  assert.equal(serverManager.warmedPromptKey, null);
+});
+
+test("a foreground chat claims a matching control startup before the warmup is cancelled", async (t) => {
+  const { modelManager, serverManager, modelId, calls, restarts } = await setup(t);
+  const path = serverManager.modelPath;
+  const options = await modelManager.serverStartOptions(modelManager.findModelById(modelId));
+  await modelManager.stopServer();
+  const ready = Promise.withResolvers();
+  const spawned = Promise.withResolvers();
+  const doStart = serverManager._doStart;
+  serverManager._doStart = async (...args) => {
+    spawned.resolve();
+    await ready.promise;
+    await doStart(...args);
+  };
+  const ac = new AbortController();
+  const warming = modelManager.prewarmControl(modelId, controlPrefix, ac.signal);
+  await spawned.promise;
+  const chat = serverManager.start(path, options);
+  ac.abort();
+  ready.resolve();
+  await chat;
+  assert.equal(await warming, false);
+  assert.equal(serverManager.modelPath, path);
+  assert.equal(serverManager.ready, true);
+  assert.deepEqual(restarts, [16384]);
+  assert.equal(calls.completions, 0);
+});
+
+test("cancelling control warmup never marks the prompt warm or grabs another model", async (t) => {
+  const { modelManager, serverManager, modelId, calls, restarts } = await setup(t);
+  const ac = new AbortController();
+  t.mock.method(modelManager, "checkModelValid", async () => {
+    ac.abort();
+    return true;
+  });
+  assert.equal(await modelManager.prewarmControl(modelId, controlPrefix, ac.signal), false);
+  assert.deepEqual(restarts, []);
+  assert.equal(calls.completions, 0);
+  assert.equal(serverManager.warmedPromptKey, null);
+});
+
 test("a reply cut off at the token cap keeps its code through the bridge", async (t) => {
   // The bridge rewraps failures; the renderer maps this code to the cleanup toast (#2091).
   const { modelManager, modelId } = await setup(t, { tokenCount: 40, finishReason: "length" });

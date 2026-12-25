@@ -412,7 +412,7 @@ test("Windows 16 GB: the assistant reads as not enough memory, with no figures, 
   assert.ok(assistant.textContent.includes(`${K}unavailable.exceedsMemory`), "no figures quoted");
   assert.ok(!assistant.textContent.includes(`${K}unavailable.memoryComputer`));
   assert.ok(!assistant.textContent.includes(`${K}description.`));
-  assert.ok(!assistant.textContent.includes("2.7 GB"), "an unavailable row shows no size");
+  assert.doesNotMatch(assistant.textContent, /\d\s*(?:MB|GB)\b/, "an unavailable row shows no size");
   const leaf = (text) => (n) =>
     n.textContent === text && n.childNodes.every((child) => child.nodeType === 3);
   const [heading] = elements(assistant, leaf(`${K}unavailable.notEnoughMemory`));

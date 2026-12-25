@@ -2,7 +2,13 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { execFileSync } = require("child_process");
-const { quoteExecPath, resolveExecutablePath } = require("./linuxAutostart");
+const {
+  LINUX_APP_NAME,
+  ensureIconInstalled,
+  quoteExecPath,
+  resolveExecutablePath,
+} = require("./linuxAutostart");
+const { getLinuxSessionInfo } = require("./linuxSession");
 
 const XDG_TOOL_TIMEOUT_MS = 3000;
 const PACKAGED_DESKTOP_FILE = "open-whispr.desktop";
@@ -18,9 +24,22 @@ function formatExecArg(arg) {
   return EXEC_RESERVED_CHARACTERS.test(escaped) ? quoteExecPath(escaped) : escaped;
 }
 
+// GNOME 46+ ignores a window's own icon, so without a desktop entry to match, an
+// AppImage or tar.gz gets a generic one in the dock. GNOME prefers a visible entry
+// for the same class, but Cinnamon and KDE may pick this one over the AppImage's
+// own, which would split the window from its pinned launcher. They read the window
+// icon (windowConfig.js), so only GNOME needs this.
+function getWindowMatchLines(appArgs) {
+  const runsFromSource = appArgs.length > 0;
+  if (runsFromSource || !getLinuxSessionInfo().desktopEnv.includes("gnome")) return [];
+  if (!ensureIconInstalled()) return [];
+  return [`Icon=${LINUX_APP_NAME}`, `StartupWMClass=${LINUX_APP_NAME}`];
+}
+
 // NoDisplay keeps it out of app menus, where a deb/rpm or the AppImage's own
-// entry already appears; it exists only to receive the sign-in callback.
-function buildHandlerEntry(protocol, launchCommand) {
+// entry already appears; it exists to receive the sign-in callback and, on GNOME,
+// to give the window its icon.
+function buildHandlerEntry(protocol, launchCommand, windowMatchLines) {
   return [
     "[Desktop Entry]",
     "Type=Application",
@@ -29,6 +48,7 @@ function buildHandlerEntry(protocol, launchCommand) {
     "Terminal=false",
     "NoDisplay=true",
     `MimeType=x-scheme-handler/${protocol};`,
+    ...windowMatchLines,
     "",
   ].join("\n");
 }
@@ -84,7 +104,11 @@ function registerLinuxUrlSchemeHandler(protocol, appArgs) {
     const applicationsDir = path.join(dataHome, "applications");
     const filePath = path.join(applicationsDir, fileName);
     // Rewriting on any change also re-points the entry after the AppImage moves.
-    const contents = buildHandlerEntry(protocol, [resolveExecutablePath(), ...appArgs]);
+    const contents = buildHandlerEntry(
+      protocol,
+      [resolveExecutablePath(), ...appArgs],
+      getWindowMatchLines(appArgs)
+    );
     const current = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : null;
     if (current !== contents) {
       fs.mkdirSync(applicationsDir, { recursive: true });

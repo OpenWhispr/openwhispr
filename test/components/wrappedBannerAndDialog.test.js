@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
@@ -40,10 +42,14 @@ const dispatchWindowKey = (key, overrides = {}) =>
     globalThis.window.dispatchEvent(event);
   });
 
-async function mountWrappedTest(t, { confettiResetSpy } = {}) {
+async function mountWrappedTest(
+  t,
+  { confettiResetSpy, initialHasFocus = true, initialHidden = false, reducedMotion = true } = {}
+) {
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
+    delete globalThis.__wrappedTestConfettiReset;
   });
   installBrowserGlobals(t);
   const windowListeners = new Map();
@@ -59,10 +65,27 @@ async function mountWrappedTest(t, { confettiResetSpy } = {}) {
       fn(event);
     }
   };
-  globalThis.window.matchMedia = () => ({ matches: true });
+  globalThis.window.matchMedia = () => ({ matches: reducedMotion });
   const container = installInteractiveDom(t);
-  globalThis.document.hidden = false;
-  globalThis.document.hasFocus = () => true;
+  const docListeners = new Map();
+  const origDocAdd = globalThis.document.addEventListener.bind(globalThis.document);
+  const origDocRemove = globalThis.document.removeEventListener.bind(globalThis.document);
+  globalThis.document.addEventListener = (type, fn, opts) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(fn);
+    return origDocAdd(type, fn, opts);
+  };
+  globalThis.document.removeEventListener = (type, fn, opts) => {
+    docListeners.get(type)?.delete(fn);
+    return origDocRemove(type, fn, opts);
+  };
+  globalThis.document.dispatchEvent = (event) => {
+    for (const fn of docListeners.get(event.type) ?? []) {
+      fn(event);
+    }
+  };
+  globalThis.document.hidden = initialHidden;
+  globalThis.document.hasFocus = () => initialHasFocus;
   globalThis.document.querySelector = () => null;
   globalThis.document.querySelectorAll = () => [];
 
@@ -142,7 +165,15 @@ async function mountWrappedTest(t, { confettiResetSpy } = {}) {
     "/components/wrapped/WrappedDialog.tsx"
   );
   root = createRoot(container);
-  return { container, root, WrappedBanner, WrappedDialog, slidesMod };
+  return {
+    container,
+    root,
+    WrappedBanner,
+    WrappedDialog,
+    slidesMod,
+    windowListeners,
+    docListeners,
+  };
 }
 
 test("isWrapped2026Active gates the banner to Dec 2026 through Jan 2027", async (t) => {
@@ -153,8 +184,9 @@ test("isWrapped2026Active gates the banner to Dec 2026 through Jan 2027", async 
   assert.equal(slidesMod.isWrapped2026Active(new Date(2027, 1, 1)), false);
 });
 
-test("WrappedBanner triggers open and dismiss callbacks and pauses on window blur", async (t) => {
-  const { container, root, WrappedBanner } = await mountWrappedTest(t);
+test("WrappedBanner triggers open and dismiss callbacks with zero idle animations or CSS blur filters", async (t) => {
+  const { container, root, WrappedBanner, windowListeners, docListeners } =
+    await mountWrappedTest(t);
   let opened = 0;
   let dismissed = 0;
 
@@ -173,16 +205,34 @@ test("WrappedBanner triggers open and dismiss callbacks and pauses on window blu
 
   const bannerRoot = container.firstElementChild;
   assert.doesNotMatch(bannerRoot.getAttribute("class") || "", /wrapped-anim-in/);
+  assert.match(bannerRoot.getAttribute("class") || "", /\bwrapped-banner\b/);
 
-  await React.act(async () => {
-    globalThis.window.dispatchEvent({ type: "blur" });
-  });
-  assert.match(bannerRoot.getAttribute("class") || "", /wrapped-paused/);
+  // Static banner should not attach window focus/blur or visibilitychange listeners
+  assert.equal(windowListeners.get("blur")?.size ?? 0, 0);
+  assert.equal(windowListeners.get("focus")?.size ?? 0, 0);
+  assert.equal(docListeners.get("visibilitychange")?.size ?? 0, 0);
 
-  await React.act(async () => {
-    globalThis.window.dispatchEvent({ type: "focus" });
-  });
-  assert.doesNotMatch(bannerRoot.getAttribute("class") || "", /wrapped-paused/);
+  // Banner must not run perpetual idle animations or CSS blur/backdrop-blur filters on Home
+  const allClasses = [];
+  const collectClasses = (node) => {
+    if (!node) return;
+    if (typeof node.getAttribute === "function") {
+      const cls = node.getAttribute("class");
+      if (cls) allClasses.push(cls);
+    }
+    for (const child of node.childNodes ?? []) {
+      collectClasses(child);
+    }
+  };
+  collectClasses(bannerRoot);
+  const classTokens = new Set(allClasses.join(" ").split(/\s+/).filter(Boolean));
+  for (const token of classTokens) {
+    assert.doesNotMatch(token, /^(?:backdrop-)?blur(?:-|$)/, `unexpected blur utility: ${token}`);
+    assert.doesNotMatch(token, /^animate-/, `unexpected Tailwind idle animation: ${token}`);
+    assert.notEqual(token, "wrapped-btn-sheen");
+    assert.doesNotMatch(token, /^wrapped-(?:orb-|anim-)/, `unexpected wrapped loop: ${token}`);
+  }
+  assert.equal(classTokens.has("wrapped-btn-sheen-hover"), true);
 
   const cta = findElement(
     container,
@@ -434,4 +484,256 @@ test("WrappedDialog mirrors arrow key navigation in RTL mode and ignores editabl
     findElement(container, (el) => el.textContent.includes("wrapped.slides.cover.question")),
     "ArrowRight goes back in RTL"
   );
+});
+
+test("WrappedDialog pauses animations when unfocused, hidden, or blurred, avoids CSS blur filters, and cleans up listeners", async (t) => {
+  let resetCalls = 0;
+  const { container, root, WrappedDialog, windowListeners, docListeners } = await mountWrappedTest(
+    t,
+    {
+      initialHasFocus: false,
+      initialHidden: false,
+      confettiResetSpy: () => {
+        resetCalls += 1;
+      },
+    }
+  );
+
+  // Mounting unfocused must start paused even when document.hidden is false
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedDialog, {
+        open: true,
+        onOpenChange: () => {},
+      })
+    );
+  });
+
+  const getStageRoot = () =>
+    findElement(container, (el) => el.getAttribute("data-wrapped-stage") !== null);
+
+  let stageRoot = getStageRoot();
+  assert.ok(stageRoot, "WrappedDialog stage renders");
+  assert.match(
+    stageRoot.getAttribute("class") || "",
+    /wrapped-paused/,
+    "must start paused when mounted unfocused"
+  );
+
+  // Focusing activates animations
+  await React.act(async () => {
+    globalThis.document.hasFocus = () => true;
+    globalThis.window.dispatchEvent({ type: "focus" });
+  });
+  assert.doesNotMatch(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // Blurring pauses animations and resets confetti
+  const resetsBeforeBlur = resetCalls;
+  await React.act(async () => {
+    globalThis.document.hasFocus = () => false;
+    globalThis.window.dispatchEvent({ type: "blur" });
+  });
+  assert.match(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+  assert.ok(resetCalls > resetsBeforeBlur, "blur resets active confetti");
+
+  // Re-focusing resumes
+  await React.act(async () => {
+    globalThis.document.hasFocus = () => true;
+    globalThis.window.dispatchEvent({ type: "focus" });
+  });
+  assert.doesNotMatch(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // visibilitychange hidden=true pauses; hidden=false while unfocused stays paused
+  await React.act(async () => {
+    globalThis.document.hidden = true;
+    globalThis.document.dispatchEvent({ type: "visibilitychange" });
+  });
+  assert.match(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  await React.act(async () => {
+    globalThis.document.hidden = false;
+    globalThis.document.hasFocus = () => false;
+    globalThis.document.dispatchEvent({ type: "visibilitychange" });
+  });
+  assert.match(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  await React.act(async () => {
+    globalThis.document.hasFocus = () => true;
+    globalThis.document.dispatchEvent({ type: "visibilitychange" });
+  });
+  assert.doesNotMatch(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // Closing removes listeners and reopening stays immediately active
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedDialog, {
+        open: false,
+        onOpenChange: () => {},
+      })
+    );
+  });
+  assert.equal(windowListeners.get("blur")?.size ?? 0, 0);
+  assert.equal(windowListeners.get("focus")?.size ?? 0, 0);
+  assert.equal(docListeners.get("visibilitychange")?.size ?? 0, 0);
+
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedDialog, {
+        open: true,
+        onOpenChange: () => {},
+      })
+    );
+  });
+  stageRoot = getStageRoot();
+  assert.doesNotMatch(stageRoot.getAttribute("class") || "", /wrapped-paused/);
+
+  // Animated orbs stay kinetic during the Wrapped story, with zero CSS blur or backdrop-blur
+  const orbEl = findElement(container, (el) =>
+    (el.getAttribute("class") || "").includes("wrapped-orb-a")
+  );
+  assert.ok(orbEl, "WrappedDialog retains animated orbs during the story");
+
+  const assertNoBlurUtilitiesInDialog = () => {
+    const blurred = findElement(container, (el) => {
+      const tokens = (el.getAttribute("class") || "").split(/\s+/);
+      return tokens.some((token) => /^(?:backdrop-)?blur(?:-|$)/.test(token));
+    });
+    assert.equal(blurred, null, "WrappedDialog must not use CSS blur or backdrop-blur utilities");
+  };
+
+  // Cover slide (slide 1)
+  assertNoBlurUtilitiesInDialog();
+
+  // Aura slide (slide 4)
+  const slide4Btn = findElement(
+    container,
+    (el) =>
+      el.tagName === "BUTTON" &&
+      el.getAttribute("aria-label") === 'wrapped.actions.goToSlide:{"number":4}'
+  );
+  await click(slide4Btn);
+  const reveal4 = findElement(
+    container,
+    (el) => el.tagName === "BUTTON" && el.textContent.includes("wrapped.actions.revealAnswer")
+  );
+  await click(reveal4);
+  assertNoBlurUtilitiesInDialog();
+
+  // CSS invariants: .wrapped-paused covers pseudo-elements, sheen anchors left: 0 (RTL-safe), orbs omit border-radius
+  const cssPath = path.resolve(__dirname, "../../src/styles/wrapped.css");
+  const css = fs.readFileSync(cssPath, "utf8");
+  const pausedBlock = css.match(/([^{}]*\.wrapped-paused[^{}]*)\{([^}]*)\}/);
+  assert.ok(pausedBlock, ".wrapped-paused rule exists");
+  assert.match(pausedBlock[1], /\.wrapped-paused::before/);
+  assert.match(pausedBlock[1], /\.wrapped-paused::after/);
+  assert.match(pausedBlock[1], /\.wrapped-paused\s+\*::before/);
+  assert.match(pausedBlock[1], /\.wrapped-paused\s+\*::after/);
+  assert.match(pausedBlock[2], /animation-play-state:\s*paused\s*!important/);
+
+  const sheenBlock = css.match(
+    /\.wrapped-btn-sheen::after,\s*\.wrapped-btn-sheen-hover::after\s*\{([^}]*)\}/
+  );
+  assert.ok(sheenBlock, "sheen pseudo-element rule exists");
+  assert.match(sheenBlock[1], /left:\s*0/);
+  assert.doesNotMatch(sheenBlock[1], /\binset:\s*0/);
+
+  const orbABlock = css.match(/\.wrapped-orb-a\s*\{([^}]*)\}/);
+  const orbBBlock = css.match(/\.wrapped-orb-b\s*\{([^}]*)\}/);
+  assert.ok(orbABlock && orbBBlock, "orb rules exist");
+  assert.doesNotMatch(orbABlock[1], /border-radius/);
+  assert.doesNotMatch(orbBBlock[1], /border-radius/);
+});
+
+test("WrappedDialog and WrappedSlideHero coalesce mouse parallax and share-card tilt via requestAnimationFrame", async (t) => {
+  const { container, root, WrappedDialog } = await mountWrappedTest(t, {
+    initialHasFocus: true,
+    reducedMotion: false,
+  });
+
+  const queuedFrames = new Map();
+  let nextFrameId = 1;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextFrameId++;
+    queuedFrames.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    queuedFrames.delete(id);
+  };
+  t.after(() => {
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCaf;
+  });
+
+  const flushFrames = () => {
+    const callbacks = Array.from(queuedFrames.values());
+    queuedFrames.clear();
+    for (const cb of callbacks) cb(0);
+  };
+
+  await React.act(async () => {
+    root.render(
+      React.createElement(WrappedDialog, {
+        open: true,
+        onOpenChange: () => {},
+      })
+    );
+  });
+
+  const stageRoot = findElement(container, (el) => el.getAttribute("data-wrapped-stage") !== null);
+  const stageBg = findElement(container, (el) =>
+    (el.getAttribute("class") || "").includes("wrapped-stage-bg")
+  );
+  stageRoot.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 200 });
+
+  // Multiple mousemove events before a frame coalesce into one scheduled rAF
+  await React.act(async () => {
+    stageRoot.dispatchEvent({ type: "mousemove", bubbles: true, clientX: 120, clientY: 140 });
+    stageRoot.dispatchEvent({ type: "mousemove", bubbles: true, clientX: 200, clientY: 0 });
+  });
+  assert.equal(queuedFrames.size, 1, "multiple mousemove events coalesce to one rAF");
+  flushFrames();
+  assert.equal(stageBg.style.transform, "translate3d(7px, -7px, 0)");
+
+  // mouseleave resets transform cleanly
+  await React.act(async () => {
+    stageRoot.dispatchEvent({ type: "mouseout", bubbles: true, relatedTarget: null });
+  });
+
+  // Jump to Summary slide (slide 8) and test share card tilt + leaf glare updates
+  const slide8Btn = findElement(
+    container,
+    (el) =>
+      el.tagName === "BUTTON" &&
+      el.getAttribute("aria-label") === 'wrapped.actions.goToSlide:{"number":8}'
+  );
+  await click(slide8Btn);
+
+  const shareCard = findElement(container, (el) =>
+    (el.getAttribute("class") || "").includes("wrapped-card-tilt")
+  );
+  const glare = findElement(container, (el) =>
+    (el.getAttribute("class") || "").includes("wrapped-card-glare")
+  );
+  assert.ok(shareCard && glare, "summary share card and glare render");
+  shareCard.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
+  const glareProps = new Map();
+  glare.style.setProperty = (k, v) => glareProps.set(k, v);
+
+  await React.act(async () => {
+    shareCard.dispatchEvent({ type: "mousemove", bubbles: true, clientX: 25, clientY: 25 });
+    shareCard.dispatchEvent({ type: "mousemove", bubbles: true, clientX: 50, clientY: 50 });
+    shareCard.dispatchEvent({ type: "mousemove", bubbles: true, clientX: 100, clientY: 0 });
+  });
+  assert.equal(
+    queuedFrames.size,
+    2,
+    "three mousemove events coalesce to one rAF for shareCard and one for stageRoot"
+  );
+  flushFrames();
+  assert.equal(shareCard.style.transform, "perspective(850px) rotateX(7deg) rotateY(8deg)");
+  assert.equal(glareProps.get("--wrapped-gx"), "100%");
+  assert.equal(glareProps.get("--wrapped-gy"), "0%");
 });

@@ -63,6 +63,7 @@ function harness({
   const chunkGates = [];
   const lateStreamingFinals = [];
   const systemAudioWarningWindows = [];
+  const limitChecks = [];
   const win = {
     isDestroyed: () => false,
     webContents: {
@@ -105,6 +106,8 @@ function harness({
     _startOrSkipDiarization: (...args) => diarizations.push(args),
     _resolveMeetingSpeakerIndexBase: () => 0,
     _resolveInitialMeetingSpeakerConfig: () => null,
+    _applyGatewaySpeakerLimit: () => limitChecks.push(true),
+    clearTimeout,
     BrowserWindow: { fromWebContents: () => win },
     ALLOWED_MEETING_PROVIDERS: new Set(["local"]),
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
@@ -154,6 +157,8 @@ function harness({
     let meetingAecEnabled = false;
     let meetingReconnectPromise = null;
     let cancelMeetingReconnect = null;
+    let gatewayLimitTimer = null;
+    let meetingOneOnOneLink = null;
 
     const noop = () => {};
     const asyncNoop = async () => {};
@@ -281,6 +286,7 @@ function harness({
     holdChunk,
     lateStreamingFinals,
     systemAudioWarningWindows,
+    limitChecks,
     win,
   };
 }
@@ -359,6 +365,15 @@ test("rollback lets late finals land before it resets the session", async () => 
   assert.deepEqual(plain(api.segments), []);
 });
 
+test("meeting startup ends desktop Live and ordinary voice calls before recording", async () => {
+  const { api, context, events } = harness();
+  context.desktopAgent = { endLiveSessionForMeeting: () => events.push("end-live") };
+  context.voiceConversation = { endSessionForMeeting: () => events.push("end-voice") };
+  const result = await api.start({ provider: "local", sessionId: "meeting" });
+  assert.equal(result.success, true);
+  assert.deepEqual(events.slice(0, 3), ["end-live", "end-voice", "recording"]);
+});
+
 test("a new session starts with no segments from an earlier one", async () => {
   const { api } = harness();
   api.segments = [{ text: "stale final", source: "mic", timestamp: 1 }];
@@ -367,6 +382,13 @@ test("a new session starts with no segments from an earlier one", async () => {
 
   assert.equal(result.success, true);
   assert.deepEqual(plain(api.segments), []);
+});
+
+// Cloud may have connected before the note's count was known, or while it changed.
+test("a start checks that Cloud was given the current speaker count", async () => {
+  const { api, limitChecks } = harness();
+  assert.equal((await api.start({ provider: "local", sessionId: "session-1" })).success, true);
+  assert.equal(limitChecks.length, 1);
 });
 
 test("start sets the mic alignment strategy from the plan, then from the start result", async () => {

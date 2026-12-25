@@ -58,7 +58,9 @@ export function SpeakerTranscript({
                   </Pressable>
                 </>
               ) : null}
-              <Text className="text-[12px] text-tertiaryLabel">{block.timestamp}</Text>
+              {block.timestamp === null ? null : (
+                <Text className="text-[12px] text-tertiaryLabel">{block.timestamp}</Text>
+              )}
             </View>
             <Text selectable={selectable} className="text-[16px] leading-6 text-label">
               {block.text}

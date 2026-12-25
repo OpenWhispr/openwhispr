@@ -62,7 +62,7 @@ test("retained transcription pickers reconcile confirmed inventories, skip reloa
         const dialogs = {confirmDialog: {open: false}, showConfirmDialog: noop, hideConfirmDialog: noop, showAlertDialog: noop};
         export const useDialogs = () => dialogs;`,
       "/components/ui/useToast": `const context = {toast() {}}; export const useToast = () => context;`,
-      "/hooks/usePolicy": `const policy = {status: "unmanaged", policy: null}; export const usePolicySnapshot = () => policy; export const useAssemblyAiDictationCleanup = () => false; export const useByokTranscriptionModelAllowed = () => () => true;`,
+      "/hooks/usePolicy": `const policy = {status: "unmanaged", policy: null}; export const usePolicySnapshot = () => policy; export const useAssemblyAiDictationCleanup = () => false; export const useGeminiSmartModeAllowed = () => true; export const useByokTranscriptionModelAllowed = () => () => true;`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
     },
@@ -168,16 +168,21 @@ test("retained transcription pickers reconcile confirmed inventories, skip reloa
   await React.act(async () => render());
   await refresh();
   assert.deepEqual(changes, [], "failed reads cannot prove deletion");
+  let retries = 0;
   api.listParakeetModels = async () => {
+    retries++;
     throw new Error("inventory failed");
   };
-  await refresh();
+  await React.act(async () => render(false));
+  await React.act(async () => render(true));
+  assert.equal(retries, 1, "revealing the picker retries an unsuccessful inventory read");
   assert.deepEqual(changes, []);
 
   const pending = [];
   api.listParakeetModels = () => new Promise((resolve) => pending.push(resolve));
-  await refresh();
-  assert.equal(pending.length, 1);
+  await React.act(async () => render(false));
+  await React.act(async () => render(true));
+  assert.equal(pending.length, 1, "revealing the picker retries a rejected inventory read");
   // A newer refresh supersedes a pre-deletion snapshot, even though reads serialize.
   await refresh();
   await React.act(async () => pending[0]({ success: true, models: sherpaInventory }));

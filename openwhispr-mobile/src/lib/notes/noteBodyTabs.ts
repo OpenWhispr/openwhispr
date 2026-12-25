@@ -8,6 +8,8 @@ export interface NoteBodyTabInput {
   /** An upload from before desktop stored its text as the transcript: its body is that text. */
   contentIsTranscript: boolean;
   hasEnhanced: boolean;
+  /** No summary yet, but one is being written or failed, so its tab shows that status. */
+  summaryPending?: boolean;
 }
 
 const NOTE_BODY_TAB_LABELS: Record<NoteBodyView, string> = {
@@ -26,9 +28,11 @@ export function getNoteBodyTabs({
   transcriptPending,
   contentIsTranscript,
   hasEnhanced,
+  summaryPending = false,
 }: NoteBodyTabInput): NoteBodyView[] {
   const tabs: NoteBodyView[] = [];
-  if (hasEnhanced) tabs.push('enhanced');
+  if (hasEnhanced || summaryPending) tabs.push('enhanced');
+  // A summary status doesn't hide the transcript: there is nothing yet to read in its place.
   const showTranscript = transcriptPending || (usesSegmentTranscript && (!hasEnhanced || isUpload));
   if (showTranscript) tabs.push('transcript');
   // A legacy upload's body duplicates its transcript, so it shows only when there is no other.

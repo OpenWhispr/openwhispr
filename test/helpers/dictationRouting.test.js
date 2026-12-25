@@ -745,4 +745,8 @@ test("a provider's rewrite stands in for cleanup unless the app's own must run",
     assert.equal(providerCleanupStandsIn(settings, reachable), false);
     assert.equal(providerCleanupStandsIn(settings, unreachable), true);
   }
+  // An active per-app preset or custom style rule also needs the app's cleanup even when
+  // category tones are turned off.
+  assert.equal(providerCleanupStandsIn(plain, { ...reachable, hasAppRuleStyle: true }), false);
+  assert.equal(providerCleanupStandsIn(plain, { ...unreachable, hasAppRuleStyle: true }), true);
 });

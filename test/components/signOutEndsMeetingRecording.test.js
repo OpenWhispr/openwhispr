@@ -51,6 +51,11 @@ function createContext(calls) {
           resolve({ diarizationSessionId: null, stopped: true });
         }, 0);
       }),
+    saveNoteEdits: async () => true,
+    saveTranscriptsBeforeQuit: async () => true,
+    resetUnsavedNoteWrites: () => {},
+    setTimeout,
+    clearTimeout,
     syncService: {
       purgeTeamSpacesForSignOut: async () => {
         calls.push("team spaces purged");

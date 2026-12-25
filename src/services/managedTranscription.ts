@@ -1,6 +1,7 @@
 import { getSettings } from "../stores/settingsStore";
 import {
   isAssemblyAiRewriteAllowedByPolicy,
+  isGeminiSmartCleanupAllowedByPolicy,
   isByokTranscriptionAllowed,
 } from "../stores/policyRules";
 import { usePolicyStore } from "../stores/policyStore";
@@ -13,6 +14,14 @@ import {
 export function canUseAssemblyAiRewrite(): boolean {
   return (
     isAssemblyAiRewriteAllowedByPolicy(usePolicyStore.getState()) &&
+    getManagedScopeResolution("dictationCleanup", getSettings().enterpriseSetupMode).kind ===
+      "manual"
+  );
+}
+
+export function canUseGeminiSmartCleanup(): boolean {
+  return (
+    isGeminiSmartCleanupAllowedByPolicy(usePolicyStore.getState()) &&
     getManagedScopeResolution("dictationCleanup", getSettings().enterpriseSetupMode).kind ===
       "manual"
   );

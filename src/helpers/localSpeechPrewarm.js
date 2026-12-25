@@ -1,15 +1,58 @@
 const debugLogger = require("./debugLogger");
 const { DICTATION_LIFECYCLE } = require("./dictationLifecycle");
 
+const COREML_KEEP_WARM_INTERVAL_MS = 1200;
+
 // Starts a cold local speech server when dictation recording begins so model loading
 // overlaps with speech capture (e.g. after Cohere ONNX idle unload or an engine switch),
 // without interrupting a server already serving or starting another model.
 function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhisper }) {
-  let active = false;
+  let dictationActive = false;
+  let dictationRecording = false;
+  let agentVoiceActive = false;
+  let agentVoiceRecording = false;
   let route = null;
+  let coreMlWarmTimer = null;
 
-  function maybeWarm() {
-    if (!active || !route) return;
+  function clearCoreMlWarmTimer() {
+    if (coreMlWarmTimer) {
+      clearInterval(coreMlWarmTimer);
+      coreMlWarmTimer = null;
+    }
+  }
+
+  function syncCoreMlKeepWarm() {
+    const shouldKeepWarm =
+      (dictationRecording || agentVoiceRecording) &&
+      route?.engine === "parakeet" &&
+      typeof parakeetManager?.warmUpForDictation === "function" &&
+      parakeetManager.getServerStatus?.()?.backend === "coreml-ane";
+    if (!shouldKeepWarm) {
+      clearCoreMlWarmTimer();
+      return;
+    }
+    const pulse = () => {
+      const currentModel = route?.model;
+      if (!currentModel) return;
+      parakeetManager.warmUpForDictation(currentModel)?.catch(() => {});
+    };
+    pulse();
+    if (!coreMlWarmTimer) {
+      coreMlWarmTimer = setInterval(pulse, COREML_KEEP_WARM_INTERVAL_MS);
+      coreMlWarmTimer.unref?.();
+    }
+  }
+
+  // Only speech that uses Whisper keeps its model loaded
+  function updateWhisperHolds() {
+    const usesWhisper = route?.engine === "whisper";
+    const server = whisperManager?.serverManager;
+    server?.setIdleHold?.("dictation", usesWhisper && dictationActive);
+    server?.setIdleHold?.("agent-voice", usesWhisper && agentVoiceActive);
+  }
+
+  function maybeWarm(vadContext = "dictation") {
+    if ((!dictationActive && !agentVoiceActive) || !route) return;
     const current = route;
     const manager = current.engine === "parakeet" ? parakeetManager : whisperManager;
     let downloaded = false;
@@ -29,7 +72,7 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
       current.engine === "parakeet"
         ? manager.startServer(current.model, current.language)
         : startWhisper
-          ? startWhisper(current.model)
+          ? startWhisper(current.model, vadContext)
           : manager.startServer(current.model);
     promise?.catch((error) => {
       debugLogger.debug("Local speech dictation pre-warm failed", {
@@ -58,14 +101,41 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
         return;
       }
       route = normalized;
-      maybeWarm();
+      updateWhisperHolds();
+      maybeWarm(dictationActive ? "dictation" : "noteRecording");
+      syncCoreMlKeepWarm();
     },
     setLifecycleState(state) {
-      if (state !== DICTATION_LIFECYCLE.RECORDING && state !== DICTATION_LIFECYCLE.IDLE) return;
+      if (state === DICTATION_LIFECYCLE.RECORDING) {
+        dictationRecording = true;
+      } else if (state === DICTATION_LIFECYCLE.PROCESSING || state === DICTATION_LIFECYCLE.IDLE) {
+        dictationRecording = false;
+      }
+      if (state !== DICTATION_LIFECYCLE.RECORDING && state !== DICTATION_LIFECYCLE.IDLE) {
+        syncCoreMlKeepWarm();
+        return;
+      }
       const isRecording = state === DICTATION_LIFECYCLE.RECORDING;
-      if (active === isRecording) return;
-      active = isRecording;
-      maybeWarm();
+      if (dictationActive === isRecording) {
+        syncCoreMlKeepWarm();
+        return;
+      }
+      dictationActive = isRecording;
+      updateWhisperHolds();
+      if (isRecording) maybeWarm("dictation");
+      syncCoreMlKeepWarm();
+    },
+    setAgentVoiceState(state) {
+      agentVoiceRecording = state === "recording";
+      const isActive = state !== "idle";
+      if (agentVoiceActive === isActive) {
+        syncCoreMlKeepWarm();
+        return;
+      }
+      agentVoiceActive = isActive;
+      updateWhisperHolds();
+      if (state === "recording") maybeWarm("noteRecording");
+      syncCoreMlKeepWarm();
     },
   };
 }

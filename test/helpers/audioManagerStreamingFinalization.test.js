@@ -3085,6 +3085,7 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
       customDictionary: ["Orukeet"],
       language: "auto",
       cleanupScript: "simplified",
+      cleanupEnglishVariant: "en-GB",
     };
     const finalizations = [];
     const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
@@ -3109,6 +3110,7 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
         cleanupCloudMode: "openwhispr",
         customPrompts: {},
         chineseScriptPreference: "simplified",
+        englishVariantPreference: "en-GB",
       },
       overrides: {
         _activePipelineOptions: changed ? { ...options, language: "fr" } : options,
@@ -3546,4 +3548,66 @@ test("batch Cloud translation cleans up in Cloud only when the cleanup scope is 
       assertChainCleanup(chainCleanups[0], routing);
     });
   }
+});
+
+test("a streamed dictation applies the English spelling preference to the language it detected", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  // "Color" alone doesn't show which language it is, so only the detector can tell.
+  for (const [language, expected] of [
+    ["en", "Colour"],
+    ["es", "Color"],
+  ]) {
+    const { published } = await stopManagedDictation(AudioManager, {
+      final: { ...JA_FINAL, text: "Color", language },
+      settings: { englishVariantPreference: "en-GB" },
+    });
+    assert.equal(published[0].text, expected, language);
+    assert.equal(published[0].rawText, "Color", language);
+  }
+});
+
+test("streaming onFinal notifies onStreamingCommit when Smart mode trims a filler-only partial or rewrites text", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  installCapture(t);
+  let onPartial;
+  let onFinal;
+  const provider = startingHostedSttProvider({
+    onPartial: (listener) => {
+      onPartial = listener;
+      return () => {};
+    },
+    onFinal: (listener) => {
+      onFinal = listener;
+      return () => {};
+    },
+  });
+  const commits = [];
+  const { manager } = createStartingManager(AudioManager, {
+    providerName: "gemini",
+    provider,
+  });
+  manager.onStreamingCommit = (segment) => commits.push(segment);
+
+  assert.equal(await manager.startStreamingRecording(), true);
+  onFinal("Hello.");
+  assert.deepEqual(commits, ["Hello."]);
+
+  // Filler-only turn trimmed by Smart mode leaves committed text unchanged,
+  // but must still notify onStreamingCommit to clear the stale live partial.
+  onPartial("um");
+  assert.equal(manager.streamingPartialText, "um");
+  onFinal("Hello.");
+  assert.equal(manager.streamingPartialText, "");
+  assert.deepEqual(commits, ["Hello.", ""]);
+
+  // Duplicate identical final with no open partial stays quiet.
+  onFinal("Hello.");
+  assert.deepEqual(commits, ["Hello.", ""]);
+
+  // Non-prefix rewrite and clear-all both notify onStreamingCommit.
+  onFinal("Hi there.");
+  onFinal("");
+  assert.deepEqual(commits, ["Hello.", "", "Hi there.", ""]);
+
+  await manager.stopStreamingRecording();
 });

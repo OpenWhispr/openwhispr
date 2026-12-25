@@ -31,6 +31,24 @@ describe('getNoteBodyTabs', () => {
     expect(getNoteBodyTabs(tabInput({ hasEnhanced: true }))).toEqual(['enhanced', 'notes']);
   });
 
+  it('adds an Enhanced tab for a summary status and keeps the transcript beside it', () => {
+    expect(
+      getNoteBodyTabs(tabInput({ usesSegmentTranscript: true, summaryPending: true })),
+    ).toEqual(['enhanced', 'transcript', 'notes']);
+    expect(getNoteBodyTabs(tabInput({ summaryPending: true }))).toEqual(['enhanced', 'notes']);
+  });
+
+  it('keeps the transcript pick while the summary is written and moves to it once it lands', () => {
+    const writing = tabInput({ usesSegmentTranscript: true, summaryPending: true });
+    expect(resolveNoteBodyView('transcript', writing)).toBe('transcript');
+    expect(
+      resolveNoteBodyView(
+        'transcript',
+        tabInput({ usesSegmentTranscript: true, hasEnhanced: true }),
+      ),
+    ).toBe('enhanced');
+  });
+
   it('offers only My notes on a plain note without generated notes', () => {
     expect(getNoteBodyTabs(tabInput())).toEqual(['notes']);
   });

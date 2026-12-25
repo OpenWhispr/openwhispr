@@ -1,8 +1,20 @@
 import type { ViewStyle } from 'react-native';
+import { useThemePalette } from '@/hooks/useThemePalette';
 
-/**
- * The soft gray shadow that edges the app's cards in place of a border (as GroupedList does).
- * Cards carry no outline: `separator` is a platform color, so NativeWind can't apply opacity to it
- * and `border-separator/40` draws a solid black line.
- */
-export const CARD_SHADOW: ViewStyle = { boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.10)' };
+/** Universal card corner radius across the mobile app (aligned with desktop CARD_SURFACE_CLASS). */
+export const CARD_RADIUS = 16;
+
+/** Subtle elevation shadow for cards in Light mode; Dark mode uses flat 1px hairlines. */
+export const CARD_SHADOW: ViewStyle = { boxShadow: '0px 1px 3px rgba(0, 0, 0, 0.04)' };
+
+export function useCardSurfaceStyle(radius: number = CARD_RADIUS): ViewStyle {
+  const { palette, isDark } = useThemePalette();
+  return {
+    borderRadius: radius,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: palette.borderDefault,
+    backgroundColor: palette.surfacePrimary,
+    ...(isDark ? null : CARD_SHADOW),
+  };
+}

@@ -49,6 +49,9 @@ const MIN_ROW_SECONDS = 1;
 // Maximum distance (seconds) for nearest-speaker fallback when a transcript row
 // falls in a gap between diarization clusters; prevents snapping across long silences.
 const MAX_NEAREST_SPEAKER_DISTANCE_SECONDS = 5.0;
+// Row times are rounded to the millisecond and capture times aren't, so a row
+// from the first moment of a capture can read as starting just before it.
+const CAPTURE_START_TOLERANCE_SECONDS = 0.05;
 const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" });
 
 function spokenSeconds(text) {
@@ -552,7 +555,12 @@ class DiarizationManager {
   mergeWithTranscript(
     transcriptSegments,
     diarizationSegments,
-    { diarizedSource = "system", speakerIndexBase = 0 } = {}
+    {
+      diarizedSource = "system",
+      speakerIndexBase = 0,
+      diarizationStartSec = 0,
+      preserveUnmatchedMicAsYou = false,
+    } = {}
   ) {
     if (!transcriptSegments || transcriptSegments.length === 0) return [];
     if (!diarizationSegments || diarizationSegments.length === 0) {
@@ -604,6 +612,14 @@ class DiarizationManager {
           // Exclude the pause after an onset-timed row from speaker matching.
           segEnd =
             nextStart != null && nextStart > segStart ? Math.min(nextStart, spokenEnd) : spokenEnd;
+        } else if (
+          diarizationStartSec > 0 &&
+          segStart < diarizationStartSec - CAPTURE_START_TOLERANCE_SECONDS &&
+          segEnd > diarizationStartSec
+        ) {
+          // A pre-toggle row whose end is inferred from the next row's timestamp
+          // must not bridge across diarizationStartSec into post-toggle speakers.
+          segEnd = diarizationStartSec;
         }
         // Only a measured range says where in the audio each sentence was spoken.
         const splitParts =
@@ -613,6 +629,7 @@ class DiarizationManager {
             segEnd,
             speakerMap,
             maxNearestDistance: MAX_NEAREST_SPEAKER_DISTANCE_SECONDS,
+            diarizationStartSec,
           });
         if (splitParts) {
           return splitParts;
@@ -620,7 +637,7 @@ class DiarizationManager {
         // Skip segments that ended at or before diarization audio started (e.g.
         // pre-toggle speech) so they don't snap to the first diarized cluster.
         const bestSpeaker =
-          segEnd > 0
+          segEnd > diarizationStartSec
             ? pickSpeakerForWindow(
                 segStart,
                 segEnd,
@@ -632,6 +649,11 @@ class DiarizationManager {
         if (bestSpeaker) {
           applyConfirmedSpeaker(enriched, {
             speaker: speakerMap.get(bestSpeaker) || bestSpeaker,
+            speakerIsPlaceholder: false,
+          });
+        } else if (preserveUnmatchedMicAsYou && seg.source === "mic") {
+          applyConfirmedSpeaker(enriched, {
+            speaker: "you",
             speakerIsPlaceholder: false,
           });
         } else if (!isSpeakerLocked(enriched)) {

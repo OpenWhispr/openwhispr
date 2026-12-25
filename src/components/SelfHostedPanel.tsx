@@ -10,6 +10,7 @@ import type { SelfHostedSttHeader } from "../stores/settingsStore";
 import { withHttpsScheme } from "../utils/urlUtils";
 import { Button } from "./ui/button";
 import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
+import { ConvertToWavRow } from "./ui/ConvertToWavRow";
 import { ProviderCheckField } from "./ui/ProviderCheckField";
 import { usePanelVisible } from "./ui/usePanelVisible";
 
@@ -22,6 +23,9 @@ interface SelfHostedPanelProps {
   /** This server's custom HTTP headers, editable when `onHeadersChange` is given. */
   headers?: SelfHostedSttHeader[];
   onHeadersChange?: (headers: SelfHostedSttHeader[]) => void;
+  /** Re-encode non-WAV/MP3/FLAC recordings to 16 kHz mono WAV before upload. */
+  convertToWav?: boolean;
+  onConvertToWavChange?: (enabled: boolean) => void;
 }
 
 export default function SelfHostedPanel({
@@ -32,6 +36,8 @@ export default function SelfHostedPanel({
   onModelChange,
   headers,
   onHeadersChange,
+  convertToWav,
+  onConvertToWavChange,
 }: SelfHostedPanelProps) {
   const { t } = useTranslation();
   const urlHold = useFocusHold();
@@ -208,6 +214,9 @@ export default function SelfHostedPanel({
             {t("settingsPage.selfHosted.addHeader")}
           </Button>
         </div>
+      )}
+      {onConvertToWavChange && (
+        <ConvertToWavRow checked={Boolean(convertToWav)} onChange={onConvertToWavChange} />
       )}
     </div>
   );

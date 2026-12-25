@@ -42,6 +42,34 @@ func elementRole(_ element: AXUIElement) -> String? {
     return roleValue as? String
 }
 
+// An app and window can contain several writable fields. Prefer a stable AX
+// identifier when present so layout shifts or composer auto-growth do not
+// invalidate the field; fall back to AX geometry only when absent.
+func fieldKey(_ element: AXUIElement, role: String? = nil) -> String? {
+    func attribute(_ name: String) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
+            ? value : nil
+    }
+    let resolvedRole = role ?? elementRole(element) ?? ""
+    let subrole = attribute(kAXSubroleAttribute) as? String ?? ""
+    if let identifier = attribute(kAXIdentifierAttribute) as? String, !identifier.isEmpty {
+        let fields = ["id", resolvedRole, subrole, identifier]
+        return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
+    }
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    guard let position = attribute(kAXPositionAttribute),
+          let dimensions = attribute(kAXSizeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(),
+          CFGetTypeID(dimensions) == AXValueGetTypeID(),
+          AXValueGetValue(position as! AXValue, .cgPoint, &point),
+          AXValueGetValue(dimensions as! AXValue, .cgSize, &size)
+    else { return nil }
+    let fields = ["geom", resolvedRole, subrole, NSStringFromPoint(point), NSStringFromSize(size)]
+    return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
+}
+
 func isEditableTextElement(_ element: AXUIElement) -> Bool {
     // A live selection means an editable verdict would let generated text
     // paste over the user's highlighted text (--editable-target mode probes
@@ -117,9 +145,121 @@ func observerCallback(
 
 // Usage: macos-text-monitor <pid>
 //        macos-text-monitor --selected-text <pid>
-//        macos-text-monitor --editable-target <pid>
+//        macos-text-monitor --editable-target <pid> [--once]
 //        macos-text-monitor --window-bounds <pid>
 //        macos-text-monitor --app-context <pid>
+//        macos-text-monitor --list-windows
+//        macos-text-monitor --raise-window <pid> <title>
+func normalizeTitleForMatch(_ raw: String) -> String {
+    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let range = value.range(of: #"^\(\d+\)\s*"#, options: .regularExpression) {
+        value.removeSubrange(range)
+    }
+    if let first = value.unicodeScalars.first, !CharacterSet.alphanumerics.contains(first),
+       value.count > 2 {
+        let rest = value.dropFirst().trimmingCharacters(in: .whitespaces)
+        if !rest.isEmpty { value = rest }
+    }
+    return value
+}
+
+if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-window" {
+    guard let pid = Int32(CommandLine.arguments[2]), pid > 0 else {
+        exit(1)
+    }
+    if !AXIsProcessTrusted() {
+        exit(2)
+    }
+    let targetTitle = CommandLine.arguments[3]
+    let normalizedTarget = normalizeTitleForMatch(targetTitle)
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
+    let appElement = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(appElement, 0.5)
+    var windowsValue: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
+    if err == .apiDisabled {
+        exit(2)
+    }
+    if err == .success, let axWindows = windowsValue as? [AXUIElement] {
+        var matchedWindow: AXUIElement?
+        var fuzzyWindow: AXUIElement?
+        for axWin in axWindows {
+            var titleValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleValue) == .success,
+               let title = titleValue as? String {
+                if title == targetTitle {
+                    matchedWindow = axWin
+                    break
+                }
+                if fuzzyWindow == nil && !normalizedTarget.isEmpty &&
+                    normalizeTitleForMatch(title) == normalizedTarget {
+                    fuzzyWindow = axWin
+                }
+            }
+        }
+        if let axWin = matchedWindow ?? fuzzyWindow {
+            var minimizedValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWin, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
+               let minimized = minimizedValue as? Bool, minimized {
+                AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+            AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+            let raised = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+            exit(raised == .success ? 0 : 1)
+        }
+    }
+    exit(1)
+}
+
+if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--list-windows" {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    var titlesByPid: [pid_t: [String]] = [:]
+    var orderedPids: [pid_t] = []
+    var seenPids: Set<pid_t> = []
+    for window in windows {
+        guard let ownerPid = window[kCGWindowOwnerPID as String] as? pid_t,
+              let layer = window[kCGWindowLayer as String] as? Int, layer == 0
+        else { continue }
+        if !seenPids.contains(ownerPid) {
+            seenPids.insert(ownerPid)
+            orderedPids.append(ownerPid)
+        }
+        if let title = window[kCGWindowName as String] as? String, !title.isEmpty {
+            var titles = titlesByPid[ownerPid] ?? []
+            if !titles.contains(title) && titles.count < 8 {
+                titles.append(title)
+                titlesByPid[ownerPid] = titles
+            }
+        }
+    }
+
+    var ranked: [(order: Int, payload: [String: Any])] = []
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+        let pid = app.processIdentifier
+        let orderIndex = orderedPids.firstIndex(of: pid) ?? Int.max
+        ranked.append((
+            order: orderIndex,
+            payload: [
+                "pid": Int(pid),
+                "appName": app.localizedName ?? "",
+                "bundleId": app.bundleIdentifier ?? "",
+                "isActive": app.isActive,
+                "windowTitles": titlesByPid[pid] ?? [],
+            ]
+        ))
+    }
+    ranked.sort { $0.order < $1.order }
+    let results = ranked.map { $0.payload }
+    if let data = try? JSONSerialization.data(withJSONObject: results),
+       let json = String(data: data, encoding: .utf8) {
+        writeOutput(json)
+        exit(0)
+    }
+    writeOutput("[]")
+    exit(0)
+}
+
 let selectionReadMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--selected-text"
 let editableTargetMode = CommandLine.arguments.count >= 3 &&
@@ -128,6 +268,7 @@ let windowBoundsMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--window-bounds"
 let appContextMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--app-context"
+let singleAttempt = CommandLine.arguments.contains("--once")
 let pidArgumentIndex =
     selectionReadMode || editableTargetMode || windowBoundsMode || appContextMode ? 2 : 1
 
@@ -135,7 +276,7 @@ guard CommandLine.arguments.count > pidArgumentIndex,
       let targetPid = Int32(CommandLine.arguments[pidArgumentIndex]),
       targetPid > 0 else {
     writeError(
-        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid>"
+        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid> [--once] | --list-windows | --raise-window <pid> <title>"
     )
     writeOutput("NO_ELEMENT")
     exit(1)
@@ -190,14 +331,13 @@ if windowBoundsMode {
 // Names the target app and the page a browser shows, so dictation cleanup can
 // match the tone to where the text goes. The window title comes from
 // accessibility, which needs no Screen Recording permission (only window
-// server titles do); the page URL comes from the focused element's web area,
-// which Safari exposes and Chromium exposes once its tree is awake. Only the
-// URL's host is printed. Anything unreadable is left out.
+// server titles do). The page URL comes from the window, which Chromium names
+// even while its tree is dormant, else from the focused element's web area.
+// Only the URL's host is printed. Anything unreadable is left out.
 if appContextMode {
-    if let app = NSRunningApplication(processIdentifier: targetPid) {
-        if let name = app.localizedName { writeTextOutput("APP_NAME", name) }
-        if let bundleId = app.bundleIdentifier { writeTextOutput("BUNDLE_ID", bundleId) }
-    }
+    let runningApp = NSRunningApplication(processIdentifier: targetPid)
+    if let name = runningApp?.localizedName { writeTextOutput("APP_NAME", name) }
+    if let bundleId = runningApp?.bundleIdentifier { writeTextOutput("BUNDLE_ID", bundleId) }
 
     // Set on the system-wide element, the timeout covers every element read
     // below, so a busy app can't hold the dictation for the 6 s default.
@@ -209,13 +349,31 @@ if appContextMode {
             ? value : nil
     }
 
-    if let window = attribute(app, kAXFocusedWindowAttribute),
-       let title = attribute(window as! AXUIElement, kAXTitleAttribute) as? String,
+    let window = attribute(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
+    if let title = window.flatMap({ attribute($0, kAXTitleAttribute) }) as? String,
        !title.isEmpty {
         writeTextOutput("WINDOW_TITLE", title)
     }
 
-    var element = attribute(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
+    // Document apps put a file URL here.
+    if let document = window.flatMap({ attribute($0, kAXDocumentAttribute) }) as? String,
+       let url = URL(string: document), url.scheme == "http" || url.scheme == "https",
+       let host = url.host {
+        writeOutput("URL_HOST:\(host)")
+        exit(0)
+    }
+
+    // The first read after Safari opens gets no answer but wakes it. Other apps
+    // may never answer, and waiting on them would hold up the dictation.
+    var focused = attribute(app, kAXFocusedUIElementAttribute)
+    if runningApp?.bundleIdentifier?.hasPrefix("com.apple.Safari") == true {
+        for _ in 0..<5 where focused == nil {
+            usleep(30_000)
+            focused = attribute(app, kAXFocusedUIElementAttribute)
+        }
+    }
+
+    var element = focused.map { $0 as! AXUIElement }
     for _ in 0..<40 {
         guard let current = element else { break }
         if elementRole(current) == "AXWebArea" {
@@ -237,10 +395,21 @@ if !selectionReadMode && !editableTargetMode, let line = readLine(strippingNewli
     originalText = line
 }
 
+// Secure input is a session-global flag set while a password field holds
+// keyboard focus, covering fields a dormant tree hides from AXSecureTextField.
+// Check it before the AX retry ladder so password fields fail closed at once.
+if editableTargetMode && IsSecureEventInputEnabled() {
+    writeOutput("NOT_EDITABLE")
+    exit(0)
+}
+
 // Target the specific application by PID (passed from the Electron host
 // which captures it BEFORE the overlay steals focus).
 let appElement = AXUIElementCreateApplication(monitoredPid)
-let maxRetries = 5
+if selectionReadMode || editableTargetMode {
+    AXUIElementSetMessagingTimeout(appElement, 0.5)
+}
+let maxRetries = singleAttempt ? 1 : 5
 var focusedElement: AXUIElement? = nil
 
 for attempt in 1...maxRetries {
@@ -262,8 +431,12 @@ for attempt in 1...maxRetries {
     }
 
     if attempt < maxRetries {
-        Thread.sleep(forTimeInterval: 0.3)
+        Thread.sleep(forTimeInterval: selectionReadMode || editableTargetMode ? 0.2 : 0.3)
     }
+}
+
+if let element = focusedElement, selectionReadMode || editableTargetMode {
+    AXUIElementSetMessagingTimeout(element, 0.5)
 }
 
 // The editable probe answers in three states: UNKNOWN is the dormant-tree
@@ -271,10 +444,8 @@ for attempt in 1...maxRetries {
 // only the bare window), telling the caller accessibility cannot see the field
 // — distinct from a resolved non-text element, a confirmed NOT_EDITABLE.
 if editableTargetMode {
-    // Secure input is a session-global flag set while a password field holds
-    // keyboard focus, covering the fields a dormant tree hides from the
-    // AXSecureTextField subrole check.
-    if IsSecureEventInputEnabled() {
+    // Re-check after the retry ladder in case focus moved to a password field.
+    if !singleAttempt && IsSecureEventInputEnabled() {
         writeOutput("NOT_EDITABLE")
         exit(0)
     }
@@ -282,10 +453,11 @@ if editableTargetMode {
         writeOutput("UNKNOWN")
         exit(0)
     }
-    if isEditableTextElement(element) {
-        writeOutput("EDITABLE")
+    let role = elementRole(element)
+    if isEditableTextElement(element), let key = fieldKey(element, role: role) {
+        writeOutput("EDITABLE:\(key)")
     } else {
-        writeOutput(elementRole(element) == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
+        writeOutput(role == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
     }
     exit(0)
 }
@@ -307,8 +479,11 @@ if selectionReadMode {
     )
 
     if selectionResult == .success, let selection = selectionValue as? String {
+        let key = fieldKey(resolvedElement)
+        if let key { writeOutput("FIELD:\(key)") }
         if selection.isEmpty {
-            writeOutput(isEditableTextElement(resolvedElement) ? "EDITABLE_NONE:" : "NONE:")
+            let editable = key != nil && !IsSecureEventInputEnabled() && isEditableTextElement(resolvedElement)
+            writeOutput(editable ? "EDITABLE_NONE:" : "NONE:")
         } else {
             writeTextOutput("SELECTED", selection)
         }

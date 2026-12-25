@@ -29,6 +29,9 @@ const C = PROVIDER_ERROR_CODES;
 const PROVIDER_SETTINGS_TARGETS = Object.freeze([
   "speechToText",
   "llms",
+  "dictationCleanup",
+  "dictationAgent",
+  "agentMode",
   "noteFormatting",
   "noteRecording",
 ]);
@@ -243,7 +246,8 @@ function codeForStatus(status, text, selfHosted) {
   if (status === 400 && MODEL_SIGNAL.test(text)) return C.MODEL_NOT_FOUND;
   if (status === 413) return C.PAYLOAD_TOO_LARGE;
   if ([400, 415, 422].includes(status)) return C.BAD_REQUEST;
-  if (status === 408 || status === 504) return C.TIMEOUT;
+  // 524 is Cloudflare giving up on the server behind it.
+  if ([408, 504, 524].includes(status)) return C.TIMEOUT;
   if (status >= 500 && status < 600) return C.UNAVAILABLE;
   return C.ERROR;
 }

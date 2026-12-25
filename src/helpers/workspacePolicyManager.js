@@ -5,7 +5,10 @@ const crypto = require("crypto");
 // logic stays local here, but the error taxonomy is shared.
 const { AuthContextError } = require("./cloudApiRequest");
 const { isValidPolicyShape } = require("./policyValidation");
-const { withPolicyRequestHeaders } = require("./policyRequestHeaders");
+const {
+  WORKSPACE_REMOVAL_CAPABILITY,
+  withPolicyRequestHeaders,
+} = require("./policyRequestHeaders");
 const {
   readWorkspacePolicyCache,
   readAccountPolicyCache,
@@ -57,6 +60,7 @@ function createWorkspacePolicyManager({
   tokenStore,
   getValidatedAccountId = () => null,
   broadcast,
+  onWorkspaceRemoval = () => {},
   logger,
   requestTimeoutMs = 10_000,
   successfulRefreshMs = 5 * 60 * 1000,
@@ -67,7 +71,9 @@ function createWorkspacePolicyManager({
   now = Date.now,
 }) {
   const snapshots = new Map();
+  const lookedUp = new Map();
   const inFlight = new Map();
+  const pendingRefreshes = new Map();
   const successfulRefreshes = new Map();
   const lastAttempts = new Map();
   const managedPolicyRequired = new Set();
@@ -187,6 +193,77 @@ function createWorkspacePolicyManager({
     return cached?.managed === true || cached?.requiresManagedPolicy === true;
   }
 
+  function reportRemoval(identity, removal) {
+    if (typeof removal?.workspaceId !== "string" || !validTimestamp(removal.removedAt)) return;
+    const key = identityKey(identity);
+    const account = isValidatedAccount(identity) && readAccountPolicyCache(cachePath, identity);
+    const verdicts = lookedUp.has(key)
+      ? [snapshots.get(key)?.data, !lookedUp.get(key) && account]
+      : [readWorkspacePolicyCache(cachePath, cacheIdentity(identity)), account];
+    const managedBy = verdicts.flatMap((verdict) =>
+      verdict?.managed && Array.isArray(verdict.managedBy) ? verdict.managedBy : []
+    );
+    if (!managedBy.includes(removal.workspaceId)) return;
+    const recorded = onWorkspaceRemoval({
+      accountId: identity.accountId,
+      workspaceId: removal.workspaceId,
+      removedAt: removal.removedAt,
+    });
+    if (recorded === false) throw new Error("Could not record the workspace removal");
+  }
+
+  function listedRemovals(data) {
+    const managing = data.managed && Array.isArray(data.managedBy) ? data.managedBy : [];
+    return Array.isArray(data.workspaceRemovals)
+      ? data.workspaceRemovals.filter((removal) => !managing.includes(removal?.workspaceId))
+      : [];
+  }
+
+  function saveVerdict(identity, data) {
+    try {
+      if (isValidatedAccount(identity)) {
+        for (const removal of listedRemovals(data)) reportRemoval(identity, removal);
+      }
+      writeWorkspacePolicyCache(cachePath, cacheIdentity(identity), data);
+      return true;
+    } catch (error) {
+      logger?.error?.("Policy verdict not saved", error);
+      return false;
+    }
+  }
+
+  function scheduleRefresh(key, request, delayMs) {
+    const pending = pendingRefreshes.get(key);
+    if (pending) {
+      if (!normalizeAccountId(pending.request.accountId) && normalizeAccountId(request.accountId)) {
+        pending.request = request;
+      }
+      return;
+    }
+    const entry = { request, timer: null };
+    const delay = Math.max(0, delayMs);
+    entry.timer = setTimeout(() => {
+      pendingRefreshes.delete(key);
+      const token = tokenStore.getState()?.token;
+      const authHeaders = normalizeAuthHeaders(entry.request.authHeaders, token);
+      const accountId =
+        normalizeAccountId(entry.request.accountId) ??
+        (token && authHeaders.Authorization === `Bearer ${token}`
+          ? normalizeAccountId(getValidatedAccountId())
+          : null);
+      void getPolicy({ ...entry.request, ...(accountId && { accountId }) });
+    }, delay);
+    entry.timer.unref?.();
+    pendingRefreshes.set(key, entry);
+  }
+
+  function clearScheduledRefresh(key) {
+    const pending = pendingRefreshes.get(key);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingRefreshes.delete(key);
+  }
+
   function errorSnapshot(identity, code, error, httpStatus) {
     const current = snapshots.get(identityKey(identity));
     return {
@@ -237,17 +314,14 @@ function createWorkspacePolicyManager({
         "Organization policy was previously required"
       );
     // A policy can arrive before its bearer is bound. Its first validated
-    // read must replace the account's older restrictive evidence too.
-    if (
-      !data.managed &&
-      data.endpointSupported !== false &&
-      isValidatedAccount(identity) &&
-      accountWasManaged(identity.accountId)
-    ) {
-      try {
-        writeWorkspacePolicyCache(cachePath, cacheIdentity(identity), data);
-      } catch (error) {
-        logger?.error?.("Policy cache write failed", error);
+    // read must promote the verdict (and replace older restrictive evidence)
+    // in the account cache.
+    if (data.endpointSupported !== false && isValidatedAccount(identity)) {
+      const key = identityKey(identity);
+      if (!data.managed && accountWasManaged(identity.accountId)) {
+        saveVerdict(identity, data);
+      } else if (data.managed && lookedUp.get(key) === false) {
+        if (saveVerdict(identity, data)) lookedUp.set(key, true);
       }
     }
     return {
@@ -280,17 +354,22 @@ function createWorkspacePolicyManager({
       validTimestamp(data.policyUpdatedAt) &&
       Date.parse(data.policyUpdatedAt) < Date.parse(current.data.policyUpdatedAt)
     ) {
+      // Preserve any newly-joined workspace IDs so a later removal from them is still heard.
+      const incoming = Array.isArray(data.managedBy) ? data.managedBy : [];
+      const existing = Array.isArray(current.data.managedBy) ? current.data.managedBy : [];
+      const merged = [...new Set([...existing, ...incoming])];
+      if (merged.length > existing.length) {
+        current = { ...current, data: { ...current.data, managedBy: merged } };
+        snapshots.set(key, current);
+        saveVerdict(identity, current.data);
+      }
       return publicSnapshot(identity, current.data, "current", current.revision);
     }
 
     revision += 1;
     const next = { data, revision };
     snapshots.set(key, next);
-    try {
-      writeWorkspacePolicyCache(cachePath, cacheIdentity(identity), data);
-    } catch (error) {
-      logger?.error?.("Policy cache write failed", error);
-    }
+    saveVerdict(identity, data);
     const result = publicSnapshot(identity, data, status, revision);
     broadcast?.(result);
     return result;
@@ -301,6 +380,13 @@ function createWorkspacePolicyManager({
     // A stale (anti-downgraded) response is still a successful server round
     // trip; recording it keeps the refresh TTL engaged behind lagging replicas.
     successfulRefreshes.set(identityKey(identity), now());
+    if (
+      data.managed ||
+      !accountWasManaged(identity.accountId) ||
+      (data.endpointSupported !== false && isValidatedAccount(identity))
+    ) {
+      lookedUp.set(identityKey(identity), isValidatedAccount(identity));
+    }
     return accept(identity, data, status);
   }
 
@@ -314,7 +400,9 @@ function createWorkspacePolicyManager({
         // server refusal with the verdict the server just contradicted.
         const response = await proxyFetch(`${identity.apiUrl}/api/workspace-policy`, {
           method: "GET",
-          headers: withPolicyRequestHeaders(identity.authHeaders, getAppVersion()),
+          headers: withPolicyRequestHeaders(identity.authHeaders, getAppVersion(), null, [
+            WORKSPACE_REMOVAL_CAPABILITY,
+          ]),
           cache: "no-store",
           signal: controller.signal,
         });
@@ -341,8 +429,15 @@ function createWorkspacePolicyManager({
           try {
             errorBody = await response.json();
           } catch {}
+          assertIdentityCurrent(identity);
           if (errorBody?.code === "POLICY_UNRESOLVABLE") {
             throw unresolvablePolicyError(errorBody.error || "Organization policy is unresolvable");
+          }
+          if (response.status === 401 && errorBody?.code === "WORKSPACE_MEMBER_REMOVED") {
+            const removals = Array.isArray(errorBody.workspaceRemovals)
+              ? errorBody.workspaceRemovals
+              : [errorBody];
+            for (const removal of removals) reportRemoval(identity, removal);
           }
           const error = new Error(`API error: ${response.status}`);
           error.status = response.status;
@@ -361,6 +456,7 @@ function createWorkspacePolicyManager({
           }
           throw new Error("Malformed policy response");
         }
+        for (const removal of listedRemovals(data)) reportRemoval(identity, removal);
         return acceptSuccessfulResponse(identity, data, "network");
       } finally {
         clearTimeout(timeout);
@@ -431,17 +527,27 @@ function createWorkspacePolicyManager({
       return publicSnapshot(identity, current.data, "current", current.revision);
     }
     if (inFlight.has(key)) {
-      return inFlight
-        .get(key)
-        .then((result) =>
-          result.success ? publicSnapshot(identity, result, result.status, result.revision) : result
-        );
+      const active = inFlight.get(key);
+      if (request.refresh) {
+        active.finally(() => {
+          const startedAt = lastAttempts.get(key)?.startedAt ?? 0;
+          scheduleRefresh(key, request, startedAt + minimumAttemptIntervalMs - now());
+        });
+      }
+      return active.then((result) => {
+        if (!result.success) return result;
+        const settled = snapshots.get(key);
+        return publicSnapshot(identity, settled?.data ?? result, result.status, result.revision);
+      });
     }
     const lastAttempt = lastAttempts.get(key);
     const attemptAge = lastAttempt === undefined ? null : now() - lastAttempt.startedAt;
     const attemptIsThrottled =
       attemptAge !== null && attemptAge >= 0 && attemptAge < minimumAttemptIntervalMs;
     if (attemptIsThrottled) {
+      if (request.refresh) {
+        scheduleRefresh(key, request, minimumAttemptIntervalMs - attemptAge);
+      }
       if (requiresManagedPolicy(identity)) {
         return errorSnapshot(
           identity,
@@ -459,6 +565,7 @@ function createWorkspacePolicyManager({
         lastAttempt.httpStatus
       );
     }
+    clearScheduledRefresh(key);
     const attempt = { startedAt: now() };
     lastAttempts.set(key, attempt);
     const pending = fetchPolicy(identity)
@@ -514,9 +621,17 @@ function createWorkspacePolicyManager({
 // unresolved managed policy; guests and unmanaged users keep the feature.
 function isScreenContextBlocked(snapshot) {
   return (
-    snapshot.code === "POLICY_UNRESOLVABLE" ||
-    Boolean(snapshot.managed && snapshot.policy?.features?.screenContextEnabled === false)
+    snapshot?.code === "POLICY_UNRESOLVABLE" ||
+    Boolean(snapshot?.managed && snapshot?.policy?.features?.screenContextEnabled === false)
   );
 }
 
-module.exports = { createWorkspacePolicyManager, isScreenContextBlocked };
+// Main-process Voice Assistant gate: mirrors renderer isAgentAllowed().
+function isAgentBlocked(snapshot) {
+  return (
+    snapshot?.code === "POLICY_UNRESOLVABLE" ||
+    Boolean(snapshot?.managed && snapshot?.policy?.features?.agentEnabled === false)
+  );
+}
+
+module.exports = { createWorkspacePolicyManager, isScreenContextBlocked, isAgentBlocked };

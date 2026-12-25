@@ -5,6 +5,9 @@ import {
   type ToneAppCategory,
   type ToneStyles,
 } from "../toneStyle";
+import type { EnglishVariantTarget } from "../../utils/englishSpelling";
+import { BRITISH_DICTATION_INSTRUCTION } from "../cleanupPromptProfiles";
+import { getDefaultPromptText } from "./index";
 
 // What each tone does. Cleanup wraps it into the exact TONE_INSTRUCTIONS
 // sentences of openwhispr-api's lib/prompts.ts (with APP_CATEGORY_INSTRUCTIONS
@@ -26,6 +29,15 @@ const TONE_RULES: Record<DictationTone, string> = {
 const toneInstruction = (tone: DictationTone) =>
   `Apply this tone: ${TONE_RULES[tone]} Restyle only; do not add or remove information.`;
 
+// A style is often typed without a final stop, and would run into the next sentence.
+const asSentence = (instruction: string) => {
+  const text = instruction.trim();
+  return /[.!?。！？؟।…:;]["'”’»)\]]*$/u.test(text) ? text : `${text}.`;
+};
+
+const customStyleInstruction = (instruction: string) =>
+  `Apply this style: ${asSentence(instruction)} Restyle only; do not add or remove information.`;
+
 const APP_CATEGORY_INSTRUCTIONS: Partial<Record<ToneAppCategory, string>> = {
   personal: "The text is a personal chat message.",
   work: "The text is a work chat message.",
@@ -33,12 +45,34 @@ const APP_CATEGORY_INSTRUCTIONS: Partial<Record<ToneAppCategory, string>> = {
     "The text is an email. Keep a dictated greeting, paragraphs and sign-off on their own lines, and never add a greeting or sign-off that was not dictated.",
 };
 
+// A tone may set politeness (Japanese plain or です・ます), but never swaps which "you"
+// the user chose. A custom style may, when it asks to.
+const KEEP_ADDRESS_UNLESS_ASKED =
+  'Keep each "you" form already in the text (such as du/Sie, tu/vous or tú/usted) as it is unless asked to change it.';
+
+const KEEP_CUSTOM_STYLE_ADDRESS =
+  'Keep each "you" form already in the text (such as du/Sie) as it is unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it.';
+
 const TONE_PRIORITY_INSTRUCTION =
-  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or which "you" is used (keep each du/Sie, tu/vous, tú/usted as spoken). Every other cleanup rule still applies.';
+
+const CUSTOM_STYLE_PRIORITY_INSTRUCTION =
+  'This style overrides any instruction to keep the speaker\'s tone, voice, style, wording, formality or form of address, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps each "you" form (such as du/Sie) as spoken unless this style asks for another. Every other cleanup rule still applies.';
 
 // Appended last, after the language and dictionary suffixes, as the server does.
 export function appendToneStyleSuffix(prompt: string, toneStyle?: DictationToneStyle | null) {
   if (!toneStyle) return prompt;
+  if (toneStyle.customStyle?.trim()) {
+    const instruction = [
+      APP_CATEGORY_INSTRUCTIONS[toneStyle.appCategory],
+      customStyleInstruction(toneStyle.customStyle),
+      CUSTOM_STYLE_PRIORITY_INSTRUCTION,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return `${prompt}\n\n${instruction}`;
+  }
+  if (!toneStyle.tone) return prompt;
   const instruction = [
     APP_CATEGORY_INSTRUCTIONS[toneStyle.appCategory],
     toneInstruction(toneStyle.tone),
@@ -88,7 +122,7 @@ const KEEP_NAMES =
 const KEEP_CODE =
   "A tone applies to prose only: code and commands, with their strings and comments, are never restyled.";
 
-const WRITING_STYLE_RULES = `${KEEP_NAMES} ${KEEP_CODE} Never sign or add a name to a personal or work message. Never use em dashes in text written as the user's own words. A tone the user asks for always wins.`;
+const WRITING_STYLE_RULES = `${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE} Never sign or add a name to a personal or work message. Never use em dashes in text written as the user's own words. A tone the user asks for always wins.`;
 
 function writingKindList(tones: ToneStyles): string[] {
   return TONE_APP_CATEGORIES.map(
@@ -126,6 +160,92 @@ export function buildWritingStyleBlock(
 
 // For an in-place edit of selected text: only a rewrite the user asked for
 // without a tone takes the style of the app the selection is in.
-export function selectionEditToneSentence(toneStyle: DictationToneStyle): string {
-  return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
+export function selectionEditToneSentence(
+  toneStyle: DictationToneStyle | null | undefined
+): string {
+  if (!toneStyle) return "";
+  if (toneStyle.customStyle?.trim()) {
+    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${asSentence(toneStyle.customStyle)} ${KEEP_NAMES} ${KEEP_CUSTOM_STYLE_ADDRESS} ${KEEP_CODE}`;
+  }
+  if (!toneStyle.tone) return "";
+  return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE}`;
+}
+
+// For in-place transforms that opt into Tone & Style (such as Polish): applies
+// unconditionally and takes priority over default capitalization/punctuation rules.
+export function transformToneSentence(toneStyle: DictationToneStyle | null): string {
+  if (toneStyle?.customStyle?.trim()) {
+    return `Write the result in this style: ${asSentence(toneStyle.customStyle)} This style takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CUSTOM_STYLE_ADDRESS} ${KEEP_CODE}`;
+  }
+  if (!toneStyle?.tone) return "";
+  const kind = WRITING_KINDS[toneStyle.appCategory];
+  return `Write the result in the user's ${kind.style} style: ${TONE_RULES[toneStyle.tone]} This tone takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE}`;
+}
+
+interface CleanupLanguage {
+  language?: string;
+  cleanupEnglishVariant?: EnglishVariantTarget;
+}
+
+export function appendDefaultCleanupLines(
+  prompt: string,
+  {
+    language,
+    cleanupEnglishVariant,
+    toneStyle,
+  }: CleanupLanguage & { toneStyle?: DictationToneStyle | null }
+): string {
+  const isBritish = language === "en-GB" || cleanupEnglishVariant === "en-GB";
+  return appendToneStyleSuffix(
+    isBritish ? `${prompt}\n\n${BRITISH_DICTATION_INSTRUCTION}` : prompt,
+    toneStyle
+  );
+}
+
+/**
+ * Resolves the `customPrompt` and `{ appCategory, tone }` fields sent to
+ * OpenWhispr Cloud `/api/reason` so per-app custom styles layer onto the full
+ * default cleanup prompt and per-app preset tones override a global custom prompt.
+ * `usesSavedPrompt` says the prompt is the user's own, whose output is theirs to
+ * shape: any other cleanup reply is still checked for a repeated transcript.
+ */
+export function resolveCloudCleanupTonePayload(
+  toneStyle: DictationToneStyle | null | undefined,
+  globalCustomPrompt: string | undefined,
+  uiLanguage?: string,
+  languageContext: CleanupLanguage = {}
+): {
+  customPrompt: string | undefined;
+  usesSavedPrompt: boolean;
+  toneFields: { appCategory?: ToneAppCategory; tone?: DictationToneStyle["tone"] };
+} {
+  if (toneStyle?.customStyle?.trim()) {
+    return {
+      customPrompt: appendDefaultCleanupLines(getDefaultPromptText("cleanup", uiLanguage), {
+        ...languageContext,
+        toneStyle,
+      }),
+      usesSavedPrompt: false,
+      toneFields: {},
+    };
+  }
+  if (toneStyle?.fromAppRule && toneStyle.tone) {
+    return {
+      customPrompt: undefined,
+      usesSavedPrompt: false,
+      toneFields: { appCategory: toneStyle.appCategory, tone: toneStyle.tone },
+    };
+  }
+  if (globalCustomPrompt) {
+    return {
+      customPrompt: globalCustomPrompt,
+      usesSavedPrompt: true,
+      toneFields: {},
+    };
+  }
+  return {
+    customPrompt: undefined,
+    usesSavedPrompt: false,
+    toneFields: toneStyle?.tone ? { appCategory: toneStyle.appCategory, tone: toneStyle.tone } : {},
+  };
 }

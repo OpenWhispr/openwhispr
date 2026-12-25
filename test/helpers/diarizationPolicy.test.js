@@ -11,6 +11,7 @@ const {
   resolveClusterThreshold,
   dropNegligibleClusters,
   isCollapsedDiarization,
+  cutRemoteEcho,
   mergeClustersByVoice,
   matchVoiceToProfile,
   assignProfilesToVoices,
@@ -588,4 +589,33 @@ test("assignProfilesToVoices awards each profile to at most one cluster and skip
     claimedNames: ["jason calacanis"],
   });
   assert.equal(preClaimed.size, 0);
+});
+
+test("remote speech is cut only from mic voices that match a remote one", () => {
+  const segments = [
+    { start: 0, end: 8, speaker: "room" },
+    { start: 9.8, end: 20.3, speaker: "echo" },
+    { start: 14, end: 16, speaker: "room" },
+    { start: 22, end: 40.2, speaker: "echo" },
+  ];
+  const centroids = new Map([
+    ["room", [0.57, 0.82]],
+    ["echo", [0.69, 0.72]],
+  ]);
+  const remoteTurns = [
+    { start: 10, end: 20, speaker: "speaker_0" },
+    { start: 30, end: 40, speaker: "speaker_0" },
+  ];
+  const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+
+  // The last turn opens with 8 s the remote side never said: someone in the
+  // room, clustered together with the echo.
+  assert.deepEqual(
+    cutRemoteEcho(segments, centroids, { remoteTurns, remoteVoices: [[1, 0]], similarity: dot }),
+    [segments[0], segments[2], { start: 22, end: 30, speaker: "echo" }]
+  );
+  assert.deepEqual(
+    cutRemoteEcho(segments, centroids, { remoteTurns, remoteVoices: [], similarity: dot }),
+    segments
+  );
 });

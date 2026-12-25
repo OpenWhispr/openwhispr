@@ -2,22 +2,28 @@
 /**
  * Ensures the Windows text monitor binary is available.
  *
- * This allows developers without a C compiler to still build the app.
+ * Strategy:
+ * 1. If binary exists and its recorded source hash matches, do nothing
+ * 2. Compile locally when MSVC, MinGW-w64 or Clang is installed
+ * 3. Otherwise download the prebuilt binary from GitHub releases
+ *
+ * Compiling comes first because a release carries no source hash and can
+ * predate resources/windows-text-monitor.c. The download lets developers
+ * without a C compiler still build the app.
  */
 
 const { spawnSync } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-
-const isWindows = process.platform === "win32";
-if (!isWindows) {
-  process.exit(0);
-}
 
 const projectRoot = path.resolve(__dirname, "..");
 const cSource = path.join(projectRoot, "resources", "windows-text-monitor.c");
 const outputDir = path.join(projectRoot, "resources", "bin");
 const outputBinary = path.join(outputDir, "windows-text-monitor.exe");
+const hashFile = path.join(outputDir, ".windows-text-monitor.hash");
+
+const GNU_LIBS = ["-lole32", "-loleaut32", "-loleacc", "-luser32", "-luuid"];
 
 function log(message) {
   console.log(`[windows-text-monitor] ${message}`);
@@ -29,22 +35,98 @@ function ensureDir(dirPath) {
   }
 }
 
-function isBinaryUpToDate() {
-  if (!fs.existsSync(outputBinary)) {
-    return false;
-  }
+function sourceHash() {
+  const sourceContent = fs.readFileSync(cSource, "utf8");
+  return crypto.createHash("sha256").update(sourceContent).digest("hex");
+}
 
-  if (!fs.existsSync(cSource)) {
-    return true;
-  }
+function downloadedHash(hash) {
+  return `downloaded:${hash}`;
+}
 
+/**
+ * A downloaded binary stands only while there is no way to compile. A binary
+ * with no recorded hash is of unknown origin and is rebuilt.
+ */
+function isBinaryUpToDate({ binaryExists, sourceExists, savedHash, currentHash, canCompile }) {
+  if (!binaryExists) return false;
+  if (!sourceExists) return true;
+  if (!currentHash) return false;
+  if (savedHash === downloadedHash(currentHash)) return !canCompile;
+  return savedHash === currentHash;
+}
+
+/**
+ * With a compiler installed, a failed compile is a broken source, which CI
+ * must not paper over with a release.
+ */
+function obtainSteps({ canCompile, inCI }) {
+  if (!canCompile) return ["download"];
+  return inCI ? ["compile"] : ["compile", "download"];
+}
+
+function getCompilers() {
+  const objPath = path.join(outputDir, "windows-text-monitor.obj");
+  return [
+    {
+      name: "MSVC",
+      check: { command: "where", args: ["cl"] },
+      command: "cl",
+      args: [
+        "/O2",
+        "/nologo",
+        cSource,
+        `/Fo:${objPath}`,
+        `/Fe:${outputBinary}`,
+        "ole32.lib",
+        "oleaut32.lib",
+        "oleacc.lib",
+        "user32.lib",
+      ],
+      objPath,
+    },
+    {
+      name: "MinGW-w64",
+      check: { command: "gcc", args: ["--version"] },
+      command: "gcc",
+      args: ["-O2", cSource, "-o", outputBinary, ...GNU_LIBS],
+    },
+    {
+      name: "Clang",
+      check: { command: "clang", args: ["--version"] },
+      command: "clang",
+      args: ["-O2", cSource, "-o", outputBinary, ...GNU_LIBS],
+    },
+  ];
+}
+
+function findAvailableCompilers() {
+  return getCompilers().filter((compiler) => {
+    const checkResult = spawnSync(compiler.check.command, compiler.check.args, {
+      stdio: "pipe",
+      windowsHide: true,
+    });
+    return checkResult.status === 0 && !checkResult.error;
+  });
+}
+
+function readBuildState(canCompile) {
+  const sourceExists = fs.existsSync(cSource);
+  let savedHash = null;
+  let currentHash = null;
   try {
-    const binaryStat = fs.statSync(outputBinary);
-    const sourceStat = fs.statSync(cSource);
-    return binaryStat.mtimeMs >= sourceStat.mtimeMs;
-  } catch {
-    return false;
+    if (fs.existsSync(hashFile)) savedHash = fs.readFileSync(hashFile, "utf8").trim();
+    if (sourceExists) currentHash = sourceHash();
+  } catch (err) {
+    log(`Hash check failed: ${err.message}, forcing rebuild`);
   }
+  return {
+    binaryExists: fs.existsSync(outputBinary),
+    sourceExists,
+    savedHash,
+    currentHash,
+    canCompile,
+  };
 }
 
 async function tryDownload() {
@@ -62,6 +144,11 @@ async function tryDownload() {
   });
 
   if (result.status === 0 && fs.existsSync(outputBinary)) {
+    try {
+      fs.writeFileSync(hashFile, downloadedHash(sourceHash()));
+    } catch (err) {
+      log(`Warning: Could not record download: ${err.message}`);
+    }
     log("Successfully downloaded prebuilt binary");
     return true;
   }
@@ -70,11 +157,7 @@ async function tryDownload() {
   return false;
 }
 
-function quotePath(p) {
-  return `"${p.replace(/"/g, '\\"')}"`;
-}
-
-function tryCompile() {
+function tryCompile(compilers = findAvailableCompilers()) {
   if (!fs.existsSync(cSource)) {
     log("C source not found, cannot compile locally");
     return false;
@@ -82,62 +165,30 @@ function tryCompile() {
 
   log("Attempting local compilation...");
 
-  const compilers = [
-    {
-      name: "MSVC",
-      check: { command: "cl", args: [] },
-      useShell: true,
-      getCommand: () =>
-        `cl /O2 /nologo ${quotePath(cSource)} /Fe:${quotePath(outputBinary)} ole32.lib oleaut32.lib`,
-    },
-    {
-      name: "MinGW-w64",
-      check: { command: "gcc", args: ["--version"] },
-      useShell: false,
-      command: "gcc",
-      args: ["-O2", cSource, "-o", outputBinary, "-lole32", "-loleaut32", "-luuid"],
-    },
-    {
-      name: "Clang",
-      check: { command: "clang", args: ["--version"] },
-      useShell: false,
-      command: "clang",
-      args: ["-O2", cSource, "-o", outputBinary, "-lole32", "-loleaut32", "-luuid"],
-    },
-  ];
-
   for (const compiler of compilers) {
-    log(`Trying ${compiler.name}...`);
-
-    const checkResult = spawnSync(compiler.check.command, compiler.check.args, {
-      stdio: "pipe",
-      shell: true,
-    });
-
-    if (checkResult.status !== 0 && checkResult.error) {
-      log(`${compiler.name} not found, trying next...`);
-      continue;
-    }
+    log(`Compiling with ${compiler.name}: ${compiler.command} ${compiler.args.join(" ")}`);
 
     let result;
-    if (compiler.useShell) {
-      const cmd = compiler.getCommand();
-      log(`Compiling with: ${cmd}`);
-      result = spawnSync(cmd, [], {
-        stdio: "inherit",
-        cwd: projectRoot,
-        shell: true,
-      });
-    } else {
-      log(`Compiling with: ${compiler.command} ${compiler.args.join(" ")}`);
+    try {
       result = spawnSync(compiler.command, compiler.args, {
         stdio: "inherit",
         cwd: projectRoot,
-        shell: false,
+        windowsHide: true,
       });
+    } finally {
+      if (compiler.objPath) {
+        try {
+          if (fs.existsSync(compiler.objPath)) fs.unlinkSync(compiler.objPath);
+        } catch {}
+      }
     }
 
     if (result.status === 0 && fs.existsSync(outputBinary)) {
+      try {
+        fs.writeFileSync(hashFile, sourceHash());
+      } catch (err) {
+        log(`Warning: Could not save source hash: ${err.message}`);
+      }
       log(`Successfully built with ${compiler.name}`);
       return true;
     }
@@ -151,18 +202,33 @@ function tryCompile() {
 async function main() {
   ensureDir(outputDir);
 
-  if (isBinaryUpToDate()) {
+  const compilers = findAvailableCompilers();
+  const canCompile = compilers.length > 0;
+  if (isBinaryUpToDate(readBuildState(canCompile))) {
     log("Binary is up to date, skipping build");
     return;
   }
 
-  const compiled = tryCompile();
-  if (compiled) {
-    return;
+  if (!canCompile) {
+    log("No C compiler found, cannot compile locally");
   }
 
-  const downloaded = await tryDownload();
-  if (downloaded) {
+  const steps = obtainSteps({ canCompile, inCI: Boolean(process.env.CI) });
+  for (const step of steps) {
+    if (step === "compile" && tryCompile(compilers)) return;
+    if (step === "download") {
+      if (canCompile) {
+        console.warn(
+          "[windows-text-monitor] Compilation failed; the prebuilt release may predate resources/windows-text-monitor.c."
+        );
+      }
+      if (await tryDownload()) return;
+    }
+  }
+
+  if (!steps.includes("download")) {
+    console.error("[windows-text-monitor] Compilation failed; refusing a prebuilt fallback in CI.");
+    process.exitCode = 1;
     return;
   }
 
@@ -175,6 +241,10 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error("[windows-text-monitor] Unexpected error:", error);
-});
+if (require.main === module && process.platform === "win32") {
+  main().catch((error) => {
+    console.error("[windows-text-monitor] Unexpected error:", error);
+  });
+}
+
+module.exports = { downloadedHash, isBinaryUpToDate, obtainSteps };

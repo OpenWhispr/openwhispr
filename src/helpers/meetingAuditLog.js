@@ -11,6 +11,8 @@ const { isValidParticipantNoticeMethod } = require("./meetingRecordingPolicy");
 // content: only when a recording started, stopped or was refused, and how.
 
 const DAILY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
+const isAuditFileName = (name) => /^meeting-audit-.+-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name);
+const WIPE_TRIGGERS = new Set(["device-policy", "workspace-removal"]);
 // O_NOFOLLOW doesn't exist on Windows, so there the folder's ACLs must keep other
 // users from planting links. O_NONBLOCK keeps a FIFO planted there from holding
 // the open, and every write queued behind it, until someone reads it.
@@ -314,12 +316,26 @@ function createMeetingAuditLog({
     );
   }
 
+  function localDataWiped({ trigger, incomplete }) {
+    if (!isEnabled()) return;
+    const dir = directory();
+    const at = now();
+    enqueue(() =>
+      append(dir, at, {
+        event: "local-data.wiped",
+        trigger: allowed(WIPE_TRIGGERS, trigger),
+        reason: incomplete ? "incomplete" : null,
+      })
+    );
+  }
+
   const stopGuarded = guarded(recordingStopped);
 
   return {
     recordingStarted: guarded(recordingStarted),
     recordingStopped: stopGuarded,
     recordingRefused: guarded(recordingRefused),
+    localDataWiped: guarded(localDataWiped),
     recoverInterrupted,
 
     // A quit ends a live recording with the app, before its session is torn down.
@@ -332,4 +348,4 @@ function createMeetingAuditLog({
   };
 }
 
-module.exports = { createMeetingAuditLog };
+module.exports = { createMeetingAuditLog, isAuditFileName };

@@ -7,6 +7,7 @@ import { generateNoteTitle } from '@/utils/generateTitle';
 import { buildMeetingNotesInput } from '@/lib/notes/meetingNotesInput';
 import { formatTranscriptForExport } from '@/lib/diarization/transcriptDisplay';
 import { makeContentHash } from '@/lib/utils';
+import { nothingToSummarizeHash } from '@/lib/notes/generateNotesPrompt';
 import { clearLocalReasoningReadinessCache, LocalReasoningError } from '@/lib/localReasoning';
 import { extractCorrections } from '@/lib/correctionLearner';
 import type { Action, Note, Segment, Speaker, SpeakerProfile } from '@/data/types';
@@ -187,15 +188,54 @@ jest.mock('@/store/useUsageStore', () => {
   return { useUsageStore };
 });
 
-const mockDictation = {
+let latestPreventRemove: {
+  preventRemove: boolean;
+  callback?: (event: { data: { action: unknown }; repeat: () => void }) => void;
+} = { preventRemove: false };
+jest.mock('expo-router/react-navigation', () => ({
+  usePreventRemove: jest.fn(
+    (
+      preventRemove: boolean,
+      callback?: (event: { data: { action: unknown }; repeat: () => void }) => void,
+    ) => {
+      latestPreventRemove = { preventRemove, callback };
+    },
+  ),
+}));
+
+const mockDictation: {
+  isRecording: boolean;
+  isProcessing: boolean;
+  currentText: string;
+  startRecording: jest.Mock;
+  stopRecording: jest.Mock;
+  cancelRecording?: jest.Mock;
+  canResumeRecording?: () => boolean;
+  audioRecorder?: {
+    isRecording: boolean;
+    getStatus: () => { isRecording: boolean };
+    pause: jest.Mock;
+    record: jest.Mock;
+  } | null;
+} = {
   isRecording: false,
   isProcessing: false,
   currentText: '',
   startRecording: jest.fn(),
-  stopRecording: jest.fn(async () => undefined),
+  stopRecording: jest.fn(async () => {
+    latestUseAudioRecordingOptions.onComplete?.('Dictated text');
+  }),
+  cancelRecording: jest.fn(async () => undefined),
+  audioRecorder: null,
 };
+let latestUseAudioRecordingOptions: { onComplete?: (text: string) => void } = {};
+const mockUseAudioRecording = jest.fn((options?: { onComplete?: (text: string) => void }) => {
+  latestUseAudioRecordingOptions = options ?? {};
+  return mockDictation;
+});
 jest.mock('@/hooks/useAudioRecording', () => ({
-  useAudioRecording: () => mockDictation,
+  useAudioRecording: (options?: { onComplete?: (text: string) => void }) =>
+    mockUseAudioRecording(options),
 }));
 
 jest.mock('@/hooks/useKeyboardHeight', () => ({
@@ -634,7 +674,8 @@ describe('NoteEditorScreen generated meeting context', () => {
       participants: null,
     });
     mockNotesState.notes = [mockNote];
-    mockSegments = [segment({ text: 'Ship the onboarding fix.', speakerLabel: null })];
+    const text = 'Ship the onboarding fix.';
+    mockSegments = [segment({ text, speakerLabel: null })];
     mockSpeakers = [];
 
     const { getByTestId } = render(<NoteEditorScreen />);
@@ -645,9 +686,7 @@ describe('NoteEditorScreen generated meeting context', () => {
 
     await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
     const request = (ReasoningService.processText as jest.Mock).mock.calls[0][0];
-    expect(request.text).toContain(
-      'Meeting transcript:\nCloud Planning\n\n[0:00] Ship the onboarding fix.',
-    );
+    expect(request.text).toContain(`Meeting transcript:\nCloud Planning\n\n[0:00] ${text}`);
     expect(request.text).not.toContain('Unknown speaker');
   });
 
@@ -702,6 +741,144 @@ describe('NoteEditorScreen generated meeting context', () => {
 
     alertSpy.mockRestore();
     mockProcessingModeState.activeMode = 'cloud';
+  });
+
+  it('gives a custom action on a transcript the note itself and its own prompt', async () => {
+    mockActions = [
+      defaultAction(),
+      defaultAction({ id: 2, name: 'Risks', prompt: 'List the risks.', isDefault: 0 }),
+    ];
+    mockActionsState.actions = mockActions;
+    mockSegments = [segment({ speakerLabel: null })];
+    mockSpeakers = [];
+
+    const { getByTestId } = render(<NoteEditorScreen />);
+    await act(async () => {
+      fireEvent.press(getByTestId('run-action-2'));
+    });
+
+    await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
+    const request = (ReasoningService.processText as jest.Mock).mock.calls[0][0];
+    expect(request.text).not.toContain('Event title: Customer Planning');
+    expect(request.text).not.toBe(calendarContextInputForCurrentNote());
+    expect(request.systemPrompt).toContain('You are a note enhancement assistant.');
+    expect(request.systemPrompt).not.toContain('meeting notes assistant');
+    expect(request.systemPrompt).not.toContain('NOTHING_TO_SUMMARIZE');
+    await waitFor(() =>
+      expect(mockUpdateNote).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ enhancedAtContentHash: makeContentHash(request.text) }),
+      ),
+    );
+  });
+
+  describe('with nothing to summarize', () => {
+    let alertSpy: jest.SpyInstance;
+    beforeEach(() => {
+      alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    });
+    afterEach(() => alertSpy.mockRestore());
+
+    it('saves no notes and no title for a marker reply, and says why', async () => {
+      mockConfigState.config.autoGenerateNoteTitle = true;
+      (ReasoningService.processText as jest.Mock).mockResolvedValue({
+        text: 'NOTHING_TO_SUMMARIZE',
+        model: 'test',
+      });
+
+      const { getByTestId } = render(<NoteEditorScreen />);
+      await act(async () => {
+        fireEvent.press(getByTestId('run-action-1'));
+      });
+
+      await waitFor(() =>
+        expect(alertSpy).toHaveBeenCalledWith('Nothing to summarize', expect.any(String)),
+      );
+      expect(mockUpdateNote).toHaveBeenCalledWith(7, {
+        enhancedAtContentHash: nothingToSummarizeHash(
+          makeContentHash(calendarContextInputForCurrentNote()),
+        ),
+      });
+      expect(mockUpdateNote).not.toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ enhancedContent: expect.anything() }),
+      );
+      expect(generateNoteTitle).not.toHaveBeenCalled();
+    });
+
+    it('sends a transcript of a few words with no notes beside it to the model', async () => {
+      mockNote = note({ content: '' });
+      mockNotesState.notes = [mockNote];
+
+      const { getByTestId } = render(<NoteEditorScreen />);
+      await act(async () => {
+        fireEvent.press(getByTestId('run-action-1'));
+      });
+
+      await waitFor(() => expect(ReasoningService.processText).toHaveBeenCalledTimes(1));
+      expect(alertSpy).not.toHaveBeenCalled();
+    });
+
+    it('keeps the notes the note already has', async () => {
+      mockNote = note({ enhancedContent: '## Earlier notes', enhancedAtContentHash: 'older' });
+      mockNotesState.notes = [mockNote];
+      (ReasoningService.processText as jest.Mock).mockResolvedValue({
+        text: 'NOTHING_TO_SUMMARIZE',
+        model: 'test',
+      });
+
+      const { getByTestId } = render(<NoteEditorScreen />);
+      await act(async () => {
+        fireEvent.press(getByTestId('run-action-1'));
+      });
+
+      await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1));
+      expect(mockUpdateNote).not.toHaveBeenCalled();
+    });
+
+    it('shows the notice on a note whose material was found empty', () => {
+      mockNote = note({
+        enhancedAtContentHash: nothingToSummarizeHash(
+          makeContentHash(calendarContextInputForCurrentNote()),
+        ),
+      });
+      mockNotesState.notes = [mockNote];
+
+      const { getByTestId } = render(<NoteEditorScreen />);
+
+      expect(getByTestId('nothing-to-summarize-notice')).toBeTruthy();
+    });
+
+    // Emptied notes keep the hash of the run that wrote them, which found plenty to summarize.
+    it('shows no notice on a note whose generated notes the user emptied', () => {
+      mockNote = note({
+        enhancedContent: '',
+        enhancedAtContentHash: makeContentHash(calendarContextInputForCurrentNote()),
+      });
+      mockNotesState.notes = [mockNote];
+
+      const { queryByTestId } = render(<NoteEditorScreen />);
+
+      expect(queryByTestId('nothing-to-summarize-notice')).toBeNull();
+    });
+
+    it('drops the notice once the material changes, and never shows it beside notes', () => {
+      mockNote = note({
+        enhancedAtContentHash: nothingToSummarizeHash(makeContentHash('an earlier transcript')),
+      });
+      mockNotesState.notes = [mockNote];
+      const first = render(<NoteEditorScreen />);
+      expect(first.queryByTestId('nothing-to-summarize-notice')).toBeNull();
+      first.unmount();
+
+      mockNote = note({
+        enhancedContent: 'Generated calendar-aware notes',
+        enhancedAtContentHash: makeContentHash(calendarContextInputForCurrentNote()),
+      });
+      mockNotesState.notes = [mockNote];
+      const second = render(<NoteEditorScreen />);
+      expect(second.queryByTestId('nothing-to-summarize-notice')).toBeNull();
+    });
   });
 
   it('does not mark a freshly generated calendar-context note stale before actions load', () => {
@@ -1023,6 +1200,168 @@ describe('NoteEditorScreen recording note', () => {
 
       fireEvent.press(getByLabelText('Stop dictation'));
       expect(mockDictation.stopRecording).toHaveBeenCalled();
+    });
+
+    it('configures note dictation with in-app-dictation lease and iOS background recording', () => {
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      render(<NoteEditorScreen />);
+
+      expect(mockUseAudioRecording).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allowsBackgroundRecording: true,
+          captureLeaseOwner: 'in-app-dictation',
+        }),
+      );
+    });
+
+    it('shows NOT RECORDING and freezes the clock when the native recorder pauses, then alerts on partial capture', async () => {
+      jest.useFakeTimers();
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      const recorder = {
+        isRecording: true,
+        getStatus: () => ({ isRecording: recorder.isRecording }),
+        pause: jest.fn(),
+        record: jest.fn(),
+      };
+      mockDictation.isRecording = true;
+      mockDictation.audioRecorder = recorder;
+      mockDictation.canResumeRecording = () => true;
+
+      try {
+        const { getByLabelText, getByTestId, getByText } = render(<NoteEditorScreen />);
+
+        expect(getByText('RECORDING')).toBeTruthy();
+        act(() => {
+          jest.advanceTimersByTime(5000);
+        });
+        expect(getByTestId('dictation-capsule-clock').props.children).toBe('00:05');
+
+        recorder.isRecording = false;
+        act(() => {
+          jest.advanceTimersByTime(35_000);
+        });
+        expect(getByText('NOT RECORDING')).toBeTruthy();
+        expect(getByTestId('dictation-capsule-clock').props.children).toBe('00:05');
+
+        await act(async () => {
+          fireEvent.press(getByLabelText('Stop dictation'));
+        });
+        expect(mockDictation.stopRecording).toHaveBeenCalled();
+        expect(alertSpy).toHaveBeenCalledWith(
+          "Part of this dictation wasn't recorded",
+          expect.stringContaining('under 1 min'),
+        );
+      } finally {
+        mockDictation.audioRecorder = null;
+        mockDictation.canResumeRecording = undefined;
+        alertSpy.mockRestore();
+      }
+    });
+
+    it('measures elapsed time at Stop so slow transcription does not trigger a false partial-capture alert', async () => {
+      jest.useFakeTimers();
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      const recorder = {
+        isRecording: true,
+        getStatus: () => ({ isRecording: true }),
+        pause: jest.fn(),
+        record: jest.fn(),
+      };
+      mockDictation.isRecording = true;
+      mockDictation.audioRecorder = recorder;
+      mockDictation.canResumeRecording = () => true;
+      mockDictation.stopRecording.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              latestUseAudioRecordingOptions.onComplete?.('Finished after slow upload');
+              resolve();
+            }, 45_000);
+          }),
+      );
+
+      try {
+        const { getByLabelText } = render(<NoteEditorScreen />);
+        act(() => {
+          jest.advanceTimersByTime(10_000);
+        });
+
+        await act(async () => {
+          fireEvent.press(getByLabelText('Stop dictation'));
+          jest.advanceTimersByTime(45_000);
+        });
+
+        expect(alertSpy).not.toHaveBeenCalled();
+      } finally {
+        mockDictation.audioRecorder = null;
+        mockDictation.canResumeRecording = undefined;
+        alertSpy.mockRestore();
+      }
+    });
+
+    it('shows a dismissible Record Meeting tip after 3 minutes of note dictation', () => {
+      jest.useFakeTimers();
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+      mockDictation.audioRecorder = null;
+
+      const { getByLabelText, getByTestId, queryByTestId } = render(<NoteEditorScreen />);
+
+      expect(queryByTestId('long-dictation-meeting-nudge')).toBeNull();
+      act(() => {
+        jest.advanceTimersByTime(180_000);
+      });
+      expect(getByTestId('long-dictation-meeting-nudge')).toBeTruthy();
+
+      fireEvent.press(getByLabelText('Dismiss tip'));
+      expect(queryByTestId('long-dictation-meeting-nudge')).toBeNull();
+    });
+
+    it('cancels recording and calls repeat() when confirming Discard on blocked back navigation', async () => {
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockNote = note({ noteType: 'note', transcriptionStatus: 'idle' });
+      mockNotesState.notes = [mockNote];
+      mockSegments = [];
+      mockDictation.isRecording = true;
+
+      try {
+        render(<NoteEditorScreen />);
+        expect(latestPreventRemove.preventRemove).toBe(true);
+
+        const repeat = jest.fn();
+        act(() => {
+          latestPreventRemove.callback?.({ data: { action: { type: 'GO_BACK' } }, repeat });
+        });
+
+        expect(alertSpy).toHaveBeenCalledWith(
+          'Discard recording?',
+          'Leaving now will stop and discard your active dictation recording.',
+          expect.any(Array),
+        );
+        const buttons = alertSpy.mock.calls[0][2] ?? [];
+        const discardButton = buttons.find((b) => b.text === 'Discard');
+        expect(discardButton).toBeDefined();
+
+        await act(async () => {
+          discardButton?.onPress?.();
+          await Promise.resolve();
+        });
+
+        expect(mockDictation.cancelRecording).toHaveBeenCalledTimes(1);
+        expect(repeat).toHaveBeenCalledTimes(1);
+      } finally {
+        alertSpy.mockRestore();
+      }
     });
 
     it('says it is transcribing, with no clock or stop, while the dictation is processed', () => {

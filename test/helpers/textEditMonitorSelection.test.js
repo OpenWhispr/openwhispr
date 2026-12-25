@@ -113,6 +113,105 @@ test("getSelectedText identifies an empty writable field", darwinOnly, async () 
 });
 
 test(
+  "the same field key survives capture, selection decoding and dispatch",
+  darwinOnly,
+  async () => {
+    const m = new TextEditMonitor();
+    const output = (line) => {
+      m.resolveBinary = () => ({ command: "/bin/sh", args: ["-c", `echo "${line}"`] });
+    };
+    output("FIELD:YWJj\nEDITABLE_NONE:");
+    assert.deepEqual(await m.getSelectedText(42), {
+      state: "none",
+      editable: true,
+      fieldKey: "YWJj",
+    });
+    output("FIELD:YWJj\nSELECTED_B64:aGk=");
+    assert.deepEqual(await m.getSelectedText(42), {
+      state: "selected",
+      text: "hi",
+      fieldKey: "YWJj",
+    });
+    output("EDITABLE:YWJj");
+    const keys = [];
+    assert.equal(await m.isFocusedEditable({ pid: 42 }, (key) => keys.push(key)), "editable");
+    assert.deepEqual(keys, ["YWJj"]);
+  }
+);
+
+test("cross-platform field-key parsing handles Linux/Windows formats, empty keys, legacy bare EDITABLE, and plain SELECTED", async () => {
+  const m = new TextEditMonitor();
+  const withStdout = (text) => {
+    m.resolveBinary = () => ({
+      command: process.execPath,
+      args: ["-e", `process.stdout.write(${JSON.stringify(text)})`, "--"],
+    });
+  };
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+
+  try {
+    // Linux AT-SPI geometry + caret format
+    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    withStdout("EDITABLE:10,20,300,40,5\n");
+    const linuxKeys = [];
+    assert.equal(
+      await m.isFocusedEditable({ kind: "x11-window", pid: 42 }, (k) => linuxKeys.push(k)),
+      "editable"
+    );
+    assert.deepEqual(linuxKeys, ["10,20,300,40,5"]);
+
+    // Linux AT-SPI accessible-identity fallback format when AtspiComponent extents are absent
+    withStdout("EDITABLE:id:MjU6MDpNZXNzYWdl\n");
+    const linuxFallbackKeys = [];
+    assert.equal(
+      await m.isFocusedEditable({ kind: "x11-window", pid: 42 }, (k) => linuxFallbackKeys.push(k)),
+      "editable"
+    );
+    assert.deepEqual(linuxFallbackKeys, ["id:MjU6MDpNZXNzYWdl"]);
+
+    // Windows UIA runtime-id format
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    withStdout("EDITABLE:42.1234.567\n");
+    const winKeys = [];
+    assert.equal(
+      await m.isFocusedEditable({ kind: "win-hwnd", id: "0x100" }, (k) => winKeys.push(k)),
+      "editable"
+    );
+    assert.deepEqual(winKeys, ["42.1234.567"]);
+  } finally {
+    Object.defineProperty(process, "platform", originalPlatform);
+  }
+
+  // Empty EDITABLE: must not emit a field key and must fail closed
+  withStdout("EDITABLE:\n");
+  const emptyKeys = [];
+  assert.equal(
+    await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }, (k) => emptyKeys.push(k)),
+    "not_editable"
+  );
+  assert.deepEqual(emptyKeys, []);
+
+  // Legacy bare EDITABLE returns editable with no field key
+  withStdout("EDITABLE\n");
+  const legacyKeys = [];
+  assert.equal(
+    await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }, (k) => legacyKeys.push(k)),
+    "editable"
+  );
+  assert.deepEqual(legacyKeys, []);
+
+  // Unencoded SELECTED fallback preserves FIELD key
+  if (process.platform === "darwin") {
+    withStdout("FIELD:YWJj\nSELECTED:plain selection\n");
+    assert.deepEqual(await m.getSelectedText(42), {
+      state: "selected",
+      fieldKey: "YWJj",
+      text: "plain selection",
+    });
+  }
+});
+
+test(
   "isFocusedEditable maps the native verdicts, including the dormant-tree UNKNOWN",
   darwinOnly,
   async () => {
@@ -168,7 +267,7 @@ const linuxProbe = (script) => {
   m.resolveBinary = () => ({ command: "/bin/sh", args: ["-c", script] });
   return m;
 };
-const posixOnly = { skip: process.platform === "win32" };
+const posixOnly = { skip: process.platform === "win32" && "the probe stand-in is a shell script" };
 
 const LINUX_TARGET = { kind: "x11-window", id: "7", pid: "4242" };
 
@@ -301,3 +400,22 @@ test("startMonitoring skips the native monitor for a cached PID", darwinOnly, ()
   assert.equal(m.currentOriginalText, null);
   assert.equal(m.process, null);
 });
+
+test(
+  "isFocusedEditable appends --once for a PID already cached as dormant AX on macOS",
+  darwinOnly,
+  async () => {
+    const m = new TextEditMonitor();
+    m.resolveBinary = () => ({
+      command: "/bin/sh",
+      args: [
+        "-c",
+        'if [ "$0" = "--editable-target" ] && [ "$1" = "42" ] && [ "$2" = "--once" ]; then echo UNKNOWN; else echo NOT_EDITABLE; fi',
+      ],
+    });
+
+    assert.equal(await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }), "not_editable");
+    m._nativeSelectionUnsupportedPids.add(42);
+    assert.equal(await m.isFocusedEditable({ kind: "mac-pid", pid: 42 }), "unknown");
+  }
+);

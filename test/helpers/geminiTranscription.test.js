@@ -242,3 +242,42 @@ test("supports gemini-transcribe-1 and guards against live WebSocket model IDs o
     assert.equal(resFallback.model, "gemini-3.5-transcribe");
   }
 });
+
+test("smart mode sends lowercase mode in Interactions transcription_config and preserves language and vocabulary", async () => {
+  const { fetchImpl, calls } = makeFetch({ status: "completed", output_text: "clean text" });
+  await transcribeWithGemini(
+    {
+      audioBuffer: AUDIO,
+      model: "gemini-transcribe-1",
+      geminiMode: "smart",
+      language: "zh",
+      keyterms: ["OpenWhispr"],
+      apiKey: "k1",
+    },
+    fetchImpl
+  );
+  assert.deepEqual(requestBody(calls).generation_config, {
+    transcription_config: {
+      mode: "smart",
+      language_codes: ["zh"],
+      custom_vocabulary: ["OpenWhispr"],
+    },
+  });
+
+  const bare = makeFetch({ status: "completed", output_text: "clean text" });
+  await transcribeWithGemini(
+    { audioBuffer: AUDIO, geminiMode: "smart", language: "auto", apiKey: "k1" },
+    bare.fetchImpl
+  );
+  assert.deepEqual(requestBody(bare.calls).generation_config, {
+    transcription_config: { mode: "smart" },
+  });
+});
+
+test("verbatim and invalid geminiMode values omit mode from transcription_config", async () => {
+  for (const geminiMode of ["verbatim", "SMART", "invalid", null, undefined]) {
+    const { fetchImpl, calls } = makeFetch({ status: "completed", output_text: "literal" });
+    await transcribeWithGemini({ audioBuffer: AUDIO, geminiMode, apiKey: "k1" }, fetchImpl);
+    assert.equal("generation_config" in requestBody(calls), false);
+  }
+});

@@ -1,7 +1,13 @@
 import { clearPrivateNoteDeletionQueue, pushPrivateNoteDeletes } from './privateNoteDeletion';
 import { createSyncContext } from './createSyncContext';
-import { SyncCancelledError, SyncStalledError, type SyncCheckpoint } from './syncContext';
+import {
+  NotesNotSyncedError,
+  SyncCancelledError,
+  SyncStalledError,
+  type SyncCheckpoint,
+} from './syncContext';
 import * as Sentry from '@sentry/react-native';
+import * as Network from 'expo-network';
 import { AppState, type AppStateStatus } from 'react-native';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -18,6 +24,9 @@ import { pullDictionary } from './pullDictionary';
 import { pushDictionary } from './pushDictionary';
 import { pullSnippets } from './pullSnippets';
 import { pushSnippets } from './pushSnippets';
+import { pullTranscriptions } from './pullTranscriptions';
+import { pushTranscriptions } from './pushTranscriptions';
+import { clearPendingTranscriptionDeletes } from './transcriptionDeleteQueue';
 import { syncSpaces, type SyncSpacesResult } from './syncSpaces';
 import { pullSharedDictionary } from './pullSharedDictionary';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
@@ -26,8 +35,10 @@ import {
   useSharedDictionaryStore,
 } from '@/store/useSharedDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
+import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { runInitialBackfillIfNeeded } from './initialBackfill';
-import { resetAllPullCursors } from './pullCursors';
+import { resetAllPullCursors, TRANSCRIPTIONS_CURSOR_KEY } from './pullCursors';
+import { retryDelayMs } from './retryBackoff';
 import {
   clearAnonymousLink,
   getLastSyncedUserId,
@@ -40,14 +51,22 @@ import { useSyncStore } from './useSyncStore';
 import { ApiError, isPolicyCloudBackupBlockedError } from '@/lib/apiClient';
 import { withChatHistory } from '@/lib/chat/withChatHistory';
 
-export type SyncReason = 'after-write' | 'foreground' | 'sign-in' | 'manual';
+export type SyncReason =
+  | 'after-write'
+  | 'foreground'
+  | 'sign-in'
+  | 'manual'
+  | 'network'
+  | 'error-retry';
 
 // Triggers that arrive mid-run coalesce into one queued run, which keeps the
 // strongest reason asked for: a foreground run can be throttled away, and only
 // manual and sign-in runs force a fresh subscription check.
 const QUEUE_PRIORITY: Record<SyncReason, number> = {
   foreground: 0,
+  'error-retry': 1,
   'after-write': 1,
+  network: 1,
   manual: 2,
   'sign-in': 2,
 };
@@ -57,6 +76,23 @@ let pendingTrigger: SyncReason | null = null;
 // Callers waiting on the queued run (see requestSync); settled once it ends.
 let pendingTriggerWaiters: Array<() => void> = [];
 let postWriteTimer: ReturnType<typeof setTimeout> | null = null;
+// After a run that ended in an error, one more run is scheduled while the app stays in front;
+// each further error in a row doubles the wait.
+let errorRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let consecutiveErroredRuns = 0;
+
+function cancelErrorRetry(): void {
+  if (errorRetryTimer) clearTimeout(errorRetryTimer);
+  errorRetryTimer = null;
+}
+
+function scheduleErrorRetry(): void {
+  cancelErrorRetry();
+  errorRetryTimer = setTimeout(() => {
+    errorRetryTimer = null;
+    runSyncNow('error-retry').catch(() => {});
+  }, retryDelayMs(consecutiveErroredRuns));
+}
 const syncCompletionListeners = new Set<(hasQueuedRun: boolean) => void>();
 
 export function subscribeSyncCompletion(listener: (hasQueuedRun: boolean) => void): () => void {
@@ -73,6 +109,17 @@ export function subscribeSyncCompletion(listener: (hasQueuedRun: boolean) => voi
 // runs before push, so a missing endpoint trips here before push can mistake the
 // 404 for a terminal per-row rejection. Mirrors fusedCleanupEndpointUnavailable.
 let snippetsEndpointUnavailable = false;
+let transcriptionsEndpointUnavailable = false;
+// Tracks an in-flight transcript wipe/re-adoption triggered by reconcileSyncIdentity
+// so runSyncNow waits for it before pushing or pulling transcriptions.
+let pendingTranscriptReconcile: Promise<void> = Promise.resolve();
+
+function queueTranscriptReconcile(op: () => Promise<void>): void {
+  const next = pendingTranscriptReconcile.then(op, op).catch((err) => {
+    Sentry.captureException(err, { tags: { sync: 'transcriptions.reconcile' } });
+  });
+  pendingTranscriptReconcile = next;
+}
 
 function isEndpointUnavailable(error: unknown): boolean {
   return (
@@ -218,6 +265,7 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       useDictionaryStore.getState().reset();
       useSnippetsStore.getState().reset();
       useSharedDictionaryStore.getState().reset();
+      queueTranscriptReconcile(() => useTranscriptStore.getState().resetForAccountSwitch());
     } else if (lastUserId) {
       // The rows stay, but the server migrated billing only: every remote id
       // and pull cursor on this device still belongs to the anonymous user.
@@ -231,6 +279,8 @@ function reconcileSyncIdentity(auth: ReturnType<typeof useAuthStore.getState>): 
       recordAccountLink(lastUserId, userId);
       notesRepository.dropRemoteIdsForAccountLink();
       clearPrivateNoteDeletionQueue();
+      clearPendingTranscriptionDeletes();
+      queueTranscriptReconcile(() => useTranscriptStore.getState().dropCloudIdsForAccountLink());
       resetAllPullCursors();
       resetSubscriptionCache();
     }
@@ -289,9 +339,21 @@ function reportSharedDictionaryLoadError(err: unknown): void {
   Sentry.captureException(err, { tags: { sync: 'shared-dictionary-load' } });
 }
 
+const RETRIES_WAITING_NOTES: ReadonlySet<SyncReason> = new Set([
+  'manual',
+  'network',
+  'sign-in',
+  'foreground',
+]);
+
 async function runSyncNow(reason: SyncReason): Promise<void> {
   const auth = useAuthStore.getState();
   if (!auth.user || auth.isGuest) return;
+  // The user asked or came back, or the connection or the session is back: notes waiting out a
+  // failed push go now.
+  if (RETRIES_WAITING_NOTES.has(reason) && !(reason === 'foreground' && isForegroundThrottled())) {
+    notesRepository.clearNotePushRetryTimes();
+  }
   if (inFlight) {
     if (!pendingTrigger || QUEUE_PRIORITY[reason] > QUEUE_PRIORITY[pendingTrigger]) {
       pendingTrigger = reason;
@@ -313,6 +375,10 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
   // through pendingTrigger and run once this one settles.
   inFlight = true;
   const { checkpoint, dispose } = createSyncContext();
+  // Set once a pull may have written rows; run when the run ends, however it ends, so the
+  // screens show what was pulled even when a later pass failed.
+  let reloadStores: (() => void) | null = null;
+  let errored = false;
 
   try {
     checkpoint();
@@ -401,6 +467,13 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
       // already local by the time the note arrives. A team pass that parks
       // (space or folder not mirrored yet) completes normally — the next run
       // picks up where it stopped.
+      reloadStores = (): void => {
+        useNotesStore.getState().loadFolders();
+        useNotesStore.getState().loadSpaces();
+        useNotesStore.getState().loadNotes();
+        void useDictionaryStore.getState().load();
+        void useSnippetsStore.getState().load();
+      };
       await pullFolders(checkpoint);
       checkpoint();
       if (spacesResult.capable) await pullFoldersTeam(checkpoint);
@@ -430,8 +503,19 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
       await pushFolders(false, checkpoint);
       checkpoint();
       checkpoint(true);
-      await pushNotes(false, checkpoint);
-      checkpoint();
+      // A failed note push is recorded and the run carries on: the dictionary, snippets and
+      // history below don't depend on it. A policy block still stops the whole run.
+      let notesPushError: Error | null = null;
+      try {
+        const { failed, deferred } = await pushNotes(false, checkpoint);
+        checkpoint();
+        // A note still waiting out an earlier failure is as unsynced as one that failed just now.
+        if (failed + deferred > 0) notesPushError = new NotesNotSyncedError(failed + deferred);
+      } catch (err) {
+        if (err instanceof SyncCancelledError || isPolicyCloudBackupBlockedError(err)) throw err;
+        notesPushError = err instanceof Error ? err : new Error(String(err));
+        Sentry.captureException(notesPushError, { tags: { sync: 'notes-push' } });
+      }
 
       // Dictionary sync is independent of notes/folders. Isolate its errors so a
       // dictionary endpoint outage doesn't block unrelated note uploads — except
@@ -488,19 +572,57 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
         }
       }
 
-      // Sync mutated SQLite directly; tell the React-facing stores to reload so
-      // the UI reflects the new folders/notes/spaces/dictionary/snippets.
-      useNotesStore.getState().loadFolders();
-      useNotesStore.getState().loadSpaces();
-      useNotesStore.getState().loadNotes();
-      void useDictionaryStore.getState().load();
-      void useSnippetsStore.getState().load();
+      // Dictation history sync is isolated from notes/dictionary/snippets and runs
+      // push before pull (matching desktop) so pending deletes and creates land
+      // before delta/snapshot pulls.
+      await pendingTranscriptReconcile;
+      checkpoint();
+      if (!transcriptionsEndpointUnavailable) {
+        const transcriptionsPassStopped = async (step: () => Promise<void>): Promise<boolean> => {
+          try {
+            await step();
+            checkpoint();
+            return false;
+          } catch (err) {
+            if (err instanceof SyncCancelledError) throw err;
+            if (isPolicyCloudBackupBlockedError(err)) {
+              stopSyncForPolicyBlock();
+              return true;
+            }
+            if (isEndpointUnavailable(err)) {
+              transcriptionsEndpointUnavailable = true;
+              Sentry.addBreadcrumb({
+                category: 'sync',
+                message:
+                  'transcriptions endpoint unavailable; skipping transcription sync this session',
+                level: 'info',
+              });
+              return false;
+            }
+            Sentry.captureException(err, { tags: { sync: 'transcriptions' } });
+            return false;
+          }
+        };
+        checkpoint(true);
+        if (await transcriptionsPassStopped(() => pushTranscriptions(checkpoint))) return;
+        if (
+          !transcriptionsEndpointUnavailable &&
+          (await transcriptionsPassStopped(() => pullTranscriptions(checkpoint)))
+        ) {
+          return;
+        }
+      }
 
-      useSyncStore.getState().set({
-        status: 'idle',
-        lastError: null,
-        lastSyncAt: new Date().toISOString(),
-      });
+      if (notesPushError) {
+        errored = true;
+        useSyncStore.getState().set({ status: 'error', lastError: notesPushError });
+      } else {
+        useSyncStore.getState().set({
+          status: 'idle',
+          lastError: null,
+          lastSyncAt: new Date().toISOString(),
+        });
+      }
     } else if (spacesResult.capable) {
       // Team-only pass: the personal gate is closed (backup off, or
       // unsubscribed), but team collaboration is free and unaffected by
@@ -508,6 +630,11 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
       // Everything paid-gated (backfill, personal pulls/pushes, dictionary,
       // snippets) is skipped entirely.
       try {
+        reloadStores = (): void => {
+          useNotesStore.getState().loadFolders();
+          useNotesStore.getState().loadSpaces();
+          useNotesStore.getState().loadNotes();
+        };
         await pullFoldersTeam(checkpoint);
         checkpoint();
         await pullNotesTeam(checkpoint);
@@ -516,12 +643,10 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
         await pushFolders(true, checkpoint);
         checkpoint();
         checkpoint(true);
+        // Notes that failed stay queued with their own retry times. This pass runs on every
+        // foreground for every unpaid user, so, like a lost connection below, it stays quiet.
         await pushNotes(true, checkpoint);
         checkpoint();
-
-        useNotesStore.getState().loadFolders();
-        useNotesStore.getState().loadSpaces();
-        useNotesStore.getState().loadNotes();
 
         useSyncStore.getState().set({ status: 'idle', lastError: null });
       } catch (err) {
@@ -543,6 +668,8 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
     Sentry.addBreadcrumb({ category: 'sync', message: 'done', level: 'info' });
   } catch (err) {
     if (err instanceof SyncCancelledError) {
+      // The account or session changed: what was pulled is no longer this user's to show.
+      reloadStores = null;
       useSyncStore.getState().set({ status: 'idle', lastError: null });
       return;
     }
@@ -557,11 +684,25 @@ async function runSyncNow(reason: SyncReason): Promise<void> {
       return;
     }
     const error = err instanceof Error ? err : new Error(String(err));
+    errored = true;
     useSyncStore.getState().set({ status: 'error', lastError: error });
     Sentry.captureException(error, { tags: { sync: 'runSync' } });
   } finally {
+    try {
+      // Sync mutated SQLite directly; the React-facing stores reload to show it.
+      reloadStores?.();
+    } catch (err) {
+      Sentry.captureException(err, { tags: { sync: 'reloadStores' } });
+    }
     dispose();
     inFlight = false;
+    if (errored) {
+      consecutiveErroredRuns += 1;
+      if (appStateSub && AppState.currentState === 'active') scheduleErrorRetry();
+    } else {
+      consecutiveErroredRuns = 0;
+      cancelErrorRetry();
+    }
     // Replaying it would return before reaching this block, so listeners told
     // a run was queued would never hear back.
     if (pendingTrigger === 'foreground' && isForegroundThrottled()) pendingTrigger = null;
@@ -604,13 +745,26 @@ export function requestSync(reason: SyncReason): Promise<void> {
 
 let unsubscribeAuth: (() => void) | null = null;
 let appStateSub: { remove(): void } | null = null;
+let networkSub: { remove(): void } | null = null;
 
 export function initSyncTriggers(): void {
   if (appStateSub) return;
 
   appStateSub = AppState.addEventListener('change', (s: AppStateStatus) => {
     if (s === 'active') requestSync('foreground');
+    else cancelErrorRetry();
   });
+
+  let wasOffline = false;
+  try {
+    networkSub = Network.addNetworkStateListener(({ isConnected }) => {
+      if (isConnected && wasOffline) requestSync('network');
+      wasOffline = isConnected === false;
+    });
+  } catch (err) {
+    // Without it, the next foreground or write still syncs.
+    Sentry.captureException(err, { tags: { sync: 'networkListener' } });
+  }
 
   // Tracked by id, not by a signed-in boolean: signing up from an anonymous
   // onboarding session keeps that boolean true the whole time, so an edge
@@ -645,10 +799,23 @@ export function initSyncTriggers(): void {
         useSharedDictionaryStore.getState().reset();
         // After a real account signs out, whoever signs in next is a new
         // account, not a link, so the next id change has to be free to wipe.
+        // Also wipe synced local transcripts so the previous user's cloud
+        // history never leaks into a guest session.
         // An anonymous session signing out keeps the link armed: the rows
         // still belong to whoever holds the device, and their eventual
         // signup must claim them rather than wipe them.
-        if (!prevState.user?.isAnonymous) clearAnonymousLink();
+        if (!prevState.user?.isAnonymous) {
+          clearAnonymousLink();
+          try {
+            // Local transcripts are wiped on sign-out, so reset the delta cursor;
+            // otherwise the same user signing back in would only delta-pull from
+            // the old cursor and miss all pre-sign-out cloud history.
+            notesRepository.clearSyncState(TRANSCRIPTIONS_CURSOR_KEY);
+          } catch (err) {
+            Sentry.captureException(err, { tags: { sync: 'clearTranscriptionsCursorOnSignOut' } });
+          }
+          queueTranscriptReconcile(() => useTranscriptStore.getState().resetForAccountSwitch());
+        }
       }
     }
     lastUserId = nowUserId;
@@ -658,6 +825,9 @@ export function initSyncTriggers(): void {
 export function teardownSyncTriggers(): void {
   appStateSub?.remove();
   appStateSub = null;
+  networkSub?.remove();
+  networkSub = null;
+  cancelErrorRetry();
   unsubscribeAuth?.();
   unsubscribeAuth = null;
 }

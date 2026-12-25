@@ -41,7 +41,7 @@ function extractText(data) {
 const MAX_CUSTOM_VOCABULARY = 100;
 
 async function transcribeWithGemini(
-  { audioBuffer, model, contentType, language, keyterms, apiKey, signal },
+  { audioBuffer, model, contentType, language, keyterms, geminiMode, apiKey, signal },
   fetchImpl
 ) {
   if (!apiKey?.trim()) {
@@ -55,6 +55,11 @@ async function transcribeWithGemini(
   const resolvedModel =
     trimmedModel && !isGeminiLiveModelId(trimmedModel) ? trimmedModel : DEFAULT_BATCH_MODEL;
   const transcriptionConfig = {};
+  // Interactions API uses lowercase "smart" (unlike Live WebSocket's "SMART").
+  // Keep Google's verbatim default unless the caller explicitly opts into smart.
+  if (geminiMode === "smart") {
+    transcriptionConfig.mode = "smart";
+  }
   if (language && language !== "auto") {
     transcriptionConfig.language_codes = [language];
   }
@@ -83,7 +88,12 @@ async function transcribeWithGemini(
 
   debugLogger.debug(
     "Gemini batch transcription starting",
-    { model: resolvedModel, language, audioBytes: audioBuffer.byteLength },
+    {
+      model: resolvedModel,
+      language,
+      geminiMode: transcriptionConfig.mode || "verbatim",
+      audioBytes: audioBuffer.byteLength,
+    },
     "transcription"
   );
 

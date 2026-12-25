@@ -127,3 +127,23 @@ test("a stop before the socket exists drops the audio the start was holding", as
   );
   assert.equal(streaming.preConfigBufferSize, 0);
 });
+
+test("a warm socket opened in another language is not reused", async () => {
+  await withCortiServer(async (url, sessions) => {
+    const streaming = new CortiStreaming();
+    streaming.buildWebSocketUrl = () => url;
+    try {
+      await streaming.warmup({ ...OPTIONS, language: "en" });
+      await streaming.connect({ ...OPTIONS, language: "fr" });
+      assert.equal(sessions.length, 2);
+      await streaming.disconnect({ commit: false });
+
+      await streaming.warmup({ ...OPTIONS, language: "fr" });
+      await streaming.connect({ ...OPTIONS, language: "fr" });
+      assert.equal(sessions.length, 3);
+    } finally {
+      await streaming.disconnect({ commit: false });
+      streaming.cleanupAll?.();
+    }
+  });
+});

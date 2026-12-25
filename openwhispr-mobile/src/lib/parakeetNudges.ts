@@ -41,7 +41,9 @@ function hasCoveringLocalModel(
     ((!!availability.ribbon1Downloaded &&
       localModelCoversLanguages('openwhispr-ribbon-1', languages)) ||
       (availability.parakeetV3Downloaded && localModelCoversLanguages('parakeet-v3', languages)) ||
-      (availability.parakeetV2Downloaded && localModelCoversLanguages('parakeet-v2', languages)))
+      (availability.parakeetV2Downloaded && localModelCoversLanguages('parakeet-v2', languages)) ||
+      (!!availability.parakeet110mDownloaded &&
+        localModelCoversLanguages('parakeet-110m', languages)))
   );
 }
 
@@ -78,13 +80,15 @@ export function getParakeetNudge(input: ParakeetNudgeInput): ParakeetNudge | nul
   if (preferred.engine === 'parakeet') {
     // Any installed CoreML TDT model covering the languages satisfies the faster-model nudge.
     const downloaded =
-      preferred.version === 'ribbon-1'
+      (!!availability.parakeet110mDownloaded &&
+        localModelCoversLanguages('parakeet-110m', languages)) ||
+      (preferred.version === 'ribbon-1'
         ? !!availability.ribbon1Downloaded ||
           availability.parakeetV3Downloaded ||
           (availability.parakeetV2Downloaded && localModelCoversLanguages('parakeet-v2', languages))
         : preferred.version === 'v2'
           ? availability.parakeetV2Downloaded
-          : availability.parakeetV3Downloaded;
+          : availability.parakeetV3Downloaded);
     if (downloaded) return null;
     return modelNudge(languages, covered, config);
   }

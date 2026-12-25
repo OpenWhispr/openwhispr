@@ -18,7 +18,7 @@ const KIND_TAG = /\s*\([^()]*\)$/;
 
 /**
  * The window title, when the press-time app (`selectionManager.getTargetAppContext()`)
- * is Slack: the desktop app, a slack.com page (its host is read on macOS only), or
+ * is Slack: the desktop app, a slack.com page (its host is read on macOS and Windows), or
  * a window whose title has a part that is Slack's own name. Otherwise null.
  */
 function slackWindowTitle(context) {

@@ -375,3 +375,63 @@ test("a remembered failure (the backend never worked) is not retried on wake", a
   assert.equal(await manager.onWakeFromSleep(), false);
   assert.equal(started, false);
 });
+
+// Unload when idle on: a wake stops the server, so the next dictation is what
+// loads it again, through the real transcription path.
+function unloadingManager({ gpuUp }) {
+  const { manager, starts } = fellBackManager({ gpuUp });
+  const sm = manager.serverManager;
+  sm.setUnloadWhenIdle(true);
+  sm.start = (modelPath, options) => manager.startServer("tiny", options);
+  sm.transcribe = async () => ({ text: "ok" });
+  const dictate = () => manager.transcribeViaServer(Buffer.from("a"), "tiny", null);
+  return { manager, starts, dictate };
+}
+
+test("with unload when idle on, a GPU not ready for the first dictation after wake is retried", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let gpuUp = false;
+  const { manager, starts, dictate } = unloadingManager({ gpuUp: () => gpuUp });
+
+  assert.equal(await manager.onWakeFromSleep(), false);
+  assert.deepEqual(starts, [], "nothing loads on wake");
+  await dictate();
+  assert.equal(manager.serverManager.useCuda, false);
+
+  gpuUp = true;
+  t.mock.timers.tick(30000);
+  await flush();
+  assert.deepEqual(starts, [true, true]);
+  assert.equal(manager.serverManager.useCuda, true);
+  assert.deepEqual(manager.getFailedGpuBackends(), []);
+});
+
+test("with unload when idle on, only the first dictation after a wake schedules a GPU retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { manager, starts, dictate } = unloadingManager({ gpuUp: () => false });
+
+  await manager.onWakeFromSleep();
+  await dictate();
+  t.mock.timers.tick(30000);
+  await flush();
+  assert.deepEqual(starts, [true, true]);
+
+  await dictate();
+  t.mock.timers.tick(30000);
+  await flush();
+  assert.deepEqual(starts, [true, true, false], "the GPU stays off until the next wake");
+});
+
+test("an idle unload lets the next load try a GPU that failed this session", () => {
+  const { manager } = unloadingManager({ gpuUp: () => true });
+  let statusChanges = 0;
+  manager.on("gpu-status-changed", () => statusChanges++);
+
+  manager.serverManager.emit("idle-stop");
+  assert.deepEqual(manager.getFailedGpuBackends(), []);
+  assert.equal(manager.resolveGpuStartOptions().useCuda, true);
+  assert.equal(statusChanges, 1);
+
+  manager.serverManager.emit("idle-stop");
+  assert.equal(statusChanges, 1, "nothing to re-read without a failure");
+});

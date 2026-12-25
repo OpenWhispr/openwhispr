@@ -14,6 +14,7 @@ export const DICTIONARY_CURSOR_ID_KEY = 'dictionary.last_sync_id';
 export const DICTIONARY_SHARED_AT_BACKFILL_KEY = 'dictionary.shared_at_backfill';
 export const SNIPPETS_CURSOR_KEY = 'snippets.last_sync_at';
 export const SNIPPETS_CURSOR_ID_KEY = 'snippets.last_sync_id';
+export const TRANSCRIPTIONS_CURSOR_KEY = 'transcriptions.last_sync_at';
 // The shared dictionary pull (pullSharedDictionary.ts): entries and the
 // member's hides page independently. The state itself lives under
 // `shared_dictionary.state` (sharedDictionaryState.ts).
@@ -48,6 +49,7 @@ export function resetAllPullCursors(): void {
     DICTIONARY_CURSOR_ID_KEY,
     SNIPPETS_CURSOR_KEY,
     SNIPPETS_CURSOR_ID_KEY,
+    TRANSCRIPTIONS_CURSOR_KEY,
   ]) {
     notesRepository.clearSyncState(key);
   }

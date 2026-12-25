@@ -65,6 +65,8 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/ForgotPasswordView.tsx": ["ltr"],
   "src/components/LeaderboardSection.tsx": ["ltr"],
   "src/components/SnippetsView.tsx": ["auto", "auto", "auto"],
+  // A transform's name and instructions: prose in any script.
+  "src/components/TransformsView.tsx": ["auto", "auto"],
   // A typed answer in any script; an API key, always LTR.
   // A Salesforce sign-in host is always written left to right.
   "src/components/connectors/ConnectorLoginRow.tsx": ["ltr"],
@@ -90,6 +92,8 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   // A skill's name and the skills search accept text in any script.
   "src/components/skills/CreateSkillScreen.tsx": ["auto"],
   "src/components/skills/SkillSearchInput.tsx": ["auto"],
+  // Per-app rule custom style instructions accept prose in any script.
+  "src/components/toneStyle/AppRuleDialog.tsx": ["auto"],
   "src/components/ui/ApiKeyInput.tsx": ["ltr"],
   "src/components/ui/CustomModelInput.tsx": ["ltr"],
   "src/components/ui/PromptStudio.tsx": ["auto", "auto"],
@@ -110,6 +114,10 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/SettingsPage.tsx": ["inherit"],
   // The agent's typed request: prose in any script.
   "src/components/agent/AgentComposer.tsx": ["auto"],
+  // A call's language search: language names in any script.
+  "src/components/agent/VoiceCallSettings.tsx": ["auto"],
+  // The note typed over a frozen screen: prose in any script.
+  "src/components/annotate/AnnotateOverlay.tsx": ["auto"],
   // An answer card's title and message: prose in any script.
   "src/components/chat/ApprovalCard.tsx": ["auto", "auto"],
   "src/components/chat/ChatInput.tsx": ["auto"],
@@ -118,6 +126,8 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/chat/EmailApprovalFields.tsx": ["ltr", "auto"],
   // Title and description, or a comment: prose in any script.
   "src/components/chat/IssueApprovalFields.tsx": ["auto", "auto"],
+  // A Slack channel search: channel names in any script.
+  "src/components/chat/SlackChannelPicker.tsx": ["auto"],
   // An API key, always LTR; a typed answer in any script.
   "src/components/chat/interactions/ApiKeyCard.tsx": ["ltr"],
   "src/components/chat/interactions/QuestionsCard.tsx": ["auto"],
@@ -132,7 +142,6 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/notes/NoteEditor.tsx": ["auto", "auto"],
   "src/components/notes/NoteEventPicker.tsx": ["auto"],
   "src/components/notes/NoteParticipants.tsx": ["auto"],
-  "src/components/notes/NotesOnboarding.tsx": ["auto", "auto", "auto"],
   "src/components/notes/ShareNoteDialog.tsx": ["auto"],
   "src/components/notes/SpaceNameField.tsx": ["auto"],
   // A teamspace's name and description, edited in place in the settings header: prose in any script.
@@ -155,6 +164,8 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   // A skill's description is prose; the file pickers are hidden.
   "src/components/skills/CreateSkillScreen.tsx": ["auto", "inherit"],
   "src/components/skills/UploadSkillsScreen.tsx": ["inherit"],
+  // App or website search input accepts app names in any script or Latin domains.
+  "src/components/toneStyle/AppRuleDialog.tsx": ["auto"],
   "src/components/ui/EmojiPicker.tsx": ["auto"],
   "src/components/ui/LanguageSelector.tsx": ["auto"],
   // A skill's instructions: Markdown prose in any script.

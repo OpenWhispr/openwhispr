@@ -143,6 +143,8 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     removeRacingMicEntriesFor: () => [],
     cancelMeetingReconnect: null,
     meetingReconnectPromise: null,
+    gatewayLimitTimer: null,
+    clearTimeout,
     meetingTranscriptIncomplete: false,
     drainingMeetingStreams: new Map(),
     clearMeetingSystemAudioSilenceTimer() {},

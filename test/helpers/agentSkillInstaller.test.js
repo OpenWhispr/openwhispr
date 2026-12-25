@@ -306,28 +306,31 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
 });
 
 test("checkCliOnPath validates POSIX executability, Windows PATHEXT, and ignores extensionless win32 shims", async (t) => {
-  // Non-executable POSIX file & directory named openwhispr must NOT match
-  const badPosixDir = makeTempDir(t, "ow-bad-posix-");
-  fs.writeFileSync(path.join(badPosixDir, "openwhispr"), "#!/bin/sh\n", { mode: 0o644 });
-  const dirBin = makeTempDir(t, "ow-dir-bin-");
-  fs.mkdirSync(path.join(dirBin, "openwhispr"));
-  const badPosix = await checkCliOnPath({
-    platform: "linux",
-    env: { PATH: `${badPosixDir}:${dirBin}` },
-    probeLoginShell: false,
-  });
-  assert.deepEqual(badPosix, { onPath: false, resolvedPath: null });
+  // A Windows temp path has a drive colon, which a POSIX PATH splits on.
+  if (process.platform !== "win32") {
+    // Non-executable POSIX file & directory named openwhispr must NOT match
+    const badPosixDir = makeTempDir(t, "ow-bad-posix-");
+    fs.writeFileSync(path.join(badPosixDir, "openwhispr"), "#!/bin/sh\n", { mode: 0o644 });
+    const dirBin = makeTempDir(t, "ow-dir-bin-");
+    fs.mkdirSync(path.join(dirBin, "openwhispr"));
+    const badPosix = await checkCliOnPath({
+      platform: "linux",
+      env: { PATH: `${badPosixDir}:${dirBin}` },
+      probeLoginShell: false,
+    });
+    assert.deepEqual(badPosix, { onPath: false, resolvedPath: null });
 
-  // Executable POSIX file matches
-  const binDir = makeTempDir(t, "ow-bin-");
-  const posixBin = path.join(binDir, "openwhispr");
-  fs.writeFileSync(posixBin, "#!/bin/sh\n", { mode: 0o755 });
-  const posixResult = await checkCliOnPath({
-    platform: "linux",
-    env: { PATH: `/nonexistent:${binDir}` },
-    probeLoginShell: false,
-  });
-  assert.deepEqual(posixResult, { onPath: true, resolvedPath: posixBin });
+    // Executable POSIX file matches
+    const binDir = makeTempDir(t, "ow-bin-");
+    const posixBin = path.join(binDir, "openwhispr");
+    fs.writeFileSync(posixBin, "#!/bin/sh\n", { mode: 0o755 });
+    const posixResult = await checkCliOnPath({
+      platform: "linux",
+      env: { PATH: `/nonexistent:${binDir}` },
+      probeLoginShell: false,
+    });
+    assert.deepEqual(posixResult, { onPath: true, resolvedPath: posixBin });
+  }
 
   // Extensionless POSIX shim on Windows must NOT match
   const winShimOnlyDir = makeTempDir(t, "ow-winshim-");
@@ -352,6 +355,8 @@ test("checkCliOnPath validates POSIX executability, Windows PATHEXT, and ignores
 });
 
 test("macOS login-shell PATH probe handles sentinels, concurrency, failed probes, and refresh", async (t) => {
+  if (process.platform === "win32") return t.skip("a drive colon splits a POSIX PATH");
+
   resetLoginShellPathCache();
   t.after(() => resetLoginShellPathCache());
 

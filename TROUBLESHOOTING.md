@@ -213,6 +213,33 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 5. For local models: ensure the model is downloaded and llama-server is running
 6. For Metal OOM on macOS: try a smaller local model
 
+### Windows Sandbox Startup Error
+
+**Symptoms:** OpenWhispr won't start on Windows. Older versions show "OpenWhispr Startup Error: Failed to start the application: ERR_FAILED (-2) loading '…\resources\app.asar\src\dist\index.html'". Newer versions show "OpenWhispr can't start" and list the processes Windows stopped, often `GPU: crashed, exit code 0x80000003`.
+
+**Cause:** OpenWhispr runs its windows, graphics and networking in Chromium's sandbox, which needs read access to the OpenWhispr folder for ALL RESTRICTED APPLICATION PACKAGES (`S-1-15-2-2`). An install for just you, under `%LOCALAPPDATA%\Programs\OpenWhispr`, copies that folder's permissions, and they may not include it. Permissions that other apps left behind there can also break the sandbox.
+
+If OpenWhispr is installed in Program Files, the folder already has this permission: Windows gives it to Program Files, and the installer adds it too. No repair is offered, and reinstalling won't help. Report it with the log below.
+
+If the dialog says Smart App Control or an App Control policy blocked part of OpenWhispr, the folder's permissions aren't the cause and no repair is offered. Check Windows Security → App & browser control → Smart App Control, or ask your IT team about App Control policies, and report it with the log below.
+
+**Per-user installs with a GPU or renderer crash (0x80000003)**
+
+If the dialog shows a different error or no process exit, skip the permission changes and report the failure below.
+
+1. Click **Repair permissions and restart** in the error dialog. It adds the permission to the OpenWhispr folder and starts OpenWhispr again.
+2. Or run this in Command Prompt, then start OpenWhispr:
+
+   ```batch
+   icacls "%LOCALAPPDATA%\Programs\OpenWhispr" /grant "*S-1-15-2-2:(OI)(CI)(RX)"
+   ```
+
+   If you installed OpenWhispr somewhere else, use that folder instead.
+
+3. Or install the latest version over the current one. The installer adds the permission on every install and update. A copy that can't start can't update itself, so download the installer from [the releases page](https://github.com/OpenWhispr/openwhispr/releases/latest).
+
+**Still failing?** OpenWhispr always keeps the sandbox on, so there is no option to start without it. Review the log for personal information before sharing it. Attach `%APPDATA%\open-whispr\logs\startup-failure.log`, your Windows version and build, and where OpenWhispr is installed to [issue #2555](https://github.com/OpenWhispr/openwhispr/issues/2555). The log records which processes stopped and their exit codes, and it is written at every log level.
+
 ### Windows-Specific Issues
 
 **No window appears (process running in Task Manager but invisible):**
@@ -220,6 +247,7 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 1. Check the system tray (click the `^` caret) for the OpenWhispr icon
 2. Run with debug logging: `OpenWhispr.exe --log-level=debug`
 3. Try disabling GPU acceleration: `OpenWhispr.exe --disable-gpu`
+4. If OpenWhispr shows an `ERR_FAILED (-2)` or "OpenWhispr can't start" error instead, see [Windows Sandbox Startup Error](#windows-sandbox-startup-error)
 
 **Antivirus / Windows Defender blocking binaries:**
 

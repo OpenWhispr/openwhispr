@@ -227,6 +227,12 @@ export function partialCaptureMessage(coverage: CaptureCoverage): string {
   return `OpenWhispr recorded ${formatRecordedMinutes(coverage.recordedSeconds)} of this ${formatElapsedMinutes(coverage.elapsedSeconds)} meeting. The rest was missed while the microphone or the connection was interrupted.`;
 }
 
+export const PARTIAL_DICTATION_TITLE = "Part of this dictation wasn't recorded";
+
+export function partialDictationMessage(coverage: CaptureCoverage): string {
+  return `OpenWhispr recorded ${formatRecordedMinutes(coverage.recordedSeconds)} of this ${formatElapsedMinutes(coverage.elapsedSeconds)} recording. The rest was missed while the microphone was interrupted.`;
+}
+
 export const OWED_CAPTURE_TITLE = "Part of this meeting isn't transcribed yet";
 
 /** For a meeting whose recording still holds audio the transcript is waiting for. */

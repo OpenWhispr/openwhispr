@@ -9,7 +9,7 @@ import { DeviceNoteView } from "./DeviceNoteView";
 import SpacesTree from "./SpacesTree";
 import { ContainerOverview } from "./overview/ContainerOverview";
 import NotesStructureIntroDialog from "./NotesStructureIntroDialog";
-import ActionManagerDialog from "./ActionManagerDialog";
+import ActionManagerDialog, { type ActionManagerRequest } from "./ActionManagerDialog";
 import AddNotesToFolderDialog from "./AddNotesToFolderDialog";
 import { useActionProcessing } from "../../hooks/useActionProcessing";
 import {
@@ -22,10 +22,10 @@ import { useResizableWidth } from "../../hooks/useResizableWidth";
 import type { NoteMoveTarget } from "../../hooks/useNoteDragAndDrop";
 import type {
   ActionItem,
-  ActionKind,
   MeetingStartSource,
   NoteItem,
   NoteMutationResult,
+  NoteWriteGuard,
 } from "../../types/electron";
 import { buildNoteRunInput } from "../../helpers/templatePrompts";
 import {
@@ -76,6 +76,7 @@ import {
   createFolder,
   getNoteFromStore,
   getSpacesValue,
+  markNoteDeletedHere,
   markNoteEdited,
   openNote,
   wasNoteDeletedHere,
@@ -91,17 +92,15 @@ import {
   stopRecording as storeStopRecording,
   lockSpeaker,
   lockSegmentSpeaker,
-  setSessionDiarizationEnabled,
+  setSessionSharedMic,
   setSessionExpectedCount,
   markRecordingNoteDeletedByUser,
   rescueRecordingNote,
 } from "../../stores/meetingRecordingStore";
-import { useNotesOnboarding } from "../../hooks/useNotesOnboarding";
 import { startRecordingForNote, useCreateNote } from "../../hooks/useCreateNote";
 import { useTeamSpacesCapability } from "../../hooks/useTeamSpacesCapability";
 import { useAuth } from "../../hooks/useAuth";
 import { usePolicySnapshot, useTranscriptionContextAllowed } from "../../hooks/usePolicy";
-import NotesOnboarding from "./NotesOnboarding";
 import {
   folderMutationErrorDescription,
   folderPathLabel,
@@ -116,6 +115,7 @@ import { useModalGate } from "../../stores/modalGateStore";
 import type { InvitationNotesEntry } from "../../hooks/useInvitationNotesEntry";
 import {
   applyNoteDraftMutation,
+  carriesTypedText,
   collectPendingNoteWrites,
   documentSaveUpdates,
   enhancedSaveUpdates,
@@ -126,6 +126,21 @@ import {
   type PendingEnhancedSnapshot,
   type PendingNoteWrite,
 } from "../../lib/noteEditorPendingSave";
+import {
+  TEXT_FIELDS,
+  clearLastSavedNote,
+  dropUnsavedNoteWrites,
+  flushNoteWrites,
+  hasActiveUnsavedWrites,
+  hasFailedNoteWrite,
+  hasSavingNoteWrite,
+  notifyLocalNoteDeleted,
+  recordNoteSaved,
+  registerUnsavedWritesReset,
+  sendNoteWrite,
+  setNoteEditorFlush,
+  withUnsavedEdits,
+} from "../../lib/unsavedNoteWrites";
 
 function makeContentHash(content: string): string {
   return String(content.length) + "-" + content.slice(0, 50);
@@ -141,7 +156,8 @@ function parseNoteParticipants(raw: string | null | undefined): CalendarAttendee
   }
 }
 
-function draftFromNote(note: NoteItem): NoteEditorDraft {
+function draftFromNote(stored: NoteItem): NoteEditorDraft {
+  const note = withUnsavedEdits(stored);
   return {
     noteId: note.id,
     title: note.title,
@@ -158,7 +174,7 @@ interface PendingEnhancedSave extends PendingEnhancedSnapshot {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
-type PendingSaveReason = "switch" | "overview" | "unmount";
+type PendingSaveReason = "switch" | "overview" | "unmount" | "quit" | "sync";
 
 // Read about a vanished note when its save is sent. None of it goes into the copy, which holds
 // only what the save carried.
@@ -167,14 +183,79 @@ interface LostNoteContext {
   readonly title: string;
   // Where it lived: a Private note's copy stays in that Private.
   readonly spaceId: number | null;
-  // undefined: whose note it is was never read, so no copy is made.
+  // undefined: whose note it is was still loading or never read.
   readonly ownerAccountId: string | null | undefined;
+  readonly writeGuard: NoteWriteGuard | null;
+  readonly ownerPromise: Promise<NoteWriteGuard | null> | null;
 }
 
-// Text the user typed in this session: a save carrying none (a title alone, a clear) has
-// nothing worth a copy of its own.
-function carriesTypedText(updates: PendingNoteWrite["updates"]): boolean {
-  return !!updates.content?.trim() || !!updates.enhanced_content?.trim();
+interface EditCopy {
+  note: NoteItem;
+  /** The edits it holds. */
+  stored: Pick<PendingNoteWrite["updates"], (typeof TEXT_FIELDS)[number]>;
+}
+
+// The latest copy made for each note, past the view that made it.
+const editCopies = new Map<number, EditCopy>();
+registerUnsavedWritesReset(() => editCopies.clear());
+// One copy is made at a time, so two failed saves of a note find each other's.
+let editCopyQueue: Promise<unknown> = Promise.resolve();
+
+const missingFrom = (copy: EditCopy, updates: PendingNoteWrite["updates"]) =>
+  TEXT_FIELDS.filter((field) => field in updates && !(field in copy.stored));
+
+async function addToCopy(
+  copy: EditCopy,
+  updates: PendingNoteWrite["updates"]
+): Promise<NoteItem | null> {
+  const missing = Object.fromEntries(
+    missingFrom(copy, updates).map((field) => [field, updates[field]])
+  );
+  if (Object.keys(missing).length === 0) return copy.note;
+  const result = await window.electronAPI.updateNote(copy.note.id, missing).catch(() => null);
+  if (!result?.success || !result.note) return null;
+  copy.stored = { ...copy.stored, ...missing };
+  copy.note = result.note;
+  return result.note;
+}
+
+const sameText = (a: string | null | undefined, b: string | null | undefined) =>
+  (a ?? "") === (b ?? "");
+
+/**
+ * Later saves of a vanished note go on in its copy, while the text there is what the app last put
+ * in it. Null when it isn't: the user wrote in the copy, shared it with a team or deleted it.
+ */
+async function saveToCopy(
+  copyId: number,
+  { noteId, updates }: PendingNoteWrite
+): Promise<boolean | null> {
+  const api = window.electronAPI;
+  const row = await api.getNote(copyId).catch(() => undefined);
+  if (row === undefined) return false;
+  if (!row || row.deleted_at) return null;
+  if (getSpacesValue().find((space) => space.id === row.space_id)?.kind === "team") return null;
+  const lastStored = () => {
+    const copy = editCopies.get(noteId);
+    return copy?.note.id === copyId ? copy.stored : {};
+  };
+  const stored = lastStored();
+  const theirs = TEXT_FIELDS.filter(
+    (field) =>
+      field in updates &&
+      !sameText(row[field], stored[field]) &&
+      !sameText(row[field], updates[field])
+  );
+  if (theirs.some((field) => field !== "title")) return null;
+  // A copy the user renamed keeps its name.
+  const { title, ...text } = updates;
+  const write = theirs.includes("title") ? text : updates;
+  if (Object.keys(write).length === 0) return true;
+  const result = await api.updateNote(copyId, write).catch(() => null);
+  if (!result?.success) return false;
+  const { clear_fields: _clears, ...saved } = write;
+  editCopies.set(noteId, { note: result.note ?? row, stored: { ...lastStored(), ...saved } });
+  return true;
 }
 
 interface PersonalNotesViewProps {
@@ -231,7 +312,7 @@ export default function PersonalNotesView({
   const [isSaving, setIsSaving] = useState(false);
   const [draft, setDraftState] = useState<NoteEditorDraft | null>(null);
   const draftRef = useRef<NoteEditorDraft | null>(null);
-  const [managerKind, setManagerKind] = useState<ActionKind | null>(null);
+  const [managerRequest, setManagerRequest] = useState<ActionManagerRequest | null>(null);
   const [showAddNotesDialog, setShowAddNotesDialog] = useState(false);
   const [pendingSummariesByNote, setPendingSummariesByNote] = useState<Record<number, ActionItem>>(
     {}
@@ -267,20 +348,30 @@ export default function PersonalNotesView({
   // The open note's last stored row and the account it was opened under: where a copy goes, and
   // for whom, should the note vanish before a save lands (see rescueLostNoteWrite).
   const openNoteRowRef = useRef<NoteItem | null>(null);
-  const draftOwnerRef = useRef<{ noteId: number; accountId: string | null } | null>(null);
+  // The row its pending edits were typed on, which an update arriving meanwhile doesn't move.
+  const editedNoteRowRef = useRef<NoteItem | null>(null);
+  const draftOwnerRef = useRef<{ noteId: number; guard: NoteWriteGuard } | null>(null);
+  const draftOwnerPromiseRef = useRef<{
+    noteId: number;
+    promise: Promise<NoteWriteGuard | null>;
+  } | null>(null);
   // One copy per vanished note, so its later saves land in that copy.
   const lostNoteCopiesRef = useRef(new Map<number, Promise<NoteItem | null>>());
+  // Serialize rescue attempts per note so concurrent refusals reuse one copy and toast once.
+  const rescueQueueRef = useRef(new Map<number, Promise<boolean>>());
 
-  const captureDraftOwner = useCallback(async (noteId: number): Promise<void> => {
+  const captureDraftOwner = useCallback((noteId: number): Promise<NoteWriteGuard | null> => {
     draftOwnerRef.current = null;
-    try {
-      const guard = await window.electronAPI.getNoteWriteGuard?.();
-      if (guard && draftRef.current?.noteId === noteId) {
-        draftOwnerRef.current = { noteId, accountId: guard.accountId };
-      }
-    } catch {
-      // With no owner, a vanished note's refused save is only logged.
-    }
+    const promise = Promise.resolve(window.electronAPI.getNoteWriteGuard?.())
+      .then((guard) => {
+        if (guard && draftRef.current?.noteId === noteId) {
+          draftOwnerRef.current = { noteId, guard };
+        }
+        return guard ?? null;
+      })
+      .catch(() => null);
+    draftOwnerPromiseRef.current = { noteId, promise };
+    return promise;
   }, []);
 
   const commitDraft = useCallback(
@@ -297,26 +388,77 @@ export default function PersonalNotesView({
   const lostNoteContext = useCallback((noteId: number): LostNoteContext => {
     const draft = draftRef.current?.noteId === noteId ? draftRef.current : null;
     const row = openNoteRowRef.current?.id === noteId ? openNoteRowRef.current : null;
+    const resolvedGuard =
+      draftOwnerRef.current?.noteId === noteId ? draftOwnerRef.current.guard : null;
     return {
       title: draft?.title || row?.title || "",
       spaceId: row?.space_id ?? null,
-      ownerAccountId:
-        draftOwnerRef.current?.noteId === noteId ? draftOwnerRef.current.accountId : undefined,
+      ownerAccountId: resolvedGuard ? resolvedGuard.accountId : undefined,
+      writeGuard: resolvedGuard,
+      ownerPromise:
+        draftOwnerPromiseRef.current?.noteId === noteId
+          ? draftOwnerPromiseRef.current.promise
+          : null,
     };
   }, []);
+
+  const notifyLostNoteCopy = useCallback(
+    (copy: NoteItem, sourceTitle?: string) => {
+      toast({
+        title: t("notes.editor.lostNoteCopy.title"),
+        ...(sourceTitle !== undefined && {
+          description: t("notes.editor.lostNoteCopy.description", {
+            title: sourceTitle || t("notes.list.untitled"),
+          }),
+        }),
+        duration: 10000,
+        actions: [{ label: t("notes.editor.lostNoteCopy.open"), onClick: () => openNote(copy) }],
+      });
+    },
+    [t, toast]
+  );
 
   // A new note in Private holding only the fields the refused save carried: what was typed here
   // since the last save. As when main keeps unsent work from a note that lost its teamspace,
   // nothing else of the note (its transcript, its summary unless that was being saved) leaves
   // it. Made only for the account that opened the note (a refusal also follows an account
   // switch), and refused by main if the account changes on the way.
-  const copyLostNote = useCallback(
-    async (write: PendingNoteWrite, context: LostNoteContext): Promise<NoteItem | null> => {
+  const makeLostNoteCopy = useCallback(
+    async (
+      write: PendingNoteWrite,
+      context: LostNoteContext
+    ): Promise<{ copy: NoteItem | null; abandoned?: boolean }> => {
       const api = window.electronAPI;
       const guard = await api.getNoteWriteGuard?.();
-      if (!guard || context.ownerAccountId === undefined) return null;
-      if (guard.accountId !== context.ownerAccountId) return null;
+      let ownerAccountId = context.ownerAccountId;
+      if (ownerAccountId === undefined && context.ownerPromise) {
+        const captured = await context.ownerPromise;
+        ownerAccountId = captured?.accountId;
+      }
+      if (!guard || ownerAccountId === undefined) return { copy: null, abandoned: true };
+      if (guard.accountId !== ownerAccountId) return { copy: null, abandoned: true };
       const { title = "", content = "", enhanced_content: enhancedContent } = write.updates;
+      // The note's other failed save, or an attempt that got only so far, already made a copy. One
+      // holding other text in these fields has edits of its own.
+      const earlier = editCopies.get(write.noteId);
+      if (
+        earlier &&
+        TEXT_FIELDS.every(
+          (field) =>
+            !(field in write.updates && field in earlier.stored) ||
+            write.updates[field] === earlier.stored[field]
+        )
+      ) {
+        const row = await api.getNote(earlier.note.id).catch(() => undefined);
+        if (row === undefined) return { copy: null };
+        // One the user has since written in or moved is theirs.
+        const untouched =
+          row &&
+          !row.deleted_at &&
+          row.space_id === earlier.note.space_id &&
+          missingFrom(earlier, write.updates).every((field) => !row[field]?.trim());
+        if (untouched) return { copy: await addToCopy(earlier, write.updates) };
+      }
       // Its own Private when it was in one; otherwise main's pick, the active workspace's.
       const source = getSpacesValue().find((space) => space.id === context.spaceId);
       const save = (spaceId: number | null) =>
@@ -324,81 +466,142 @@ export default function PersonalNotesView({
           .saveNote(title, content, "personal", null, null, null, spaceId, null, guard)
           .catch(() => null);
       let saved = source?.kind === "private" ? await save(source.id) : null;
+      if (saved?.code === "AUTH_CONTEXT_CHANGED") return { copy: null, abandoned: true };
       if (!saved?.success) saved = await save(null);
-      if (!saved?.success || !saved.note) return null;
-      if (!enhancedContent?.trim()) return saved.note;
-      const updated = await api
-        .updateNote(saved.note.id, { enhanced_content: enhancedContent })
-        .catch(() => null);
-      return updated?.success && updated.note ? updated.note : saved.note;
+      if (saved?.code === "AUTH_CONTEXT_CHANGED") return { copy: null, abandoned: true };
+      if (!saved?.success || !saved.note) return { copy: null };
+      const copy: EditCopy = {
+        note: saved.note,
+        stored: {
+          ...("title" in write.updates && { title }),
+          ...("content" in write.updates && { content }),
+        },
+      };
+      editCopies.set(write.noteId, copy);
+      // Without its summary the copy lacks some of these edits; a retry adds it.
+      const finalCopy = enhancedContent?.trim() ? await addToCopy(copy, write.updates) : copy.note;
+      return { copy: finalCopy };
     },
     []
+  );
+  const copyLostNote = useCallback(
+    (
+      write: PendingNoteWrite,
+      context: LostNoteContext
+    ): Promise<{ copy: NoteItem | null; abandoned?: boolean }> => {
+      const result = editCopyQueue.then(() => makeLostNoteCopy(write, context));
+      editCopyQueue = result.catch(() => ({ copy: null }));
+      return result;
+    },
+    [makeLostNoteCopy]
   );
 
   // A save refused because its note is gone (deleted on another device, with its folder, or
   // with a teamspace the user lost) would drop what was typed since the last save. Those edits
-  // go to a new note in Private instead, unless the note was deleted here.
+  // go to a new note in Private instead, unless the note was deleted here. False when they are
+  // stored nowhere.
   const rescueLostNoteWrite = useCallback(
-    async (write: PendingNoteWrite, context: LostNoteContext, error?: string): Promise<void> => {
-      const api = window.electronAPI;
-      const row = await api.getNote(write.noteId).catch(() => undefined);
-      if (row === undefined || (row && !row.deleted_at) || wasNoteDeletedHere(write.noteId)) {
-        logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
-        return;
-      }
-      // The note being recorded: the edits join the copy the recording goes on in.
-      const recordingCopyId = await rescueRecordingNote(write.noteId);
-      if (recordingCopyId != null && recordingCopyId !== write.noteId) {
-        const result = await api.updateNote(recordingCopyId, write.updates).catch(() => null);
-        if (!result?.success) {
-          logger.warn("Failed to save edits to a recording's new note", { error }, "notes");
+    (write: PendingNoteWrite, context: LostNoteContext, error?: string): Promise<boolean> => {
+      const previous = rescueQueueRef.current.get(write.noteId) ?? Promise.resolve(true);
+      const runRescue = previous
+        .catch(() => true)
+        .then(async () => {
+          const api = window.electronAPI;
+          const row = await api.getNote(write.noteId).catch(() => undefined);
+          const stillThere = row === undefined || (row && !row.deleted_at);
+          if (stillThere || wasNoteDeletedHere(write.noteId)) {
+            logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
+            return !stillThere;
+          }
+          // The note being recorded: the edits join the copy the recording goes on in.
+          const recordingCopyId = await rescueRecordingNote(write.noteId);
+          if (recordingCopyId != null && recordingCopyId !== write.noteId) {
+            const saved = await saveToCopy(recordingCopyId, write);
+            if (saved === false) {
+              logger.warn("Failed to save edits to a recording's new note", { error }, "notes");
+            }
+            if (saved !== null) return saved;
+          }
+          const copies = lostNoteCopiesRef.current;
+          const earlier = copies.get(write.noteId);
+          const earlierCopy = earlier ? await earlier : null;
+          if (earlierCopy) {
+            const saved = await saveToCopy(earlierCopy.id, write);
+            if (saved === false) {
+              logger.warn("Failed to save edits to a vanished note's copy", { error }, "notes");
+            }
+            if (saved !== null) return saved;
+          }
+          if (!carriesTypedText(write.updates)) {
+            logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
+            return true;
+          }
+          // The first refusal, or the earlier copy failed or is the user's now: this write makes one.
+          const outcome = copyLostNote(write, context);
+          const attempt = outcome.then((res) => res.copy);
+          copies.set(write.noteId, attempt);
+          const { copy, abandoned } = await outcome;
+          if (!copy) {
+            if (copies.get(write.noteId) === attempt) copies.delete(write.noteId);
+            logger.warn(
+              "Could not save a vanished note's edits",
+              { noteId: write.noteId },
+              "notes"
+            );
+            return Boolean(abandoned);
+          }
+          notifyLostNoteCopy(copy, context.title);
+          return true;
+        });
+      rescueQueueRef.current.set(write.noteId, runRescue);
+      void runRescue.finally(() => {
+        if (rescueQueueRef.current.get(write.noteId) === runRescue) {
+          rescueQueueRef.current.delete(write.noteId);
         }
-        return;
-      }
-      const copies = lostNoteCopiesRef.current;
-      const earlier = copies.get(write.noteId);
-      const earlierCopy = earlier ? await earlier : null;
-      if (earlierCopy) {
-        const result = await api.updateNote(earlierCopy.id, write.updates).catch(() => null);
-        if (!result?.success) {
-          logger.warn("Failed to save edits to a vanished note's copy", { error }, "notes");
-        }
-        return;
-      }
-      if (!carriesTypedText(write.updates)) {
-        logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
-        return;
-      }
-      // The first refusal, or the earlier copy failed: this write makes the copy.
-      const attempt = copyLostNote(write, context);
-      copies.set(write.noteId, attempt);
-      const copy = await attempt;
-      if (!copy) {
-        if (copies.get(write.noteId) === attempt) copies.delete(write.noteId);
-        logger.warn("Could not save a vanished note's edits", { noteId: write.noteId }, "notes");
-        return;
-      }
-      toast({
-        title: t("notes.editor.lostNoteCopy.title"),
-        description: t("notes.editor.lostNoteCopy.description", {
-          title: context.title || t("notes.list.untitled"),
-        }),
-        duration: 10000,
-        actions: [{ label: t("notes.editor.lostNoteCopy.open"), onClick: () => openNote(copy) }],
       });
+      return runRescue;
     },
-    [copyLostNote, t, toast]
+    [copyLostNote, notifyLostNoteCopy]
   );
 
   // Sends a save; one refused because its note is gone has its edits rescued.
   const writePendingSave = useCallback(
-    async (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
+    (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
       const context = lostNoteContext(write.noteId);
-      const result = await window.electronAPI.updateNote(write.noteId, write.updates);
-      if (result && !result.success) await rescueLostNoteWrite(write, context, result.error);
-      return result ?? null;
+      const opened = editedNoteRowRef.current;
+      return sendNoteWrite(
+        write,
+        opened?.id === write.noteId ? opened : null,
+        async (current) => {
+          // Posted before the first await so beforeunload still delivers updateNote to main.
+          const updateGuard = context.writeGuard?.accountId
+            ? { ...context.writeGuard, allowTokenRotation: true }
+            : undefined;
+          const result = updateGuard
+            ? await window.electronAPI.updateNote(current.noteId, current.updates, {
+                writeGuard: updateGuard,
+              })
+            : await window.electronAPI.updateNote(current.noteId, current.updates);
+          if (result && !result.success && result.code === "AUTH_CONTEXT_CHANGED") {
+            return { result, kept: true, storedOnNote: false };
+          }
+          const refused = result && !result.success;
+          return {
+            result: result ?? null,
+            kept: !refused || (await rescueLostNoteWrite(current, context, result.error)),
+            storedOnNote: !refused,
+          };
+        },
+        async (current) => {
+          if (!carriesTypedText(current.updates)) return true;
+          const { copy, abandoned } = await copyLostNote(current, context);
+          if (!copy) return Boolean(abandoned);
+          notifyLostNoteCopy(copy);
+          return true;
+        }
+      );
     },
-    [lostNoteContext, rescueLostNoteWrite]
+    [copyLostNote, lostNoteContext, notifyLostNoteCopy, rescueLostNoteWrite]
   );
 
   // Conflict-banner Refresh applies an external cloud copy: a queued
@@ -428,6 +631,8 @@ export default function PersonalNotesView({
     for (const write of collectPendingNoteWrites(document, enhanced)) {
       const result = await window.electronAPI.updateNote(write.noteId, write.updates);
       if (!result?.success) throw new Error(result?.error ?? "Note save failed");
+      recordNoteSaved(write.noteId, write.updates);
+      dropUnsavedNoteWrites(noteId, Object.keys(write.updates));
     }
     // Retire only the saves just written; an edit made meanwhile stays pending.
     if (document && pendingDocumentRef.current === document) {
@@ -438,42 +643,64 @@ export default function PersonalNotesView({
       clearTimeout(enhanced.timer);
       pendingEnhancedRef.current = null;
     }
+    const flushed = await flushNoteWrites(noteId);
+    if (!flushed) throw new Error("Note save failed");
   }, []);
 
-  const takePendingSnapshots = useCallback((): {
-    document: PendingDocumentSnapshot | null;
-    enhanced: PendingEnhancedSnapshot | null;
-  } => {
-    const document = pendingDocumentRef.current;
-    const enhanced = pendingEnhancedRef.current;
+  const takePendingSnapshots = useCallback(
+    (
+      noteId?: number
+    ): {
+      document: PendingDocumentSnapshot | null;
+      enhanced: PendingEnhancedSnapshot | null;
+    } => {
+      const document =
+        noteId == null || pendingDocumentRef.current?.noteId === noteId
+          ? pendingDocumentRef.current
+          : null;
+      const enhanced =
+        noteId == null || pendingEnhancedRef.current?.noteId === noteId
+          ? pendingEnhancedRef.current
+          : null;
 
-    if (document) clearTimeout(document.timer);
-    if (enhanced) clearTimeout(enhanced.timer);
-    pendingDocumentRef.current = null;
-    pendingEnhancedRef.current = null;
+      if (document) {
+        clearTimeout(document.timer);
+        pendingDocumentRef.current = null;
+      }
+      if (enhanced) {
+        clearTimeout(enhanced.timer);
+        pendingEnhancedRef.current = null;
+      }
 
-    return { document, enhanced };
-  }, []);
+      return { document, enhanced };
+    },
+    []
+  );
 
   const persistPendingWrites = useCallback(
-    (writes: PendingNoteWrite[], reason: PendingSaveReason) => {
-      for (const write of writes) {
-        void writePendingSave(write).catch((err: unknown) => {
-          logger.warn(
-            `Failed to flush note before ${reason}`,
-            { error: (err as Error).message },
-            "notes"
-          );
-        });
-      }
+    async (writes: PendingNoteWrite[], reason: PendingSaveReason): Promise<void> => {
+      await Promise.all(
+        writes.map((write) =>
+          writePendingSave(write).catch((err: unknown) => {
+            logger.warn(
+              `Failed to flush note before ${reason}`,
+              { error: (err as Error).message },
+              "notes"
+            );
+          })
+        )
+      );
     },
     [writePendingSave]
   );
 
   const flushPendingSaves = useCallback(
-    (reason: PendingSaveReason) => {
-      const pending = takePendingSnapshots();
-      persistPendingWrites(collectPendingNoteWrites(pending.document, pending.enhanced), reason);
+    (reason: PendingSaveReason, noteId?: number): Promise<void> => {
+      const pending = takePendingSnapshots(noteId);
+      return persistPendingWrites(
+        collectPendingNoteWrites(pending.document, pending.enhanced),
+        reason
+      );
     },
     [persistPendingWrites, takePendingSnapshots]
   );
@@ -481,8 +708,12 @@ export default function PersonalNotesView({
   const transitionToNote = useCallback(
     (nextNote: NoteItem | null, reason: Extract<PendingSaveReason, "switch" | "overview">) => {
       const pending = takePendingSnapshots();
-      const transition = planNoteTransition(nextNote, pending.document, pending.enhanced);
-      persistPendingWrites(transition.writes, reason);
+      const transition = planNoteTransition(
+        nextNote && withUnsavedEdits(nextNote),
+        pending.document,
+        pending.enhanced
+      );
+      void persistPendingWrites(transition.writes, reason);
       commitDraft(transition.nextDraft);
     },
     [commitDraft, persistPendingWrites, takePendingSnapshots]
@@ -506,7 +737,6 @@ export default function PersonalNotesView({
   );
   const isCloudMode = noteFormatting.isCloudMode;
   const effectiveModelId = noteFormatting.modelId;
-  const { isComplete: isOnboardingComplete, complete: completeOnboarding } = useNotesOnboarding();
   const { isSignedIn, user } = useAuth();
   const teamSpacesAvailable = useTeamSpacesCapability(isSignedIn);
   const isTreeLoading = useIsTreeLoading();
@@ -522,6 +752,7 @@ export default function PersonalNotesView({
   const completedDiarization = useMeetingRecordingStore((s) => s.completedDiarization);
   const sessionDiarizationEnabled = useMeetingRecordingStore((s) => s.sessionDiarizationEnabled);
   const sessionExpectedCount = useMeetingRecordingStore((s) => s.sessionExpectedCount);
+  const sessionSharedMic = useMeetingRecordingStore((s) => s.sessionSharedMic);
   const userTouchedStepper = useMeetingRecordingStore((s) => s.userTouchedStepper);
   const liveSpeakerDetectionActive = useMeetingRecordingStore((s) => s.liveSpeakerDetectionActive);
   const meetingRecordingAllowed = useTranscriptionContextAllowed("meeting");
@@ -568,15 +799,10 @@ export default function PersonalNotesView({
 
   // Due once only the notes tree is still loading; the workspace intro waits for it from then on.
   const structureIntroDue =
-    structureIntroPending &&
-    isOnboardingComplete &&
-    isSignedIn &&
-    teamSpacesAvailable &&
-    !isSidePanelLayout;
+    structureIntroPending && isSignedIn && teamSpacesAvailable && !isSidePanelLayout;
   // Arriving via an accepted invitation reopens the structure intro even when
-  // this device has already seen it, and even before notes onboarding is done
-  // (the dialog also renders in the onboarding branch below). It opens once per
-  // invitation, when no side panel is in the way, and holds the gate until then.
+  // this device has already seen it. It opens once per invitation, when no side
+  // panel is in the way, and holds the gate until then.
   const [invitationIntroShownFor, setInvitationIntroShownFor] =
     useState<PersonalNotesViewProps["invitationEntry"]>(null);
   const invitationIntroDue =
@@ -710,6 +936,7 @@ export default function PersonalNotesView({
       transitionToNote(activeNote, "switch");
       // After the transition, which reads the previous note's row for its saves.
       openNoteRowRef.current = activeNote;
+      editedNoteRowRef.current = activeNote;
       return;
     }
 
@@ -717,10 +944,16 @@ export default function PersonalNotesView({
     const hasPendingLocalSave =
       pendingDocumentRef.current?.noteId === activeNote.id ||
       pendingEnhancedRef.current?.noteId === activeNote.id;
-    if (!hasPendingLocalSave) {
+    if (!hasPendingLocalSave && !hasSavingNoteWrite(activeNote.id)) {
       // External update (e.g. AI chat tool) — replace the complete draft only
-      // when it has no local save pending.
+      // when it has no local save pending or in flight.
       commitDraft(draftFromNote(activeNote));
+      if (!hasActiveUnsavedWrites(activeNote.id)) {
+        clearLastSavedNote(activeNote.id);
+      }
+      if (!hasFailedNoteWrite(activeNote.id)) {
+        editedNoteRowRef.current = activeNote;
+      }
     }
   }, [activeNote, commitDraft, transitionToNote]);
 
@@ -738,8 +971,24 @@ export default function PersonalNotesView({
       )
         return;
       commitDraft(draftFromNote(saved));
+      if (!hasActiveUnsavedWrites(noteId)) {
+        clearLastSavedNote(noteId);
+      }
+      if (!hasFailedNoteWrite(noteId) && !hasSavingNoteWrite(noteId)) {
+        editedNoteRowRef.current = saved;
+      }
     },
     [commitDraft]
+  );
+
+  // A note changed elsewhere while its save was failing: the draft takes the newer text, and the
+  // failed edits go to a copy.
+  const resyncDraftAfterFailure = useCallback(
+    (noteId: number) => {
+      const row = openNoteRowRef.current;
+      if (row && hasFailedNoteWrite(noteId)) resyncDraftAfterSave(noteId, row);
+    },
+    [resyncDraftAfterSave]
   );
 
   const scheduleDocumentSave = useCallback(
@@ -767,7 +1016,9 @@ export default function PersonalNotesView({
               updates: documentSaveUpdates(pending),
             });
             if (result?.success) resyncDraftAfterSave(pending.noteId, result.note);
+            else resyncDraftAfterFailure(pending.noteId);
           } catch (err) {
+            resyncDraftAfterFailure(pending.noteId);
             logger.warn("Failed to save note", { error: (err as Error).message }, "notes");
           } finally {
             setIsSaving(false);
@@ -776,7 +1027,7 @@ export default function PersonalNotesView({
       };
       pendingDocumentRef.current = pending;
     },
-    [resyncDraftAfterSave, writePendingSave]
+    [resyncDraftAfterFailure, resyncDraftAfterSave, writePendingSave]
   );
 
   const scheduleEnhancedSave = useCallback(
@@ -799,7 +1050,9 @@ export default function PersonalNotesView({
               updates: enhancedSaveUpdates(pending),
             });
             if (result?.success) resyncDraftAfterSave(pending.noteId, result.note);
+            else resyncDraftAfterFailure(pending.noteId);
           } catch (err) {
+            resyncDraftAfterFailure(pending.noteId);
             logger.warn(
               "Failed to save enhanced note content",
               { error: (err as Error).message },
@@ -812,7 +1065,7 @@ export default function PersonalNotesView({
       };
       pendingEnhancedRef.current = pending;
     },
-    [resyncDraftAfterSave, writePendingSave]
+    [resyncDraftAfterFailure, resyncDraftAfterSave, writePendingSave]
   );
 
   const handleTitleChange = useCallback(
@@ -864,9 +1117,19 @@ export default function PersonalNotesView({
     [commitDraft, scheduleEnhancedSave]
   );
 
+  const flushPendingSavesRef = useRef(flushPendingSaves);
+  flushPendingSavesRef.current = flushPendingSaves;
+
   useEffect(() => {
-    return () => flushPendingSaves("unmount");
-  }, [flushPendingSaves]);
+    return () => void flushPendingSavesRef.current("unmount");
+  }, []);
+
+  useEffect(() => {
+    setNoteEditorFlush(
+      (noteId, reason) => void flushPendingSavesRef.current(reason ?? "quit", noteId)
+    );
+    return () => setNoteEditorFlush(null);
+  }, []);
 
   const { createNote, createNoteIn } = useCreateNote(canAutoStartMeeting);
 
@@ -877,6 +1140,14 @@ export default function PersonalNotesView({
     loadFolders();
   }, [activeFolderId]);
 
+  const discardNoteEdits = useCallback(
+    (noteId: number) => {
+      cancelPendingSaves(noteId);
+      dropUnsavedNoteWrites(noteId);
+    },
+    [cancelPendingSaves]
+  );
+
   const handleDelete = useCallback(
     async (id: number) => {
       handleClearPendingSummary(id);
@@ -884,13 +1155,22 @@ export default function PersonalNotesView({
         cancelPendingSaves(id);
       }
       // Deleting the note being recorded deletes its transcript too, rather than saving it
-      // to a copy as a delete made elsewhere would.
-      const unmark = markRecordingNoteDeletedByUser(id);
+      // to a copy as a delete made elsewhere would. Mark deletedHere before IPC so an in-flight
+      // save rejected before main's setImmediate broadcast cannot resurrect the note.
+      const unmarkRecording = markRecordingNoteDeletedByUser(id);
+      const unmarkNote = markNoteDeletedHere(id);
       try {
         const result = await window.electronAPI.deleteNote(id);
-        if (!result?.success) unmark();
+        if (result?.success) {
+          dropUnsavedNoteWrites(id);
+          notifyLocalNoteDeleted(id);
+        } else {
+          unmarkRecording();
+          unmarkNote();
+        }
       } catch (error) {
-        unmark();
+        unmarkRecording();
+        unmarkNote();
         throw error;
       }
     },
@@ -1260,18 +1540,6 @@ export default function PersonalNotesView({
     viewNoteId,
   ]);
 
-  if (!isOnboardingComplete) {
-    return (
-      <>
-        <NotesOnboarding onComplete={completeOnboarding} />
-        <NotesStructureIntroDialog
-          open={showStructureIntro}
-          onOpenChange={handleStructureIntroOpenChange}
-        />
-      </>
-    );
-  }
-
   return (
     <div className="flex h-full">
       <div
@@ -1295,7 +1563,7 @@ export default function PersonalNotesView({
           />
           <div className="px-2 pt-2 pb-1 shrink-0 space-y-0.5">
             <button
-              onClick={() => setManagerKind("template")}
+              onClick={() => setManagerRequest({ kind: "template" })}
               className={cn(
                 "flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-xs",
                 "text-primary/85 hover:text-primary hover:bg-text-primary/5",
@@ -1323,60 +1591,54 @@ export default function PersonalNotesView({
         {viewNoteId != null ? (
           <DeviceNoteView id={viewNoteId} />
         ) : editorNote ? (
-          <>
-            <NoteEditor
-              key={editorNote.id}
-              note={editorNote}
-              onTitleChange={handleTitleChange}
-              onContentChange={handleContentChange}
-              isSaving={isSaving}
-              isRecording={isActiveNoteRecording}
-              isProcessing={isActiveNoteStopping}
-              recordingAllowed={meetingRecordingAllowed}
-              onStartRecording={startRecording}
-              onStopRecording={stopRecording}
-              onExportNote={handleExportNote}
-              onExportTranscript={handleExportTranscript}
-              enhancement={
-                editorEnhancedContent
-                  ? {
-                      content: editorEnhancedContent,
-                      isStale: isEnhancementStale,
-                      onChange: handleEnhancedContentChange,
-                    }
-                  : undefined
-              }
-              onLiveSpeakerLock={lockSpeaker}
-              onLiveSegmentLock={lockSegmentSpeaker}
-              sessionDiarizationEnabled={sessionDiarizationEnabled}
-              sessionExpectedCount={sessionExpectedCount}
-              userTouchedStepper={userTouchedStepper}
-              liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-              onSetSessionDiarizationEnabled={setSessionDiarizationEnabled}
-              onSetSessionExpectedCount={setSessionExpectedCount}
-              folderName={activeFolderName}
-              linkedEvent={linkedEvent}
-              folders={editorFolders}
-              onMoveToFolder={handleMoveToFolder}
-              onCreateFolderAndMove={handleCreateFolderAndMove}
-              onCancelPendingSaves={cancelPendingSaves}
-              onFlushPendingSaves={savePendingNow}
-              actionProcessingState={actionProcessingState}
-              actionName={actionName}
-              actionProgress={actionProgress}
-              onCancelAction={cancelAction}
-              onRunNoteAction={runNoteAction}
-              onManageActions={setManagerKind}
-              pendingSummaryAction={pendingSummariesByNote[editorNote.id] ?? null}
-              onQueuePendingSummary={handleQueuePendingSummary}
-              onClearPendingSummary={handleClearPendingSummary}
-            />
-            <ActionManagerDialog
-              open={managerKind !== null}
-              onOpenChange={(open) => !open && setManagerKind(null)}
-              initialKind={managerKind ?? "template"}
-            />
-          </>
+          <NoteEditor
+            key={editorNote.id}
+            note={editorNote}
+            onTitleChange={handleTitleChange}
+            onContentChange={handleContentChange}
+            isSaving={isSaving}
+            isRecording={isActiveNoteRecording}
+            isProcessing={isActiveNoteStopping}
+            recordingAllowed={meetingRecordingAllowed}
+            onStartRecording={startRecording}
+            onStopRecording={stopRecording}
+            onExportNote={handleExportNote}
+            onExportTranscript={handleExportTranscript}
+            enhancement={
+              editorEnhancedContent
+                ? {
+                    content: editorEnhancedContent,
+                    isStale: isEnhancementStale,
+                    onChange: handleEnhancedContentChange,
+                  }
+                : undefined
+            }
+            onLiveSpeakerLock={lockSpeaker}
+            onLiveSegmentLock={lockSegmentSpeaker}
+            sessionDiarizationEnabled={sessionDiarizationEnabled}
+            sessionExpectedCount={sessionExpectedCount}
+            sessionSharedMic={sessionSharedMic}
+            userTouchedStepper={userTouchedStepper}
+            liveSpeakerDetectionActive={liveSpeakerDetectionActive}
+            onSetSessionSharedMic={setSessionSharedMic}
+            onSetSessionExpectedCount={setSessionExpectedCount}
+            folderName={activeFolderName}
+            linkedEvent={linkedEvent}
+            folders={editorFolders}
+            onMoveToFolder={handleMoveToFolder}
+            onCreateFolderAndMove={handleCreateFolderAndMove}
+            onCancelPendingSaves={discardNoteEdits}
+            onFlushPendingSaves={savePendingNow}
+            actionProcessingState={actionProcessingState}
+            actionName={actionName}
+            actionProgress={actionProgress}
+            onCancelAction={cancelAction}
+            onRunNoteAction={runNoteAction}
+            onManageActions={(kind) => setManagerRequest({ kind })}
+            pendingSummaryAction={pendingSummariesByNote[editorNote.id] ?? null}
+            onQueuePendingSummary={handleQueuePendingSummary}
+            onClearPendingSummary={handleClearPendingSummary}
+          />
         ) : activeContext && overviewSpace ? (
           <ContainerOverview
             key={
@@ -1389,6 +1651,7 @@ export default function PersonalNotesView({
             onOpenNote={setActiveNoteId}
             onNewNote={createNote}
             onAddExisting={activeFolderId != null ? () => setShowAddNotesDialog(true) : undefined}
+            onOpenActionManager={setManagerRequest}
           />
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center -mt-6">
@@ -1538,6 +1801,14 @@ export default function PersonalNotesView({
           onNotesAdded={handleNotesAdded}
         />
       )}
+
+      <ActionManagerDialog
+        open={managerRequest !== null}
+        onOpenChange={(open) => !open && setManagerRequest(null)}
+        initialKind={managerRequest?.kind ?? "template"}
+        initialActionId={managerRequest?.actionId ?? null}
+        initialCreate={managerRequest?.create ?? false}
+      />
 
       <NotesStructureIntroDialog
         open={showStructureIntro}

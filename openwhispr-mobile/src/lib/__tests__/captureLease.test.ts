@@ -1,4 +1,9 @@
-import { acquireCaptureLease, isCaptureLeaseHeld, releaseCaptureLease } from '../captureLease';
+import {
+  acquireCaptureLease,
+  isCaptureLeaseHeld,
+  isDictationLeaseHeld,
+  releaseCaptureLease,
+} from '../captureLease';
 import { AppGroupStorage } from '../../../modules/app-group-storage/src';
 import { Sentry } from '@/lib/sentry';
 
@@ -56,6 +61,9 @@ describe('captureLease', () => {
     afterEach(() => {
       releaseCaptureLease('meeting-cloud');
       releaseCaptureLease('meeting-local');
+      releaseCaptureLease('in-app-dictation');
+      releaseCaptureLease('in-app-dictation:1');
+      releaseCaptureLease('in-app-dictation:2');
     });
 
     it('is held from a successful acquire until that owner releases', async () => {
@@ -90,6 +98,28 @@ describe('captureLease', () => {
       releaseCaptureLease('meeting-cloud');
 
       expect(isCaptureLeaseHeld()).toBe(false);
+    });
+
+    it('parks the native warm mic for per-instance in-app dictation without marking a meeting as active', async () => {
+      (AppGroupStorage.acquireCaptureLease as jest.Mock).mockResolvedValue(undefined);
+
+      await acquireCaptureLease('in-app-dictation:1');
+      await acquireCaptureLease('in-app-dictation:2');
+      expect(AppGroupStorage.acquireCaptureLease).toHaveBeenCalledWith('in-app-dictation:1');
+      expect(AppGroupStorage.acquireCaptureLease).toHaveBeenCalledWith('in-app-dictation:2');
+      expect(isCaptureLeaseHeld()).toBe(false);
+      expect(isDictationLeaseHeld()).toBe(true);
+
+      releaseCaptureLease('in-app-dictation:2');
+      expect(isDictationLeaseHeld()).toBe(true);
+
+      await acquireCaptureLease('meeting-local');
+      expect(isCaptureLeaseHeld()).toBe(true);
+
+      releaseCaptureLease('in-app-dictation:1');
+      expect(AppGroupStorage.releaseCaptureLease).toHaveBeenCalledWith('in-app-dictation:1');
+      expect(isDictationLeaseHeld()).toBe(false);
+      expect(isCaptureLeaseHeld()).toBe(true);
     });
   });
 });

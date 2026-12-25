@@ -18,8 +18,55 @@ interface PromptRoute {
   endpoint: string;
 }
 
+const matchesHost = (endpoint: string, host: string, includeSubdomains = false): boolean => {
+  try {
+    const actual = new URL(endpoint).hostname.toLowerCase();
+    return actual === host || (includeSubdomains && actual.endsWith(`.${host}`));
+  } catch {
+    return false;
+  }
+};
+
 const isGroqRoute = (route: PromptRoute): boolean =>
-  route.providerId === 'groq' || new URL(route.endpoint).hostname === 'api.groq.com';
+  route.providerId === 'groq' || matchesHost(route.endpoint, 'api.groq.com');
+
+const isOpenRouterRoute = (route: PromptRoute): boolean =>
+  route.providerId === 'openrouter' || matchesHost(route.endpoint, 'openrouter.ai', true);
+
+// Transducer/CTC Parakeet models (TDT, TDT-CTC, CTC, RNNT) cannot take a text
+// prompt or hotwords; servers such as vLLM's Parakeet plugin reject `prompt`
+// with HTTP 400.
+const PARAKEET_MODEL_RE = /(?:^|[-_.:\s@])parakeet(?:$|[-_.:\s@])/i;
+
+export function isParakeetModel(modelId: string | null | undefined): boolean {
+  if (typeof modelId !== 'string') return false;
+  const basename =
+    modelId
+      .trim()
+      .replace(/[/\\]+$/, '')
+      .split(/[/\\]/)
+      .at(-1) ?? '';
+  return PARAKEET_MODEL_RE.test(basename);
+}
+
+// Matches 400/422 error bodies where a custom/self-hosted STT server explicitly
+// rejects the `prompt` field. Kept in lockstep with
+// ProviderRequestTransport.swift's unsupportedPromptErrorRegex so native iOS
+// transport can classify while keeping raw error bodies redacted.
+export const UNSUPPORTED_PROMPT_ERROR_RE =
+  /\bprompts?\b(?:[^,{};.]|\.(?!\s)){0,40}\b(?:(?:not|(?:is|are)n't)\s+(?:a\s+)?(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|forbidden)\b|\b(?:does\s+not|do\s+not|doesn't|don't)\s+(?:take|accept|support|allow)\s+(?:(?:a|an|the|any)\s+)?(?:(?:text|initial|transcription|input|custom)\s+)?(?:hotwords\s+or\s+)?['"]?prompts?\b|\bprompts?\b["'`]?\s*(?::|is|was)\s*(?:an?\s+)?(?:unknown|unexpected|invalid\s+(?:field|parameter|argument|keyword))\b(?!\s+(?:error|end)\b)|\b(?:unsupported|unknown|unexpected|unrecognized):?\s+["'`]?prompts?\b|\b(?:extra_forbidden|(?:unsupported|unknown|unexpected|unrecognized|forbidden|extra)(?:[\s_]+(?:form|multipart|body|request|transcription|keyword))?[\s_]+(?:field|parameter|param|argument|option|input|key|name)s?)\b(?:[^,{};.]|\.(?!\s)){0,45}(?:\{['"])?\bprompts?\b|\bprompt["']?\s*\]?\s*,\s*["']?msg["']?\s*:\s*["'][^"{};.]{0,40}not\s+permitted\b|\b(?:extra_forbidden|extra\s+(?:fields|inputs)\s+(?:are\s+)?not\s+permitted)["']?\s*,\s*["']?loc["']?\s*:\s*\[[^\]]{0,30}["']prompt["']|\b(?:unsupported|unknown|unexpected|unrecognized|forbidden)(?:[\s_]+(?:form|request|keyword))?[\s_]+(?:field|parameter|param|argument|input|key)s?["']?\s*,\s*["']?(?:param|field)["']?\s*:\s*["'](?:body\.)?prompt["']/i;
+
+export function isUnsupportedPromptError(status: number, body: string): boolean {
+  return (status === 400 || status === 422) && UNSUPPORTED_PROMPT_ERROR_RE.test(body);
+}
+
+// OpenRouter drops `prompt` on multipart /audio/transcriptions, and Parakeet
+// models do not accept text prompts at all.
+export function dictionaryReachesTranscriptionModel(
+  input: PromptRoute & { modelId: string },
+): boolean {
+  return !isOpenRouterRoute(input) && !isParakeetModel(input.modelId);
+}
 
 const charLength = (str: string): number => str.length;
 
@@ -162,6 +209,17 @@ export function promptLimitKeepingPersonal(tiers: string[][], maxChars: number):
 export function cloudDictationPrompt(tiers: string[][]): string {
   return formatDictionaryPrompt(tiers, promptLimitKeepingPersonal(tiers, GROQ_PROMPT_BYTES), {
     sharedChars: sharedDictionaryPromptChars(GROQ_PROMPT_BYTES),
+    sharedWords: MAX_SHARED_KEYTERMS,
+    totalTerms: PROMPT_HEAD_TERMS,
+  });
+}
+
+// The initial prompt on-device Whisper gets for these tiers (dictation and meetings; Parakeet
+// has no prompt input). Shared words fill at most the decoder window, within the same caps as
+// OpenWhispr Cloud (as on desktop); personal words are never cut.
+export function localWhisperPrompt(tiers: string[][]): string {
+  return formatDictionaryPrompt(tiers, promptLimitKeepingPersonal(tiers, WHISPER_PROMPT_CHARS), {
+    sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS),
     sharedWords: MAX_SHARED_KEYTERMS,
     totalTerms: PROMPT_HEAD_TERMS,
   });

@@ -25,6 +25,9 @@ struct TypingSettings: Equatable {
   /// Set in the app's Keyboard settings, not the keyboard's menu. Off: the bar never shows, so the dictation pill keeps its
   /// place. Corrections still apply at the word boundary, and backspace still takes them back.
   var suggestionsEnabled = true
+  /// Set in the app's Keyboard settings, not the keyboard's menu. On: moves the dictation pill
+  /// to the left edge and puts the assistant and options buttons on the right side.
+  var leftHandedMode = false
   /// False when the user types in a language the keyboard has no word list for: no
   /// suggestions, corrections, swipe or smart targets, which would all pull towards another
   /// language's words. The keys, haptics and trackpad stay.
@@ -47,6 +50,8 @@ struct TypingSettings: Equatable {
   static let autocorrectKey = "keyboard_autocorrect_enabled"
   /// Written by the app only (src/lib/keyboardTypingSync.ts).
   static let suggestionsKey = "keyboard_suggestions_enabled"
+  /// Written by the app only (src/lib/keyboardTypingSync.ts).
+  static let leftHandedModeKey = "keyboard_left_handed_mode"
   /// Milliseconds since 1970, set by the app's "Clear learned words"; the keyboard drops
   /// what it learned before then.
   static let learnedWordsClearedAtKey = "keyboard_learned_words_cleared_at_ms"
@@ -86,6 +91,7 @@ struct TypingSettings: Equatable {
     smartTargetsEnabled = defaults?.string(forKey: TypingSettings.smartTargetsKey) != "0"
     autocorrectEnabled = defaults?.string(forKey: TypingSettings.autocorrectKey) != "0"
     suggestionsEnabled = defaults?.string(forKey: TypingSettings.suggestionsKey) != "0"
+    leftHandedMode = defaults?.string(forKey: TypingSettings.leftHandedModeKey) == "1"
   }
 
   /// Records a language picked in the keyboard. The layout follows the language only when

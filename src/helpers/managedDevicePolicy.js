@@ -9,8 +9,19 @@ const { registryData } = require("../models/registryData.js");
 const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const execute = promisify(execFile);
-const DEVICE_KEYS = ["Policy", "RequireSignIn", "AuditLogPath", "DisableMeetingRecording"];
-const BOOLEAN_DEVICE_KEYS = ["RequireSignIn", "DisableMeetingRecording"];
+const DEVICE_KEYS = [
+  "Policy",
+  "RequireSignIn",
+  "AuditLogPath",
+  "WipeLocalDataOnLaunch",
+  "WipeLocalDataIncludesModels",
+  "DisableMeetingRecording",
+];
+const BOOLEAN_DEVICE_KEYS = [
+  "RequireSignIn",
+  "WipeLocalDataIncludesModels",
+  "DisableMeetingRecording",
+];
 const MAX_POLICY_BYTES = 1024 * 1024;
 const MODES = ["openwhispr", "providers", "local", "self-hosted", "enterprise"];
 const FOCUS_REFRESH_THROTTLE_MS = 30 * 1000;
@@ -92,21 +103,26 @@ function normalizeDeviceValues(input) {
   const values = Object.fromEntries(
     DEVICE_KEYS.filter((key) => Object.hasOwn(input, key)).map((key) => [key, input[key]])
   );
-  if (
-    Object.keys(values).length === 0 ||
-    (Object.keys(values).length === 1 && values.DisableMeetingRecording === false)
-  ) {
-    return ABSENT_SNAPSHOT;
+  // A blank token asks for no wipe: clearing the value is how IT may retire one.
+  if (typeof values.WipeLocalDataOnLaunch === "string" && !values.WipeLocalDataOnLaunch.trim()) {
+    delete values.WipeLocalDataOnLaunch;
+  }
+  const isInertKey = (key) =>
+    (key === "DisableMeetingRecording" && values[key] === false) ||
+    (key === "WipeLocalDataIncludesModels" && typeof values[key] === "boolean");
+  if (Object.keys(values).every(isInertKey)) {
+    return values.WipeLocalDataIncludesModels === true
+      ? { ...ABSENT_SNAPSHOT, wipeLocalDataIncludesModels: true }
+      : ABSENT_SNAPSHOT;
   }
   for (const key of BOOLEAN_DEVICE_KEYS) {
     if (values[key] !== undefined && typeof values[key] !== "boolean")
       throw new Error("Invalid device boolean");
   }
-  if (
-    values.AuditLogPath !== undefined &&
-    (typeof values.AuditLogPath !== "string" || !values.AuditLogPath.trim())
-  )
-    throw new Error("Invalid device string");
+  for (const key of ["AuditLogPath", "WipeLocalDataOnLaunch"]) {
+    if (values[key] !== undefined && (typeof values[key] !== "string" || !values[key].trim()))
+      throw new Error("Invalid device string");
+  }
   const hasPolicy = Object.hasOwn(values, "Policy");
   let policy = defaultDevicePolicy();
   if (hasPolicy) {
@@ -130,7 +146,22 @@ function normalizeDeviceValues(input) {
     localOnly: values.RequireSignIn === false,
     // Where the meeting audit log is written (meetingAuditLog.js).
     auditLogPath: values.AuditLogPath ?? null,
+    // Offboarding wipe token and whether to delete models (localDataWipe.js).
+    wipeLocalDataOnLaunch: values.WipeLocalDataOnLaunch ?? null,
+    wipeLocalDataIncludesModels: values.WipeLocalDataIncludesModels ?? false,
   };
+}
+
+function deviceSnapshot(values) {
+  try {
+    return normalizeDeviceValues(values);
+  } catch {
+    // The refusals an invalid policy causes still go to IT's audit folder.
+    const auditLogPath = values?.AuditLogPath;
+    return typeof auditLogPath === "string" && auditLogPath.trim()
+      ? { ...INVALID_SNAPSHOT, auditLogPath }
+      : INVALID_SNAPSHOT;
+  }
 }
 
 async function readTrustedJson(filePath, { fileSystem = fs.promises, ownerId = 0 } = {}) {
@@ -457,15 +488,7 @@ function createManagedDevicePolicy({
       );
       return ABSENT_SNAPSHOT;
     }
-    try {
-      return normalizeDeviceValues(values);
-    } catch {
-      // The refusals an invalid policy causes still go to IT's audit folder.
-      const auditLogPath = values?.AuditLogPath;
-      return typeof auditLogPath === "string" && auditLogPath.trim()
-        ? { ...INVALID_SNAPSHOT, auditLogPath }
-        : INVALID_SNAPSHOT;
-    }
+    return deviceSnapshot(values);
   }
   function refresh() {
     reading ??= (async () => {
@@ -523,6 +546,7 @@ function createManagedDevicePolicy({
 module.exports = {
   createManagedDevicePolicy,
   defaultDevicePolicy,
+  deviceSnapshot,
   hasPolicyEvidence,
   normalizeDeviceValues,
   readDeviceValues,

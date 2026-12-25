@@ -92,6 +92,8 @@ test("open-settings-section opens agent and provider error destinations only", a
   const open = handlers.get("open-settings-section");
   for (const section of [
     "llms",
+    "dictationCleanup",
+    "transforms",
     "speechToText",
     "noteFormatting",
     "privacyData",

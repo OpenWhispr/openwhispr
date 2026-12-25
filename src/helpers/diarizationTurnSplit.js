@@ -50,7 +50,7 @@ function resolveSpanTimingSeconds(timing, segStart, segEnd) {
       ? Number(timing.endOffsetMs) / 1000
       : null;
 
-  if (!hasExplicitSeconds && hasOffsetMs && segStart > 0.5) {
+  if (!hasExplicitSeconds && hasOffsetMs && Math.abs(segStart) > 0.5) {
     const turnDuration = segEnd - segStart;
     const rawStart = start ?? 0;
     const rawEnd = end ?? turnDuration;
@@ -218,13 +218,13 @@ function pickSpeakerForWindow(start, end, turns, maxNearestDistance) {
 function splitMultiSpeakerTurn(
   segment,
   diarizationSegments,
-  { segStart, segEnd, speakerMap, maxNearestDistance }
+  { segStart, segEnd, speakerMap, maxNearestDistance, diarizationStartSec = 0 }
 ) {
   if (!segment?.text || isSpeakerLocked(segment)) return null;
   if (
     !Number.isFinite(segStart) ||
     !Number.isFinite(segEnd) ||
-    segEnd <= 0 ||
+    segEnd <= diarizationStartSec ||
     segEnd - segStart < MIN_TURN_DURATION_TO_SPLIT_SECONDS
   ) {
     return null;

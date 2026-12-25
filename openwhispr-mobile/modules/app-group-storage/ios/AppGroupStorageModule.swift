@@ -143,6 +143,7 @@ public class AppGroupStorageModule: Module {
 
     Constant("supportsKeyboardDirectPauseAudio") { true }
     Constant("supportsKeyboardAppleCleanup") { true }
+    Constant("supportsKeyboardLeftHandedMode") { true }
 
     Events(
       "onRecordingStopped",
@@ -274,6 +275,21 @@ public class AppGroupStorageModule: Module {
       // already configured as keyboards.
       let modes = UITextInputMode.activeInputModes
       return modes.compactMap { $0.primaryLanguage }
+    }
+
+    // Checks iOS's AppleKeyboards list for THIS build's exact keyboard extension
+    // bundle identifier (e.g. com.gizmolabs.openwhispr.keyboard or .preview.keyboard),
+    // avoiding false positives from other multilingual ("mul") keyboards such as
+    // Wispr Flow, Raycast, Function, or another OpenWhispr build on the same device.
+    // Returns nil when AppleKeyboards is unavailable so JS can fall back to activeInputModes.
+    Function("isKeyboardExtensionEnabled") { () -> Bool? in
+      CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+      let keyboardBundleId = "\(self.appBundleId).keyboard"
+      guard let rawKeyboards = UserDefaults.standard.array(forKey: "AppleKeyboards") else {
+        return nil
+      }
+      let keyboards = rawKeyboards.compactMap { $0 as? String }
+      return keyboards.contains(keyboardBundleId)
     }
 
     AsyncFunction("returnToPreviousApp") { (promise: Promise) in

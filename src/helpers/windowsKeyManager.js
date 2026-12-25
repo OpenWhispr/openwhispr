@@ -29,6 +29,7 @@ class WindowsKeyManager extends EventEmitter {
     this.hasReportedUnavailable = false;
     this.startupFailed = false;
     this.listeners = new Map(); // key string -> child process
+    this._lastEscapeEmitAt = 0;
   }
 
   /**
@@ -181,6 +182,15 @@ class WindowsKeyManager extends EventEmitter {
 
     if (line === "KEY_UP") {
       this.emit("key-up", key);
+      return;
+    }
+
+    if (line === "ESCAPE_DOWN") {
+      const now = Date.now();
+      if (now - this._lastEscapeEmitAt >= 120) {
+        this._lastEscapeEmitAt = now;
+        this.emit("escape-down", key);
+      }
       return;
     }
 

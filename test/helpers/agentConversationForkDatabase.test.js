@@ -378,6 +378,7 @@ test("updating a message replaces its content and metadata in place", (t) => {
 test("the fork columns migrate idempotently on an existing database", (t) => {
   const db = createDb(t);
   if (!db) return;
+  db.db.close();
   db.initDatabase();
   const columns = db.db
     .prepare("PRAGMA table_info(agent_conversations)")

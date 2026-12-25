@@ -198,6 +198,19 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.equal(upgradePrompts, 1);
   assert.equal(modal.navigation.getState().section, null, "the limit dialog closes Settings");
 
+  // dictionary, snippets, and transforms route to openVocabulary and close Settings.
+  const openedVocabulary = [];
+  modal.navigation.setState({ openVocabulary: (view) => openedVocabulary.push(view) });
+  for (const [offset, section] of ["dictionary", "snippets", "transforms"].entries()) {
+    await React.act(async () => openSettings("llms"));
+    await React.act(async () => {
+      showSettingsFromMain({ hostId: readyHost, requestId: 101 + offset, section });
+      await flush();
+    });
+    assert.equal(modal.navigation.getState().section, null, `${section} route closes Settings`);
+  }
+  assert.deepEqual(openedVocabulary, ["dictionary", "snippets", "transforms"]);
+
   await React.act(async () => openSettings("help"));
   assert.equal(modal.navigation.getState().section, "help");
   await React.act(async () => openSettings("toneStyle"));
@@ -258,7 +271,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.equal(stores.at(-1).getState().section, "account");
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 6, 7, 10]
+    [2, 3, 4, 5, 6, 7, 101, 102, 103, 10]
   );
   const queuedHostId = readyLog.find((entry) => entry.value).id;
   await React.act(async () => root.render(null));
@@ -271,7 +284,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   root = null;
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 6, 7, 10]
+    [2, 3, 4, 5, 6, 7, 101, 102, 103, 10]
   );
 });
 

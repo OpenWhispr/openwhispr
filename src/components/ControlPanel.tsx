@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useEffect, useRef, useCallback } from "react";
+import React, { Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
@@ -16,6 +16,7 @@ import { useDialogs } from "../hooks/useDialogs";
 import { useSignOut } from "../hooks/useSignOut";
 import { useHotkey } from "../hooks/useHotkey";
 import { useToast } from "./ui/useToast";
+import { useHasOpenDialog } from "./ui/useDismissGuard";
 import { useUpdater } from "../hooks/useUpdater";
 import { updatePolicyMessageKey } from "../utils/updatePolicyMessage";
 import { recordingRecorderName } from "../utils/noteRecorder";
@@ -34,7 +35,12 @@ import {
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
 import { clearInsightsCache } from "../lib/insightsCache";
-import { getSettings, useSettingsStore } from "../stores/settingsStore";
+import {
+  getEffectiveCleanupModel,
+  getSettings,
+  isCloudCleanupMode,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import {
   startNewChat,
   subscribeChatAccountScope,
@@ -48,13 +54,21 @@ import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
 import {
+  getDictionaryHintWords,
   getEffectiveDictionaryWords,
   getKeytermDictionaryWords,
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { resolveEffectiveGeminiMode } from "../utils/gemini";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
+import {
+  applyAppRuleOverrides,
+  findAppRuleById,
+  hasEnabledAppRules,
+  resolveDictationToneStyle,
+} from "../config/toneStyle";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
 import {
@@ -69,6 +83,7 @@ import {
 import {
   allowsPersonalDictationCleanup,
   canUseAssemblyAiRewrite,
+  canUseGeminiSmartCleanup,
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
@@ -87,7 +102,11 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
-import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
+import {
+  useControlPanelNavItems,
+  type ControlPanelView,
+  type VocabularyView,
+} from "./controlPanelNav";
 import {
   DEFAULT_INTEGRATIONS_SECTION,
   type IntegrationsSection,
@@ -128,6 +147,11 @@ import {
   getCleanupLanguageContext,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -150,6 +174,9 @@ import {
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
+import { useFinishSetup } from "../hooks/useFinishSetup";
+import FinishSetupCoachBar from "./finishSetup/FinishSetupCoachBar";
+import type { FinishSetupStepId } from "./finishSetup/finishSetupState";
 
 const platform = getCachedPlatform();
 
@@ -159,8 +186,12 @@ const ReferralModal = React.lazy(() => import("./ReferralModal"));
 const PersonalNotesView = React.lazy(() => import("./notes/PersonalNotesView"));
 const InsightsView = React.lazy(() => import("./InsightsView"));
 const DictionaryView = React.lazy(() => import("./DictionaryView"));
+const SnippetsView = React.lazy(() => import("./SnippetsView"));
+const TransformsView = React.lazy(() => import("./TransformsView"));
+const ToneStyleSection = React.lazy(() => import("./settings/ToneStyleSection"));
 const UploadAudioView = React.lazy(() => import("./notes/UploadAudioView"));
 const IntegrationsView = React.lazy(() => import("./IntegrationsView"));
+const FinishSetupView = React.lazy(() => import("./finishSetup/FinishSetupView"));
 const ChatView = React.lazy(() => import("./chat/ChatView"));
 const CommandSearch = React.lazy(() => import("./CommandSearch"));
 
@@ -188,6 +219,10 @@ export default function ControlPanel({
   const [showSearch, setShowSearch] = useState(false);
   const showDiscarded = useShowDiscarded();
   const [activeView, setActiveView] = useState<ControlPanelView>("home");
+  const mainScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+  }, [activeView]);
   // The chat keeps its turns running behind other views; one that waits on the user marks Chat.
   const chatNeedsAttention = useChatNeedsAttention();
   useModalGate("invitation", invitationToken !== null);
@@ -202,14 +237,164 @@ export default function ControlPanel({
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
-  const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
-    id: number;
-    tab: "dictionary" | "snippets";
-  } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
     setActiveView("integrations");
   }, []);
+  const { toast } = useToast();
+  const { isSignedIn, isOfflineAccount, isLoaded: authLoaded, user } = useAuth();
+  const finishSetupAccountScope = user?.id ?? "guest";
+  const hasOpenDialog = useHasOpenDialog();
+  const finishSetup = useFinishSetup({ pauseAutoRetire: activeView === "finish-setup" });
+  const {
+    setGuidedStepId,
+    markOpened: markFinishSetupOpened,
+    retirePermanently: retireFinishSetup,
+    reopenGuide: reopenFinishSetup,
+    getNextPending: getNextFinishSetupPending,
+  } = finishSetup;
+  const [finishSetupFocusStep, setFinishSetupFocusStep] = useState<FinishSetupStepId | null>(null);
+  const [mutedGuidedStepId, setMutedGuidedStepId] = useState<FinishSetupStepId | null>(null);
+  const clearFinishSetupFocusStep = useCallback(() => setFinishSetupFocusStep(null), []);
+
+  const accountScopeRef = useRef(finishSetupAccountScope);
+  accountScopeRef.current = finishSetupAccountScope;
+  const reopenFinishSetupRef = useRef(reopenFinishSetup);
+  reopenFinishSetupRef.current = reopenFinishSetup;
+
+  useEffect(() => {
+    setMutedGuidedStepId(null);
+  }, [finishSetupAccountScope]);
+
+  useEffect(() => {
+    if (finishSetup.isRetired && activeView === "finish-setup") {
+      setActiveView("home");
+    }
+  }, [finishSetup.isRetired, activeView]);
+
+  useEffect(() => {
+    if (activeView === "finish-setup" && !finishSetup.isRetired && !finishSetup.hasOpened) {
+      markFinishSetupOpened();
+    }
+  }, [activeView, finishSetup.isRetired, finishSetup.hasOpened, markFinishSetupOpened]);
+
+  const handleSelectControlPanelView = useCallback(
+    (nextView: ControlPanelView) => {
+      if (nextView === "finish-setup") {
+        setGuidedStepId(null);
+        setMutedGuidedStepId(null);
+      }
+      setActiveView(nextView);
+    },
+    [setGuidedStepId]
+  );
+
+  const handleNavigateGuidedStep = useCallback(
+    (
+      stepId: FinishSetupStepId,
+      targetView: Exclude<ControlPanelView, "finish-setup">,
+      section?: IntegrationsSection
+    ) => {
+      setMutedGuidedStepId(null);
+      setGuidedStepId(stepId);
+      if (targetView === "integrations" && section) {
+        setIntegrationsSection(section);
+      }
+      setActiveView(targetView);
+    },
+    [setGuidedStepId]
+  );
+
+  const handleReturnToFinishSetup = useCallback(() => {
+    if (finishSetup.guidedStepId) {
+      setFinishSetupFocusStep(finishSetup.guidedStepId);
+    }
+    setGuidedStepId(null);
+    setMutedGuidedStepId(null);
+    setActiveView("finish-setup");
+  }, [finishSetup.guidedStepId, setGuidedStepId]);
+
+  const advanceAfterGuidedStep = useCallback(
+    (completedStepId: FinishSetupStepId | null) => {
+      setGuidedStepId(null);
+      setMutedGuidedStepId(null);
+      const next = completedStepId ? getNextFinishSetupPending(completedStepId) : null;
+      if (next && !finishSetup.isRetired) {
+        setFinishSetupFocusStep(next);
+        setActiveView("finish-setup");
+      } else {
+        if (finishSetup.allResolved) {
+          retireFinishSetup();
+        }
+        setActiveView("home");
+      }
+    },
+    [
+      setGuidedStepId,
+      getNextFinishSetupPending,
+      finishSetup.isRetired,
+      finishSetup.allResolved,
+      retireFinishSetup,
+    ]
+  );
+  const advanceAfterGuidedStepRef = useRef(advanceAfterGuidedStep);
+  advanceAfterGuidedStepRef.current = advanceAfterGuidedStep;
+
+  const handleNextStepFromCoach = useCallback(() => {
+    advanceAfterGuidedStep(finishSetup.guidedStepId);
+  }, [advanceAfterGuidedStep, finishSetup.guidedStepId]);
+
+  const handleHideCoachTip = useCallback(() => {
+    const current = finishSetup.guidedStepId;
+    if (current && finishSetup.statuses[current] !== "done") {
+      setMutedGuidedStepId(current);
+    }
+    setGuidedStepId(null);
+  }, [finishSetup.guidedStepId, finishSetup.statuses, setGuidedStepId]);
+
+  const handleDismissFinishSetup = useCallback(
+    (options?: { undoable?: boolean }) => {
+      const dismissedScope = accountScopeRef.current;
+      setMutedGuidedStepId(null);
+      retireFinishSetup();
+      setActiveView("home");
+      if (options?.undoable) {
+        toast({
+          title: t("finishSetup.dismissedToastTitle"),
+          description: t("finishSetup.dismissedToastDescription"),
+          duration: 6000,
+          actions: [
+            {
+              label: t("finishSetup.undo"),
+              onClick: () => {
+                if (accountScopeRef.current !== dismissedScope) return;
+                reopenFinishSetupRef.current();
+                setActiveView("finish-setup");
+              },
+            },
+          ],
+        });
+      }
+    },
+    [retireFinishSetup, t, toast]
+  );
+
+  const finishSetupSidebarProp = useMemo(
+    () =>
+      finishSetup.isRetired || finishSetup.totalCount === 0
+        ? undefined
+        : {
+            resolvedCount: finishSetup.resolvedCount,
+            totalCount: finishSetup.totalCount,
+            hasOpened: finishSetup.hasOpened,
+          },
+    [
+      finishSetup.isRetired,
+      finishSetup.resolvedCount,
+      finishSetup.totalCount,
+      finishSetup.hasOpened,
+    ]
+  );
   const navItems = useControlPanelNavItems();
   const {
     collapsed: sidebarCollapsed,
@@ -224,6 +409,83 @@ export default function ControlPanel({
   const activeNoteId = useActiveNoteId();
   const isSidePanelLayout =
     isMeetingMode || (isNarrowWindow && activeView === "personal-notes" && activeNoteId != null);
+
+  // Scope the floating Finish Setup coach bar strictly to the guided step's target view/tab.
+  const guidedStepSpec = useMemo(
+    () =>
+      finishSetup.guidedStepId
+        ? (finishSetup.visibleSteps.find((step) => step.id === finishSetup.guidedStepId) ?? null)
+        : null,
+    [finishSetup.guidedStepId, finishSetup.visibleSteps]
+  );
+  const guidedStepOnTargetScreen =
+    Boolean(guidedStepSpec) &&
+    !isSidePanelLayout &&
+    activeView === guidedStepSpec?.targetView &&
+    (!guidedStepSpec?.integrationsSection ||
+      integrationsSection === guidedStepSpec.integrationsSection);
+  const showFinishSetupCoachBar =
+    Boolean(finishSetup.guidedStepId) &&
+    !finishSetup.isRetired &&
+    guidedStepOnTargetScreen &&
+    !hasOpenDialog;
+
+  useEffect(() => {
+    if (finishSetup.guidedStepId && (!guidedStepOnTargetScreen || finishSetup.isRetired)) {
+      setGuidedStepId(null);
+    }
+  }, [finishSetup.guidedStepId, finishSetup.isRetired, guidedStepOnTargetScreen, setGuidedStepId]);
+
+  // If the user hid the floating tip, still confirm completion with a toast once they finish the step on that screen.
+  const mutedStepSpec = useMemo(
+    () =>
+      mutedGuidedStepId
+        ? (finishSetup.visibleSteps.find((step) => step.id === mutedGuidedStepId) ?? null)
+        : null,
+    [mutedGuidedStepId, finishSetup.visibleSteps]
+  );
+  const mutedStepOnTargetScreen =
+    Boolean(mutedStepSpec) &&
+    !isSidePanelLayout &&
+    activeView === mutedStepSpec?.targetView &&
+    (!mutedStepSpec?.integrationsSection ||
+      integrationsSection === mutedStepSpec.integrationsSection);
+
+  useEffect(() => {
+    if (!mutedGuidedStepId) return;
+    if (finishSetup.isRetired || !mutedStepOnTargetScreen) {
+      setMutedGuidedStepId(null);
+      return;
+    }
+    if (finishSetup.statuses[mutedGuidedStepId] === "done") {
+      const completedId = mutedGuidedStepId;
+      const completedScope = accountScopeRef.current;
+      const hasNext = getNextFinishSetupPending(completedId) !== null;
+      setMutedGuidedStepId(null);
+      toast({
+        title: t(`finishSetup.coach.${completedId}.done`),
+        variant: "success",
+        duration: 6000,
+        actions: [
+          {
+            label: hasNext ? t("finishSetup.coach.nextStep") : t("finishSetup.coach.allDone"),
+            onClick: () => {
+              if (accountScopeRef.current !== completedScope) return;
+              advanceAfterGuidedStepRef.current(completedId);
+            },
+          },
+        ],
+      });
+    }
+  }, [
+    mutedGuidedStepId,
+    mutedStepOnTargetScreen,
+    finishSetup.isRetired,
+    finishSetup.statuses,
+    getNextFinishSetupPending,
+    t,
+    toast,
+  ]);
   const recordingNoteId = useMeetingRecordingStore((s) => s.recordingNoteId);
   const recordingFolderId = useMeetingRecordingStore((s) => s.recordingFolderId);
   const [meetingRecordingRequest, setMeetingRecordingRequest] = useState<{
@@ -239,9 +501,7 @@ export default function ControlPanel({
   const [openSkillRequest, setOpenSkillRequest] = useState<SkillOpenRequest | null>(null);
   const updateReadyToastShown = useRef(false);
   const { hotkey } = useHotkey();
-  const { toast } = useToast();
   const useCleanupModel = useSettingsStore((settings) => settings.useCleanupModel);
-  const { isSignedIn, isOfflineAccount, isLoaded: authLoaded, user } = useAuth();
   const canAutoStartMeeting = useMeetingAutoTranscriptionCheck({
     isLoaded: authLoaded,
     isSignedIn,
@@ -361,6 +621,8 @@ export default function ControlPanel({
   }, [createNote]);
   const showDictionary = useCallback(() => {
     settingsNavigation.getState().setSettingsOpen(false);
+    setShowSearch(false);
+    setShowReferrals(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
   const policyActionsAllowed = usePolicyStore((state) => isPolicyActionAllowed(state));
@@ -660,7 +922,7 @@ export default function ControlPanel({
       if (isAccessibilitySkipped()) return;
       const migration = await window.electronAPI?.getPostMigrationState?.();
       if (migration?.justMigrated) return;
-      openSettings("privacyData");
+      openSettings("privacyData", "permissions");
       toast({
         title: t("controlPanel.accessibilityMissing.title"),
         description: t("controlPanel.accessibilityMissing.description"),
@@ -707,21 +969,30 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
-  const openVocabulary = useCallback((tab: "dictionary" | "snippets") => {
-    setVocabularyTabRequest({ id: Date.now(), tab });
-    setActiveView("dictionary");
+  const openVocabulary = useCallback((view: VocabularyView) => {
+    setShowSearch(false);
+    setShowReferrals(false);
+    setActiveView(view);
   }, []);
   // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
   const openUpgradePrompt = useCallback(() => {
     hasShownUpgradePrompt.current = true;
     setShowUpgradePrompt(true);
   }, []);
+  const openExploreGuide = useCallback(() => {
+    settingsNavigation.getState().setSettingsOpen(false);
+    reopenFinishSetup();
+    setGuidedStepId(null);
+    setMutedGuidedStepId(null);
+    setActiveView("finish-setup");
+  }, [settingsNavigation, reopenFinishSetup, setGuidedStepId]);
   useEffect(() => {
     settingsNavigation.setState({
       openTeamspace,
       openIntegrations,
       openVocabulary,
       openUpgradePrompt,
+      openExploreGuide: finishSetup.totalCount > 0 ? openExploreGuide : null,
     });
     return () =>
       settingsNavigation.setState({
@@ -729,8 +1000,17 @@ export default function ControlPanel({
         openIntegrations: null,
         openVocabulary: null,
         openUpgradePrompt: null,
+        openExploreGuide: null,
       });
-  }, [settingsNavigation, openTeamspace, openIntegrations, openVocabulary, openUpgradePrompt]);
+  }, [
+    settingsNavigation,
+    openTeamspace,
+    openIntegrations,
+    openVocabulary,
+    openUpgradePrompt,
+    openExploreGuide,
+    finishSetup.totalCount,
+  ]);
   const openNoteInNotes = useCallback(
     (noteId: number, folderId: number | null, spaceId?: number | null) => {
       if (folderId != null) setActiveFolderId(folderId);
@@ -866,7 +1146,25 @@ export default function ControlPanel({
   const retryTranscription = useCallback(
     async (id: number, options?: { isRecover?: boolean }) => {
       try {
-        const s = getSettings();
+        const savedSettings = getSettings();
+        // The app rule the dictation ran with applies again: its language, style
+        // and translation.
+        const saved = hasEnabledAppRules(savedSettings.appDictationRules)
+          ? await window.electronAPI.getTranscriptionById?.(id)
+          : null;
+        const rule = findAppRuleById(savedSettings.appDictationRules, saved?.app_rule_id);
+        const ruleStopsTranslation = rule?.overrides?.translationTarget === "off";
+        const withRule = (settings: typeof savedSettings) =>
+          applyAppRuleOverrides(
+            settings,
+            rule,
+            saved?.route_kind === "translation" && !rule?.overrides?.translationTarget
+          ).settings;
+        const ruleToneStyle = rule
+          ? resolveDictationToneStyle(savedSettings.toneStyles, null, rule, false)
+          : null;
+        const cleansUp = useCleanupModel && rule?.style.mode !== "raw";
+        const s = withRule(savedSettings);
         const managed = getManagedTranscriptionResolution();
         if (managed?.kind === "error") {
           toast({
@@ -904,13 +1202,20 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
+          geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
+            providerLlmAllowed: canUseGeminiSmartCleanup(),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+            hasAppRuleStyle: Boolean(ruleToneStyle),
+          }),
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
           cohereModel: s.cohereModel,
           whisperModel: s.whisperModel,
           preferredLanguage: s.preferredLanguage,
-          translationSourceLanguage: s.translationSourceLanguage,
+          translationSourceLanguage: ruleStopsTranslation
+            ? s.preferredLanguage
+            : s.translationSourceLanguage,
           keyterms:
             s.cloudTranscriptionProvider === "sarvam"
               ? getEffectiveDictionaryWords(s)
@@ -919,11 +1224,14 @@ export default function ControlPanel({
           remoteTranscriptionType: s.remoteTranscriptionType,
           remoteTranscriptionUrl: s.remoteTranscriptionUrl,
           remoteTranscriptionModel: s.remoteTranscriptionModel,
+          remoteTranscriptionConvertToWav: s.remoteTranscriptionConvertToWav,
+          customTranscriptionConvertToWav: s.customTranscriptionConvertToWav,
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
-          const translationRequested = result.transcription.route_kind === "translation";
-          if (!sameOwner() && (translationRequested || useCleanupModel)) return;
+          const translationRequested =
+            result.transcription.route_kind === "translation" && !ruleStopsTranslation;
+          if (!sameOwner() && (translationRequested || cleansUp)) return;
           const requestedLanguage =
             (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
           const transcriptLanguage =
@@ -955,7 +1263,7 @@ export default function ControlPanel({
                 import("../stores/settingsStore"),
               ]);
               if (!sameOwner()) return;
-              const settings = getEffectiveSettings();
+              const settings = withRule(getEffectiveSettings());
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
@@ -984,7 +1292,12 @@ export default function ControlPanel({
                       agentName,
                       {
                         ...route.cleanupConfig,
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          settings.chineseScriptPreference,
+                          settings.englishVariantPreference
+                        ),
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     );
@@ -1064,7 +1377,7 @@ export default function ControlPanel({
           }
 
           // Apply AI reasoning if enabled
-          if (!handledTranslation && useCleanupModel && sameOwner()) {
+          if (!handledTranslation && cleansUp && sameOwner()) {
             try {
               const [
                 { default: ReasoningService },
@@ -1094,11 +1407,19 @@ export default function ControlPanel({
                   providerCleanupStandsIn(currentSettings, {
                     cleanupReachable: !!model || isCloud,
                     providerLlmAllowed: canUseAssemblyAiRewrite(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
                   })
                     ? result.cleanedText.trim()
                     : "";
+                const geminiSmartStandsIn =
+                  Boolean(result.geminiSmart) &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseGeminiSmartCleanup(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
+                  });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (providerCleanedText || model || isCloud) {
+                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
                   const reasonedText =
                     providerCleanedText ||
                     (await ReasoningService.processText(
@@ -1106,10 +1427,15 @@ export default function ControlPanel({
                       model,
                       getAgentName(),
                       {
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          currentSettings.chineseScriptPreference,
+                          currentSettings.englishVariantPreference
+                        ),
                         disableThinking: currentSettings.cleanupDisableThinking,
                         reasoningEffort: currentSettings.cleanupReasoningEffort,
                         requireCompleteOutput: true,
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     ));
@@ -1146,19 +1472,34 @@ export default function ControlPanel({
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
+            const latestSettings = getSettings();
             const target = resolveChineseScriptTarget(
               outputLanguage,
-              s.chineseScriptPreference,
+              latestSettings.chineseScriptPreference,
               finalTranscription.text
             );
             const scripted =
               finalTranscription.text === scriptHandledText
                 ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
                 : await applyChineseScript(finalTranscription.text, target);
-            if (scripted !== finalTranscription.text) {
+            const englishOutputLanguage = resolveDetectedEnglishOutputLanguage(
+              outputLanguage,
+              result.sttLanguage
+            );
+            const englishTarget = resolveEnglishVariantTarget(
+              englishOutputLanguage,
+              latestSettings.englishVariantPreference,
+              scripted
+            );
+            const normalized = englishTarget
+              ? applyEnglishSpelling(scripted, englishTarget, {
+                  preserveWords: getDictionaryHintWords(latestSettings),
+                })
+              : scripted;
+            if (normalized !== finalTranscription.text) {
               const updated = await window.electronAPI.updateTranscriptionText(
                 id,
-                scripted,
+                normalized,
                 rawText
               );
               if (updated.success && updated.transcription) {
@@ -1400,7 +1741,8 @@ export default function ControlPanel({
           <ControlPanelSidebar
             activeView={activeView}
             chatNeedsAttention={activeView !== "chat" && chatNeedsAttention}
-            onViewChange={setActiveView}
+            onViewChange={handleSelectControlPanelView}
+            finishSetup={finishSetupSidebarProp}
             onOpenSettings={() => openSettings()}
             onOpenHelp={() => openSettings("help")}
             onOpenReferrals={() => setShowReferrals(true)}
@@ -1438,9 +1780,13 @@ export default function ControlPanel({
           />
         </div>
         <main className="flex-1 flex flex-col overflow-hidden p-2">
-          <div className="flex min-h-0 flex-1 flex-col overflow-clip rounded-(--radius-shell) border border-default bg-surface-primary">
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-clip rounded-(--radius-shell) border border-default bg-surface-primary">
             <ControlPanelTopBar
-              title={navItems.find((item) => item.id === activeView)?.label ?? ""}
+              title={
+                activeView === "finish-setup"
+                  ? t("finishSetup.title")
+                  : (navItems.find((item) => item.id === activeView)?.label ?? "")
+              }
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={toggleSidebar}
               onToggleMouseEnter={sidebarCollapsed ? showSidebarPeek : undefined}
@@ -1469,7 +1815,16 @@ export default function ControlPanel({
                 </div>
               }
             />
-            <div className="scrollbar-hidden flex-1 overflow-y-auto">
+            <div
+              ref={mainScrollRef}
+              className={cn(
+                "scrollbar-hidden flex-1 overflow-y-auto",
+                showFinishSetupCoachBar &&
+                  activeView !== "integrations" &&
+                  activeView !== "dictionary" &&
+                  "pb-20"
+              )}
+            >
               {updateRequiredByOrg && (
                 <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
                   <div className="rounded-lg border border-amber bg-amber-surface p-3">
@@ -1586,7 +1941,29 @@ export default function ControlPanel({
                 <Suspense fallback={null}>
                   <DictionaryView
                     onUpgrade={() => openSettings("plansBilling")}
-                    requestedTab={vocabularyTabRequest}
+                    guided={finishSetup.guidedStepId === "dictionary"}
+                  />
+                </Suspense>
+              )}
+              {activeView === "snippets" && (
+                <Suspense fallback={null}>
+                  <SnippetsView guided={finishSetup.guidedStepId === "snippets"} />
+                </Suspense>
+              )}
+              {activeView === "toneStyle" && (
+                <Suspense fallback={null}>
+                  <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5")}>
+                    <ToneStyleSection
+                      onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
+                    />
+                  </div>
+                </Suspense>
+              )}
+              {activeView === "transforms" && (
+                <Suspense fallback={null}>
+                  <TransformsView
+                    onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
+                    guided={finishSetup.guidedStepId === "transforms"}
                   />
                 </Suspense>
               )}
@@ -1612,10 +1989,43 @@ export default function ControlPanel({
                     onStartSkillChat={agentAllowedByPolicy ? startSkillChat : undefined}
                     openSkillRequest={openSkillRequest}
                     onOpenSkillRequestHandled={handleOpenSkillRequestHandled}
+                    guidedSkills={finishSetup.guidedStepId === "skills"}
+                  />
+                </Suspense>
+              )}
+              {activeView === "finish-setup" && !finishSetup.isRetired && (
+                <Suspense fallback={null}>
+                  <FinishSetupView
+                    visibleSteps={finishSetup.visibleSteps}
+                    statuses={finishSetup.statuses}
+                    resolvedCount={finishSetup.resolvedCount}
+                    totalCount={finishSetup.totalCount}
+                    allResolved={finishSetup.allResolved}
+                    screenPermission={finishSetup.screenPermission}
+                    hotkeyModeInfo={finishSetup.hotkeyModeInfo}
+                    initialStepId={finishSetupFocusStep}
+                    onInitialStepHandled={clearFinishSetupFocusStep}
+                    onSkipStep={finishSetup.skipStep}
+                    onDismissGuide={() => handleDismissFinishSetup({ undoable: true })}
+                    onCompleteGuide={() => handleDismissFinishSetup({ undoable: false })}
+                    onNavigateGuidedStep={handleNavigateGuidedStep}
+                    onOpenSettings={openSettings}
                   />
                 </Suspense>
               )}
             </div>
+            {showFinishSetupCoachBar && finishSetup.guidedStepId && (
+              <FinishSetupCoachBar
+                stepId={finishSetup.guidedStepId}
+                isDone={finishSetup.statuses[finishSetup.guidedStepId] === "done"}
+                hasNextStep={finishSetup.getNextPending(finishSetup.guidedStepId) !== null}
+                userName={user?.name}
+                waylandXWaylandOnly={finishSetup.hotkeyModeInfo.waylandXWaylandOnly}
+                onReturnToGuide={handleReturnToFinishSetup}
+                onNextStep={handleNextStepFromCoach}
+                onDismiss={handleHideCoachTip}
+              />
+            )}
           </div>
         </main>
       </div>

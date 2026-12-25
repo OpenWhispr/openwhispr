@@ -120,3 +120,71 @@ test("pressing a toast leaves the dialog open, and pressing anywhere else closes
   await press(container);
   assert.deepEqual(opens, [false]);
 });
+
+test("useHasOpenDialog tracks single and stacked dialogs accurately across mount and unmount", async (t) => {
+  const { happyWindow, createRoot } = await installHappyDom();
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-has-open-dialog-",
+    noExternal: ["react-i18next"],
+    mockModules: { "react-i18next": ENGLISH_I18N_MOCK },
+  });
+  const { Dialog, DialogContent, DialogDescription, DialogTitle } = await vite.ssrLoadModule(
+    "/components/ui/dialog.tsx"
+  );
+  const { useHasOpenDialog } = await vite.ssrLoadModule("/components/ui/useDismissGuard.ts");
+  const h = React.createElement;
+
+  let latestOpen = null;
+  function Probe({ firstOpen, secondOpen }) {
+    latestOpen = useHasOpenDialog();
+    return h(
+      React.Fragment,
+      null,
+      h(
+        Dialog,
+        { open: firstOpen, onOpenChange: () => {} },
+        h(
+          DialogContent,
+          null,
+          h(DialogTitle, null, "First"),
+          h(DialogDescription, null, "First dialog")
+        )
+      ),
+      h(
+        Dialog,
+        { open: secondOpen, onOpenChange: () => {} },
+        h(
+          DialogContent,
+          null,
+          h(DialogTitle, null, "Second"),
+          h(DialogDescription, null, "Second dialog")
+        )
+      )
+    );
+  }
+
+  const doc = happyWindow.document;
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    await happyWindow.happyDOM.close();
+  });
+
+  await React.act(async () => root.render(h(Probe, { firstOpen: false, secondOpen: false })));
+  assert.equal(latestOpen, false);
+
+  await React.act(async () => root.render(h(Probe, { firstOpen: true, secondOpen: false })));
+  assert.equal(latestOpen, true);
+
+  await React.act(async () => root.render(h(Probe, { firstOpen: true, secondOpen: true })));
+  assert.equal(latestOpen, true);
+
+  // Closing one stacked dialog keeps hasOpenDialog true while the other remains mounted.
+  await React.act(async () => root.render(h(Probe, { firstOpen: true, secondOpen: false })));
+  assert.equal(latestOpen, true);
+
+  await React.act(async () => root.render(h(Probe, { firstOpen: false, secondOpen: false })));
+  assert.equal(latestOpen, false);
+});

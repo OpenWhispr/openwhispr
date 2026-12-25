@@ -67,6 +67,8 @@ export interface CalendarAvailabilityResult {
 
 export interface CalendarAccount {
   email: string;
+  /** The provider refused the saved login, so it no longer syncs. Only Microsoft reports this. */
+  needsReconnect?: boolean;
 }
 
 export interface MicrosoftCalendarAccount extends CalendarAccount {

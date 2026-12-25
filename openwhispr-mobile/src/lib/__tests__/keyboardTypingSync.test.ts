@@ -1,4 +1,5 @@
-import { startKeyboardTypingSync } from '@/lib/keyboardTypingSync';
+import { setKeyboardLeftHandedMode, startKeyboardTypingSync } from '@/lib/keyboardTypingSync';
+import { StorageService } from '@/services/storage/StorageService';
 import { useConfigStore } from '@/store/useConfigStore';
 import type { UserConfig } from '@/types';
 
@@ -52,10 +53,14 @@ beforeEach(() => {
 });
 
 describe('startKeyboardTypingSync', () => {
-  it('leaves language and layout to the keyboard by default, with haptics on', async () => {
+  it('leaves language and layout to the keyboard by default, with haptics on and left-handed off', async () => {
     const stop = startKeyboardTypingSync();
     await settle();
-    expect(store).toEqual({ keyboard_haptics_enabled: '1', keyboard_suggestions_enabled: '1' });
+    expect(store).toEqual({
+      keyboard_haptics_enabled: '1',
+      keyboard_suggestions_enabled: '1',
+      keyboard_left_handed_mode: '0',
+    });
     stop();
   });
 
@@ -65,6 +70,7 @@ describe('startKeyboardTypingSync', () => {
       keyboardTypingLayout: 'qwerty',
       keyboardHapticsEnabled: false,
       keyboardSuggestionsEnabled: false,
+      keyboardLeftHandedMode: true,
     });
     const stop = startKeyboardTypingSync();
     await settle();
@@ -73,6 +79,7 @@ describe('startKeyboardTypingSync', () => {
       keyboard_typing_layout: 'qwerty',
       keyboard_haptics_enabled: '0',
       keyboard_suggestions_enabled: '0',
+      keyboard_left_handed_mode: '1',
     });
     stop();
   });
@@ -80,17 +87,69 @@ describe('startKeyboardTypingSync', () => {
   it('follows config changes until stopped', async () => {
     const stop = startKeyboardTypingSync();
     await settle();
-    setConfig({ keyboardTypingLanguage: 'en', keyboardTypingLayout: 'qwertz' });
+    setConfig({
+      keyboardTypingLanguage: 'en',
+      keyboardTypingLayout: 'qwertz',
+      keyboardLeftHandedMode: true,
+    });
     expect(store.keyboard_typing_language).toBe('en');
     expect(store.keyboard_typing_layout).toBe('qwertz');
+    expect(store.keyboard_left_handed_mode).toBe('1');
+    setConfig({
+      keyboardTypingLanguage: 'de',
+      keyboardTypingLayout: 'qwertz_no_umlauts',
+      keyboardLeftHandedMode: false,
+    });
+    expect(store.keyboard_typing_layout).toBe('qwertz_no_umlauts');
+    expect(store.keyboard_left_handed_mode).toBe('0');
 
     setConfig({ keyboardTypingLanguage: null, keyboardTypingLayout: null });
     expect('keyboard_typing_language' in store).toBe(false);
     expect('keyboard_typing_layout' in store).toBe(false);
 
     stop();
-    setConfig({ keyboardTypingLanguage: 'de' });
+    setConfig({ keyboardTypingLanguage: 'de', keyboardLeftHandedMode: true });
     expect('keyboard_typing_language' in store).toBe(false);
+    expect(store.keyboard_left_handed_mode).toBe('0');
+  });
+
+  it('does not transiently clobber left-handed mode while config persistence is in flight', async () => {
+    let resolveSave!: () => void;
+    const saveMock = StorageService.saveConfig as jest.Mock;
+    saveMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    const stop = startKeyboardTypingSync();
+    await settle();
+    expect(store.keyboard_left_handed_mode).toBe('0');
+
+    setKeyboardLeftHandedMode(true);
+    // Written synchronously and kept intact across updateConfig's intermediate isLoading: true tick.
+    expect(store.keyboard_left_handed_mode).toBe('1');
+    await settle();
+    expect(store.keyboard_left_handed_mode).toBe('1');
+
+    resolveSave();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardLeftHandedMode).toBe(true);
+    expect(store.keyboard_left_handed_mode).toBe('1');
+    stop();
+  });
+
+  it('keeps config as source of truth for left-handed mode on foreground', async () => {
+    setConfig({ keyboardLeftHandedMode: false });
+    const stop = startKeyboardTypingSync();
+    await settle();
+    store.keyboard_left_handed_mode = '1';
+    mockAppStateListeners.forEach((listener) => listener('active'));
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardLeftHandedMode).toBe(false);
+    expect(store.keyboard_left_handed_mode).toBe('0');
+    stop();
   });
 
   it('mirrors and adopts "other", a language without typing help', async () => {
@@ -159,6 +218,16 @@ describe('startKeyboardTypingSync', () => {
     await settle();
     expect(useConfigStore.getState().config?.keyboardTypingLayout).toBe('qwertz');
     expect(store.keyboard_typing_layout).toBe('qwertz');
+    stop();
+  });
+
+  it('adopts the layout without umlaut keys', async () => {
+    setConfig({ keyboardTypingLanguage: 'de', keyboardTypingLayout: 'qwertz' });
+    store.keyboard_typing_layout = 'qwertz_no_umlauts';
+    const stop = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLayout).toBe('qwertz_no_umlauts');
+    expect(store.keyboard_typing_layout).toBe('qwertz_no_umlauts');
     stop();
   });
 

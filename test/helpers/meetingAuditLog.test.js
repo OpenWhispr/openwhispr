@@ -235,24 +235,20 @@ test("rotation ignores future-dated names, keeping the user's real files", async
 
 // macOS has no protected_hardlinks, so another user can hard-link this user's files
 // under newer names; those links must not count toward the 90 kept.
-test(
-  "rotation ignores hard links, keeping the user's real files",
-  { skip: process.platform === "win32" },
-  async () => {
-    const dir = path.join(userData, "audit");
-    fs.mkdirSync(dir);
-    const name = (offset) => path.join(dir, `meeting-audit-jdoe-${day(offset)}.jsonl`);
-    for (let offset = 41; offset <= 130; offset += 1) fs.writeFileSync(name(offset), "{}\n");
-    for (let offset = 1; offset <= 40; offset += 1) fs.linkSync(name(130), name(offset));
+test("rotation ignores hard links, keeping the user's real files", async () => {
+  const dir = path.join(userData, "audit");
+  fs.mkdirSync(dir);
+  const name = (offset) => path.join(dir, `meeting-audit-jdoe-${day(offset)}.jsonl`);
+  for (let offset = 41; offset <= 130; offset += 1) fs.writeFileSync(name(offset), "{}\n");
+  for (let offset = 1; offset <= 40; offset += 1) fs.linkSync(name(130), name(offset));
 
-    const { log } = harness();
-    log.recordingRefused({ noteId: null, trigger: "tray", reason: "POLICY_UNRESOLVABLE" });
-    await log.flush();
+  const { log } = harness();
+  log.recordingRefused({ noteId: null, trigger: "tray", reason: "POLICY_UNRESOLVABLE" });
+  await log.flush();
 
-    for (let offset = 41; offset <= 130; offset += 1)
-      assert.ok(fs.existsSync(name(offset)), day(offset));
-  }
-);
+  for (let offset = 41; offset <= 130; offset += 1)
+    assert.ok(fs.existsSync(name(offset)), day(offset));
+});
 
 // A device-wide AuditLogPath is shared by every OS user on the device.
 test("users sharing an AuditLogPath each write their own daily file", async () => {
@@ -271,7 +267,12 @@ test("users sharing an AuditLogPath each write their own daily file", async () =
 // A folder whose files can't be deleted, though today's file still takes appends.
 test(
   "a rotation that can't delete a file still keeps the open-session marker",
-  { skip: process.platform === "win32" },
+  {
+    skip:
+      process.platform === "win32"
+        ? "Windows has no POSIX file modes"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   async () => {
     const dir = path.join(userData, "audit");
     fs.mkdirSync(dir);
@@ -504,33 +505,31 @@ test("a quit closes a live recording as app-quit, and does nothing otherwise", a
 
 // Every user of a shared AuditLogPath can create files in it, so another user could
 // plant this user's daily file as a link to a file of theirs.
-test(
-  "a daily file planted as a symlink or hard link is refused, and its line goes to the default folder",
-  { skip: process.platform === "win32" },
-  async () => {
-    const shared = path.join(userData, "shared");
-    fs.mkdirSync(shared);
-    const target = path.join(userData, "shell-profile");
-    fs.writeFileSync(target, "original\n");
-    const daily = path.join(shared, "meeting-audit-jdoe-2026-11-11.jsonl");
-    for (const plant of [fs.symlinkSync, fs.linkSync]) {
-      fs.rmSync(daily, { force: true });
-      plant(target, daily);
-      const { log, warnings } = harness({ configuredPath: shared });
-      log.recordingRefused({ noteId: null, trigger: "hotkey", reason: "POLICY_UNRESOLVABLE" });
-      await log.flush();
-      assert.equal(fs.readFileSync(target, "utf8"), "original\n", plant.name);
-      assert.equal(warnings.length, 1, plant.name);
-    }
-    assert.equal(lines().length, 2);
+test("a daily file planted as a symlink or hard link is refused, and its line goes to the default folder", async () => {
+  const shared = path.join(userData, "shared");
+  fs.mkdirSync(shared);
+  const target = path.join(userData, "shell-profile");
+  fs.writeFileSync(target, "original\n");
+  const daily = path.join(shared, "meeting-audit-jdoe-2026-11-11.jsonl");
+  // Windows has no O_NOFOLLOW, so there the folder's ACLs keep symlinks out.
+  const plants = process.platform === "win32" ? [fs.linkSync] : [fs.symlinkSync, fs.linkSync];
+  for (const plant of plants) {
+    fs.rmSync(daily, { force: true });
+    plant(target, daily);
+    const { log, warnings } = harness({ configuredPath: shared });
+    log.recordingRefused({ noteId: null, trigger: "hotkey", reason: "POLICY_UNRESOLVABLE" });
+    await log.flush();
+    assert.equal(fs.readFileSync(target, "utf8"), "original\n", plant.name);
+    assert.equal(warnings.length, 1, plant.name);
   }
-);
+  assert.equal(lines().length, plants.length);
+});
 
 // A FIFO planted as the daily file would otherwise hold the open, and every
 // write queued behind it, until someone read it.
 test(
   "a daily file planted as a FIFO is refused at once, and later writes still land",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "Windows has no FIFOs in the file system" },
   async () => {
     const shared = path.join(userData, "shared");
     fs.mkdirSync(shared);
@@ -551,7 +550,7 @@ test(
 // this user's own files read as someone else's.
 test(
   "a daily file another user owns is refused, leaving it untouched",
-  { skip: !process.getuid },
+  { skip: !process.getuid && "Windows has no file owner uid" },
   async () => {
     const dir = path.join(userData, "audit");
     fs.mkdirSync(dir);
@@ -571,31 +570,35 @@ test(
   }
 );
 
-test("rotation counts only files this user owns", { skip: !process.getuid }, async () => {
-  const dir = path.join(userData, "audit");
-  fs.mkdirSync(dir);
-  const name = (offset) => path.join(dir, `meeting-audit-jdoe-${day(offset)}.jsonl`);
-  for (let offset = 1; offset <= 95; offset += 1) fs.writeFileSync(name(offset), "{}\n");
-  const realGetuid = process.getuid;
-  // The append checks today's new file first; every file rotation then looks at
-  // reads as another user's.
-  let appendChecked = false;
-  process.getuid = () => {
-    if (appendChecked) return realGetuid() + 1;
-    appendChecked = true;
-    return realGetuid();
-  };
-  try {
-    const { log, warnings } = harness();
-    log.recordingRefused({ noteId: null, trigger: "hotkey", reason: "POLICY_UNRESOLVABLE" });
-    await log.flush();
-    assert.equal(warnings.length, 0);
-  } finally {
-    process.getuid = realGetuid;
+test(
+  "rotation counts only files this user owns",
+  { skip: !process.getuid && "Windows has no file owner uid" },
+  async () => {
+    const dir = path.join(userData, "audit");
+    fs.mkdirSync(dir);
+    const name = (offset) => path.join(dir, `meeting-audit-jdoe-${day(offset)}.jsonl`);
+    for (let offset = 1; offset <= 95; offset += 1) fs.writeFileSync(name(offset), "{}\n");
+    const realGetuid = process.getuid;
+    // The append checks today's new file first; every file rotation then looks at
+    // reads as another user's.
+    let appendChecked = false;
+    process.getuid = () => {
+      if (appendChecked) return realGetuid() + 1;
+      appendChecked = true;
+      return realGetuid();
+    };
+    try {
+      const { log, warnings } = harness();
+      log.recordingRefused({ noteId: null, trigger: "hotkey", reason: "POLICY_UNRESOLVABLE" });
+      await log.flush();
+      assert.equal(warnings.length, 0);
+    } finally {
+      process.getuid = realGetuid;
+    }
+    for (let offset = 1; offset <= 95; offset += 1)
+      assert.ok(fs.existsSync(name(offset)), day(offset));
   }
-  for (let offset = 1; offset <= 95; offset += 1)
-    assert.ok(fs.existsSync(name(offset)), day(offset));
-});
+);
 
 test("a session id that isn't id-shaped is logged as null", async () => {
   const { log } = harness();
@@ -639,5 +642,23 @@ test("recording.started records posted-by-openwhispr and told-by-member, rejecti
   assert.deepEqual(
     starts.map((line) => line.participantsNotified),
     [true, true, null]
+  );
+});
+
+test("localDataWiped records trigger and incomplete reason", async () => {
+  const { log } = harness();
+  log.localDataWiped({ trigger: "device-policy", incomplete: false });
+  log.localDataWiped({ trigger: "workspace-removal", incomplete: true });
+  log.localDataWiped({ trigger: "unknown-trigger", incomplete: false });
+  await log.flush();
+
+  const wipes = lines().filter((line) => line.event === "local-data.wiped");
+  assert.deepEqual(
+    wipes.map(({ trigger, reason }) => ({ trigger, reason })),
+    [
+      { trigger: "device-policy", reason: null },
+      { trigger: "workspace-removal", reason: "incomplete" },
+      { trigger: null, reason: null },
+    ]
   );
 });

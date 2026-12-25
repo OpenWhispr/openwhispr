@@ -1,4 +1,5 @@
 const rules = require("../stores/policyRules.ts");
+const { isDesktopControlReleaseEnabled } = require("../config/desktopControlRelease");
 const {
   HOSTED_STT_PROVIDER,
   HOSTED_STT_SESSION_PATH,
@@ -163,6 +164,13 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
     mode === "local"
       ? rules.isModeAllowedByPolicy(state, "llm", "local")
       : rules.isLlmSelectionAllowed(state, { mode, provider });
+  if (channel === "desktop-agent:start-live-session")
+    return (
+      isDesktopControlReleaseEnabled() &&
+      rules.isDesktopControlAllowed(state) &&
+      transcription({ mode: "providers", provider: "gemini" }) &&
+      llm("providers", "gemini")
+    );
   if (channel === "batch-transcription") return transcription(args[0]);
   if (["cloud-transcribe", "transcribe-audio-file-cloud"].includes(channel))
     return transcription({ mode: "openwhispr", provider: "" });
@@ -181,12 +189,18 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
       rules.isAssemblyAiRewriteAllowedByPolicy(state)
     );
   }
+  if (channel === "proxy-gemini-transcription") {
+    const payload = args[0] ?? {};
+    return (
+      transcription({ mode: "providers", provider: "gemini" }) &&
+      (payload.geminiMode !== "smart" || rules.isGeminiSmartCleanupAllowedByPolicy(state))
+    );
+  }
   if (channel === "proxy-zoom-scribe-transcription")
     return transcription({ mode: "providers", provider: "zoom" });
-  const proxy =
-    /^proxy-(xai|mistral|corti|tinfoil|gemini|elevenlabs|sarvam|cohere)-transcription$/.exec(
-      channel
-    );
+  const proxy = /^proxy-(xai|mistral|corti|tinfoil|elevenlabs|sarvam|cohere)-transcription$/.exec(
+    channel
+  );
   if (proxy) return transcription({ mode: "providers", provider: proxy[1] });
   if (channel === "cloud-agent-stream-start")
     return rules.isAgentAllowed(state) && llm("openwhispr");
@@ -228,6 +242,14 @@ function productOperationAllowed(snapshot, appVersion, channel, args = []) {
   const stream = /^(assemblyai|deepgram|gemini|corti)-streaming-(start|warmup)$/.exec(channel);
   if (stream) {
     const options = args[0] ?? {};
+    if (
+      stream[1] === "gemini" &&
+      options.mode === "byok" &&
+      options.geminiMode === "smart" &&
+      !rules.isGeminiSmartCleanupAllowedByPolicy(state)
+    ) {
+      return false;
+    }
     return transcription(realtimeSelection(options, `${stream[1]}-realtime`));
   }
   return true;

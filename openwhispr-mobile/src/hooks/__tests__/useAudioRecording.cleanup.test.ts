@@ -19,6 +19,7 @@ jest.mock('@/lib/captureLease', () => ({
   acquireCaptureLease: jest.fn(),
   releaseCaptureLease: jest.fn(),
   isCaptureLeaseHeld: jest.fn(() => false),
+  isDictationLeaseHeld: jest.fn(() => false),
 }));
 
 jest.mock('@/components/ui/PermissionAlert', () => ({ showPermissionAlert: jest.fn() }));

@@ -152,6 +152,46 @@ test("tuned cleanup models get the one-line instruction, the app's suffix lines 
     assert.match(call.userContent, /Output only the cleaned transcript\.$/);
     assert.ok(!call.config.systemPrompt.startsWith(BASE));
   });
+
+  await t.test(
+    "a custom-style app rule bypasses the tuned profile and uses custom style priority",
+    async () => {
+      const call = await cleanup(MODEL, {
+        uiLanguage: "de",
+        preferredLanguage: "de",
+        toneStyle: {
+          appCategory: "email",
+          customStyle: "Always address as formal Sie",
+          fromAppRule: true,
+        },
+      });
+      assert.match(call.userContent, /Output only the cleaned transcript\.$/);
+      assert.ok(!call.config.systemPrompt.startsWith(BASE));
+      assert.match(call.config.systemPrompt, /Apply this style: Always address as formal Sie\./);
+      assert.match(
+        call.config.systemPrompt,
+        /keeps each "you" form \(such as du\/Sie\) as spoken unless this style asks for another\./
+      );
+    }
+  );
+
+  await t.test(
+    "tuned model honors explicit config.language and auto cleanupEnglishVariant",
+    async () => {
+      const explicitGb = await cleanup(MODEL, { preferredLanguage: "auto" }, { language: "en-GB" });
+      assert.match(explicitGb.config.systemPrompt, /British English/);
+
+      const autoGb = await cleanup(
+        MODEL,
+        { preferredLanguage: "auto" },
+        { language: "auto", cleanupEnglishVariant: "en-GB" }
+      );
+      assert.match(
+        autoGb.config.systemPrompt,
+        /British English spelling conventions for English passages/
+      );
+    }
+  );
 });
 
 test("the tuned profile matches only the openwhispr-text-edit- and openwhispr-cleanup- id families", async () => {

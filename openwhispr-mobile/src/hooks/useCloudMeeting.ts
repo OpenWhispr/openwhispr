@@ -16,6 +16,7 @@ import {
   type MeetingStartFailure,
 } from '@/lib/notes/meetingCapture';
 import { reportCaptureInterrupted, reportSessionEnded } from '@/lib/meetingCaptureTelemetry';
+import { isMeetingLimitError } from '@/lib/notes/meetingLimit';
 import { WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
 import { createMeetingHallucinationGuard } from '@/lib/notes/meetingHallucinationFilter';
 
@@ -89,9 +90,12 @@ export function useCloudMeeting({
   enabled,
   retained = true,
   language,
+  spokenLanguages,
   keyterms,
   recordingUri,
   onUtterance,
+  onPlanLimitReached,
+  onCaptureEnded,
 }: {
   enabled: boolean;
   /**
@@ -101,10 +105,16 @@ export function useCloudMeeting({
    */
   retained?: boolean;
   language?: string;
+  /** The user's languages, which the hallucination guard goes by when no single one is set. */
+  spokenLanguages?: readonly string[];
   keyterms?: string[];
   /** Where the capture module also writes the meeting's audio; none means no recording. */
   recordingUri?: string;
   onUtterance?: (utterance: RealtimeUtterance, index: number, capturedMs: number) => void;
+  /** The live stream ended because the plan's monthly meeting hours are used up. */
+  onPlanLimitReached?: () => void;
+  /** A terminal event can race a user action before React renders the new status. */
+  onCaptureEnded?: (startFailure: MeetingStartFailure | null) => void;
 }): CloudMeeting {
   const [initial] = useState(() => initialCloudMeetingSession(Date.now()));
   const [started, setStarted] = useState(initial.started);
@@ -191,6 +201,8 @@ export function useCloudMeeting({
   const connectedRef = useRef(true);
   const onUtteranceRef = useRef(onUtterance);
   onUtteranceRef.current = onUtterance;
+  const onPlanLimitReachedRef = useRef(onPlanLimitReached);
+  onPlanLimitReachedRef.current = onPlanLimitReached;
   const droppedItemIdsRef = useRef<Set<string>>(new Set());
   const trimmedTextsRef = useRef<Map<string, string>>(new Map());
 
@@ -214,12 +226,20 @@ export function useCloudMeeting({
     recordingUriRef.current = recordingUri;
     setRecording(!!recordingUri);
     connectedRef.current = !recordingUri;
+    let recordingOnly = false;
+    let captureEnded = false;
+    const notifyCaptureEnded = (failure: MeetingStartFailure | null = null): void => {
+      if (captureEnded) return;
+      captureEnded = true;
+      onCaptureEnded?.(failure);
+    };
     // Attached before start: a file that can't be opened is reported before start resolves.
     // The generation check keeps an earlier session's late event off this one.
     failedSubRef.current?.remove();
     failedSubRef.current = addRecordingFailedListener(() => {
       if (generationRef.current !== generation) return;
       recordingFailedRef.current = true;
+      if (recordingOnly) notifyCaptureEnded();
       setRecording(false);
     });
     let endReported = false;
@@ -239,7 +259,9 @@ export function useCloudMeeting({
     const isLive = (): boolean => isCurrent() && !stoppedRef.current;
     // A refused start: the meeting ends at once and none of its recording is kept.
     const failStart = (e: unknown): void => {
+      if (isMeetingLimitError(e)) onPlanLimitReachedRef.current?.();
       const failure = meetingStartFailureFrom(e);
+      notifyCaptureEnded(failure);
       setError(failure.message);
       setStartFailure(failure);
       setFailed(true);
@@ -257,7 +279,11 @@ export function useCloudMeeting({
         dictionaryTerms = undefined;
       }
     }
-    const hallucinationGuard = createMeetingHallucinationGuard({ language, dictionaryTerms });
+    const hallucinationGuard = createMeetingHallucinationGuard({
+      language,
+      spokenLanguages,
+      dictionaryTerms,
+    });
     const start = startRealtimeMeetingWs(
       {
         language,
@@ -289,7 +315,9 @@ export function useCloudMeeting({
             trimmedTextsRef.current.set(utterance.itemId, decision.text);
           }
           const cleanUtterance =
-            decision.action === 'trim' ? { ...utterance, text: decision.text } : utterance;
+            decision.action === 'trim'
+              ? { ...utterance, text: decision.text, timingEstimated: true }
+              : utterance;
           const index = utteranceCountRef.current;
           utteranceCountRef.current += 1;
           setUtterances((prev) => [...prev, cleanUtterance]);
@@ -306,6 +334,7 @@ export function useCloudMeeting({
         onClose: () => {
           // A close we didn't initiate means the session ended.
           if (!isLive()) return;
+          notifyCaptureEnded();
           setFailed(true);
           reportEnded();
         },
@@ -316,8 +345,14 @@ export function useCloudMeeting({
             failStart(endError);
             return;
           }
+          if (isMeetingLimitError(endError)) onPlanLimitReachedRef.current?.();
           // Capture stopped: the onError and onClose that follow end the session.
-          if (!keepsRecording) return;
+          if (!keepsRecording) {
+            notifyCaptureEnded();
+            return;
+          }
+          recordingOnly = true;
+          if (recordingFailedRef.current) notifyCaptureEnded();
           setStreamEnded(true);
           setReconnecting(false);
           setPartialText('');
@@ -380,7 +415,7 @@ export function useCloudMeeting({
       void sessionRef.current?.stop();
       sessionRef.current = null;
     };
-    // Start once when enabled; language is captured at start and never re-triggers.
+    // Start once when enabled; the languages are captured at start and never re-trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
 
@@ -459,7 +494,12 @@ export function useCloudMeeting({
       const filteredUtterances = session
         .utterances()
         .filter((u) => !droppedIds.has(u.itemId))
-        .map((u) => (trimmedTexts.has(u.itemId) ? { ...u, text: trimmedTexts.get(u.itemId)! } : u));
+        // A trimmed turn's times still span the words that were cut.
+        .map((u) =>
+          trimmedTexts.has(u.itemId)
+            ? { ...u, text: trimmedTexts.get(u.itemId)!, timingEstimated: true }
+            : u,
+        );
       return {
         utterances: filteredUtterances,
         droppedWindows: session.droppedWindows(),

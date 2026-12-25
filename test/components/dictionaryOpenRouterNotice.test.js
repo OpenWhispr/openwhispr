@@ -53,7 +53,6 @@ async function mountDictionary(t) {
         }
         export const initReactI18next = { type: "3rdParty", init() {} };
       `,
-      "/SnippetsView": "export default function SnippetsView() { return null; }",
       "/ui/useToast": "export function useToast() { return { toast() {} }; }",
       "/utils/agentName":
         "export function getAgentName() { return 'Nova'; } export function useAgentName() { return { agentName: 'Nova' }; }",
@@ -274,5 +273,31 @@ test("the Dictionary says when a self-hosted or custom Parakeet model can't use 
     }),
     [],
     "self-hosted Whisper still reads the dictionary"
+  );
+
+  // Older profiles can hold a self-hosted server with the local engine still on;
+  // dictation runs the local engine there.
+  const localEngineOverServer = {
+    transcriptionMode: "self-hosted",
+    remoteTranscriptionUrl: "http://192.168.0.217:8000/v1",
+    useLocalWhisper: true,
+  };
+  assert.deepEqual(
+    await notices({
+      ...localEngineOverServer,
+      remoteTranscriptionModel: "nvidia/parakeet-tdt-0.6b-v3",
+    }),
+    [],
+    "local Whisper reads the dictionary whatever the server's model"
+  );
+  assert.deepEqual(
+    await notices({
+      ...localEngineOverServer,
+      remoteTranscriptionModel: "whisper-1",
+      localTranscriptionProvider: "nvidia",
+      parakeetModel: "parakeet-tdt-0.6b-v3",
+    }),
+    [LOCAL_NOTICE],
+    "local Parakeet can't, whatever the server's model"
   );
 });

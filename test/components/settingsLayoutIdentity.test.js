@@ -53,7 +53,7 @@ test("sidebar layout context changes only when the compact breakpoint changes", 
   const snapshots = [];
   function LayoutReader() {
     snapshots.push(useSettingsLayout());
-    return null;
+    return React.createElement("span", null, "Settings content");
   }
   const children = React.createElement(LayoutReader);
   const noop = () => {};
@@ -78,6 +78,10 @@ test("sidebar layout context changes only when the compact breakpoint changes", 
   const resize = (width) =>
     React.act(async () => observers.at(-1).callback([{ contentRect: { width } }]));
   await render("speech");
+  assert.equal(
+    container.querySelector(".settings-content-scroll")?.textContent,
+    "Settings content"
+  );
   const regular = snapshots.at(-1);
   assert.equal(regular.isCompact, false);
   assert.ok(observers[0].node);

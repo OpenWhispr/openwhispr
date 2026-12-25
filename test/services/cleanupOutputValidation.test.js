@@ -156,9 +156,9 @@ test("cleanup validates completed provider output using the request's prompt set
       await vite.ssrLoadModule("/utils/snippets.ts");
     // Supply the real imports the callback closes over in the renderer.
     const { providerCleanupStandsIn } = await vite.ssrLoadModule("/helpers/dictationRouting.js");
-    const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite } = await vite.ssrLoadModule(
-      "/services/managedTranscription.ts"
-    );
+    const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite, canUseGeminiSmartCleanup } =
+      await vite.ssrLoadModule("/services/managedTranscription.ts");
+    const { resolveEffectiveGeminiMode } = await vite.ssrLoadModule("/utils/gemini.js");
     const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
     const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
     const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
@@ -179,12 +179,18 @@ test("cleanup validates completed provider output using the request's prompt set
       DICTATION_INFERENCE_SCOPES: enterpriseIdentityModule.DICTATION_INFERENCE_SCOPES,
       getManagedScopeResolution: enterpriseIdentityModule.getManagedScopeResolution,
       getEffectiveDictionaryWords,
+      getDictionaryHintWords: (await vite.ssrLoadModule("/utils/snippets.ts"))
+        .getDictionaryHintWords,
       getKeytermDictionaryWords,
       user: { id: "account-a" },
       ...(await vite.ssrLoadModule("/helpers/fourierPilotSelection.js")),
+      ...(await vite.ssrLoadModule("/config/toneStyle.ts")),
       limitBatchKeyterms,
       sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
         .sarvamTranscriptLanguage,
+      resolveEffectiveGeminiMode,
+      getEffectiveCleanupModel: settingsModule.getEffectiveCleanupModel,
+      isCloudCleanupMode: settingsModule.isCloudCleanupMode,
       getSettings: settingsModule.getSettings,
       getManagedTranscriptionResolution: () => null,
       isTranscriptionContextAllowed: () => true,
@@ -196,6 +202,7 @@ test("cleanup validates completed provider output using the request's prompt set
       logger: { warn() {} },
       hasTextContent: (text) => typeof text === "string" && text.trim().length > 0,
       ...(await vite.ssrLoadModule("/utils/chineseScript.js")),
+      ...(await vite.ssrLoadModule("/utils/englishSpelling.js")),
       updateInStore: (value) => {
         displayedRow = value;
       },
@@ -205,6 +212,7 @@ test("cleanup validates completed provider output using the request's prompt set
       providerCleanupStandsIn,
       allowsPersonalDictationCleanup,
       canUseAssemblyAiRewrite,
+      canUseGeminiSmartCleanup,
       assertValidCleanupOutput: (await vite.ssrLoadModule("/utils/cleanupOutput.ts"))
         .assertValidCleanupOutput,
     });
@@ -302,6 +310,64 @@ test("cleanup validates completed provider output using the request's prompt set
         JSON.stringify(options)
       );
     }
+
+    // The app rule the dictation ran with applies to its retry too.
+    const getTranscriptionById = window.electronAPI.getTranscriptionById;
+    window.electronAPI.getTranscriptionById = async () => ({ ...row, app_rule_id: "r-notes" });
+    window.electronAPI.retryTranscription = async (_id, settings) => {
+      retrySettings = settings;
+      return { success: true, transcription: row };
+    };
+    window.electronAPI.processLocalReasoning = async () =>
+      assert.fail("a raw rule must not clean up");
+    useSettingsStore.setState({
+      appDictationRules: [
+        {
+          id: "r-notes",
+          enabled: true,
+          name: "Notes",
+          match: { kind: "app", appName: "Notes" },
+          style: { mode: "raw" },
+          overrides: { language: "fr" },
+        },
+      ],
+    });
+    await retry(row.id);
+    assert.equal(retrySettings.preferredLanguage, "fr");
+    assert.strictEqual(displayedRow, row);
+
+    // A rule that now turns translation off keeps the retry from translating, and
+    // has the audio read in the dictation language again.
+    const translated = { ...row, route_kind: "translation" };
+    window.electronAPI.getTranscriptionById = async () => ({
+      ...translated,
+      app_rule_id: "r-notes",
+    });
+    window.electronAPI.retryTranscription = async (_id, settings) => {
+      retrySettings = settings;
+      return { success: true, transcription: translated };
+    };
+    useSettingsStore.setState({
+      useDictationTranslation: true,
+      translationTargetLanguage: "de",
+      translationMode: "local",
+      translationModel: "test-model",
+      appDictationRules: [
+        {
+          id: "r-notes",
+          enabled: true,
+          name: "Notes",
+          match: { kind: "app", appName: "Notes" },
+          style: { mode: "raw" },
+          overrides: { translationTarget: "off" },
+        },
+      ],
+    });
+    await retry(row.id);
+    assert.equal(retrySettings.translationSourceLanguage, "en");
+    assert.strictEqual(displayedRow, translated);
+    useSettingsStore.setState({ appDictationRules: [], useDictationTranslation: false });
+    window.electronAPI.getTranscriptionById = getTranscriptionById;
 
     const chineseRaw = "這是繁體中文軟體";
     const chineseClean = "这是为什么？";
@@ -411,5 +477,151 @@ test("cleanup validates completed provider output using the request's prompt set
     );
     assert.deepEqual(writes, []);
     assert.deepEqual(toasts, []);
+
+    // British English retry converts leftover US spellings while preserving custom dictionary phrases and triggers.
+    const usRaw = "My favorite color is at World Trade Center near the center.";
+    useSettingsStore.setState({
+      useDictationTranslation: false,
+      preferredLanguage: "en-GB",
+      englishVariantPreference: "as-transcribed",
+      customDictionary: ["World Trade Center"],
+      snippets: [{ trigger: "my favorite color", replacement: "blue" }],
+      sharedDictionaryHints: { space: [], workspace: [] },
+    });
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: { ...row, text: usRaw, raw_text: usRaw, route_kind: "cleanup" },
+    });
+    window.electronAPI.processLocalReasoning = async () => ({ success: true, text: usRaw });
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => ({
+      success: true,
+      transcription: { ...row, text, raw_text: rawText },
+    });
+    await retry(row.id);
+    assert.equal(displayedRow.text, "My favorite color is at World Trade Center near the centre.");
+
+    // Gemini Smart retry forwards geminiTranscriptionMode and skips redundant standard cleanup
+    // unless a custom cleanup prompt or workspace policy requires the app's own pass.
+    useSettingsStore.setState({
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionProvider: "gemini",
+      cloudTranscriptionModel: "gemini-transcribe-1",
+      geminiTranscriptionMode: "smart",
+      useCleanupModel: true,
+      toneStyleEnabled: false,
+      customPrompts: { cleanup: "" },
+      preferredLanguage: "en",
+    });
+    let geminiCleanupCalls = 0;
+    window.electronAPI.processLocalReasoning = async () => {
+      geminiCleanupCalls += 1;
+      return { success: true, text: CLEAN };
+    };
+    window.electronAPI.retryTranscription = async (_id, settings) => {
+      retrySettings = settings;
+      return { success: true, transcription: row, geminiSmart: true };
+    };
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    writes.length = 0;
+    await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "smart");
+    assert.equal(geminiCleanupCalls, 0);
+    assert.deepEqual(writes, []);
+
+    useSettingsStore.setState({ customPrompts: { cleanup: "Use bullet points." } });
+    await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
+    assert.equal(geminiCleanupCalls, 1);
+    assert.deepEqual(writes, [[CLEAN, RAW]]);
+
+    useSettingsStore.setState({ customPrompts: { cleanup: "" } });
+    usePolicyStore.setState({
+      status: "managed",
+      policy: managedPolicy({
+        llm: { allowedModes: ["local", "providers"], allowedByokProviders: ["openai"] },
+      }),
+    });
+    writes.length = 0;
+    await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
+    assert.equal(geminiCleanupCalls, 2);
+    assert.deepEqual(writes, [[CLEAN, RAW]]);
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
+  });
+
+  await t.test("dictionary prompt-copy leak fails cleanup across providers", async () => {
+    setCustomPrompt("");
+    useSettingsStore.setState({
+      customDictionary: ["OpenWhispr", "Parakeet", "Electron"],
+      snippets: [{ trigger: "Review this PR", replacement: "Critically review this PR." }],
+      sharedDictionaryHints: { space: ["GCP", "SOTA", "SOC2"], workspace: [] },
+    });
+    const raw = "it says you can search open or type in a URL";
+    const leakedPersonal =
+      "It says you can search OpenWhispr, Parakeet, Electron, or type in a URL.";
+    const leakedShared = "It says you can search GCP, SOTA, SOC2, or type in a URL.";
+    window.electronAPI.processLocalReasoning = async () => ({
+      success: true,
+      text: leakedPersonal,
+    });
+    window.electronAPI.cloudReason = async () => ({ success: true, text: leakedShared });
+
+    await assert.rejects(
+      service.processText(raw, "openwhispr-text-edit-2b-v1-q4_k_m", null, {
+        provider: "local",
+        inferenceScope: "dictationCleanup",
+      }),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      }
+    );
+    // Per-app customStyle keeps custom-output semantics (exempt from standard cleanup validation).
+    assert.equal(
+      await service.processText(raw, "openwhispr-text-edit-2b-v1-q4_k_m", null, {
+        provider: "local",
+        inferenceScope: "dictationCleanup",
+        toneStyle: {
+          appCategory: "other",
+          customStyle: "Rewrite in Spanish.",
+          fromAppRule: true,
+        },
+      }),
+      leakedPersonal
+    );
+    await assert.rejects(
+      service.processText(raw, "", null, {
+        provider: "openwhispr",
+        inferenceScope: "dictationCleanup",
+      }),
+      {
+        code: "CLEANUP_OUTPUT_INVALID",
+        messageKey: "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak",
+      }
+    );
+
+    // Chinese Simplified <-> Traditional conversion must not falsely trigger leak rejection.
+    useSettingsStore.setState({
+      customDictionary: ["軟體", "網路"],
+      sharedDictionaryHints: { space: [], workspace: [] },
+    });
+    window.electronAPI.processLocalReasoning = async () => ({
+      success: true,
+      text: "我們使用軟體、網路和資料。",
+    });
+    const converted = await service.processText(
+      "我们使用软件、网络和资料",
+      "openwhispr-text-edit-2b-v1-q4_k_m",
+      null,
+      {
+        provider: "local",
+        inferenceScope: "dictationCleanup",
+        cleanupScript: "traditional",
+      }
+    );
+    assert.equal(converted, "我們使用軟體、網路和資料。");
   });
 });

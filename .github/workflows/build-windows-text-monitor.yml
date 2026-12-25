@@ -7,12 +7,19 @@ on:
       - '.github/workflows/build-windows-text-monitor.yml'
     branches:
       - main
+  # Build and test only on PRs, so a source or parser regression fails before
+  # merge instead of leaving the last release in place.
+  pull_request:
+    paths:
+      - 'resources/windows-text-monitor.c'
+      - '.github/workflows/build-windows-text-monitor.yml'
+      - 'test/native/windowsTextMonitorUrlHost.c'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag (e.g., 1.0.0)'
+        description: 'Version tag (e.g., 1.2.0)'
         required: false
-        default: '1.0.0'
+        default: '1.2.0'
         type: string
 
 permissions:
@@ -32,16 +39,34 @@ jobs:
 
       - name: Compile Windows Text Monitor
         run: |
-          cl /O2 /nologo resources/windows-text-monitor.c /Fe:windows-text-monitor.exe ole32.lib oleaut32.lib
+          cl /O2 /nologo resources/windows-text-monitor.c /Fe:windows-text-monitor.exe ole32.lib oleaut32.lib oleacc.lib user32.lib
+        shell: cmd
+
+      - name: Test Windows URL host parsing
+        run: |
+          cl /O2 /nologo test/native/windowsTextMonitorUrlHost.c /Fe:windows-text-monitor-url-host-test.exe ole32.lib oleaut32.lib oleacc.lib user32.lib && windows-text-monitor-url-host-test.exe
         shell: cmd
 
       - name: Verify binary
         run: |
-          if (Test-Path "windows-text-monitor.exe") {
-            Write-Host "Binary built successfully"
-            Get-Item "windows-text-monitor.exe" | Select-Object Name, Length
-          } else {
+          if (-not (Test-Path "windows-text-monitor.exe")) {
             Write-Error "Binary not found"
+            exit 1
+          }
+          Write-Host "Binary built successfully"
+          Get-Item "windows-text-monitor.exe" | Select-Object Name, Length
+          $proc = Start-Process -FilePath ".\windows-text-monitor.exe" -ArgumentList "--url-host", "0" -NoNewWindow -PassThru
+          if (-not $proc.WaitForExit(3000)) {
+            $proc.Kill()
+            Write-Error "--url-host timed out - flag may be missing"
+            exit 1
+          }
+          if ($proc.ExitCode -ne 1) {
+            Write-Error "Expected exit code 1 for --url-host 0, got $($proc.ExitCode)"
+            exit 1
+          }
+          if (-not (Select-String -Path windows-text-monitor.exe -Pattern "EDITABLE:" -SimpleMatch -Quiet)) {
+            Write-Error "EDITABLE:<runtime-id> protocol string missing from binary"
             exit 1
           }
         shell: pwsh
@@ -52,16 +77,20 @@ jobs:
         shell: pwsh
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: windows-text-monitor
           path: windows-text-monitor-win32-x64.zip
 
+      # 1.2.0 adds EDITABLE:<runtime-id> field keys to --probe-editable; bump
+      # this default whenever the binary's command-line protocol changes.
       - name: Create or update release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: windows-text-monitor-v${{ inputs.version || '1.0.0' }}
-          name: Windows Text Monitor v${{ inputs.version || '1.0.0' }}
+          tag_name: windows-text-monitor-v${{ inputs.version || '1.2.0' }}
+          name: Windows Text Monitor v${{ inputs.version || '1.2.0' }}
           body: |
             Prebuilt Windows text monitor binary for auto-learn correction monitoring.
 

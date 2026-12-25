@@ -3,8 +3,8 @@ import Foundation
 extension TypingTests {
   static func runSwipeTests(plugin: URL) {
     runSwipeClassifierTests()
-    for language in TypingLanguage.allCases {
-      let layout = language.defaultLayout
+    let layouts = TypingLanguage.allCases.map { ($0, $0.defaultLayout) } + [(.german, .qwertzWithoutUmlauts)]
+    for (language, layout) in layouts {
       let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
       runSwipeDecoderTests(environment)
     }
@@ -68,7 +68,8 @@ extension TypingTests {
     case .french: words = ["bonjour", "merci", "voilà", "français", "déjà", "aujourd'hui"]
     }
     let folding = lexicon.foldsAccents
-    for word in words {
+    // Without umlaut keys "schön" is swiped as the likelier "schon" is.
+    for word in words where !geometry.lacksUmlautKeys || word != "schön" {
       guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: 0, folding: folding, generator: &generator) else {
         check("\(name): \(word) has a path", false)
         continue

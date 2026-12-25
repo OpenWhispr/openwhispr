@@ -1,9 +1,11 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { ChevronDown, Search, X, Check } from "../icons";
+import { ESCAPE_CLEARS_ATTRIBUTE } from "./escapeClears";
 import registry from "../../config/languageRegistry.json";
 import { LIST_SEARCH_THRESHOLD } from "../../config/constants";
+import { searchLanguages } from "../../utils/languageSupport";
 
 export interface LanguageOption {
   value: string;
@@ -40,7 +42,12 @@ export default function LanguageSelector({
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0, width: 0 });
+  const [dropdownPosition, setDropdownPosition] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+  }>({ top: 0, left: 0, width: 0 });
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(
     typeof document === "undefined" ? null : document.body
   );
@@ -50,11 +57,7 @@ export default function LanguageSelector({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const filteredLanguages = showSearch
-    ? items.filter(
-        (lang) =>
-          lang.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          lang.value.toLowerCase().includes(searchQuery.toLowerCase())
-      )
+    ? searchLanguages(items, searchQuery, (lang) => [lang.value, lang.label])
     : items;
 
   const handleSearchQueryChange = (value: string) => {
@@ -71,32 +74,88 @@ export default function LanguageSelector({
     setPortalTarget((dialog as HTMLElement) ?? document.body);
   }, []);
 
-  useEffect(() => {
-    if (isOpen && triggerRef.current && portalTarget) {
-      const triggerRect = triggerRef.current.getBoundingClientRect();
-      const target = portalTarget;
-      // When portaled into a transformed ancestor (e.g. Radix Dialog),
-      // fixed positioning is relative to that ancestor, not the viewport.
-      const offsetX = target === document.body ? 0 : target.getBoundingClientRect().left;
-      const offsetY = target === document.body ? 0 : target.getBoundingClientRect().top;
-      const menuWidth = Math.max(triggerRect.width, 240);
-      const containerRight =
-        (target === document.body ? window.innerWidth : target.getBoundingClientRect().right) -
-        offsetX;
-      let left = triggerRect.left - offsetX;
-      if (left + menuWidth > containerRight - 8) {
-        left = Math.max(8, triggerRect.right - offsetX - menuWidth);
-      }
+  const updateDropdownPosition = useCallback(() => {
+    if (!triggerRef.current || !portalTarget) return;
+    const triggerRect = triggerRef.current.getBoundingClientRect();
+    const target = portalTarget;
+    // When portaled into a transformed ancestor (e.g. Radix Dialog),
+    // fixed positioning is relative to that ancestor, not the viewport.
+    const offsetX = target === document.body ? 0 : target.getBoundingClientRect().left;
+    const offsetY = target === document.body ? 0 : target.getBoundingClientRect().top;
+    const containerHeight =
+      target === document.body ? window.innerHeight : target.getBoundingClientRect().height;
+    const menuWidth = Math.max(triggerRect.width, 240);
+    const containerRight =
+      (target === document.body ? window.innerWidth : target.getBoundingClientRect().right) -
+      offsetX;
+    let left = triggerRect.left - offsetX;
+    if (left + menuWidth > containerRight - 8) {
+      left = Math.max(8, triggerRect.right - offsetX - menuWidth);
+    }
+    const estimatedMenuHeight = showSearch ? 244 : 200;
+    const spaceBelow = window.innerHeight - triggerRect.bottom - 8;
+    const spaceAbove = triggerRect.top - 8;
+    if (spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow) {
+      setDropdownPosition({
+        bottom: containerHeight - (triggerRect.top - offsetY) + 4,
+        left,
+        width: menuWidth,
+      });
+    } else {
       setDropdownPosition({
         top: triggerRect.bottom + 4 - offsetY,
         left,
         width: menuWidth,
       });
-      requestAnimationFrame(() => {
-        searchInputRef.current?.focus();
-      });
     }
-  }, [isOpen, portalTarget]);
+  }, [portalTarget, showSearch]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updateDropdownPosition();
+  }, [isOpen, updateDropdownPosition]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    const handleScroll = (event: Event) => {
+      if (
+        dropdownRef.current &&
+        event.target instanceof Node &&
+        dropdownRef.current.contains(event.target)
+      ) {
+        return;
+      }
+      setIsOpen(false);
+      setSearchQuery("");
+    };
+    window.addEventListener("resize", updateDropdownPosition);
+    document.addEventListener("scroll", handleScroll, true);
+    return () => {
+      window.removeEventListener("resize", updateDropdownPosition);
+      document.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [isOpen, updateDropdownPosition]);
+
+  useEffect(() => {
+    if (!isOpen || !dropdownRef.current) return;
+    const optionsList = dropdownRef.current.querySelectorAll<HTMLElement>('[role="option"]');
+    optionsList[highlightedIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [isOpen, highlightedIndex]);
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setIsOpen(false);
+      handleSearchQueryChange("");
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [isOpen]);
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -168,6 +227,7 @@ export default function LanguageSelector({
       <button
         ref={triggerRef}
         type="button"
+        {...(isOpen ? { [ESCAPE_CLEARS_ATTRIBUTE]: "" } : {})}
         onClick={() => setIsOpen(!isOpen)}
         onKeyDown={handleKeyDown}
         className={`
@@ -192,7 +252,9 @@ export default function LanguageSelector({
         aria-expanded={isOpen}
       >
         <span className={`truncate ${selected ? "text-primary" : "text-secondary"}`}>
-          <span className="me-1.5">{selected?.flag ?? "\uD83C\uDF10"}</span>
+          {(selected ? selected.flag : "\uD83C\uDF10") && (
+            <span className="me-1.5">{selected ? selected.flag : "\uD83C\uDF10"}</span>
+          )}
           {selectedLabel}
         </span>
         <ChevronDown
@@ -208,9 +270,13 @@ export default function LanguageSelector({
         createPortal(
           <div
             ref={dropdownRef}
+            data-language-selector-open="true"
+            {...{ [ESCAPE_CLEARS_ATTRIBUTE]: "" }}
             style={{
               position: "fixed",
-              top: `${dropdownPosition.top}px`,
+              ...(dropdownPosition.bottom !== undefined
+                ? { bottom: `${dropdownPosition.bottom}px` }
+                : { top: `${dropdownPosition.top ?? 0}px` }),
               left: `${dropdownPosition.left}px`,
               width: `${dropdownPosition.width}px`,
             }}
@@ -277,7 +343,7 @@ export default function LanguageSelector({
                         aria-selected={isSelected}
                       >
                         <span className="truncate">
-                          <span className="me-1.5">{language.flag}</span>
+                          {language.flag && <span className="me-1.5">{language.flag}</span>}
                           {language.label}
                         </span>
                         {isSelected && <Check className="w-3 h-3 shrink-0" />}

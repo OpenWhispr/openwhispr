@@ -13,6 +13,8 @@ interface Props {
   onClose: () => void;
   /** Fires once the sheet has fully gone, the first moment iOS will accept a focus request again. */
   onDismissed: () => void;
+  /** Lets users with a hardware keyboard or who prefer in-app recording skip keyboard setup. */
+  onSkip?: () => void | Promise<unknown>;
 }
 
 const FIXES: { problem: string; fix: string }[] = [
@@ -28,12 +30,18 @@ const FIXES: { problem: string; fix: string }[] = [
     problem: 'Switched but nothing happened?',
     fix: 'Turn on Allow Full Access in Settings → Keyboards.',
   },
+  {
+    problem: 'Using a hardware keyboard?',
+    fix: 'You can skip this for now and dictate in the app.',
+  },
 ];
 
-// The keyboard covers the switch step's own button, so this sheet is where someone stuck on the
-// step finds the fixes. It deliberately offers no way past the step: the app can't be used
-// without the keyboard, and it is much harder to debug once onboarding is over.
-export function KeyboardSwitchHelpSheet({ visible, onClose, onDismissed }: Props): ReactElement {
+export function KeyboardSwitchHelpSheet({
+  visible,
+  onClose,
+  onDismissed,
+  onSkip,
+}: Props): ReactElement {
   const insets = useSafeAreaInsets();
   const columnInset = useReadableInset();
   const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose);
@@ -76,13 +84,27 @@ export function KeyboardSwitchHelpSheet({ visible, onClose, onDismissed }: Props
               <Button onPress={() => Linking.openSettings()} size="lg">
                 Open Settings
               </Button>
-              <Pressable
-                onPress={onClose}
-                className="mt-3 items-center py-2"
-                accessibilityRole="button"
-              >
-                <Text className="text-[15px] font-medium text-secondaryLabel">Close</Text>
-              </Pressable>
+              <View className="mt-3 flex-row items-center justify-center gap-6">
+                <Pressable
+                  onPress={onClose}
+                  className="items-center py-2"
+                  accessibilityRole="button"
+                >
+                  <Text className="text-[15px] font-medium text-secondaryLabel">Close</Text>
+                </Pressable>
+                {onSkip ? (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      void onSkip();
+                    }}
+                    className="items-center py-2"
+                    accessibilityRole="button"
+                  >
+                    <Text className="text-[15px] font-semibold text-primary">Skip for now</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
           </Animated.View>
         </GestureDetector>

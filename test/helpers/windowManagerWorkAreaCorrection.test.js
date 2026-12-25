@@ -315,6 +315,58 @@ test("a lost dictation document releases its reservation without clearing anothe
   assert.equal(manager.isDictationActive(), true);
 });
 
+// #2555: startup explains a failed first load itself (main.js
+// reportStartupFailure), so the generic load-failure dialog stays out of the
+// way until that load has settled. Other callers keep it.
+function managerWithFailingLoad() {
+  const manager = new WindowManager();
+  for (const step of [
+    "setMainWindowInteractivity",
+    "registerMainWindowEvents",
+    "registerExternalLinkHandlers",
+    "initializeHotkey",
+  ])
+    manager[step] = async () => undefined;
+  const dialogs = [];
+  manager.showLoadFailureDialog = (...args) => dialogs.push(args);
+  const failLoad = () =>
+    manager.mainWindow.contentsListeners.get("did-fail-load")(
+      {},
+      -2,
+      "ERR_FAILED",
+      "file:///C:/app/index.html",
+      true
+    );
+  manager.loadMainWindow = async () => {
+    failLoad();
+    throw Object.assign(new Error("ERR_FAILED (-2) loading 'file:///C:\\app\\index.html'"), {
+      errno: -2,
+    });
+  };
+  return { manager, dialogs, failLoad };
+}
+
+test("startup's own failure report replaces the load-failure dialog for the first load", async () => {
+  const { manager, dialogs, failLoad } = managerWithFailingLoad();
+
+  await assert.rejects(manager.createMainWindow({ reportInitialLoadFailure: false }), (error) => {
+    assert.equal(error.startupStage, "main-window-load");
+    assert.equal(error.errno, -2);
+    return true;
+  });
+  assert.equal(dialogs.length, 0);
+
+  failLoad();
+  assert.equal(dialogs.length, 1, "a later failed load is reported as before");
+});
+
+test("a window created after startup reports its first failed load", async () => {
+  const { manager, dialogs } = managerWithFailingLoad();
+
+  await assert.rejects(manager.createMainWindow(), { startupStage: "main-window-load" });
+  assert.equal(dialogs.length, 1);
+});
+
 test("an always-visible idle pill follows the cursor across monitors, and ignores a parked cursor after a keyboard-focused dictation until the mouse moves", async () => {
   plasmaAnswered = true;
   activeDisplays = DISPLAYS;

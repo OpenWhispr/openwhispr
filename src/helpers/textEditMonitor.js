@@ -3,6 +3,7 @@ const path = require("path");
 const EventEmitter = require("events");
 const fs = require("fs");
 const debugLogger = require("./debugLogger");
+const { normalizeSiteHost } = require("../utils/siteHost.js");
 
 const POLL_INTERVAL_MS = 500;
 const INITIAL_QUERY_DELAY_MS = 500; // Wait for paste to settle in target app
@@ -15,10 +16,11 @@ const ACTIVATE_CONFIRM_DELAY_MS = 25;
 // across that burst. Kept short so back-to-back dictations in different apps
 // still get a fresh capture.
 const TARGET_CAPTURE_FRESHNESS_MS = 250;
-// Must outlast the binary's retry ladder (5 attempts, 300ms apart, ~1.25s): a
-// killed run's verdict is discarded, so a tighter timeout means the app below is
-// never learned and every read pays the full ladder.
-const SELECTED_TEXT_TIMEOUT_MS = 1600;
+// Must outlast the binary's retry ladder (5 attempts, 200ms apart for
+// selection/editable probes, ~0.8s sleep + AX IPC): a killed run's verdict is
+// discarded, so a tighter timeout means the app below is never learned and
+// every read pays the full ladder.
+const SELECTED_TEXT_TIMEOUT_MS = 2000;
 // `--app-context` output keys and the context field each one fills.
 const APP_CONTEXT_FIELDS = {
   APP_NAME: "appName",
@@ -88,8 +90,9 @@ const MACOS_AX_SCRIPT_BY_PID = (pid) =>
   `end tell`;
 
 class TextEditMonitor extends EventEmitter {
-  constructor() {
+  constructor({ platform = process.platform } = {}) {
     super();
+    this.platform = platform;
     this.process = null;
     this.currentOriginalText = null;
     this.timeout = null;
@@ -100,6 +103,7 @@ class TextEditMonitor extends EventEmitter {
     this._captureTargetPromise = null;
     this._lastCaptureAt = 0;
     this._windowBounds = null;
+    this._urlHostUnsupported = false;
     // PIDs whose AX tree never yields a focused element (see
     // isPersistentAxNoValueFailure). A recycled PID only costs a detour via
     // AppleScript, which is still correct.
@@ -224,9 +228,11 @@ class TextEditMonitor extends EventEmitter {
           [...resolved.args, "--selected-text", String(pid)],
           { timeout: timeoutMs },
           (error, stdout, stderr) => {
-            const output = stdout.replace(/\n$/, "");
+            const field = stdout.match(/^FIELD:([A-Za-z0-9+/=]+)\n/);
+            const identity = field ? { fieldKey: field[1] } : {};
+            const output = stdout.slice(field?.[0].length ?? 0).replace(/\n$/, "");
             if (output === "EDITABLE_NONE:") {
-              resolve({ state: "none", editable: true });
+              resolve({ state: "none", editable: true, ...identity });
               return;
             }
             if (output === "NONE:") {
@@ -244,6 +250,7 @@ class TextEditMonitor extends EventEmitter {
               try {
                 resolve({
                   state: "selected",
+                  ...identity,
                   text: Buffer.from(output.slice("SELECTED_B64:".length), "base64").toString(
                     "utf8"
                   ),
@@ -256,7 +263,7 @@ class TextEditMonitor extends EventEmitter {
               }
             }
             if (output.startsWith("SELECTED:")) {
-              resolve({ state: "selected", text: output.slice("SELECTED:".length) });
+              resolve({ state: "selected", ...identity, text: output.slice("SELECTED:".length) });
               return;
             }
 
@@ -312,7 +319,7 @@ class TextEditMonitor extends EventEmitter {
   // the dormant-Chromium signature, where accessibility cannot inspect the
   // focused field at all. The timeout reuses SELECTED_TEXT_TIMEOUT_MS because
   // a dormant tree's verdict only arrives after the same retry ladder.
-  async isFocusedEditable(target) {
+  async isFocusedEditable(target, onField) {
     const resolved = this.resolveBinary();
     if (!resolved) return "not_editable";
 
@@ -320,6 +327,9 @@ class TextEditMonitor extends EventEmitter {
     if (process.platform === "darwin") {
       if (!target?.pid) return "not_editable";
       args = [...resolved.args, "--editable-target", String(target.pid)];
+      if (this._nativeSelectionUnsupportedPids.has(target.pid)) {
+        args.push("--once");
+      }
     } else if (process.platform === "linux") {
       // The probe answers only for the target process's active window, so a
       // target whose process can't be resolved is never a caret.
@@ -334,8 +344,13 @@ class TextEditMonitor extends EventEmitter {
     // then emits its monitor output and keeps running — closing stdin and
     // resolving on that first line keeps the stale case a fast "not editable"
     // rather than a hang until the timeout.
-    const toVerdict = (line) =>
-      line === "EDITABLE" ? "editable" : line === "UNKNOWN" ? "unknown" : "not_editable";
+    const toVerdict = (line) => {
+      if (line.startsWith("EDITABLE:") && line.length > "EDITABLE:".length) {
+        onField?.(line.slice("EDITABLE:".length));
+        return "editable";
+      }
+      return line === "EDITABLE" ? "editable" : line === "UNKNOWN" ? "unknown" : "not_editable";
+    };
     return new Promise((resolve) => {
       const child = spawn(resolved.command, args, {
         stdio: ["pipe", "pipe", "ignore"],
@@ -361,7 +376,9 @@ class TextEditMonitor extends EventEmitter {
         if (newline !== -1) settle(toVerdict(buffered.slice(0, newline).trim()));
       });
       child.on("error", () => settle("not_editable"));
-      child.on("close", () => settle(toVerdict(buffered.trim())));
+      child.on("close", () => {
+        if (!settled) settle(toVerdict(buffered.trim()));
+      });
     });
   }
 
@@ -438,6 +455,112 @@ class TextEditMonitor extends EventEmitter {
           resolve(Object.keys(context).length ? context : null);
         }
       );
+    });
+  }
+
+  /**
+   * macOS: list visible regular applications with their PID, bundle ID, name,
+   * and normal-layer window titles in front-to-back z-order.
+   */
+  async listRunningWindows(timeoutMs = 1500) {
+    if (process.platform !== "darwin") return [];
+    const resolved = this.resolveBinary();
+    if (!resolved) return [];
+
+    return new Promise((resolve) => {
+      execFile(
+        resolved.command,
+        [...resolved.args, "--list-windows"],
+        { timeout: timeoutMs, maxBuffer: 512 * 1024 },
+        (_error, stdout) => {
+          try {
+            const parsed = JSON.parse((stdout || "").trim() || "[]");
+            resolve(Array.isArray(parsed) ? parsed : []);
+          } catch {
+            resolve([]);
+          }
+        }
+      );
+    });
+  }
+
+  /**
+   * macOS: raise a specific window by exact title within an application PID
+   * so multi-window browsers and terminals focus the intended window.
+   */
+  async raiseWindowByTitle(pid, title, timeoutMs = 1000) {
+    if (process.platform !== "darwin") return false;
+    if (!Number.isInteger(pid) || pid <= 0 || typeof title !== "string" || !title) return false;
+    const resolved = this.resolveBinary();
+    if (!resolved) return false;
+
+    return new Promise((resolve) => {
+      execFile(
+        resolved.command,
+        [...resolved.args, "--raise-window", String(pid), title],
+        { timeout: timeoutMs },
+        (error) => {
+          if (!error) {
+            resolve(true);
+            return;
+          }
+          if (error.code === 2) {
+            resolve("ax-unavailable");
+            return;
+          }
+          resolve(false);
+        }
+      );
+    });
+  }
+
+  /**
+   * Windows: the host of the page a browser window shows, or null when the
+   * helper can't tell (text typed in the address bar hides where the tab is),
+   * leaving the window title to go by.
+   */
+  async getWindowUrlHost(windowId, timeoutMs = 700) {
+    if (this.platform !== "win32" || !windowId || this._urlHostUnsupported) return null;
+    const resolved = this.resolveBinary();
+    if (!resolved) return null;
+
+    // A stale binary that predates --url-host enters monitor mode instead:
+    // closing stdin and settling on the first line keeps that case fast
+    // instead of blocking until the timeout, and skips further spawns.
+    return new Promise((resolve) => {
+      const child = spawn(resolved.command, [...resolved.args, "--url-host", String(windowId)], {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      let buffered = "";
+      let settled = false;
+      const settle = (host) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          child.kill();
+        } catch {}
+        resolve(host);
+      };
+      const parseLine = (line) => {
+        const match = line.match(/^URL_HOST:(.+)$/);
+        if (match) return normalizeSiteHost(match[1]) || null;
+        if (/^(?:INITIAL_VALUE(?:_B64)?:|NO_ELEMENT$|NO_VALUE$|NOT_EDITABLE$)/.test(line)) {
+          this._urlHostUnsupported = true;
+        }
+        return null;
+      };
+      const timer = setTimeout(() => settle(null), timeoutMs);
+      child.stdin.on("error", () => {});
+      child.stdin.end();
+      child.stdout.on("data", (data) => {
+        buffered += data.toString();
+        const newline = buffered.indexOf("\n");
+        if (newline !== -1) settle(parseLine(buffered.slice(0, newline).trim()));
+      });
+      child.on("error", () => settle(null));
+      child.on("close", () => settle(parseLine(buffered.trim())));
     });
   }
 

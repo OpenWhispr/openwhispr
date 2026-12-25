@@ -4,12 +4,12 @@
     "slug": "openwhispr-mobile",
     "scheme": "openwhispr",
     "owner": "gizmo-labs",
-    "version": "1.4.1",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "splash": {
-      "backgroundColor": "#007AFF"
+      "backgroundColor": "#3466E2"
     },
     "ios": {
       "supportsTablet": true,
@@ -21,7 +21,7 @@
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": ["audio"],
         "NSSupportsLiveActivities": true,
-        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x"],
+        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x", "mailto"],
         "UTImportedTypeDeclarations": [
           {
             "UTTypeIdentifier": "org.xiph.opus",
@@ -109,6 +109,14 @@
       "./plugins/speaker-diarization/withSpeakerDiarization",
       "expo-web-browser",
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to attach screenshots when you send feedback.",
+          "cameraPermission": false,
+          "microphonePermission": "Allow $(PRODUCT_NAME) to access your microphone for voice recording and transcription."
+        }
+      ],
       "expo-video",
       "expo-router",
       "expo-secure-store",
@@ -119,7 +127,7 @@
       [
         "expo-notifications",
         {
-          "color": "#007AFF"
+          "color": "#4577E9"
         }
       ],
       [

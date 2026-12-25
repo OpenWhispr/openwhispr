@@ -232,3 +232,36 @@ test("an outside guest leaves only Join or a manual note", async (t) => {
   assert.deepEqual(opened, [linked.hangout_link]);
   assert.deepEqual(joins, [[event.id, true]]);
 });
+
+test("an Outlook account needing reconnect surfaces a banner on Home that opens calendar settings", async (t) => {
+  const { root, container, UpcomingMeetings } = await mountUpcomingMeetings(t);
+  let openedSettings = 0;
+
+  await React.act(async () => {
+    root.render(
+      React.createElement(UpcomingMeetings, {
+        isLoading: false,
+        isConnected: true,
+        mcalNeedsReconnect: true,
+        onConnectCalendar: () => {
+          openedSettings += 1;
+        },
+        events: [],
+      })
+    );
+  });
+
+  assert.equal(
+    container.textContent.includes("integrations.microsoftCalendar.needsReconnect"),
+    true
+  );
+  const reconnectButton = findElement(
+    container,
+    byText("integrations.microsoftCalendar.reconnect")
+  );
+  assert.ok(reconnectButton);
+  await React.act(async () =>
+    reconnectButton.dispatchEvent({ type: "click", bubbles: true, button: 0, preventDefault() {} })
+  );
+  assert.equal(openedSettings, 1);
+});

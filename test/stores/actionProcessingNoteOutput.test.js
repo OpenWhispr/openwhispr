@@ -813,8 +813,8 @@ test("a note action with no local model answers with the Settings line", async (
   store.runBackgroundAction(803, "Some notes", "hash", ACTION, options, labels);
   const { errorEvents } = store.useActionProcessingStore.getState();
   assert.deepEqual(
-    errorEvents.map((event) => [event.noteId, event.message]),
-    [[803, "notes.actions.errors.noModel"]]
+    errorEvents.map((event) => [event.noteId, event.message, event.settingsTarget]),
+    [[803, "notes.actions.errors.noModel", "noteFormatting"]]
   );
   assert.equal(calls.length, 0);
 });

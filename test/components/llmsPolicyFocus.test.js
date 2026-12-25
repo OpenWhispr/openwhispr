@@ -27,7 +27,7 @@ test("LLM policy removal restores only owned, visible panel focus in StrictMode"
       "/stores/policyRules": `export const isAgentAllowed = (state) => state.agentAllowed;`,
       "/stores/settingsStore": `
           import { create } from "zustand";
-          export const useSettingsStore = create(() => ({ useCleanupModel: false, autoGenerateNoteTitle: false }));
+          export const useSettingsStore = create(() => ({ useCleanupModel: false, autoGenerateNoteTitle: false, transformHotkeys: {} }));
           export const selectPolicyEffectiveSettings = (state) => state;
         `,
       "/ProviderIcon": `export const ProviderIcon = () => null;`,
@@ -69,7 +69,7 @@ test("LLM policy removal restores only owned, visible panel focus in StrictMode"
       "/ui/PromptStudio": `import React from "react"; import { Editor } from "focus-editor";
           export default function PromptStudio() { return React.createElement(Editor, { kind: "dictationCleanup" }); }`,
       "/DictationAgentSettings": `import React from "react"; import { Editor } from "focus-editor";
-          export default function DictationAgentSettings() { return React.createElement(Editor, { kind: "dictationAgent" }); }`,
+          export default function DictationAgentSettings({ onOpenHotkeys }) { globalThis.__llmFocus.onOpenHotkeys = onOpenHotkeys; return React.createElement(Editor, { kind: "dictationAgent" }); }`,
       "/DictationTranslationSettings": `import React from "react"; import { Editor } from "focus-editor";
           export default function DictationTranslationSettings() { return React.createElement(Editor, { kind: "dictationTranslation" }); }`,
       "/ChatAgentSettings": `import React from "react"; import { Editor } from "focus-editor";
@@ -264,6 +264,9 @@ test("LLM policy removal restores only owned, visible panel focus in StrictMode"
   await section("general");
   await section("llms");
   assert.equal(draft("dictationCleanup"), cleanup, "section changes retain allowed editors");
+  await React.act(async () => state.onOpenHotkeys());
+  assert.equal(navigation.getState().section, "hotkeys", "the assistant tab opens Shortcuts");
+  await section("llms");
   await React.act(async () => root.render(null));
   assert.equal(cleanup.isConnected, false, "modal lifetime still owns the editor tree");
   await focus(outside);

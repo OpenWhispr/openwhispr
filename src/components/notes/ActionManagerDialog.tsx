@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Sparkles, Trash2, Loader2, Plus, Zap, ChevronUp, ChevronDown, X } from "../icons";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
@@ -20,10 +20,18 @@ import { normalizeSections } from "../../helpers/templatePrompts";
 import { getActionIcon } from "./actionIcons";
 import type { ActionItem, ActionKind, TemplateSection } from "../../types/electron";
 
+export interface ActionManagerRequest {
+  kind: ActionKind;
+  actionId?: number;
+  create?: boolean;
+}
+
 interface ActionManagerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialKind: ActionKind;
+  initialActionId?: number | null;
+  initialCreate?: boolean;
 }
 
 // Rows keep a stable key while sections are reordered or removed.
@@ -50,6 +58,8 @@ export default function ActionManagerDialog({
   open,
   onOpenChange,
   initialKind,
+  initialActionId = null,
+  initialCreate = false,
 }: ActionManagerDialogProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -70,17 +80,40 @@ export default function ActionManagerDialog({
   const [isSaving, setIsSaving] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingOpenRef = useRef<{
+    kind: ActionKind;
+    actionId: number | null;
+    create: boolean;
+  } | null>(null);
   const isTemplate = kind === "template";
 
-  const resetForm = () => {
+  const clearFocusTimer = useCallback(() => {
+    if (focusTimerRef.current !== null) {
+      clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleNameFocus = useCallback(() => {
+    clearFocusTimer();
+    focusTimerRef.current = setTimeout(() => {
+      focusTimerRef.current = null;
+      nameInputRef.current?.focus();
+    }, 50);
+  }, [clearFocusTimer]);
+
+  const resetForm = useCallback(() => {
     setName("");
     setDescription("");
     setPrompt("");
     setSections([]);
     setEditingId(null);
-  };
+  }, []);
 
   const showKind = (next: ActionKind) => {
+    pendingOpenRef.current = null;
+    clearFocusTimer();
     setKind(next);
     setIsCreating(false);
     setSelectedId(null);
@@ -88,38 +121,82 @@ export default function ActionManagerDialog({
   };
 
   useEffect(() => {
-    if (open) {
-      initializeActions();
-      setKind(initialKind);
-      setIsCreating(false);
+    if (!open) {
+      clearFocusTimer();
+      pendingOpenRef.current = null;
       setSelectedId(null);
+      setIsCreating(false);
       resetForm();
+      return;
     }
-  }, [open, initialKind]);
+    void initializeActions().catch(() => {});
+    pendingOpenRef.current = {
+      kind: initialKind,
+      actionId: initialActionId ?? null,
+      create: initialCreate,
+    };
+    setKind(initialKind);
+    setSelectedId(null);
+    resetForm();
+    if (initialCreate) {
+      setIsCreating(true);
+      scheduleNameFocus();
+    } else {
+      setIsCreating(false);
+      clearFocusTimer();
+    }
+    return () => clearFocusTimer();
+  }, [
+    open,
+    initialKind,
+    initialActionId,
+    initialCreate,
+    clearFocusTimer,
+    resetForm,
+    scheduleNameFocus,
+  ]);
 
-  const handleSelectAction = (action: ActionItem) => {
-    setSelectedId(action.id);
-    setEditingId(action.id);
-    setName(action.name);
-    setDescription(action.description);
-    setPrompt(action.prompt);
-    setSections(toDrafts(action.sections));
-    setIsCreating(false);
-  };
+  const handleSelectAction = useCallback(
+    (action: ActionItem) => {
+      pendingOpenRef.current = null;
+      clearFocusTimer();
+      setSelectedId(action.id);
+      setEditingId(action.id);
+      setName(action.name);
+      setDescription(action.description);
+      setPrompt(action.prompt);
+      setSections(toDrafts(action.sections));
+      setIsCreating(false);
+    },
+    [clearFocusTimer]
+  );
 
-  // Auto-select the first item when the list loads and nothing is selected
+  // Auto-select the requested or first item once the target tab is active
   useEffect(() => {
-    if (open && items.length > 0 && selectedId === null && !isCreating) {
-      handleSelectAction(items[0]);
+    if (!open) return;
+    if (isCreating) {
+      if (pendingOpenRef.current?.create) pendingOpenRef.current = null;
+      return;
     }
-  }, [open, items, selectedId, isCreating]);
+    if (items.length === 0 || selectedId !== null) return;
+    const pending = pendingOpenRef.current;
+    if (pending) {
+      if (pending.create || pending.kind !== kind) return;
+      pendingOpenRef.current = null;
+      const target =
+        pending.actionId != null ? items.find((item) => item.id === pending.actionId) : undefined;
+      handleSelectAction(target ?? items[0]);
+      return;
+    }
+    handleSelectAction(items[0]);
+  }, [open, kind, items, selectedId, isCreating, handleSelectAction]);
 
   const handleNewAction = () => {
+    pendingOpenRef.current = null;
     resetForm();
     setSelectedId(null);
     setIsCreating(true);
-    // Focus name input after state update
-    setTimeout(() => nameInputRef.current?.focus(), 50);
+    scheduleNameFocus();
   };
 
   const handleDelete = async (id: number) => {
@@ -175,7 +252,13 @@ export default function ActionManagerDialog({
         toast({ title: t("notes.actions.errors.saveFailed"), variant: "destructive" });
         return;
       }
-      if (editingId === null) setIsCreating(false);
+      if (editingId === null) {
+        if (result.action) {
+          handleSelectAction(result.action);
+        } else {
+          setIsCreating(false);
+        }
+      }
     } catch {
       toast({ title: t("notes.actions.errors.saveFailed"), variant: "destructive" });
     } finally {

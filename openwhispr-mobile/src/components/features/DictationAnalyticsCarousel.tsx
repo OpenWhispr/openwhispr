@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   AppState,
   Pressable,
   ScrollView,
@@ -21,9 +22,11 @@ import Svg, {
 } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { READABLE_CONTENT_MAX_WIDTH } from '@/components/ui/readableColumn';
-import { BRAND, CHAT_COLORS } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { SPRING_GENTLE, useReducedMotionFlag } from '@/hooks/useMotion';
 import { computeDictationStats } from '@/lib/dictationStats';
 import { localDateKey } from '@/lib/groupByDay';
 import { safeHaptics } from '@/lib/utils';
@@ -35,11 +38,6 @@ const SPARKLINE_MAX_HEIGHT = 54;
 const SPARKLINE_MIN_BAR_HEIGHT = 4;
 const SPARKLINE_MIN_ACTIVE_HEIGHT = 8;
 
-const STREAK_ICON_COLOR = '#FF9500';
-const STREAK_TEXT_COLOR = '#B85A00';
-const DICTATIONS_ICON_COLOR = '#28A745';
-
-const EMPTY_CARD_GRADIENT = ['#FFFBF5', '#FFFFFF'] as const;
 const EMPTY_CARD_LOCATIONS = [0, 0.65] as const;
 
 const SLIDE_LABELS = ['Total Words Dictated', 'Dictation Streak', 'Total dictations'] as const;
@@ -119,43 +117,95 @@ function StreakFlameIllustration({ size = 44 }: { size?: number }) {
   );
 }
 
+function SparklineBar({
+  height,
+  color,
+  index,
+  reducedMotion,
+}: {
+  height: number;
+  color: string;
+  index: number;
+  reducedMotion: boolean;
+}) {
+  const progress = useRef(new Animated.Value(reducedMotion ? 1 : 0.15)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      progress.setValue(1);
+      return;
+    }
+    const anim = Animated.sequence([
+      Animated.delay(index * 35),
+      Animated.spring(progress, {
+        toValue: 1,
+        ...SPRING_GENTLE,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [index, progress, reducedMotion]);
+
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [height / 2, 0],
+  });
+
+  return (
+    <Animated.View
+      style={[
+        styles.sparklineBar,
+        {
+          height,
+          backgroundColor: color,
+          transform: [{ translateY }, { scaleY: progress }],
+        },
+      ]}
+    />
+  );
+}
+
 function FirstDictationCard({ dictatesInApp }: { dictatesInApp: boolean }) {
+  const { palette, isDark } = useThemePalette();
+  const emptyGradient = [palette.amberSurface, palette.surfacePrimary] as const;
   return (
     <View
       testID="dictation-analytics-empty"
-      style={styles.emptyCardOuter}
-      className="mx-4 mt-3 bg-secondarySystemGroupedBackground"
+      style={[styles.emptyCardShadow, !isDark && CARD_SHADOW]}
+      className="mx-4 mt-3 bg-surface-primary"
     >
-      <LinearGradient
-        colors={EMPTY_CARD_GRADIENT}
-        locations={EMPTY_CARD_LOCATIONS}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={styles.emptyCardInner}
-      >
-        <View className="flex-row items-center gap-3">
-          <View
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            className="shrink-0 items-center justify-center"
-          >
-            <StreakFlameIllustration size={44} />
-          </View>
-          <View className="min-w-0 flex-1">
-            <Text
-              accessibilityRole="header"
-              className="text-[16px] font-bold tracking-tight text-label"
+      <View style={[styles.emptyCardOuter, { borderColor: palette.amberBorder }]}>
+        <LinearGradient
+          colors={emptyGradient}
+          locations={EMPTY_CARD_LOCATIONS}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={styles.emptyCardInner}
+        >
+          <View className="flex-row items-center gap-3">
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              className="shrink-0 items-center justify-center"
             >
-              Say your first words
-            </Text>
-            <Text className="mt-0.5 text-xs leading-[17px] text-secondaryLabel">
-              {dictatesInApp
-                ? 'Tap the mic above to dictate — your words and streak appear here.'
-                : 'Use the OpenWhispr keyboard in any app — your words and streak appear here.'}
-            </Text>
+              <StreakFlameIllustration size={44} />
+            </View>
+            <View className="min-w-0 flex-1">
+              <Text
+                accessibilityRole="header"
+                className="text-[16px] font-bold tracking-tight text-label"
+              >
+                Say your first words
+              </Text>
+              <Text className="mt-0.5 text-xs leading-[17px] text-secondaryLabel">
+                {dictatesInApp
+                  ? 'Tap the mic above to dictate — your words and streak appear here.'
+                  : 'Use the OpenWhispr keyboard in any app — your words and streak appear here.'}
+              </Text>
+            </View>
           </View>
-        </View>
-      </LinearGradient>
+        </LinearGradient>
+      </View>
     </View>
   );
 }
@@ -173,6 +223,8 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
   dictatesInApp = false,
   hideEmptyState = false,
 }: DictationAnalyticsCarouselProps) {
+  const { palette, isDark } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -285,7 +337,19 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
     scrollRef.current?.scrollTo({ x: index * snapInterval, animated: true });
   };
 
-  const cardStyle = [styles.card, { width: cardWidth }];
+  const cardStyle = [
+    styles.card,
+    {
+      width: cardWidth,
+      borderColor: palette.borderDefault,
+      backgroundColor: palette.surfacePrimary,
+    },
+    !isDark && CARD_SHADOW,
+  ];
+  const trackBg = isDark ? 'rgba(69, 119, 233, 0.14)' : 'rgba(69, 119, 233, 0.10)';
+  const barEmptyBg = isDark ? 'rgba(69, 119, 233, 0.20)' : 'rgba(69, 119, 233, 0.16)';
+  const barActiveBg = isDark ? 'rgba(156, 190, 255, 0.40)' : 'rgba(69, 119, 233, 0.44)';
+  const dotInactiveBg = isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.18)';
   const avgWordsLabel = formatWordsAvg(stats.averageWordsPerDictation);
   const wordsLast7DaysLabel = `${stats.wordsLast7Days.toLocaleString()} in the last 7 days`;
   const wordsAccessibilityLabel = `Total Words Dictated: ${stats.totalWords.toLocaleString()} total, ${wordsLast7DaysLabel}. Slide 1 of 3.`;
@@ -315,12 +379,14 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
           accessible
           accessibilityLabel={wordsAccessibilityLabel}
           style={cardStyle}
-          className="flex-row items-center justify-between gap-3 bg-secondarySystemGroupedBackground p-4"
+          className="flex-row items-center justify-between gap-3 p-4"
         >
           <View className="min-w-0 flex-1">
             <View className="flex-row items-center gap-1.5">
               <SystemIcon name="text.alignleft" mdName="AlignLeft" size={13} color="brand" />
-              <Text className="shrink text-xs font-semibold text-brand">Total Words Dictated</Text>
+              <Text className="shrink text-xs font-semibold text-brand-text">
+                Total Words Dictated
+              </Text>
             </View>
             <Text
               testID="analytics-words-value"
@@ -340,7 +406,7 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
           >
-            {stats.last7Days.map((day) => {
+            {stats.last7Days.map((day, index) => {
               const barHeight =
                 day.words > 0
                   ? Math.max(
@@ -348,16 +414,16 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
                       Math.round((day.words / maxDailyWords) * SPARKLINE_MAX_HEIGHT),
                     )
                   : SPARKLINE_MIN_BAR_HEIGHT;
-              const barToneStyle =
-                day.words === 0
-                  ? styles.sparklineBarEmpty
-                  : day.isToday
-                    ? styles.sparklineBarToday
-                    : styles.sparklineBarActive;
+              const barColor = day.words === 0 ? barEmptyBg : day.isToday ? BRAND : barActiveBg;
               return (
                 <View key={day.date} style={styles.sparklineColumn}>
-                  <View style={styles.sparklineTrack}>
-                    <View style={[styles.sparklineBar, barToneStyle, { height: barHeight }]} />
+                  <View style={[styles.sparklineTrack, { backgroundColor: trackBg }]}>
+                    <SparklineBar
+                      height={barHeight}
+                      color={barColor}
+                      index={index}
+                      reducedMotion={reducedMotion}
+                    />
                   </View>
                   <Text
                     maxFontSizeMultiplier={1.2}
@@ -381,14 +447,12 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
           accessible
           accessibilityLabel={streakAccessibilityLabel}
           style={cardStyle}
-          className="justify-between bg-secondarySystemGroupedBackground p-4"
+          className="justify-between p-4"
         >
           <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
             <View className="flex-row items-center gap-1.5">
-              <SystemIcon name="flame.fill" mdName="Flame" size={13} color={STREAK_ICON_COLOR} />
-              <Text style={styles.streakLabel} className="text-xs font-semibold">
-                Dictation Streak
-              </Text>
+              <SystemIcon name="flame.fill" mdName="Flame" size={13} color="amberSolid" />
+              <Text className="text-xs font-semibold text-amber-text">Dictation Streak</Text>
             </View>
             <Text className="text-xs font-medium text-secondaryLabel">
               {`Best: ${formatDays(stats.longestStreakDays)}`}
@@ -417,13 +481,19 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
                   <View
                     style={[
                       styles.streakBubble,
-                      day.active ? styles.streakBubbleActive : styles.streakBubbleInactive,
+                      {
+                        backgroundColor: day.active
+                          ? palette.amberSurface
+                          : palette.surfaceTertiary,
+                      },
                     ]}
                   >
                     <View
                       style={[
                         styles.streakDot,
-                        day.active ? styles.streakDotActive : styles.streakDotInactive,
+                        {
+                          backgroundColor: day.active ? palette.amberSolid : palette.textTertiary,
+                        },
                       ]}
                     />
                   </View>
@@ -449,14 +519,12 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
           accessible
           accessibilityLabel={dictationsAccessibilityLabel}
           style={cardStyle}
-          className="flex-row items-center justify-between gap-3 bg-secondarySystemGroupedBackground p-4"
+          className="flex-row items-center justify-between gap-3 p-4"
         >
           <View className="min-w-0 flex-1">
             <View className="flex-row items-center gap-1.5">
-              <SystemIcon name="mic.fill" mdName="Mic" size={13} color={DICTATIONS_ICON_COLOR} />
-              <Text style={styles.dictationsLabel} className="text-xs font-semibold">
-                Total dictations
-              </Text>
+              <SystemIcon name="mic.fill" mdName="Mic" size={13} color="greenSolid" />
+              <Text className="text-xs font-semibold text-green-text">Total dictations</Text>
             </View>
             <Text
               testID="analytics-dictations-value"
@@ -471,12 +539,18 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
             <Text className="mt-0.5 text-xs text-secondaryLabel">{avgWordsLabel}</Text>
           </View>
 
-          <View style={styles.todayPill} className="shrink-0 items-end px-3 py-2">
+          <View
+            style={[
+              styles.todayPill,
+              { backgroundColor: palette.greenSurface, borderColor: palette.greenBorder },
+            ]}
+            className="shrink-0 items-end border px-3 py-2"
+          >
             <Text
               testID="analytics-dictations-today"
               numberOfLines={1}
-              style={[styles.metricValue, styles.todayPillValue]}
-              className="text-sm font-bold"
+              style={styles.metricValue}
+              className="text-sm font-bold text-green-text"
             >
               {stats.dictationsToday.toLocaleString()} today
             </Text>
@@ -500,7 +574,14 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
               accessibilityState={{ selected: isActive }}
               style={styles.dotTouchTarget}
             >
-              <View style={[styles.dot, isActive ? styles.dotActive : styles.dotInactive]} />
+              <View
+                style={[
+                  styles.dot,
+                  isActive
+                    ? styles.dotActive
+                    : [styles.dotInactive, { backgroundColor: dotInactiveBg }],
+                ]}
+              />
             </Pressable>
           );
         })}
@@ -510,15 +591,18 @@ export const DictationAnalyticsCarousel = memo(function DictationAnalyticsCarous
 });
 
 const styles = StyleSheet.create({
+  emptyCardShadow: {
+    borderRadius: CARD_RADIUS,
+    borderCurve: 'continuous',
+  },
   emptyCardOuter: {
-    borderRadius: 18,
+    borderRadius: CARD_RADIUS,
     borderCurve: 'continuous',
     borderWidth: 1,
-    borderColor: 'rgba(255, 149, 0, 0.18)',
-    boxShadow: '0px 2px 10px rgba(255, 138, 0, 0.08)',
+    overflow: 'hidden',
   },
   emptyCardInner: {
-    borderRadius: 17,
+    borderRadius: CARD_RADIUS - 1,
     borderCurve: 'continuous',
     overflow: 'hidden',
     padding: 16,
@@ -530,9 +614,9 @@ const styles = StyleSheet.create({
     gap: CARD_GAP,
   },
   card: {
-    ...CARD_SHADOW,
-    borderRadius: 16,
+    borderRadius: CARD_RADIUS,
     borderCurve: 'continuous',
+    borderWidth: 1,
     minHeight: 102,
   },
   metricValue: {
@@ -554,26 +638,13 @@ const styles = StyleSheet.create({
   sparklineTrack: {
     width: '100%',
     height: SPARKLINE_MAX_HEIGHT,
-    borderRadius: 5,
-    backgroundColor: 'rgba(0, 122, 255, 0.08)',
+    borderRadius: 4,
     justifyContent: 'flex-end',
     overflow: 'hidden',
   },
   sparklineBar: {
     width: '100%',
-    borderRadius: 5,
-  },
-  sparklineBarEmpty: {
-    backgroundColor: 'rgba(0, 122, 255, 0.16)',
-  },
-  sparklineBarActive: {
-    backgroundColor: 'rgba(0, 122, 255, 0.45)',
-  },
-  sparklineBarToday: {
-    backgroundColor: BRAND,
-  },
-  streakLabel: {
-    color: STREAK_TEXT_COLOR,
+    borderRadius: 4,
   },
   streakRow: {
     flexDirection: 'row',
@@ -587,37 +658,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  streakBubbleActive: {
-    backgroundColor: 'rgba(255, 149, 0, 0.16)',
-  },
-  streakBubbleInactive: {
-    backgroundColor: 'rgba(118, 118, 128, 0.10)',
-  },
   streakDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
   },
-  streakDotActive: {
-    backgroundColor: STREAK_ICON_COLOR,
-  },
-  streakDotInactive: {
-    backgroundColor: 'rgba(60, 60, 67, 0.24)',
-  },
   streakDayLetter: {
     fontSize: 10,
     lineHeight: 12,
   },
-  dictationsLabel: {
-    color: CHAT_COLORS.successForeground,
-  },
   todayPill: {
     borderRadius: 12,
     borderCurve: 'continuous',
-    backgroundColor: 'rgba(52, 199, 89, 0.11)',
-  },
-  todayPillValue: {
-    color: CHAT_COLORS.successForeground,
   },
   todayPillSub: {
     fontSize: 11,
@@ -639,6 +691,5 @@ const styles = StyleSheet.create({
   },
   dotInactive: {
     width: 6,
-    backgroundColor: 'rgba(60, 60, 67, 0.22)',
   },
 });

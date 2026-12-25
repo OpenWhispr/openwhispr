@@ -4,6 +4,7 @@ import EmptyStateCard from "./ui/EmptyStateCard";
 import { cn } from "./lib/utils";
 import { calendarProviders } from "../config/agentCapabilities";
 import { useCalendarConnect } from "../hooks/useCalendarConnect";
+import { usePolicyStore } from "../stores/policyStore";
 import type { CalendarProvider } from "../utils/calendarConnect";
 import googleCalendarLogo from "../assets/icons/google-calendar.svg";
 import microsoftCalendarLogo from "../assets/icons/microsoft-calendar.webp";
@@ -16,20 +17,24 @@ const PROVIDERS: Record<CalendarProvider, { name: string; logo: string }> = {
   apple: { name: "Apple", logo: appleCalendarLogo },
 };
 
+interface ConnectCalendarCardProps {
+  /** Renders only the provider buttons and status notices without repeating the card heading. */
+  embedded?: boolean;
+}
+
 /** Home's calendar empty state: each provider connects in place. */
-export default function ConnectCalendarCard() {
+export default function ConnectCalendarCard({ embedded = false }: ConnectCalendarCardProps) {
   const { t } = useTranslation();
   const { connecting, error, appleDenied, connect, cancel } = useCalendarConnect();
+  const localOnly = usePolicyStore((s) => s.localOnly);
   const title = t("upcoming.connectCalendar");
+  const providers = calendarProviders().filter((id) => !localOnly || id === "apple");
+  if (providers.length === 0) return null;
 
-  return (
-    <EmptyStateCard
-      className="px-4 py-6"
-      title={title}
-      description={t("upcoming.connectCalendarDescription")}
-    >
+  const content = (
+    <>
       <div role="group" aria-label={title} className="flex gap-3 self-stretch">
-        {calendarProviders().map((id) => {
+        {providers.map((id) => {
           const { name, logo } = PROVIDERS[id];
           const isConnecting = connecting === id;
           return (
@@ -106,6 +111,24 @@ export default function ConnectCalendarCard() {
           )}
         </p>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-2xl border border-default/70 bg-surface-primary p-4">
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <EmptyStateCard
+      className="px-4 py-6"
+      title={title}
+      description={t("upcoming.connectCalendarDescription")}
+    >
+      {content}
     </EmptyStateCard>
   );
 }

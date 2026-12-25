@@ -9,5 +9,13 @@ export const isControlPanelWindow = (): boolean => hasRouteFlag("panel");
 
 export const isAgentWindow = (): boolean => hasRouteFlag("agent");
 
+export const isAnnotateWindow = (): boolean => hasRouteFlag("annotate");
+
+export const isGuideOverlayWindow = (): boolean => hasRouteFlag("guide-overlay");
+
 export const isDictationPanelWindow = (): boolean =>
-  typeof window !== "undefined" && !isControlPanelWindow() && !isAgentWindow();
+  typeof window !== "undefined" &&
+  !isControlPanelWindow() &&
+  !isAgentWindow() &&
+  !isAnnotateWindow() &&
+  !isGuideOverlayWindow();

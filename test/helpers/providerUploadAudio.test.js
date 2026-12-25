@@ -10,7 +10,7 @@ const {
   providerContentType,
   prepareProviderUpload,
 } = require("../../src/helpers/providerUploadAudio");
-const { convertToWav, getFFmpegPath } = require("../../src/helpers/ffmpegUtils");
+const { convertToWav, getFFmpegPath, isPcm16Mono16kWav } = require("../../src/helpers/ffmpegUtils");
 const { UPLOAD_AUDIO_EXTENSIONS } = require("../../src/constants/uploadAudioFormats.json");
 
 // CI installs with --ignore-scripts, so ffmpeg-static's binary may be absent;
@@ -221,3 +221,180 @@ test("prepareProviderUpload removes any partial temp MP3 on conversion failure o
   assert.equal(createdPaths.length, 2);
   assert.equal(fs.existsSync(createdPaths[1]), false, "partial MP3 removed on abort");
 });
+
+test("prepareProviderUpload with convertToWav keeps WAV/MP3/FLAC, enforces size caps, and cleans up safely", async (t) => {
+  const Module = require("node:module");
+  const { createAbortError } = require("../../src/helpers/abortError");
+  const uploadModulePath = require.resolve("../../src/helpers/providerUploadAudio");
+  const originalLoad = Module._load;
+  const dir = makeTempDir(t);
+  const wavCalls = [];
+  const mp3Calls = [];
+  let wavBytesToWrite = Buffer.from("RIFF....WAVEfmt ");
+  let failureMode = null;
+
+  delete require.cache[uploadModulePath];
+  Module._load = function loadWithMocks(request, parent, isMain) {
+    if (parent?.filename === uploadModulePath && request === "./safeTempDir") {
+      return { getSafeTempDir: () => dir };
+    }
+    if (parent?.filename === uploadModulePath && request === "./ffmpegUtils") {
+      return {
+        convertToMp3: async (source, outputPath, options) => {
+          mp3Calls.push({ source, outputPath, options });
+          fs.writeFileSync(outputPath, "ID3-mp3-fallback");
+        },
+        convertToWav: async (source, outputPath, options) => {
+          wavCalls.push({ source, outputPath, options });
+          fs.writeFileSync(outputPath, wavBytesToWrite);
+          if (failureMode === "error") throw new Error("FFmpeg exited with code 1");
+          if (failureMode === "abort") throw createAbortError();
+        },
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+    delete require.cache[uploadModulePath];
+  });
+
+  const { prepareProviderUpload: isolatedPrepare, providerContentType: isolatedMime } = require(
+    uploadModulePath
+  );
+
+  for (const ext of ["wav", "mp3", "flac"]) {
+    const nativeFile = path.join(dir, `clip.${ext}`);
+    fs.writeFileSync(nativeFile, "bytes");
+    const upload = await isolatedPrepare(nativeFile, { convertToWav: true });
+    assert.equal(upload.path, nativeFile, `${ext} passes through untouched`);
+    upload.cleanup();
+  }
+  assert.equal(wavCalls.length, 0);
+
+  const forwardController = new AbortController();
+  for (const ext of ["webm", "ogg", "m4a"]) {
+    const source = path.join(dir, `clip.${ext}`);
+    fs.writeFileSync(source, "bytes");
+    const upload = await isolatedPrepare(source, {
+      convertToWav: true,
+      signal: forwardController.signal,
+    });
+    assert.notEqual(upload.path, source);
+    assert.equal(path.extname(upload.path), ".wav");
+    assert.equal(isolatedMime(upload.path), "audio/wav");
+    upload.cleanup();
+    assert.equal(fs.existsSync(upload.path), false, `temp WAV cleaned up for ${ext}`);
+    assert.ok(fs.existsSync(source), `${ext} source untouched`);
+  }
+  assert.equal(wavCalls.length, 3);
+  assert.deepEqual(
+    wavCalls.map((c) => ({
+      sampleRate: c.options.sampleRate,
+      channels: c.options.channels,
+      signal: c.options.signal,
+    })),
+    [
+      { sampleRate: 16000, channels: 1, signal: forwardController.signal },
+      { sampleRate: 16000, channels: 1, signal: forwardController.signal },
+      { sampleRate: 16000, channels: 1, signal: forwardController.signal },
+    ]
+  );
+
+  // Oversized WAV under a size cap falls back to the original native container
+  // (e.g. .m4a) or to MP3 for non-native media (e.g. .mov), deleting the temp WAV.
+  wavBytesToWrite = Buffer.alloc(1024);
+  const longM4a = path.join(dir, "long.m4a");
+  fs.writeFileSync(longM4a, "small-compressed-m4a");
+  const nativeFallback = await isolatedPrepare(longM4a, {
+    convertToWav: true,
+    sizeCapBytes: 512,
+  });
+  assert.equal(nativeFallback.path, longM4a, "oversized WAV falls back to native .m4a");
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "oversized temp WAV removed");
+  assert.equal(mp3Calls.length, 0);
+
+  // Without a size cap (self-hosted), oversized WAV is kept.
+  const uncapped = await isolatedPrepare(longM4a, { convertToWav: true, sizeCapBytes: null });
+  assert.equal(path.extname(uncapped.path), ".wav");
+  uncapped.cleanup();
+
+  const longMov = path.join(dir, "long.mov");
+  fs.writeFileSync(longMov, "video-bytes");
+  const mp3Fallback = await isolatedPrepare(longMov, {
+    convertToWav: true,
+    sizeCapBytes: 512,
+    signal: forwardController.signal,
+  });
+  assert.equal(path.extname(mp3Fallback.path), ".mp3", "oversized non-native falls back to MP3");
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "oversized temp WAV removed");
+  assert.equal(mp3Calls.length, 1);
+  assert.equal(mp3Calls[0].options.signal, forwardController.signal);
+  mp3Fallback.cleanup();
+  assert.equal(fs.existsSync(mp3Fallback.path), false, "fallback MP3 cleaned up");
+
+  // cleanup() must not throw on Windows EBUSY/EPERM errors when called in finally.
+  wavBytesToWrite = Buffer.from("RIFF....WAVEfmt ");
+  const cleanupTestUpload = await isolatedPrepare(longM4a, { convertToWav: true });
+  const rmSpy = t.mock.method(fs, "rmSync", () => {
+    const err = new Error("resource busy");
+    err.code = "EBUSY";
+    throw err;
+  });
+  assert.doesNotThrow(() => cleanupTestUpload.cleanup());
+  rmSpy.mock.restore();
+  fs.rmSync(cleanupTestUpload.path, { force: true });
+
+  const brokenWebm = path.join(dir, "broken.webm");
+  fs.writeFileSync(brokenWebm, "bytes");
+  failureMode = "error";
+  const fallback = await isolatedPrepare(brokenWebm, { convertToWav: true });
+  assert.equal(fallback.path, brokenWebm, "native container falls open to source on WAV error");
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed on fallback");
+
+  const brokenMov = path.join(dir, "broken.mov");
+  fs.writeFileSync(brokenMov, "bytes");
+  await assert.rejects(isolatedPrepare(brokenMov, { convertToWav: true }), {
+    message: "FFmpeg exited with code 1",
+  });
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed on error");
+
+  failureMode = "abort";
+  const controller = new AbortController();
+  await assert.rejects(
+    isolatedPrepare(brokenWebm, { convertToWav: true, signal: controller.signal }),
+    { name: "AbortError" }
+  );
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed on abort");
+
+  // Even a non-AbortError thrown after cancellation must not fail open.
+  failureMode = "error";
+  const abortedController = new AbortController();
+  abortedController.abort();
+  await assert.rejects(
+    isolatedPrepare(brokenWebm, { convertToWav: true, signal: abortedController.signal }),
+    { message: "FFmpeg exited with code 1" }
+  );
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed");
+});
+
+test(
+  "prepareProviderUpload with convertToWav transcodes video containers to 16 kHz mono WAV",
+  { skip: withoutFfmpeg },
+  async (t) => {
+    const dir = makeTempDir(t);
+    const source = writeFixture(dir, "mov", ENCODERS.mov, [
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=64x64:r=2:d=1",
+    ]);
+    const upload = await prepareProviderUpload(source, { convertToWav: true });
+    t.after(() => upload.cleanup());
+
+    assert.equal(path.extname(upload.path), ".wav");
+    assert.equal(providerContentType(upload.path), "audio/wav");
+    const wavBytes = fs.readFileSync(upload.path);
+    assert.equal(isPcm16Mono16kWav(wavBytes), true, "output is 16 kHz mono 16-bit PCM WAV");
+  }
+);

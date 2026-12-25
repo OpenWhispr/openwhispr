@@ -54,6 +54,7 @@ fetch wikipedia-misspellings-en "https://en.wikipedia.org/wiki/Wikipedia:Lists_o
 for page in A B C D E F G H I J K L M N O PQ R S T U V W XYZ; do
   fetch wikipedia-tippfehler-de "https://de.wikipedia.org/wiki/Wikipedia:Liste_von_Tippfehlern/$page?action=raw" "$page.txt"
 done
+fetch wikipedia-rechtschreibpruefung-de "https://de.wikipedia.org/wiki/Wikipedia:Helferlein/Rechtschreibpr%C3%BCfung/Wortliste?action=raw" list.txt
 fetch wikipedia-corrector-es "https://es.wikipedia.org/wiki/Wikipedia:Corrector_ortogr%C3%A1fico/Listado?action=raw" list.txt
 fetch wikipedia-fautes-fr "https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Liste_de_fautes_d%27orthographe_courantes?action=raw" list.txt
 # Emoji (Unicode License v3)

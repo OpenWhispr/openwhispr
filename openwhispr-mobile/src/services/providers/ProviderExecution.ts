@@ -1,6 +1,10 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { createProviderCredentialScope } from './ProviderCredentialScope';
 import {
+  dictionaryReachesTranscriptionModel,
+  isUnsupportedPromptError,
+} from '@/lib/transcriptionPromptCap';
+import {
   DEFAULT_AZURE_TRANSCRIPTION_API_VERSION,
   buildApiUrl,
   buildAzureTranscriptionUrl,
@@ -23,6 +27,7 @@ import {
 } from './ProviderCredentials';
 import {
   abortError,
+  isPromptUnsupportedResponse,
   requestProviderFileNative,
   requestProviderNative,
 } from './NativeProviderTransport';
@@ -238,14 +243,18 @@ function authHeaders(apiKey: string | null, endpoint: string): Record<string, st
     : { Authorization: `Bearer ${apiKey}` };
 }
 
-function checkResponse(route: ProviderRoute, requestUrl: string, response: Response): Response {
+function isRedirectedResponse(requestUrl: string, response: Response): boolean {
   const requestOrigin = new URL(requestUrl).origin;
   const responseOrigin = response.url ? new URL(response.url).origin : requestOrigin;
-  if (
+  return (
     response.redirected ||
     (response.status >= 300 && response.status < 400) ||
     responseOrigin !== requestOrigin
-  ) {
+  );
+}
+
+function checkResponse(route: ProviderRoute, requestUrl: string, response: Response): Response {
+  if (isRedirectedResponse(requestUrl, response)) {
     throw new ProviderExecutionError(
       'REDIRECT_BLOCKED',
       'The provider redirected the request to another endpoint.',
@@ -469,40 +478,73 @@ async function requestChat(
 async function transcribe(
   dependencies: ProviderExecutionDependencies,
   input: ProviderTranscriptionInput,
+  promptUnsupportedRoutes: Set<string>,
 ): Promise<{ text: string; duration: number }> {
   const { route } = input;
   const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
   const size = await dependencies.fileSize(input.audioUri);
   if (size !== undefined && size > PROVIDER_AUDIO_LIMIT_BYTES) throw audioTooLargeError();
-  const parameters: Record<string, string> = { model: route.modelId };
-  if (input.language && input.language !== 'auto') parameters.language = input.language;
-  if (input.prompt) parameters.prompt = input.prompt;
   const url =
     (isAzureOpenAIEndpoint(endpoint) && buildAzureTranscriptionUrl(endpoint, route.modelId)) ||
     buildApiUrl(endpoint, '/audio/transcriptions');
-  let response: Response;
-  try {
-    response = await dependencies.requestFile({
-      url,
-      fileUri: input.audioUri,
-      fileFieldName: 'file',
-      fileMimeType: input.mimeType || 'audio/m4a',
-      // The native multipart writer refuses quotes, backslashes and line breaks here.
-      fileName: (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
-        /["\\\r\n]/g,
-        '_',
-      ),
-      parameters,
-      headers: authHeaders(apiKey, endpoint),
-      routeSnapshot: input.routeSnapshot,
-      recoveryAudioUri: input.audioUri,
-      signal: input.signal,
-    });
-  } catch (error) {
-    throw normalizeTransportFailure(error, route.providerId);
+  const promptRouteKey = `${new URL(url).href}\0${route.modelId}`;
+  const baseParameters: Record<string, string> = { model: route.modelId };
+  if (input.language && input.language !== 'auto') baseParameters.language = input.language;
+  const promptToSend =
+    input.prompt &&
+    dictionaryReachesTranscriptionModel({ ...route, endpoint }) &&
+    !(route.providerId === 'custom' && promptUnsupportedRoutes.has(promptRouteKey))
+      ? input.prompt
+      : undefined;
+  const parameters: Record<string, string> = promptToSend
+    ? { ...baseParameters, prompt: promptToSend }
+    : baseParameters;
+  // The native multipart writer refuses quotes, backslashes and line breaks here.
+  const fileName = (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
+    /["\\\r\n]/g,
+    '_',
+  );
+  const headers = authHeaders(apiKey, endpoint);
+  const upload = async (requestParameters: Record<string, string>): Promise<Response> => {
+    try {
+      return await dependencies.requestFile({
+        url,
+        fileUri: input.audioUri,
+        fileFieldName: 'file',
+        fileMimeType: input.mimeType || 'audio/m4a',
+        fileName,
+        parameters: requestParameters,
+        headers,
+        routeSnapshot: input.routeSnapshot,
+        recoveryAudioUri: input.audioUri,
+        signal: input.signal,
+      });
+    } catch (error) {
+      throw normalizeTransportFailure(error, route.providerId);
+    }
+  };
+
+  let response = await upload(parameters);
+  let retriedWithoutPrompt = false;
+  if (
+    route.providerId === 'custom' &&
+    promptToSend &&
+    !isRedirectedResponse(url, response) &&
+    (response.status === 400 || response.status === 422)
+  ) {
+    const promptRejected =
+      isPromptUnsupportedResponse(response) ||
+      isUnsupportedPromptError(response.status, await response.text().catch(() => ''));
+    if (promptRejected) {
+      response = await upload(baseParameters);
+      retriedWithoutPrompt = true;
+    }
   }
   const payload = await parseJson(checkResponse(route, url, response), route.providerId);
   const text = objectValue(payload)?.text;
+  if (retriedWithoutPrompt && typeof text === 'string') {
+    promptUnsupportedRoutes.add(promptRouteKey);
+  }
   // Silence comes back as an empty transcript; report it the way Cloud does.
   if (typeof text === 'string' && !text.trim()) {
     throw new ProviderExecutionError('NO_SPEECH', 'No speech detected');
@@ -612,6 +654,7 @@ const defaultDependencies: ProviderExecutionDependencies = {
 export function createProviderExecution(
   dependencies: ProviderExecutionDependencies,
 ): ProviderExecution {
+  const promptUnsupportedRoutes = new Set<string>();
   const execute = <T>(
     input: ProviderSetupInput,
     operation: (scoped: ProviderExecutionDependencies, signal: AbortSignal) => Promise<T>,
@@ -639,7 +682,9 @@ export function createProviderExecution(
     processProviderText: (input) =>
       execute(input, (scoped, signal) => processText(scoped, { ...input, signal })),
     transcribeWithProvider: (input) =>
-      execute(input, (scoped, signal) => transcribe(scoped, { ...input, signal })),
+      execute(input, (scoped, signal) =>
+        transcribe(scoped, { ...input, signal }, promptUnsupportedRoutes),
+      ),
     discoverProviderModels: (input) =>
       execute(input, (scoped, signal) =>
         discoverModels(withTypedKey(scoped, input.apiKey), { ...input, signal }),
