@@ -315,10 +315,17 @@ function createWorkspacePolicyManager({
       );
     // A policy can arrive before its bearer is bound. Its first validated
     // read must promote the verdict (and replace older restrictive evidence)
-    // in the account cache.
+    // in the account cache — unless the verdict is a fallback or awaiting a
+    // scheduled refresh that already called it into question.
     if (data.endpointSupported !== false && isValidatedAccount(identity)) {
       const key = identityKey(identity);
-      if (!data.managed && accountWasManaged(identity.accountId)) {
+      if (
+        !data.managed &&
+        accountWasManaged(identity.accountId) &&
+        status !== "cached" &&
+        successfulRefreshes.has(key) &&
+        !pendingRefreshes.has(key)
+      ) {
         saveVerdict(identity, data);
       } else if (data.managed && lookedUp.get(key) === false) {
         if (saveVerdict(identity, data)) lookedUp.set(key, true);
