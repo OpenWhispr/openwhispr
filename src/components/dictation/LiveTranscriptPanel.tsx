@@ -9,6 +9,7 @@ export type LiveTranscriptPhase = "listening" | "live" | "cleanup" | "final";
 
 interface LiveTranscriptPanelProps {
   text: string;
+  settledLength?: number | null;
   measurementText: string;
   phase: LiveTranscriptPhase;
   processing: boolean;
@@ -22,6 +23,7 @@ const COPIED_RESET_MS = 1600;
 
 export function LiveTranscriptPanel({
   text,
+  settledLength = null,
   measurementText,
   phase,
   processing,
@@ -39,12 +41,24 @@ export function LiveTranscriptPanel({
     handleTouchMove,
     handleTouchEnd,
   } = useStickToBottom<HTMLDivElement>(text, { resetToTop: !text });
-  const { copied, copy: handleCopy } = useCopyFeedback(text, { resetMs: COPIED_RESET_MS });
+  const copyText = text.trim();
+  const { copied, copy: handleCopy } = useCopyFeedback(copyText, { resetMs: COPIED_RESET_MS });
+  const hasExplicitZones = typeof settledLength === "number";
   const shouldShimmer = Boolean(text) && (phase === "live" || phase === "cleanup" || processing);
   const shimmerParts = useMemo(
-    () => (shouldShimmer ? splitTranscriptForShimmer(text) : { settled: text, active: "" }),
-    [shouldShimmer, text]
+    () =>
+      shouldShimmer
+        ? splitTranscriptForShimmer(text, undefined, settledLength)
+        : { settled: text, active: "" },
+    [settledLength, shouldShimmer, text]
   );
+  const activeClassName = hasExplicitZones ? "live-transcript-active" : "inline-response-shimmer";
+  const displayActive = shimmerParts.active.endsWith("\n")
+    ? `${shimmerParts.active}\u200B`
+    : shimmerParts.active;
+  const displayMeasurement = measurementText.endsWith("\n")
+    ? `${measurementText}\u200B`
+    : measurementText;
 
   return (
     <>
@@ -74,10 +88,8 @@ export function LiveTranscriptPanel({
               dir="auto"
               className="select-text whitespace-pre-wrap break-words text-base leading-relaxed text-primary"
             >
-              <span>{shimmerParts.settled}</span>
-              {shimmerParts.active && (
-                <span className="inline-response-shimmer">{shimmerParts.active}</span>
-              )}
+              <span className="transition-colors duration-200">{shimmerParts.settled}</span>
+              {displayActive && <span className={activeClassName}>{displayActive}</span>}
             </p>
           ) : (
             <p className="text-base leading-relaxed text-secondary/55">
@@ -129,7 +141,7 @@ export function LiveTranscriptPanel({
         aria-hidden="true"
       >
         <p dir="auto" className="whitespace-pre-wrap break-words text-base leading-relaxed">
-          {measurementText || t("transcriptionPreview.waitingForInput")}
+          {displayMeasurement || t("transcriptionPreview.waitingForInput")}
         </p>
       </div>
     </>

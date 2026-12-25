@@ -10,8 +10,23 @@ export interface ShimmerTranscriptParts {
  */
 export function splitTranscriptForShimmer(
   text: string,
-  activeWordCount = 6
+  activeWordCount = 6,
+  settledLength?: number | null
 ): ShimmerTranscriptParts {
+  // When live local cleanup knows the exact boundary between polished prose
+  // and still-speaking raw words, preserve trailing newlines (e.g. an active
+  // "new paragraph" break) and shimmer only the unpolished tail so cleaned
+  // sentences lock cleanly into primary ink without flickering.
+  if (typeof settledLength === "number" && Number.isFinite(settledLength) && settledLength >= 0) {
+    const trimmed = text.replace(/^[ \t\r\n]+|[ \t]+$/gu, "");
+    if (!trimmed) return { settled: "", active: "" };
+    const splitAt = Math.min(trimmed.length, Math.floor(settledLength));
+    return {
+      settled: trimmed.slice(0, splitAt),
+      active: trimmed.slice(splitAt),
+    };
+  }
+
   const normalized = text.trim();
   if (!normalized) return { settled: "", active: "" };
 

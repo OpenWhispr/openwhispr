@@ -36,3 +36,21 @@ test("default shimmer work stays bounded to the newest six words", async () => {
     active: "three four five six seven eight",
   });
 });
+
+test("explicit settledLength splits cleanly between polished prose and live spoken tail", async () => {
+  const { splitTranscriptForShimmer } = await load();
+  const text = "Chapter one.\n\nThe rain fell. Elena stood by the window";
+
+  assert.deepEqual(splitTranscriptForShimmer(text, 6, 0), {
+    settled: "",
+    active: text,
+  });
+  assert.deepEqual(splitTranscriptForShimmer(text, 6, text.length), {
+    settled: text,
+    active: "",
+  });
+  assert.deepEqual(splitTranscriptForShimmer(text, 6, "Chapter one.\n\nThe rain fell. ".length), {
+    settled: "Chapter one.\n\nThe rain fell. ",
+    active: "Elena stood by the window",
+  });
+});
