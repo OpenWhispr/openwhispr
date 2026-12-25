@@ -137,6 +137,7 @@ import {
   notifyLocalNoteDeleted,
   recordNoteSaved,
   registerUnsavedWritesReset,
+  retryFailedNoteCopies,
   sendNoteWrite,
   setNoteEditorFlush,
   withUnsavedEdits,
@@ -358,7 +359,7 @@ export default function PersonalNotesView({
   // One copy per vanished note, so its later saves land in that copy.
   const lostNoteCopiesRef = useRef(new Map<number, Promise<NoteItem | null>>());
   // Serialize rescue attempts per note so concurrent refusals reuse one copy and toast once.
-  const rescueQueueRef = useRef(new Map<number, Promise<boolean>>());
+  const rescueQueueRef = useRef(new Map<number, Promise<{ kept: boolean; vanished?: boolean }>>());
 
   const captureDraftOwner = useCallback((noteId: number): Promise<NoteWriteGuard | null> => {
     draftOwnerRef.current = null;
@@ -403,13 +404,18 @@ export default function PersonalNotesView({
   }, []);
 
   const notifyLostNoteCopy = useCallback(
-    (copy: NoteItem, sourceTitle?: string) => {
+    (copy: NoteItem, sourceTitle?: string, reason: "deleted" | "changed" = "deleted") => {
       toast({
         title: t("notes.editor.lostNoteCopy.title"),
         ...(sourceTitle !== undefined && {
-          description: t("notes.editor.lostNoteCopy.description", {
-            title: sourceTitle || t("notes.list.untitled"),
-          }),
+          description: t(
+            reason === "changed"
+              ? "notes.editor.lostNoteCopy.changedDescription"
+              : "notes.editor.lostNoteCopy.description",
+            {
+              title: sourceTitle || t("notes.list.untitled"),
+            }
+          ),
         }),
         duration: 10000,
         actions: [{ label: t("notes.editor.lostNoteCopy.open"), onClick: () => openNote(copy) }],
@@ -501,17 +507,21 @@ export default function PersonalNotesView({
   // go to a new note in Private instead, unless the note was deleted here. False when they are
   // stored nowhere.
   const rescueLostNoteWrite = useCallback(
-    (write: PendingNoteWrite, context: LostNoteContext, error?: string): Promise<boolean> => {
-      const previous = rescueQueueRef.current.get(write.noteId) ?? Promise.resolve(true);
+    (
+      write: PendingNoteWrite,
+      context: LostNoteContext,
+      error?: string
+    ): Promise<{ kept: boolean; vanished?: boolean }> => {
+      const previous = rescueQueueRef.current.get(write.noteId) ?? Promise.resolve({ kept: true });
       const runRescue = previous
-        .catch(() => true)
-        .then(async () => {
+        .catch(() => ({ kept: true }))
+        .then(async (): Promise<{ kept: boolean; vanished?: boolean }> => {
           const api = window.electronAPI;
           const row = await api.getNote(write.noteId).catch(() => undefined);
           const stillThere = row === undefined || (row && !row.deleted_at);
           if (stillThere || wasNoteDeletedHere(write.noteId)) {
             logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
-            return !stillThere;
+            return { kept: !stillThere };
           }
           // The note being recorded: the edits join the copy the recording goes on in.
           const recordingCopyId = await rescueRecordingNote(write.noteId);
@@ -520,7 +530,7 @@ export default function PersonalNotesView({
             if (saved === false) {
               logger.warn("Failed to save edits to a recording's new note", { error }, "notes");
             }
-            if (saved !== null) return saved;
+            if (saved !== null) return { kept: saved, vanished: !saved };
           }
           const copies = lostNoteCopiesRef.current;
           const earlier = copies.get(write.noteId);
@@ -530,11 +540,11 @@ export default function PersonalNotesView({
             if (saved === false) {
               logger.warn("Failed to save edits to a vanished note's copy", { error }, "notes");
             }
-            if (saved !== null) return saved;
+            if (saved !== null) return { kept: saved, vanished: !saved };
           }
           if (!carriesTypedText(write.updates)) {
             logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
-            return true;
+            return { kept: true };
           }
           // The first refusal, or the earlier copy failed or is the user's now: this write makes one.
           const outcome = copyLostNote(write, context);
@@ -548,10 +558,10 @@ export default function PersonalNotesView({
               { noteId: write.noteId },
               "notes"
             );
-            return Boolean(abandoned);
+            return { kept: Boolean(abandoned), vanished: !abandoned };
           }
-          notifyLostNoteCopy(copy, context.title);
-          return true;
+          notifyLostNoteCopy(copy, context.title, "deleted");
+          return { kept: true };
         });
       rescueQueueRef.current.set(write.noteId, runRescue);
       void runRescue.finally(() => {
@@ -586,17 +596,19 @@ export default function PersonalNotesView({
             return { result, kept: true, storedOnNote: false };
           }
           const refused = result && !result.success;
+          const rescue = refused ? await rescueLostNoteWrite(current, context, result.error) : null;
           return {
             result: result ?? null,
-            kept: !refused || (await rescueLostNoteWrite(current, context, result.error)),
+            kept: !refused || Boolean(rescue?.kept),
             storedOnNote: !refused,
+            vanished: rescue?.vanished,
           };
         },
         async (current) => {
-          if (!carriesTypedText(current.updates)) return true;
+          if (wasNoteDeletedHere(current.noteId) || !carriesTypedText(current.updates)) return true;
           const { copy, abandoned } = await copyLostNote(current, context);
           if (!copy) return Boolean(abandoned);
-          notifyLostNoteCopy(copy);
+          notifyLostNoteCopy(copy, context.title, "changed");
           return true;
         }
       );
@@ -633,6 +645,7 @@ export default function PersonalNotesView({
       if (!result?.success) throw new Error(result?.error ?? "Note save failed");
       recordNoteSaved(write.noteId, write.updates);
       dropUnsavedNoteWrites(noteId, Object.keys(write.updates));
+      retryFailedNoteCopies();
     }
     // Retire only the saves just written; an edit made meanwhile stays pending.
     if (document && pendingDocumentRef.current === document) {
@@ -677,17 +690,28 @@ export default function PersonalNotesView({
     []
   );
 
+  const resyncDraftAfterSaveRef = useRef<(noteId: number, saved: NoteItem | undefined) => void>(
+    () => {}
+  );
+  const resyncDraftAfterFailureRef = useRef<(noteId: number) => void>(() => {});
+
   const persistPendingWrites = useCallback(
     async (writes: PendingNoteWrite[], reason: PendingSaveReason): Promise<void> => {
       await Promise.all(
         writes.map((write) =>
-          writePendingSave(write).catch((err: unknown) => {
-            logger.warn(
-              `Failed to flush note before ${reason}`,
-              { error: (err as Error).message },
-              "notes"
-            );
-          })
+          writePendingSave(write)
+            .then((result) => {
+              if (result?.success) resyncDraftAfterSaveRef.current(write.noteId, result.note);
+              else resyncDraftAfterFailureRef.current(write.noteId);
+            })
+            .catch((err: unknown) => {
+              resyncDraftAfterFailureRef.current(write.noteId);
+              logger.warn(
+                `Failed to flush note before ${reason}`,
+                { error: (err as Error).message },
+                "notes"
+              );
+            })
         )
       );
     },
@@ -990,6 +1014,8 @@ export default function PersonalNotesView({
     },
     [resyncDraftAfterSave]
   );
+  resyncDraftAfterSaveRef.current = resyncDraftAfterSave;
+  resyncDraftAfterFailureRef.current = resyncDraftAfterFailure;
 
   const scheduleDocumentSave = useCallback(
     (
@@ -1143,7 +1169,9 @@ export default function PersonalNotesView({
   const discardNoteEdits = useCallback(
     (noteId: number) => {
       cancelPendingSaves(noteId);
-      dropUnsavedNoteWrites(noteId);
+      // Only what the editor shows: edits kept apart from it still go to their copy.
+      dropUnsavedNoteWrites(noteId, TEXT_FIELDS);
+      clearLastSavedNote(noteId);
     },
     [cancelPendingSaves]
   );

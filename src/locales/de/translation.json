@@ -2868,7 +2868,9 @@
         "failedDescription": "Beim Abmelden ist ein Fehler aufgetreten. Bitte versuchen Sie es erneut.",
         "failedTitle": "Abmeldung fehlgeschlagen",
         "signOut": "Abmelden",
-        "signingOut": "Abmeldung läuft..."
+        "signingOut": "Abmeldung läuft...",
+        "unsavedDescription": "OpenWhispr konnte deine letzten Notizänderungen oder das Besprechungstranskript nicht speichern. Brich ab, um angemeldet zu bleiben, oder melde dich ab und verliere sie.",
+        "signOutAnyway": "Trotzdem abmelden"
       },
       "title": "Konto",
       "toasts": {
@@ -5233,6 +5235,10 @@
       "lostNoteCopy": {
         "title": "Deine letzten Änderungen sind in einer neuen Notiz",
         "description": "„{{title}}“ wurde gelöscht, bevor sie gespeichert waren. Sie wurden deshalb in einer neuen Notiz in „Privat“ gespeichert.",
+        "changedDescription": "„{{title}}“ wurde anderswo geändert, bevor sie gespeichert waren. Die neue Notiz befindet sich in „Privat“.",
+        "failedTitle": "Einige Notizänderungen konnten nicht gespeichert werden",
+        "failedDescription": "Kopiere sie an einen sicheren Ort oder versuche erneut zu speichern.",
+        "copyText": "Text kopieren",
         "open": "Notiz öffnen"
       },
       "muteMic": "Mikrofon stummschalten",

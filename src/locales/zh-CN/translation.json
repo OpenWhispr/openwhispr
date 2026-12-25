@@ -2048,7 +2048,9 @@
         "failedDescription": "退出登录时出错，请重试。",
         "failedTitle": "无法退出登录",
         "signOut": "退出登录",
-        "signingOut": "正在退出..."
+        "signingOut": "正在退出...",
+        "unsavedDescription": "OpenWhispr 未能保存你最近的笔记编辑或会议转写内容。取消以保持登录，或退出登录并丢失这些更改。",
+        "signOutAnyway": "仍然退出登录"
       },
       "title": "账户",
       "toasts": {
@@ -4644,6 +4646,10 @@
       "lostNoteCopy": {
         "title": "你最近的编辑已保存到新笔记",
         "description": "“{{title}}”在这些编辑保存前已被删除，因此它们已保存到“私密”中的一条新笔记。",
+        "changedDescription": "“{{title}}”在这些编辑保存前已在别处更改。新笔记位于“私密”中。",
+        "failedTitle": "部分笔记编辑未能保存",
+        "failedDescription": "请将内容复制到安全的位置，或重试保存。",
+        "copyText": "复制文本",
         "open": "打开笔记"
       },
       "muteMic": "静音麦克风",

@@ -2048,7 +2048,9 @@
         "failedDescription": "Qualcosa è andato storto durante la disconnessione. Riprova.",
         "failedTitle": "Impossibile disconnettersi",
         "signOut": "Disconnetti",
-        "signingOut": "Disconnessione..."
+        "signingOut": "Disconnessione...",
+        "unsavedDescription": "OpenWhispr non è riuscito a salvare le ultime modifiche alle note o la trascrizione della riunione. Annulla per restare connesso oppure esci e perdile.",
+        "signOutAnyway": "Esci comunque"
       },
       "title": "Account",
       "toasts": {
@@ -4646,6 +4648,10 @@
       "lostNoteCopy": {
         "title": "Le tue ultime modifiche sono in una nuova nota",
         "description": "“{{title}}” è stata eliminata prima che venissero salvate, quindi sono state salvate in una nuova nota in Privato.",
+        "changedDescription": "“{{title}}” è stata modificata altrove prima che venissero salvate. La nuova nota è in Privato.",
+        "failedTitle": "Impossibile salvare alcune modifiche alle note",
+        "failedDescription": "Copiale al sicuro oppure riprova a salvare.",
+        "copyText": "Copia testo",
         "open": "Apri nota"
       },
       "muteMic": "Disattiva microfono",

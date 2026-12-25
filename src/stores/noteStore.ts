@@ -1456,6 +1456,16 @@ export function navigateToContainer(spaceId: number, folderId: number | null): v
   revealContainer(spaceId, null);
 }
 
+let onOpenNoteRequested: (() => void) | null = null;
+
+/** Registers the shell callback that shows the Notes view when `openNote` runs. */
+export function registerOpenNoteHandler(handler: (() => void) | null): () => void {
+  onOpenNoteRequested = handler;
+  return () => {
+    if (onOpenNoteRequested === handler) onOpenNoteRequested = null;
+  };
+}
+
 /**
  * Opens a note the user asked for by name (a toast's Open): its container, then the note. A note
  * of another workspace takes the user to that workspace, since they asked for it.
@@ -1464,6 +1474,7 @@ export function openNote(note: Pick<NoteItem, "id" | "space_id" | "folder_id">):
   navigateToContainer(note.space_id, note.folder_id);
   setActiveNoteId(note.id);
   void ensureNoteLoaded(note.id);
+  onOpenNoteRequested?.();
 }
 
 export function setActiveFolderId(id: number | null): void {

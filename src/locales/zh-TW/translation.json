@@ -2048,7 +2048,9 @@
         "failedDescription": "登出時發生錯誤。請再試一次。",
         "failedTitle": "無法登出",
         "signOut": "登出",
-        "signingOut": "登出中..."
+        "signingOut": "登出中...",
+        "unsavedDescription": "OpenWhispr 無法儲存你最近的筆記編輯或會議逐字稿。取消以保持登入，或登出並遺失這些變更。",
+        "signOutAnyway": "仍然登出"
       },
       "title": "帳號",
       "toasts": {
@@ -4644,6 +4646,10 @@
       "lostNoteCopy": {
         "title": "你最近的編輯已儲存到新筆記",
         "description": "「{{title}}」在這些編輯儲存前已被刪除，因此它們已儲存到「私人」中的一則新筆記。",
+        "changedDescription": "「{{title}}」在這些編輯儲存前已在別處變更。新筆記位於「私人」中。",
+        "failedTitle": "部分筆記編輯無法儲存",
+        "failedDescription": "請將內容複製到安全的位置，或重試儲存。",
+        "copyText": "複製文字",
         "open": "開啟筆記"
       },
       "muteMic": "將麥克風靜音",
