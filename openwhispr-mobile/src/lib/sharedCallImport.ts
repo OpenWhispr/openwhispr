@@ -8,6 +8,7 @@ import {
   toFriendlyCallImportError,
 } from '@/lib/callImportError';
 import { hasPendingSharedImportId } from '@/lib/sharedCallImportLink';
+import { isShareSheetPinSetupFile } from '@/lib/shareSheetPinFile';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
@@ -522,6 +523,14 @@ async function drainSharedCallImportsImpl(
     }
     const manifest = parseSharedCallImportManifest(raw);
     if (!manifest || manifestName !== `${manifest.importId}.json`) {
+      await deps.files.remove(manifestName);
+      dropped += 1;
+      continue;
+    }
+    // Discard the silent placeholder clip if the user tapped OpenWhispr during the
+    // "Pin to Share Sheet" setup flow (covers older native Share Extension binaries via OTA).
+    if (isShareSheetPinSetupFile(manifest.fileName)) {
+      await deps.files.remove(manifest.audioFile);
       await deps.files.remove(manifestName);
       dropped += 1;
       continue;

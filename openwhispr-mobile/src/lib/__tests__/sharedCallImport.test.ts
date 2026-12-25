@@ -937,6 +937,39 @@ describe('drainSharedCallImports', () => {
     ]);
     expect(Sentry.captureException).toHaveBeenCalledTimes(3);
   });
+
+  it('silently drops the Share Sheet pin setup placeholder clip without importing or erroring', async () => {
+    const now = 1_700_000_050_000;
+    const { files, remaining } = createMemoryFiles({
+      'pin-setup.json': JSON.stringify({
+        version: 1,
+        importId: 'pin-setup',
+        fileName: 'OpenWhispr-Share-Setup.wav',
+        audioFile: 'pin-setup.wav',
+        fileExtension: 'wav',
+        createdAtMs: now - 1000,
+      }),
+      'pin-setup.wav': 'RIFF...',
+    });
+    const importCallAudio = jest.fn();
+
+    const result = await drainSharedCallImports({
+      preferredImportId: 'pin-setup',
+      deps: {
+        files,
+        now: () => now,
+        canImport: () => true,
+        importCallAudio,
+      },
+    });
+
+    expect(importCallAudio).not.toHaveBeenCalled();
+    expect(result.primaryNoteId).toBeNull();
+    expect(result.importedNoteIds).toEqual([]);
+    expect(result.errorsByImportId).toEqual({});
+    expect(result.dropped).toBe(1);
+    expect(remaining()).toEqual([]);
+  });
 });
 
 describe('config hydration checks', () => {

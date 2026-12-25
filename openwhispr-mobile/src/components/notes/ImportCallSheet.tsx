@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { AccessibilityInfo, Alert, Platform, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Platform, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { router, type Href } from 'expo-router';
@@ -13,6 +13,7 @@ import { validatePickedCallAudio } from '@/lib/callImportAudio';
 import { CallImportError, toFriendlyCallImportError } from '@/lib/callImportError';
 import { LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
 import { modelDownloadHref } from '@/lib/modelDownloadLink';
+import { openPinToShareSheet } from '@/lib/shareSheetPin';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
@@ -34,7 +35,7 @@ interface GuideStep {
   description: string;
 }
 
-type ImportPhase = 'idle' | 'checking' | 'picking' | 'importing';
+type ImportPhase = 'idle' | 'checking' | 'picking' | 'importing' | 'pinning';
 
 const IOS_CALL_STEPS: readonly GuideStep[] = [
   {
@@ -121,6 +122,35 @@ export function ImportCallSheet({
   const handleClose = () => {
     if (busyRef.current) return;
     onClose();
+  };
+
+  const handlePinToShareSheet = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setPhase('pinning');
+    setErrorMessage(null);
+    try {
+      const opened = await openPinToShareSheet();
+      if (!mountedRef.current) return;
+      if (!opened) {
+        safeHaptics('error');
+        reportError(
+          "Couldn't open the Share Sheet right now. You can still pin OpenWhispr from WhatsApp or Apple Notes.",
+        );
+      }
+    } catch {
+      if (mountedRef.current) {
+        safeHaptics('error');
+        reportError(
+          "Couldn't open the Share Sheet right now. You can still pin OpenWhispr from WhatsApp or Apple Notes.",
+        );
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setPhase('idle');
+      }
+    }
   };
 
   const handlePickAudio = async () => {
@@ -270,6 +300,45 @@ export function ImportCallSheet({
             </GroupedList.Row>
           ))}
         </GroupedList>
+
+        {Platform.OS === 'ios' ? (
+          <View className="mt-4">
+            <GroupedList>
+              <GroupedList.Row
+                leadingIconSlot={
+                  <SystemIcon name="pin.fill" mdName="Pin" size={20} color="brand" />
+                }
+                onPress={handlePinToShareSheet}
+                disabled={phase !== 'idle'}
+                accessibilityRole="button"
+                accessibilityLabel="Pin OpenWhispr to Share Sheet"
+                testID="pin-share-sheet-button"
+              >
+                <View className="flex-row items-center justify-between gap-3 py-1">
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[15px] font-semibold text-label">
+                      Pin OpenWhispr to Share Sheet
+                    </Text>
+                    <Text className="mt-0.5 text-[13px] leading-[18px] text-secondaryLabel">
+                      Keep OpenWhispr at the front when sharing voice notes. Tap here, swipe to More
+                      (…) → Edit, then tap + next to OpenWhispr.
+                    </Text>
+                  </View>
+                  {phase === 'pinning' ? (
+                    <ActivityIndicator size="small" />
+                  ) : (
+                    <SystemIcon
+                      name="chevron.right"
+                      mdName="ChevronRight"
+                      size={13}
+                      color="tertiaryLabel"
+                    />
+                  )}
+                </View>
+              </GroupedList.Row>
+            </GroupedList>
+          </View>
+        ) : null}
 
         {showPrivateRedirectNotice ? (
           <Text className="mt-4 px-1 text-[13px] leading-[18px] text-secondaryLabel">

@@ -33,6 +33,7 @@ private enum ShareImportError: LocalizedError, Sendable {
   case missingAppGroup
   case invalidFileURL
   case emptyAudio
+  case pinSetupFile
   case unsupportedFormat(String)
   case diskFull
   case copyFailed
@@ -45,6 +46,8 @@ private enum ShareImportError: LocalizedError, Sendable {
       return "Couldn't read the shared audio file."
     case .emptyAudio:
       return "This audio file doesn't contain any playable audio."
+    case .pinSetupFile:
+      return "To pin OpenWhispr, swipe to More (…) → Edit, then tap + next to OpenWhispr."
     case .unsupportedFormat(let ext):
       if ext == "webm" {
         return "WebM audio isn't supported yet. Export as M4A, WAV, MP3, or OPUS."
@@ -70,6 +73,7 @@ private enum SharedAudioStager {
 
   static let importsFolderName = "shared-imports"
   static let activeOwnerFileName = "shared-call-owner.json"
+  static let shareSheetPinSetupFileName = "openwhispr-share-setup.wav"
   static let manifestVersion = 1
 
   static let allowedAudioExtensions: Set<String> = [
@@ -114,6 +118,17 @@ private enum SharedAudioStager {
     }
 
     let resolvedURL = sourceURL.resolvingSymlinksInPath()
+    let normalizedSourceName = sourceURL.lastPathComponent
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    let normalizedResolvedName = resolvedURL.lastPathComponent
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    if normalizedSourceName == shareSheetPinSetupFileName
+      || normalizedResolvedName == shareSheetPinSetupFileName
+    {
+      throw ShareImportError.pinSetupFile
+    }
     let resourceValues = try? resolvedURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
     guard resourceValues?.isRegularFile == true else {
       throw ShareImportError.invalidFileURL
