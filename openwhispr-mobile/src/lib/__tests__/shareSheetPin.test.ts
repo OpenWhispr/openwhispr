@@ -24,11 +24,8 @@ jest.mock('expo-sharing', () => ({
   shareAsync: (...args: unknown[]) => mockShareAsync(...args),
 }));
 
-import {
-  isShareSheetPinSetupFile,
-  openPinToShareSheet,
-  SHARE_SHEET_PIN_FILENAME,
-} from '@/lib/shareSheetPin';
+import { openPinToShareSheet } from '@/lib/shareSheetPin';
+import { isShareSheetPinSetupFile, SHARE_SHEET_PIN_FILENAME } from '@/lib/shareSheetPinFile';
 
 describe('shareSheetPin', () => {
   const originalPlatformOS = Platform.OS;
@@ -80,13 +77,21 @@ describe('shareSheetPin', () => {
       expect(writeOpts).toEqual({ encoding: 'base64' });
 
       const wavBytes = Buffer.from(base64Payload, 'base64');
+      expect(wavBytes.length).toBe(204);
       expect(wavBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(wavBytes.readUInt32LE(4)).toBe(196);
       expect(wavBytes.subarray(8, 12).toString('ascii')).toBe('WAVE');
       expect(wavBytes.subarray(12, 16).toString('ascii')).toBe('fmt ');
+      expect(wavBytes.readUInt32LE(16)).toBe(16);
+      expect(wavBytes.readUInt16LE(20)).toBe(1);
+      expect(wavBytes.readUInt16LE(22)).toBe(1);
+      expect(wavBytes.readUInt32LE(24)).toBe(8000);
+      expect(wavBytes.readUInt32LE(28)).toBe(16000);
+      expect(wavBytes.readUInt16LE(32)).toBe(2);
+      expect(wavBytes.readUInt16LE(34)).toBe(16);
       expect(wavBytes.subarray(36, 40).toString('ascii')).toBe('data');
-      expect(wavBytes.readUInt32LE(4)).toBe(wavBytes.length - 8);
-      expect(wavBytes.readUInt32LE(40)).toBe(wavBytes.length - 44);
-      expect(wavBytes.length).toBeGreaterThan(44);
+      expect(wavBytes.readUInt32LE(40)).toBe(160);
+      expect(wavBytes.subarray(44).every((byte) => byte === 0)).toBe(true);
 
       expect(mockShareAsync).toHaveBeenCalledWith(`file:///cache/${SHARE_SHEET_PIN_FILENAME}`, {
         UTI: 'com.microsoft.waveform-audio',
@@ -107,8 +112,9 @@ describe('shareSheetPin', () => {
       );
     });
 
-    it('cleans up the temp file even when shareAsync rejects', async () => {
+    it('cleans up the temp file even when shareAsync rejects and swallows cleanup failures', async () => {
       mockShareAsync.mockRejectedValue(new Error('sheet failed'));
+      mockDeleteAsync.mockRejectedValue(new Error('cleanup failed'));
 
       await expect(openPinToShareSheet()).rejects.toThrow('sheet failed');
       expect(mockDeleteAsync).toHaveBeenCalledWith(`file:///cache/${SHARE_SHEET_PIN_FILENAME}`, {
@@ -116,8 +122,19 @@ describe('shareSheetPin', () => {
       });
     });
 
-    it('returns false without writing when sharing is unavailable', async () => {
+    it('cleans up and skips shareAsync when writeAsStringAsync fails', async () => {
+      mockWriteAsStringAsync.mockRejectedValue(new Error('disk full'));
+
+      await expect(openPinToShareSheet()).rejects.toThrow('disk full');
+      expect(mockShareAsync).not.toHaveBeenCalled();
+      expect(mockDeleteAsync).toHaveBeenCalledWith(`file:///cache/${SHARE_SHEET_PIN_FILENAME}`, {
+        idempotent: true,
+      });
+    });
+
+    it('returns false without checking cacheDirectory or writing when sharing is unavailable', async () => {
       mockIsAvailableAsync.mockResolvedValue(false);
+      mockCacheDirectory = null;
 
       await expect(openPinToShareSheet()).resolves.toBe(false);
       expect(mockWriteAsStringAsync).not.toHaveBeenCalled();
@@ -133,7 +150,7 @@ describe('shareSheetPin', () => {
       expect(mockWriteAsStringAsync).not.toHaveBeenCalled();
     });
 
-    it('throws when cacheDirectory is unavailable on iOS', async () => {
+    it('throws when cacheDirectory is unavailable on iOS and sharing is available', async () => {
       mockCacheDirectory = null;
 
       await expect(openPinToShareSheet()).rejects.toThrow(/Cache directory unavailable/i);

@@ -605,7 +605,7 @@ describe('ImportCallSheet', () => {
     );
   });
 
-  it('opens the iOS Share Sheet for pinning and disables sheet dismiss/submit while open', async () => {
+  it('opens the iOS Share Sheet for pinning, shows the top guide banner, blocks double-taps, and stays dismissible', async () => {
     let resolvePin!: (opened: boolean) => void;
     mockOpenPinToShareSheet.mockReturnValue(
       new Promise((resolve) => {
@@ -613,15 +613,19 @@ describe('ImportCallSheet', () => {
       }),
     );
 
-    const { getByTestId } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+    const { getByTestId, queryByTestId } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    expect(queryByTestId('pin-share-sheet-banner')).toBeNull();
 
     await act(async () => {
+      fireEvent.press(getByTestId('pin-share-sheet-button'));
       fireEvent.press(getByTestId('pin-share-sheet-button'));
       await Promise.resolve();
     });
 
     expect(mockOpenPinToShareSheet).toHaveBeenCalledTimes(1);
-    expect(lastFormSheetProps.dismissible).toBe(false);
+    expect(getByTestId('pin-share-sheet-banner')).toBeTruthy();
+    expect(lastFormSheetProps.dismissible).toBe(true);
     expect(lastFormSheetProps.canSubmit).toBe(false);
     expect(lastFormSheetProps.isSubmitting).toBe(false);
 
@@ -630,19 +634,63 @@ describe('ImportCallSheet', () => {
       await Promise.resolve();
     });
 
+    expect(queryByTestId('pin-share-sheet-banner')).toBeNull();
     expect(lastFormSheetProps.dismissible).toBe(true);
     expect(lastFormSheetProps.canSubmit).toBe(true);
   });
 
-  it('shows a friendly error when opening the Pin Share Sheet fails or is unavailable', async () => {
+  it('allows closing the sheet if Share Sheet presentation stalls and recovers cleanly on reopen', async () => {
+    let resolveStalledPin!: (opened: boolean) => void;
+    mockOpenPinToShareSheet.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStalledPin = resolve;
+      }),
+    );
+    const onClose = jest.fn();
+
+    const { getByTestId, queryByTestId } = render(<ImportCallSheet visible onClose={onClose} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('pin-share-sheet-button'));
+      await Promise.resolve();
+    });
+
+    expect(getByTestId('pin-share-sheet-banner')).toBeTruthy();
+
+    act(() => {
+      lastFormSheetProps.onClose?.();
+    });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(queryByTestId('pin-share-sheet-banner')).toBeNull();
+    expect(lastFormSheetProps.canSubmit).toBe(true);
+
+    // Late rejection from the abandoned call must not surface a stale error.
+    await act(async () => {
+      resolveStalledPin(false);
+      await Promise.resolve();
+    });
+
+    expect(queryByTestId('pin-share-sheet-banner')).toBeNull();
+  });
+
+  it('shows and announces a friendly error when pinning fails or is unavailable, then clears on retry', async () => {
+    const announceSpy = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
     mockOpenPinToShareSheet.mockResolvedValueOnce(false);
-    const { getByTestId, findByText } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+    const { getByTestId, findByText, queryByText } = render(
+      <ImportCallSheet visible onClose={jest.fn()} />,
+    );
 
     await act(async () => {
       fireEvent.press(getByTestId('pin-share-sheet-button'));
     });
 
     expect(await findByText(/Couldn't open the Share Sheet right now/i)).toBeTruthy();
+    expect(announceSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/Couldn't open the Share Sheet right now/i),
+    );
 
     mockOpenPinToShareSheet.mockRejectedValueOnce(new Error('native error'));
     await act(async () => {
@@ -650,7 +698,42 @@ describe('ImportCallSheet', () => {
     });
 
     expect(await findByText(/Couldn't open the Share Sheet right now/i)).toBeTruthy();
+
+    mockOpenPinToShareSheet.mockResolvedValueOnce(true);
+    await act(async () => {
+      fireEvent.press(getByTestId('pin-share-sheet-button'));
+    });
+
+    expect(queryByText(/Couldn't open the Share Sheet right now/i)).toBeNull();
     expect(lastFormSheetProps.dismissible).toBe(true);
+  });
+
+  it('does not announce errors if unmounted while Pin to Share Sheet is pending', async () => {
+    const announceSpy = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    let resolvePin!: (opened: boolean) => void;
+    mockOpenPinToShareSheet.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePin = resolve;
+      }),
+    );
+
+    const { getByTestId, unmount } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('pin-share-sheet-button'));
+      await Promise.resolve();
+    });
+
+    unmount();
+
+    await act(async () => {
+      resolvePin(false);
+      await Promise.resolve();
+    });
+
+    expect(announceSpy).not.toHaveBeenCalled();
   });
 
   it('allows pinning to Share Sheet even while a live meeting is recording', async () => {

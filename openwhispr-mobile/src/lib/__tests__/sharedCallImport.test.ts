@@ -970,6 +970,86 @@ describe('drainSharedCallImports', () => {
     expect(result.dropped).toBe(1);
     expect(remaining()).toEqual([]);
   });
+
+  it('does not hijack navigation to an unrelated queued recording when preferredImportId is a dropped pin-setup clip', async () => {
+    const now = 1_700_000_050_000;
+    const { files, remaining } = createMemoryFiles({
+      'pin-setup.json': JSON.stringify({
+        version: 1,
+        importId: 'pin-setup',
+        fileName: 'openwhispr-share-setup.wav',
+        audioFile: 'pin-setup.wav',
+        fileExtension: 'wav',
+        createdAtMs: now - 1000,
+      }),
+      'pin-setup.wav': 'RIFF...',
+      'queued-real.json': JSON.stringify({
+        version: 1,
+        importId: 'queued-real',
+        fileName: 'PTT-20261225-WA0001.opus',
+        audioFile: 'queued-real.opus',
+        fileExtension: 'opus',
+        createdAtMs: now - 5000,
+      }),
+      'queued-real.opus': 'OggS...',
+    });
+    const importCallAudio = jest.fn(async () => ({ id: 99 }));
+
+    const result = await drainSharedCallImports({
+      preferredImportId: 'pin-setup',
+      deps: {
+        files,
+        now: () => now,
+        canImport: () => true,
+        importCallAudio,
+      },
+    });
+
+    expect(importCallAudio).not.toHaveBeenCalled();
+    expect(result.primaryNoteId).toBeNull();
+    expect(result.dropped).toBe(1);
+    expect(remaining()).toEqual(['queued-real.json', 'queued-real.opus']);
+  });
+
+  it('drops a stale pin-setup clip while still importing real recordings in a normal drain', async () => {
+    const now = 1_700_000_050_000;
+    const { files, remaining } = createMemoryFiles({
+      'pin-setup.json': JSON.stringify({
+        version: 1,
+        importId: 'pin-setup',
+        fileName: 'OpenWhispr-Share-Setup.wav',
+        audioFile: 'pin-setup.wav',
+        fileExtension: 'wav',
+        createdAtMs: now - 2000,
+      }),
+      'pin-setup.wav': 'RIFF...',
+      'real-call.json': JSON.stringify({
+        version: 1,
+        importId: 'real-call',
+        fileName: 'PTT-20261225-WA0002.opus',
+        audioFile: 'real-call.opus',
+        fileExtension: 'opus',
+        createdAtMs: now - 1000,
+      }),
+      'real-call.opus': 'OggS...',
+    });
+    const importCallAudio = jest.fn(async () => ({ id: 42 }));
+
+    const result = await drainSharedCallImports({
+      deps: {
+        files,
+        now: () => now,
+        canImport: () => true,
+        importCallAudio,
+      },
+    });
+
+    expect(importCallAudio).toHaveBeenCalledTimes(1);
+    expect(result.primaryNoteId).toBe(42);
+    expect(result.importedNoteIds).toEqual([42]);
+    expect(result.dropped).toBe(1);
+    expect(remaining()).toEqual([]);
+  });
 });
 
 describe('config hydration checks', () => {

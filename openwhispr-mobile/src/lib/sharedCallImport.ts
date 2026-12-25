@@ -495,6 +495,7 @@ async function drainSharedCallImportsImpl(
   const valid: Array<{ manifestName: string; manifest: SharedCallImportManifest }> = [];
   const referencedAudioFiles = new Set<string>();
   let dropped = 0;
+  let droppedPreferredPinSetup = false;
   let hadTransientManifestReadError = false;
   const nowMs = deps.now();
   const currentAccountId = deps.currentAccountId
@@ -533,6 +534,9 @@ async function drainSharedCallImportsImpl(
       await deps.files.remove(manifest.audioFile);
       await deps.files.remove(manifestName);
       dropped += 1;
+      if (preferredImportId && manifest.importId === preferredImportId) {
+        droppedPreferredPinSetup = true;
+      }
       continue;
     }
     if (
@@ -571,6 +575,18 @@ async function drainSharedCallImportsImpl(
         dropped += 1;
       }
     }
+  }
+
+  // If this drain was triggered specifically for a dropped pin-setup deep link, return without
+  // draining unrelated queued recordings so ImportCallScreen dismisses cleanly behind ImportCallSheet.
+  if (droppedPreferredPinSetup) {
+    return {
+      importedNoteIds: [],
+      primaryNoteId: null,
+      noteIdsByImportId: {},
+      errorsByImportId: {},
+      dropped,
+    };
   }
 
   valid.sort((a, b) => a.manifest.createdAtMs - b.manifest.createdAtMs);

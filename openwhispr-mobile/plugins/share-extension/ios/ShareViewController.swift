@@ -47,7 +47,7 @@ private enum ShareImportError: LocalizedError, Sendable {
     case .emptyAudio:
       return "This audio file doesn't contain any playable audio."
     case .pinSetupFile:
-      return "To pin OpenWhispr, swipe to More (…) → Edit, then tap + next to OpenWhispr."
+      return "To pin OpenWhispr, swipe the app row to More (…) → Edit, then tap + next to OpenWhispr and Done."
     case .unsupportedFormat(let ext):
       if ext == "webm" {
         return "WebM audio isn't supported yet. Export as M4A, WAV, MP3, or OPUS."
@@ -124,8 +124,12 @@ private enum SharedAudioStager {
     let normalizedResolvedName = resolvedURL.lastPathComponent
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .lowercased()
+    let normalizedSuggestedName = suggestedTitle?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
     if normalizedSourceName == shareSheetPinSetupFileName
       || normalizedResolvedName == shareSheetPinSetupFileName
+      || normalizedSuggestedName == shareSheetPinSetupFileName
     {
       throw ShareImportError.pinSetupFile
     }
@@ -445,6 +449,7 @@ final class ShareViewController: UIViewController {
   private var currentCandidateIndex = 0
   private var stagedImports: [StagedAudioImport] = []
   private var lastErrorMessage: String?
+  private var encounteredPinSetupFile = false
   private let statusLabel = UILabel()
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let actionButton = UIButton(type: .system)
@@ -604,6 +609,7 @@ final class ShareViewController: UIViewController {
     currentCandidateIndex = 0
     stagedImports = []
     lastErrorMessage = nil
+    encounteredPinSetupFile = false
     guard !pendingCandidates.isEmpty else {
       finishWithError("No supported audio recording was found.")
       return
@@ -618,6 +624,8 @@ final class ShareViewController: UIViewController {
     if currentCandidateIndex >= pendingCandidates.count {
       if let firstImport = stagedImports.first {
         openHostApp(importId: firstImport.importId)
+      } else if encounteredPinSetupFile {
+        finishWithPinSetupGuide()
       } else {
         finishWithError(lastErrorMessage ?? "Couldn't read the shared audio file.")
       }
@@ -651,7 +659,9 @@ final class ShareViewController: UIViewController {
         case .success(let staged):
           self.stagedImports.append(staged)
         case .failure(let error):
-          if let message = (error as? LocalizedError)?.errorDescription {
+          if case ShareImportError.pinSetupFile = error {
+            self.encounteredPinSetupFile = true
+          } else if let message = (error as? LocalizedError)?.errorDescription {
             self.lastErrorMessage = message
           }
         }
@@ -673,6 +683,8 @@ final class ShareViewController: UIViewController {
         onStageFinished(.success(staged))
       } catch is CancellationError {
         onStageFinished(.failure(CancellationError()))
+      } catch ShareImportError.pinSetupFile {
+        onStageFinished(.failure(ShareImportError.pinSetupFile))
       } catch {
         let nsError = error as NSError
         shareLogger.error(
@@ -866,6 +878,17 @@ final class ShareViewController: UIViewController {
       }
       self.completeExtensionRequest()
     }
+  }
+
+  private func finishWithPinSetupGuide() {
+    isModalInPresentation = false
+    spinner.stopAnimating()
+    spinner.isHidden = true
+    statusLabel.text =
+      "To pin \(displayName), swipe the app row to More (…) → Edit, then tap + next to \(displayName) and Done."
+    actionMode = .complete
+    actionButton.isEnabled = true
+    actionButton.setTitle("Got it", for: .normal)
   }
 
   private func finishWithError(_ message: String) {
