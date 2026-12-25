@@ -22,6 +22,7 @@ class UpdateManager {
     this.handleNativeUpdateDownloaded = null;
     this.handleNativeUpdateError = null;
     this.stagingError = null;
+    this.rejectedStagingVersion = null;
     this.handleBeforeQuit = null;
     this.eventListeners = [];
     this.updateCheckInterval = null;
@@ -123,6 +124,7 @@ class UpdateManager {
       },
       "update-available": (info) => {
         if (!this._eventsAllowed()) return;
+        const previousVersion = this.lastUpdateInfo?.version ?? null;
         this.updateAvailable = true;
         if (info) {
           this.lastUpdateInfo = {
@@ -131,6 +133,12 @@ class UpdateManager {
             releaseNotes: info.releaseNotes,
             files: info.files,
           };
+          if (!this.updateDownloaded && info.version && info.version !== previousVersion) {
+            this.stagingError = null;
+            if (info.version !== this.rejectedStagingVersion) {
+              this.rejectedStagingVersion = null;
+            }
+          }
         }
         this.notifyRenderers("update-available", info);
         this._autoDownloadIfEnabled();
@@ -141,6 +149,8 @@ class UpdateManager {
         if (!this.updateDownloaded) {
           this.isDownloading = false;
           this.lastUpdateInfo = null;
+          this.stagingError = null;
+          this.rejectedStagingVersion = null;
         }
         this.notifyRenderers("update-not-available", info);
       },
@@ -192,15 +202,24 @@ class UpdateManager {
     if (process.platform === "darwin") {
       this.handleNativeUpdateDownloaded = () => {
         this.stagingError = null;
+        this.rejectedStagingVersion = null;
         this._notifyStatus();
       };
       this.handleNativeUpdateError = (err) => {
-        // An error after staging leaves the staged update installable.
-        if (this.hasStagedUpdate()) return;
-        this.stagingError = err instanceof Error ? err : new Error(String(err));
+        // An error after staging leaves the staged update installable; an idle error has no
+        // download to recover.
+        if (this.hasStagedUpdate() || (!this.updateDownloaded && !this.isDownloading)) return;
         // Offered as a download again: electron-updater keeps the file it verified, so this
         // hands it to Squirrel.Mac again.
         this.updateDownloaded = false;
+        if (this._eventsAllowed()) {
+          this.stagingError = err instanceof Error ? err : new Error(String(err));
+          this.rejectedStagingVersion = this.lastUpdateInfo?.version ?? null;
+        } else {
+          this.stagingError = null;
+          this.rejectedStagingVersion = null;
+        }
+        if (!this.updateAvailable) this.lastUpdateInfo = null;
         this._notifyStatus();
       };
       nativeUpdater.on("update-downloaded", this.handleNativeUpdateDownloaded);
@@ -424,6 +443,7 @@ class UpdateManager {
   // Only MacUpdater has this flag.
   _waitUntilStaged() {
     if (autoUpdater.squirrelDownloadedUpdate !== false) return undefined;
+    if (this.stagingError) return Promise.reject(this.stagingError);
     const nativeUpdater = require("electron").autoUpdater;
     return new Promise((resolve, reject) => {
       const done = (settle) => (value) => {
@@ -591,7 +611,11 @@ class UpdateManager {
       this.requestCleanup = cleanup;
     }
     this.updateAvailable = false;
-    if (!this.updateDownloaded) this.lastUpdateInfo = null;
+    if (!this.updateDownloaded) {
+      this.lastUpdateInfo = null;
+      this.stagingError = null;
+      this.rejectedStagingVersion = null;
+    }
   }
 
   // The credential or scope changed. New activity waits for its verdict, while
@@ -689,7 +713,13 @@ class UpdateManager {
   }
 
   _autoDownloadIfEnabled() {
-    if (!this._automaticUpdatesEnabled() || !this.updateAvailable || this.checkEpoch !== null)
+    if (
+      !this._automaticUpdatesEnabled() ||
+      !this.updateAvailable ||
+      this.checkEpoch !== null ||
+      (this.rejectedStagingVersion !== null &&
+        this.lastUpdateInfo?.version === this.rejectedStagingVersion)
+    )
       return;
     // downloadUpdate() is a no-op while a download is in flight or complete;
     // failures surface through the shared "error" handler and the renderers.

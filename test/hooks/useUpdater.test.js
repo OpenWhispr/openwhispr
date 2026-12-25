@@ -147,3 +147,62 @@ test("the install deadline starts once main has saved the app's work, however lo
   await React.act(async () => deadlines[0]());
   assert.deepEqual([updater.isInstalling, updater.installStalled], [false, true]);
 });
+
+test("a rejected macOS staging status update reverts to downloadable while preserving update info", async (t) => {
+  const React = require("react");
+  const { installHappyDom } = require("../lib/happyDomDialog");
+  const { happyWindow, createRoot } = await installHappyDom();
+  let onStatus;
+  let onDownloaded;
+  let downloadCalls = 0;
+  const baseStatus = {
+    updateAvailable: true,
+    updateDownloaded: false,
+    stagedUpdate: false,
+    updateMode: "user_choice",
+    isDevelopment: false,
+    isSupported: true,
+  };
+  happyWindow.electronAPI = {
+    getUpdateStatus: async () => baseStatus,
+    getUpdateInfo: async () => ({ version: "99.0.0" }),
+    onUpdateStatusChanged: (callback) => {
+      onStatus = callback;
+      return () => {};
+    },
+    onUpdateDownloaded: (callback) => {
+      onDownloaded = callback;
+      return () => {};
+    },
+    downloadUpdate: async () => {
+      downloadCalls += 1;
+      return { success: true };
+    },
+  };
+  const { useUpdater } = await import("../../src/hooks/useUpdater.ts");
+  let updater;
+  function Probe() {
+    updater = useUpdater();
+    return null;
+  }
+  const root = createRoot(happyWindow.document.createElement("div"));
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    await happyWindow.happyDOM.close();
+  });
+  await React.act(async () => root.render(createElement(Probe)));
+
+  await React.act(async () => onDownloaded?.(null, { version: "99.0.0" }));
+  assert.equal(updater.status.updateDownloaded, true);
+  assert.equal(updater.info?.version, "99.0.0");
+
+  await React.act(async () => onStatus?.(baseStatus));
+  assert.equal(updater.status.updateDownloaded, false);
+  assert.equal(updater.status.updateAvailable, true);
+  assert.equal(updater.info?.version, "99.0.0");
+
+  await React.act(async () => {
+    await updater.downloadUpdate();
+  });
+  assert.equal(downloadCalls, 1);
+});

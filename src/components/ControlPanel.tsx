@@ -696,8 +696,11 @@ export default function ControlPanel({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  const updateReadyToInstall =
+    updateStatus.updateDownloaded && (platform !== "darwin" || updateStatus.stagedUpdate === true);
+
   useEffect(() => {
-    if (updateStatus.updateDownloaded && !isDownloading) {
+    if (updateReadyToInstall && !isDownloading) {
       if (!updateReadyToastShown.current) {
         updateReadyToastShown.current = true;
         toast({
@@ -709,7 +712,7 @@ export default function ControlPanel({
     } else {
       updateReadyToastShown.current = false;
     }
-  }, [updateStatus.updateDownloaded, isDownloading, toast, t]);
+  }, [updateReadyToInstall, isDownloading, toast, t]);
 
   useEffect(() => {
     const dispose = window.electronAPI?.onLimitReached?.(

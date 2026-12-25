@@ -702,16 +702,22 @@ test("macOS installUpdate fails immediately when Squirrel.Mac errored before cli
 });
 
 test("macOS offers the download again when Squirrel.Mac rejects an update", async () => {
-  const { manager, autoUpdater, nativeUpdater } = setup();
+  const { manager, autoUpdater, nativeUpdater, events } = setup();
   autoUpdater.squirrelDownloadedUpdate = false;
   await manager.checkForUpdates();
   await manager.downloadUpdate();
   autoUpdater.emit("update-downloaded", { version: "99.0.0" });
-  nativeUpdater.emit("error", new Error("could not unpack"));
+  await flush();
+  events.length = 0;
 
+  nativeUpdater.emit("error", new Error("could not unpack"));
+  await flush();
+
+  assert.ok(events.includes("update-status-changed"));
   const rejected = await manager.getUpdateStatus();
   assert.equal(rejected.updateDownloaded, false);
   assert.equal(rejected.updateAvailable, true);
+  assert.equal((await manager.getUpdateInfo())?.version, "99.0.0");
 
   await manager.downloadUpdate();
   assert.equal(autoUpdater.downloads, 2);
@@ -723,12 +729,168 @@ test("macOS offers the download again when Squirrel.Mac rejects an update", asyn
 });
 
 test("macOS keeps a staged update installable after a later native error", async () => {
-  const { manager, autoUpdater, nativeUpdater } = setup();
+  const { manager, autoUpdater, nativeUpdater, events } = setup();
   await manager.refreshPolicy();
+  await flush();
+  events.length = 0;
   manager.updateDownloaded = true;
   autoUpdater.squirrelDownloadedUpdate = true;
   nativeUpdater.emit("error", new Error("late"));
+  await flush();
+  assert.deepEqual(events, []);
+  assert.equal((await manager.getUpdateStatus()).updateDownloaded, true);
   assert.equal((await manager.installUpdate()).success, true);
+  assert.equal(autoUpdater.installs, 1);
+});
+
+test("macOS installUpdate rejects and offers download again when Squirrel.Mac errors while staging", async () => {
+  const { manager, autoUpdater, nativeUpdater, events } = setup();
+  autoUpdater.squirrelDownloadedUpdate = false;
+  await manager.checkForUpdates();
+  await manager.downloadUpdate();
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  await flush();
+  events.length = 0;
+
+  const installing = manager.installUpdate();
+  await flush();
+  nativeUpdater.emit("error", new Error("signature mismatch"));
+  await assert.rejects(() => installing, /signature mismatch/);
+  await flush();
+
+  assert.equal(nativeUpdater.listenerCount("error"), 1, "only manager listener remains");
+  assert.equal(
+    nativeUpdater.listenerCount("update-downloaded"),
+    1,
+    "only manager listener remains"
+  );
+  assert.ok(events.includes("update-status-changed"));
+  assert.equal((await manager.getUpdateStatus()).updateDownloaded, false);
+
+  await manager.downloadUpdate();
+  assert.equal(autoUpdater.downloads, 2);
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  autoUpdater.squirrelDownloadedUpdate = true;
+  nativeUpdater.emit("update-downloaded");
+  assert.equal((await manager.installUpdate()).success, true);
+  assert.equal(autoUpdater.installs, 1);
+});
+
+test("macOS installUpdate fails immediately when Squirrel.Mac errored before update-downloaded", async () => {
+  let finishDownload;
+  const { manager, autoUpdater, nativeUpdater } = setup({
+    download: () => new Promise((resolve) => (finishDownload = resolve)),
+  });
+  autoUpdater.squirrelDownloadedUpdate = false;
+  await manager.checkForUpdates();
+
+  const downloading = manager.downloadUpdate();
+  await flush();
+  nativeUpdater.emit("error", new Error("invalid bundle signature"));
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  finishDownload([]);
+  await downloading;
+
+  await assert.rejects(() => manager.installUpdate(), /invalid bundle signature/);
+  assert.equal(autoUpdater.installs, 0);
+});
+
+test("macOS ignores idle native errors and clears stale stagingError on state resets", async () => {
+  const { manager, autoUpdater, nativeUpdater, setPolicy, events } = setup();
+  await manager.refreshPolicy();
+  await flush();
+  events.length = 0;
+  autoUpdater.squirrelDownloadedUpdate = false;
+
+  // Idle native error with nothing downloading or downloaded must not poison installUpdate.
+  nativeUpdater.emit("error", new Error("idle error"));
+  await flush();
+  assert.deepEqual(events, []);
+  assert.deepEqual(await manager.installUpdate(), {
+    success: false,
+    message: "No update available to install",
+  });
+
+  // Rejection cleared by update-not-available.
+  await manager.checkForUpdates();
+  await manager.downloadUpdate();
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  nativeUpdater.emit("error", new Error("bad zip"));
+  autoUpdater.emit("update-not-available", {});
+  assert.deepEqual(await manager.installUpdate(), {
+    success: false,
+    message: "No update available to install",
+  });
+
+  // Rejection cleared when a newer version is announced.
+  await manager.checkForUpdates();
+  await manager.downloadUpdate();
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  nativeUpdater.emit("error", new Error("bad signature"));
+  autoUpdater.emit("update-available", { version: "99.0.1" });
+  assert.deepEqual(await manager.installUpdate(), {
+    success: false,
+    message: "No update available to install",
+  });
+
+  // Rejection cleared when policy aborts work, and orphaned update info cleared when
+  // Squirrel rejects after policy already cleared updateAvailable.
+  await manager.downloadUpdate();
+  autoUpdater.emit("update-downloaded", { version: "99.0.1" });
+  setPolicy(managed("it_managed"));
+  nativeUpdater.emit("error", new Error("rejected after policy"));
+  setPolicy(managed("user_choice"));
+  assert.equal(await manager.getUpdateInfo(), null);
+  assert.deepEqual(await manager.installUpdate(), {
+    success: false,
+    message: "No update available to install",
+  });
+});
+
+test("macOS automatic updates do not re-download a rejected version, but fetch a newer one", async () => {
+  let availableVersion = "99.0.0";
+  const { manager, autoUpdater, nativeUpdater } = setup();
+  autoUpdater.checkForUpdates = async () => {
+    autoUpdater.checks++;
+    const info = { version: availableVersion };
+    autoUpdater.emit("update-available", info);
+    return { isUpdateAvailable: true, updateInfo: info };
+  };
+  autoUpdater.squirrelDownloadedUpdate = false;
+  manager.setAutoUpdatesEnabled(true);
+
+  await manager.checkForUpdates();
+  await flush();
+  assert.equal(autoUpdater.downloads, 1);
+
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  nativeUpdater.emit("error", new Error("read-only volume"));
+
+  // Periodic re-check of the same version does not auto-download in a loop.
+  await manager.checkForUpdates();
+  await flush();
+  assert.equal(autoUpdater.downloads, 1);
+
+  // Manual retry still works.
+  await manager.downloadUpdate();
+  assert.equal(autoUpdater.downloads, 2);
+  autoUpdater.emit("update-downloaded", { version: "99.0.0" });
+  nativeUpdater.emit("error", new Error("read-only volume"));
+
+  // A newer release auto-downloads normally.
+  availableVersion = "99.0.1";
+  await manager.checkForUpdates();
+  await flush();
+  assert.equal(autoUpdater.downloads, 3);
+});
+
+test("non-darwin platforms do not attach nativeUpdater error listeners", async () => {
+  for (const platform of ["win32", "linux"]) {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    if (platform === "linux") process.env.APPIMAGE = "/tmp/OpenWhispr.AppImage";
+    const { nativeUpdater } = setup();
+    assert.equal(nativeUpdater.listenerCount("error"), 0, platform);
+  }
 });
 
 test("macOS installUpdate re-checks policy after staging before prompting to save", async () => {
