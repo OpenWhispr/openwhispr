@@ -3,107 +3,59 @@ const path = require("path");
 const { app } = require("electron");
 const debugLogger = require("./debugLogger");
 
-const ONBOARDING_COMPLETED_FILE = ".onboarding-completed";
-const ONBOARDING_COMPLETED_TMP_FILE = ".onboarding-completed.tmp";
+const completedPath = () => path.join(app.getPath("userData"), ".onboarding-completed");
+const completedTmpPath = () => path.join(app.getPath("userData"), ".onboarding-completed.tmp");
+// Written as onboarding finishes, also by builds from before the marker above.
+const bundleMigratedPath = () => path.join(app.getPath("userData"), ".bundle-migrated");
 
-function readMarker(markerPath) {
+function readMarker() {
   try {
-    const raw = fs.readFileSync(markerPath, "utf8").trim();
-    if (!raw) return { completed: true, authSkipped: false };
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        if (parsed.completed === false) return null;
-        return { completed: true, authSkipped: parsed.authSkipped === true };
-      }
-    } catch {
-      // Non-JSON sentinel contents still indicate completion.
-    }
-    return { completed: true, authSkipped: false };
+    const marker = JSON.parse(fs.readFileSync(completedPath(), "utf8"));
+    return { completed: true, authSkipped: marker?.authSkipped === true };
   } catch (error) {
-    if (error?.code !== "ENOENT") {
-      debugLogger.warn(
-        "Failed to read onboarding completion marker",
-        { error: error?.message },
-        "onboardingState"
-      );
-    }
-    return null;
-  }
-}
-
-function getOnboardingState(userDataPath = app.getPath("userData")) {
-  const marker = readMarker(path.join(userDataPath, ONBOARDING_COMPLETED_FILE));
-  if (marker) return marker;
-
-  // Existing installs from builds before this sentinel already have both a
-  // database and userData .env on disk. Recognize them when localStorage loses
-  // onboardingCompleted after an update.
-  const hasDb =
-    fs.existsSync(path.join(userDataPath, "transcriptions.db")) ||
-    fs.existsSync(path.join(userDataPath, "transcriptions-dev.db"));
-  if (hasDb && fs.existsSync(path.join(userDataPath, ".env"))) {
-    const hasAccountFiles =
-      fs.existsSync(path.join(userDataPath, "auth-token.bin")) ||
-      fs.existsSync(path.join(userDataPath, "account-scope-binding.json"));
-    return { completed: true, authSkipped: !hasAccountFiles };
-  }
-
-  return { completed: false, authSkipped: false };
-}
-
-function markOnboardingCompleted(options = {}, userDataPath = app.getPath("userData")) {
-  const authSkipped = options?.authSkipped === true;
-  const target = path.join(userDataPath, ONBOARDING_COMPLETED_FILE);
-  const existing = readMarker(target);
-  if (existing?.completed === true && existing.authSkipped === authSkipped) {
-    return true;
-  }
-  const tmp = path.join(userDataPath, ONBOARDING_COMPLETED_TMP_FILE);
-  try {
-    fs.mkdirSync(userDataPath, { recursive: true });
-    fs.writeFileSync(
-      tmp,
-      JSON.stringify({
-        completed: true,
-        authSkipped,
-        completedAt: new Date().toISOString(),
-      }),
-      { mode: 0o600 }
-    );
-    fs.renameSync(tmp, target);
-    return true;
-  } catch (error) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {}
+    if (error.code === "ENOENT") return null;
+    // Only finishing onboarding creates the file, so a damaged one still counts.
     debugLogger.warn(
-      "Failed to persist onboarding completion marker",
-      { error: error?.message },
+      "Onboarding completion marker unreadable",
+      { error: error.message },
       "onboardingState"
     );
-    return false;
+    return { completed: true, authSkipped: false };
   }
 }
 
-function clearOnboardingCompleted(userDataPath = app.getPath("userData")) {
-  for (const name of [ONBOARDING_COMPLETED_FILE, ONBOARDING_COMPLETED_TMP_FILE]) {
-    try {
-      fs.rmSync(path.join(userDataPath, name), { force: true });
-    } catch (error) {
-      debugLogger.warn(
-        "Failed to clear onboarding completion marker",
-        { error: error?.message },
-        "onboardingState"
-      );
+// A database and a .env are no proof of a finished onboarding: a first launch
+// writes both (the .env with its default hotkey) before the user sees a step.
+// The older file doesn't say whether the user had an account, so it reads as
+// one, and the sign-in screen it leads to still offers going on without.
+function getOnboardingState() {
+  return (
+    readMarker() ?? {
+      completed: fs.existsSync(bundleMigratedPath()),
+      authSkipped: false,
     }
+  );
+}
+
+function markOnboardingCompleted({ authSkipped }) {
+  if (readMarker()?.authSkipped === authSkipped) return;
+  const tmp = completedTmpPath();
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ authSkipped }), { mode: 0o600 });
+    fs.renameSync(tmp, completedPath());
+  } catch (error) {
+    debugLogger.warn(
+      "Failed to save the onboarding completion marker",
+      { error: error.message },
+      "onboardingState"
+    );
   }
 }
 
-module.exports = {
-  ONBOARDING_COMPLETED_FILE,
-  ONBOARDING_COMPLETED_TMP_FILE,
-  getOnboardingState,
-  markOnboardingCompleted,
-  clearOnboardingCompleted,
-};
+function clearOnboardingCompleted() {
+  for (const file of [completedPath(), completedTmpPath(), bundleMigratedPath()]) {
+    fs.rmSync(file, { force: true });
+  }
+}
+
+module.exports = { getOnboardingState, markOnboardingCompleted, clearOnboardingCompleted };

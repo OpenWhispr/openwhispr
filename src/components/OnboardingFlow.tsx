@@ -182,7 +182,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const handleLogout = useCallback(async () => {
     await signOut();
     resetOnboardingProgress(localStorage);
-    await window.electronAPI?.clearOnboardingCompleted?.();
+    void window.electronAPI?.clearOnboardingCompleted?.();
     window.location.reload();
   }, []);
   // Set by Back on the permissions step: a signed-in user who asked to return to
@@ -262,29 +262,13 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   );
   const updateAuthResumeState = useCallback(
     (patch: Partial<OnboardingAuthDraft>) => {
-      setSession((current) => {
-        const prev = current.resume.auth;
-        const next: OnboardingAuthDraft = { ...prev, ...patch };
-        if (
-          prev.authMode === next.authMode &&
-          prev.email === next.email &&
-          prev.fullName === next.fullName &&
-          prev.pendingVerificationEmail === next.pendingVerificationEmail &&
-          Boolean(prev.ssoDiscovery) === Boolean(next.ssoDiscovery) &&
-          prev.ssoDiscovery?.required === next.ssoDiscovery?.required &&
-          prev.ssoDiscovery?.domain === next.ssoDiscovery?.domain &&
-          prev.ssoDiscovery?.exists === next.ssoDiscovery?.exists
-        ) {
-          return current;
-        }
-        return {
-          ...current,
-          resume: {
-            ...current.resume,
-            auth: next,
-          },
-        };
-      });
+      setSession((current) => ({
+        ...current,
+        resume: {
+          ...current.resume,
+          auth: { ...current.resume.auth, ...patch },
+        },
+      }));
     },
     [setSession]
   );
@@ -1041,7 +1025,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             <CompactAuthenticationFlow
               resumeState={session.resume.auth}
               onResumeStateChange={updateAuthResumeState}
-              onBeginExternalAuth={persistSession}
+              onBeginAuth={persistSession}
               autoContinue={!returnedToAuth}
               onSignOut={() => void handleLogout()}
               onContinueWithoutAccount={

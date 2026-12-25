@@ -3467,14 +3467,13 @@ class IPCHandlers {
 
     ipcMain.handle("onboarding-get-completion-state", () => onboardingState.getOnboardingState());
 
-    ipcMain.handle("onboarding-mark-completed", (_event, state) =>
-      onboardingState.markOnboardingCompleted({ authSkipped: state?.authSkipped === true })
-    );
-
-    ipcMain.handle("onboarding-clear-completed", () => {
-      onboardingState.clearOnboardingCompleted();
-      return true;
+    ipcMain.handle("onboarding-mark-completed", (_event, state) => {
+      // Reset signs the user out, and the route that follows would write the marker back.
+      if (this.isAppResetting) return;
+      onboardingState.markOnboardingCompleted({ authSkipped: state?.authSkipped === true });
     });
+
+    ipcMain.handle("onboarding-clear-completed", () => onboardingState.clearOnboardingCompleted());
 
     ipcMain.handle("onboarding-demo-begin", (_event, session) => {
       if (

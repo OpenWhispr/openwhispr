@@ -4268,6 +4268,13 @@ test("Reset App Data erases the product event store and interrupted writes", asy
   const file = path.join(userDataDirectory, "product-events.json");
   assert.ok(fs.existsSync(file));
   fs.copyFileSync(file, `${file}.111.tmp`);
+  const onboarding = {
+    get: () => handlers.get("onboarding-get-completion-state")(),
+    mark: () => handlers.get("onboarding-mark-completed")({}, { authSkipped: true }),
+  };
+  fakeThis.isAppResetting = false;
+  onboarding.mark();
+  assert.deepEqual(onboarding.get(), { completed: true, authSkipped: true });
 
   tokenState = { token: null, generation: 95 };
   const result = await handlers.get("cleanup-app")({ sender: {} }, 95);
@@ -4276,6 +4283,10 @@ test("Reset App Data erases the product event store and interrupted writes", asy
   assert.equal(result.authGeneration, 96);
   assert.equal(fs.existsSync(file), false);
   assert.equal(fs.existsSync(`${file}.111.tmp`), false);
+
+  // The signed-out app reroutes while the reset runs, and must not write it back.
+  onboarding.mark();
+  assert.deepEqual(onboarding.get(), { completed: false, authSkipped: false });
 });
 
 test("a confirmed signed-out scope preserves a newly entered creator link through reauthentication", async (t) => {

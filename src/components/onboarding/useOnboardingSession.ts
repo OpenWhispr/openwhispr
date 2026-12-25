@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 import {
   LEGACY_ONBOARDING_STEP_KEY,
   ONBOARDING_SESSION_KEY,
   createOnboardingSession,
+  isOnboardingInProgress,
   migrateLegacyOnboardingStep,
   parseOnboardingSession,
   type OnboardingAuthPath,
@@ -11,14 +12,6 @@ import {
   type OnboardingSetupMode,
   type OnboardingStepId,
 } from "./flow";
-
-function hasPersistedOnboardingSession(): boolean {
-  if (typeof window === "undefined") return false;
-  return (
-    localStorage.getItem(ONBOARDING_SESSION_KEY) !== null ||
-    localStorage.getItem(LEGACY_ONBOARDING_STEP_KEY) !== null
-  );
-}
 
 function readInitialSession(): OnboardingSession {
   if (typeof window === "undefined") return createOnboardingSession();
@@ -42,7 +35,7 @@ function readInitialSession(): OnboardingSession {
   return session;
 }
 
-function writeOnboardingSession(session: OnboardingSession): void {
+function saveSession(session: OnboardingSession): void {
   localStorage.setItem(ONBOARDING_SESSION_KEY, JSON.stringify(session));
   // AppRouter uses presence of this legacy key to distinguish an OAuth
   // callback from a returning user. Keep it until finalization is atomic.
@@ -50,47 +43,36 @@ function writeOnboardingSession(session: OnboardingSession): void {
 }
 
 export function useOnboardingSession() {
-  // Only persist on mount if progress keys already existed (e.g. legacy migration,
-  // OAuth reload, or explicit reset). Mounting passively on a transient unauthenticated
-  // render must not write progress keys that would permanently trap AppRouter.
-  const shouldPersistRef = useRef<boolean>(hasPersistedOnboardingSession());
-  const [session, setSessionState] = useState<OnboardingSession>(readInitialSession);
-  const sessionRef = useRef<OnboardingSession>(session);
-  sessionRef.current = session;
+  const [session, setSession] = useState<OnboardingSession>(readInitialSession);
+  // A returning user can land here for a moment while their sign-in resolves.
+  // Saved progress would keep them here, so a new session is saved only once
+  // something in it differs from how it opened, or sign-in starts.
+  const [openedWith] = useState(() =>
+    isOnboardingInProgress(localStorage) ? null : JSON.stringify(session)
+  );
+  const startedRef = useRef(openedWith === null);
 
   useEffect(() => {
-    if (!shouldPersistRef.current) return;
-    writeOnboardingSession(session);
-  }, [session]);
-
-  const setSession = useCallback((updater: SetStateAction<OnboardingSession>) => {
-    setSessionState((current) => {
-      const next = typeof updater === "function" ? updater(current) : updater;
-      if (Object.is(next, current)) return current;
-      shouldPersistRef.current = true;
-      sessionRef.current = next;
-      return next;
-    });
-  }, []);
+    if (!startedRef.current && JSON.stringify(session) === openedWith) return;
+    startedRef.current = true;
+    saveSession(session);
+  }, [openedWith, session]);
 
   const persistSession = useCallback(() => {
-    shouldPersistRef.current = true;
-    writeOnboardingSession(sessionRef.current);
-  }, []);
+    startedRef.current = true;
+    saveSession(session);
+  }, [session]);
 
-  const goTo = useCallback(
-    (stepId: OnboardingStepId) => {
-      setSession((current) => {
-        if (current.currentStepId === stepId) return current;
-        return {
-          ...current,
-          currentStepId: stepId,
-          history: [...current.history, current.currentStepId],
-        };
-      });
-    },
-    [setSession]
-  );
+  const goTo = useCallback((stepId: OnboardingStepId) => {
+    setSession((current) => {
+      if (current.currentStepId === stepId) return current;
+      return {
+        ...current,
+        currentStepId: stepId,
+        history: [...current.history, current.currentStepId],
+      };
+    });
+  }, []);
 
   const goBack = useCallback(() => {
     setSession((current) => {
@@ -98,57 +80,29 @@ export function useOnboardingSession() {
       const previous = history.pop();
       return previous ? { ...current, currentStepId: previous, history } : current;
     });
-  }, [setSession]);
+  }, []);
 
-  const setAuthPath = useCallback(
-    (authPath: OnboardingAuthPath) => {
-      setSession((current) => (current.authPath === authPath ? current : { ...current, authPath }));
-    },
-    [setSession]
-  );
+  const setAuthPath = useCallback((authPath: OnboardingAuthPath) => {
+    setSession((current) => ({ ...current, authPath }));
+  }, []);
 
-  const setSetupMode = useCallback(
-    (setupMode: OnboardingSetupMode) => {
-      setSession((current) =>
-        current.setupMode === setupMode ? current : { ...current, setupMode }
-      );
-    },
-    [setSession]
-  );
+  const setSetupMode = useCallback((setupMode: OnboardingSetupMode) => {
+    setSession((current) => ({ ...current, setupMode }));
+  }, []);
 
-  const setSelfHostedRequested = useCallback(
-    (selfHostedRequested: boolean) => {
-      setSession((current) =>
-        current.selfHostedRequested === selfHostedRequested
-          ? current
-          : { ...current, selfHostedRequested }
-      );
-    },
-    [setSession]
-  );
+  const setSelfHostedRequested = useCallback((selfHostedRequested: boolean) => {
+    setSession((current) => ({ ...current, selfHostedRequested }));
+  }, []);
 
-  const setScreenContextRequested = useCallback(
-    (screenContextRequested: boolean) => {
-      setSession((current) =>
-        current.screenContextRequested === screenContextRequested
-          ? current
-          : { ...current, screenContextRequested }
-      );
-    },
-    [setSession]
-  );
+  const setScreenContextRequested = useCallback((screenContextRequested: boolean) => {
+    setSession((current) => ({ ...current, screenContextRequested }));
+  }, []);
 
-  const setPermissionGuide = useCallback(
-    (permissionGuide: PermissionGuideId | null) => {
-      setSession((current) =>
-        current.permissionGuide === permissionGuide ? current : { ...current, permissionGuide }
-      );
-    },
-    [setSession]
-  );
+  const setPermissionGuide = useCallback((permissionGuide: PermissionGuideId | null) => {
+    setSession((current) => ({ ...current, permissionGuide }));
+  }, []);
 
   const clearSession = useCallback(() => {
-    shouldPersistRef.current = false;
     localStorage.removeItem(ONBOARDING_SESSION_KEY);
     localStorage.removeItem(LEGACY_ONBOARDING_STEP_KEY);
   }, []);

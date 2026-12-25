@@ -7,7 +7,7 @@ import type { OnboardingAuthDraft } from "./onboarding/flow";
 interface CompactAuthenticationFlowProps {
   onContinueWithoutAccount?: () => void;
   onAuthComplete: () => void;
-  onBeginExternalAuth?: () => void;
+  onBeginAuth?: () => void;
   autoContinue?: boolean;
   onSignOut?: () => void;
   resumeState?: OnboardingAuthDraft;
@@ -17,7 +17,7 @@ interface CompactAuthenticationFlowProps {
 export function CompactAuthenticationFlow({
   onContinueWithoutAccount,
   onAuthComplete,
-  onBeginExternalAuth,
+  onBeginAuth,
   autoContinue,
   onSignOut,
   resumeState,
@@ -66,7 +66,7 @@ export function CompactAuthenticationFlow({
     <AuthenticationStep
       onContinueWithoutAccount={onContinueWithoutAccount}
       onAuthComplete={onAuthComplete}
-      onBeginExternalAuth={onBeginExternalAuth}
+      onBeginAuth={onBeginAuth}
       autoContinue={autoContinue}
       onSignOut={onSignOut}
       onNeedsVerification={updatePendingVerificationEmail}

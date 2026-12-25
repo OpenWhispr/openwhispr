@@ -221,6 +221,15 @@ export function createOnboardingSession(): OnboardingSession {
   };
 }
 
+// Either key means the flow is mid-way: the legacy step key is kept for
+// back-compat, the v2 session is what the rebuilt flow actually persists.
+export function isOnboardingInProgress(storage: Pick<Storage, "getItem">): boolean {
+  return (
+    storage.getItem(LEGACY_ONBOARDING_STEP_KEY) !== null ||
+    storage.getItem(ONBOARDING_SESSION_KEY) !== null
+  );
+}
+
 export function resetOnboardingProgress(storage: OnboardingStorage): void {
   storage.removeItem(ONBOARDING_SESSION_KEY);
   storage.removeItem("onboardingCompleted");

@@ -11,13 +11,16 @@ const modulePath = require.resolve("../../src/helpers/secretCrypto");
 const originalLoad = Module._load;
 let storedPassword = null;
 
-function loadSecretCrypto(t, { keychainAvailable = true, safeStorage = null } = {}) {
+function loadSecretCrypto(
+  t,
+  { keychainAvailable = true, keychain = null, safeStorage = null, dataDir = userData } = {}
+) {
   delete require.cache[modulePath];
   Module._load = function loadWithStubs(request, parent, isMain) {
     if (parent?.filename === modulePath) {
       if (request === "electron") {
         return {
-          app: { getPath: () => userData },
+          app: { getPath: () => dataDir },
           safeStorage: safeStorage || { isEncryptionAvailable: () => false },
         };
       }
@@ -26,10 +29,11 @@ function loadSecretCrypto(t, { keychainAvailable = true, safeStorage = null } = 
         return {
           Entry: class {
             getPassword() {
-              return storedPassword;
+              return keychain ? keychain.getPassword() : storedPassword;
             }
             setPassword(value) {
-              storedPassword = value;
+              if (keychain) keychain.setPassword(value);
+              else storedPassword = value;
             }
           },
         };
@@ -103,218 +107,169 @@ test("decoded master keys live in unpooled buffers for keychain and backup loads
   }
 });
 
-function loadIsolatedSecretCrypto(
-  t,
-  { dataDir, getPassword, setPassword, safeStorage = null } = {}
-) {
-  delete require.cache[modulePath];
-  Module._load = function loadWithStubs(request, parent, isMain) {
-    if (parent?.filename === modulePath) {
-      if (request === "electron") {
-        return {
-          app: { getPath: () => dataDir },
-          safeStorage: safeStorage || { isEncryptionAvailable: () => false },
-        };
-      }
-      if (request === "@napi-rs/keyring") {
-        return {
-          Entry: class {
-            getPassword() {
-              return getPassword();
-            }
-            setPassword(value) {
-              return setPassword(value);
-            }
-          },
-        };
-      }
-      if (request === "./debugLogger") return new Proxy({}, { get: () => () => {} });
-    }
-    return originalLoad.call(this, request, parent, isMain);
+// Reads as @napi-rs/keyring 2.x does: null for a missing entry, a throw for a
+// keychain that is locked or refuses. 1.x answered null for both.
+function fakeKeychain(value = null) {
+  return {
+    value,
+    readError: null,
+    writes: 0,
+    getPassword() {
+      if (this.readError) throw this.readError;
+      return this.value;
+    },
+    setPassword(next) {
+      this.writes += 1;
+      this.value = next;
+    },
   };
-  t.after(() => {
-    Module._load = originalLoad;
-    delete require.cache[modulePath];
-  });
-  return require(modulePath);
 }
 
-test("keychain ACL error preserves master-key-backup.enc and recovers via safeStorage backup", (t) => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-acl-"));
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+const deniedError = () =>
+  Object.assign(new Error("Platform failure: User interaction is not allowed."), {
+    code: "PlatformFailure",
+  });
 
-  const originalKey = crypto.randomBytes(32).toString("base64");
-  const safeStorage = {
-    isEncryptionAvailable: () => true,
-    encryptString: (str) => Buffer.from(`enc:${str}`, "utf8"),
-    decryptString: (buf) => {
-      const text = buf.toString("utf8");
+function fakeSafeStorage({ available = true } = {}) {
+  return {
+    isEncryptionAvailable: () => available,
+    encryptString: (text) => Buffer.from(`enc:${text}`, "utf8"),
+    decryptString: (blob) => {
+      const text = blob.toString("utf8");
       if (!text.startsWith("enc:")) throw new Error("not a safeStorage blob");
       return text.slice(4);
     },
   };
+}
 
-  let keychainValue = originalKey;
-  const firstRun = loadIsolatedSecretCrypto(t, {
-    dataDir,
-    getPassword: () => keychainValue,
-    setPassword: (v) => {
-      keychainValue = v;
-    },
-    safeStorage,
-  });
-  const ciphertext = firstRun.encrypt("session-bearer-token");
-  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
-  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
-  fs.writeFileSync(backupFile, safeStorage.encryptString(originalKey));
-  const backupBefore = fs.readFileSync(backupFile);
-
-  let setCalls = 0;
-  const afterUpdate = loadIsolatedSecretCrypto(t, {
-    dataDir,
-    getPassword: () => {
-      throw new Error("PlatformFailure: User interaction is not allowed");
-    },
-    setPassword: () => {
-      setCalls += 1;
-    },
-    safeStorage,
-  });
-
-  assert.deepEqual(afterUpdate.decrypt(ciphertext), {
-    value: "session-bearer-token",
-    needsReencrypt: false,
-  });
-  assert.equal(afterUpdate.isKeychainLocked(), false);
-  assert.equal(setCalls, 0, "ACL error must never overwrite the OS keychain entry");
-  assert.deepEqual(
-    fs.readFileSync(backupFile),
-    backupBefore,
-    "ACL error must never overwrite master-key-backup.enc"
-  );
-});
-
-test("keychain ACL error with unreadable backup refuses to overwrite and marks keychain locked", (t) => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-locked-"));
+function createInstall(t, { keychain = fakeKeychain(), backup = null } = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-install-"));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-
   const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
-  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
-  const backupBytes = Buffer.from("encrypted-backup-payload");
-  fs.writeFileSync(backupFile, backupBytes);
-
-  let setCalls = 0;
-  const locked = loadIsolatedSecretCrypto(t, {
-    dataDir,
-    getPassword: () => {
-      throw new Error("NoStorageAccess: keychain is locked");
-    },
-    setPassword: () => {
-      setCalls += 1;
-    },
-    safeStorage: {
-      isEncryptionAvailable: () => true,
-      encryptString: (str) => Buffer.from(str, "utf8"),
-      decryptString: () => {
-        throw new Error("safeStorage locked");
-      },
-    },
-  });
-
-  assert.equal(locked.isKeychainLocked(), true);
-  assert.equal(setCalls, 0, "must never overwrite keychain entry when locked");
-  assert.deepEqual(
-    fs.readFileSync(backupFile),
-    backupBytes,
-    "must never overwrite master-key-backup.enc when locked"
-  );
-});
-
-test("genuine NoEntry on fresh install creates and backs up master key normally", (t) => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-fresh-"));
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-
-  let savedKey = null;
-  const safeStorage = {
-    isEncryptionAvailable: () => true,
-    encryptString: (str) => Buffer.from(`enc:${str}`, "utf8"),
-    decryptString: (buf) => buf.toString("utf8").slice(4),
+  if (backup) {
+    fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+    fs.writeFileSync(backupFile, backup);
+  }
+  return {
+    keychain,
+    backupFile,
+    launch: (safeStorage = fakeSafeStorage()) =>
+      loadSecretCrypto(t, { dataDir, keychain, safeStorage }),
   };
+}
 
-  const fresh = loadIsolatedSecretCrypto(t, {
-    dataDir,
-    getPassword: () => {
-      throw Object.assign(new Error("No matching entry found in secure storage"), {
-        code: "NoEntry",
-      });
-    },
-    setPassword: (value) => {
-      savedKey = value;
-    },
-    safeStorage,
-  });
+const kept = (value) => ({ value, needsReencrypt: false });
 
-  const blob = fresh.encrypt("fresh-secret");
-  assert.equal(fresh.isKeychainLocked(), false);
-  assert.ok(savedKey, "fresh install writes generated key to keychain");
-  assert.equal(Buffer.byteLength(savedKey, "base64"), 32);
-  assert.deepEqual(fresh.decrypt(blob), { value: "fresh-secret", needsReencrypt: false });
-  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
-  assert.equal(fs.existsSync(backupFile), true);
-  assert.equal(safeStorage.decryptString(fs.readFileSync(backupFile)), savedKey);
+test("the keyring dependency is one that reports a failed read", () => {
+  const { dependencies } = require("../../package.json");
+  const lock = require("../../package-lock.json");
+  assert.match(dependencies["@napi-rs/keyring"], /^\^2\./);
+  assert.match(lock.packages["node_modules/@napi-rs/keyring"].version, /^2\./);
 });
 
-test("missing keychain entry with existing backup recovers without overwriting backup", (t) => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-backup-recover-"));
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+test("a first launch creates the master key and backs it up", (t) => {
+  const { keychain, backupFile, launch } = createInstall(t);
+  const blob = launch().encrypt("fresh-secret");
 
-  const originalKey = crypto.randomBytes(32).toString("base64");
-  const safeStorage = {
-    isEncryptionAvailable: () => true,
-    encryptString: (str) => Buffer.from(`enc:${str}`, "utf8"),
-    decryptString: (buf) => buf.toString("utf8").slice(4),
+  assert.equal(Buffer.byteLength(keychain.value, "base64"), 32);
+  assert.equal(fs.readFileSync(backupFile, "utf8"), `enc:${keychain.value}`);
+
+  const secondLaunch = launch();
+  assert.deepEqual(secondLaunch.decrypt(blob), kept("fresh-secret"));
+  assert.equal(secondLaunch.isKeychainLocked(), false);
+  assert.equal(keychain.writes, 1);
+});
+
+test("a denied keychain read uses the backup and changes nothing", (t) => {
+  const { keychain, backupFile, launch } = createInstall(t);
+  const blob = launch().encrypt("session-token");
+  const backup = fs.readFileSync(backupFile);
+
+  keychain.readError = deniedError();
+  const denied = launch();
+  assert.deepEqual(denied.decrypt(blob), kept("session-token"));
+  assert.equal(denied.isKeychainLocked(), false);
+  assert.equal(keychain.writes, 1);
+  assert.deepEqual(fs.readFileSync(backupFile), backup);
+});
+
+test("a denied keychain read with no backup keeps the key for the next launch", (t) => {
+  const { keychain, backupFile, launch } = createInstall(t);
+  const blob = launch().encrypt("byok-key");
+  const key = keychain.value;
+  fs.rmSync(backupFile);
+
+  keychain.readError = deniedError();
+  const denied = launch();
+  assert.equal(denied.isKeychainLocked(), true);
+  assert.throws(() => denied.decrypt(blob));
+  assert.equal(fs.existsSync(backupFile), false);
+
+  keychain.readError = null;
+  assert.equal(keychain.value, key);
+  assert.deepEqual(launch().decrypt(blob), kept("byok-key"));
+});
+
+test("a missing keychain entry is restored from the backup", (t) => {
+  const { keychain, backupFile, launch } = createInstall(t);
+  const blob = launch().encrypt("kept-secret");
+  const key = keychain.value;
+  const backup = fs.readFileSync(backupFile);
+
+  keychain.value = null;
+  assert.deepEqual(launch().decrypt(blob), kept("kept-secret"));
+  assert.equal(keychain.value, key);
+  assert.deepEqual(fs.readFileSync(backupFile), backup);
+});
+
+test("a restored key still works when the keychain won't take it back", (t) => {
+  const { keychain, launch } = createInstall(t);
+  const blob = launch().encrypt("kept-secret");
+
+  keychain.value = null;
+  keychain.setPassword = () => {
+    throw deniedError();
   };
-  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
-  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
-  fs.writeFileSync(backupFile, safeStorage.encryptString(originalKey));
-  const backupBefore = fs.readFileSync(backupFile);
-
-  let restoredKey = null;
-  const recovered = loadIsolatedSecretCrypto(t, {
-    dataDir,
-    getPassword: () => null,
-    setPassword: (value) => {
-      restoredKey = value;
-    },
-    safeStorage,
-  });
-
-  const blob = recovered.encrypt("kept-secret");
-  assert.equal(restoredKey, originalKey, "restores original key instead of generating a new one");
-  assert.deepEqual(fs.readFileSync(backupFile), backupBefore);
-  assert.deepEqual(recovered.decrypt(blob), { value: "kept-secret", needsReencrypt: false });
+  const restored = launch();
+  assert.deepEqual(restored.decrypt(blob), kept("kept-secret"));
+  assert.equal(restored.isKeychainLocked(), false);
 });
 
-test("missing keychain entry with unreadable backup refuses to overwrite", (t) => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-secret-backup-locked-"));
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+// Linux: the entry is in Secret Service, which isn't up yet.
+test("a backup that can't be read yet is never replaced by a new key", (t) => {
+  const { keychain, backupFile, launch } = createInstall(t);
+  const blob = launch().encrypt("kept-secret");
+  const key = keychain.value;
+  const backup = fs.readFileSync(backupFile);
 
-  const backupFile = path.join(dataDir, "secure-keys", "master-key-backup.enc");
-  fs.mkdirSync(path.dirname(backupFile), { recursive: true });
-  const backupBefore = Buffer.from("undecryptable-backup");
-  fs.writeFileSync(backupFile, backupBefore);
+  keychain.value = null;
+  const early = launch(fakeSafeStorage({ available: false }));
+  assert.equal(early.isKeychainLocked(), true);
+  assert.equal(keychain.value, null);
+  assert.deepEqual(fs.readFileSync(backupFile), backup);
 
-  let setCalls = 0;
-  const instance = loadIsolatedSecretCrypto(t, {
-    dataDir,
-    getPassword: () => null,
-    setPassword: () => {
-      setCalls += 1;
-    },
-    safeStorage: { isEncryptionAvailable: () => false },
-  });
+  keychain.value = key;
+  assert.deepEqual(launch().decrypt(blob), kept("kept-secret"));
+});
 
-  assert.equal(instance.isKeychainLocked(), true);
-  assert.equal(setCalls, 0);
-  assert.deepEqual(fs.readFileSync(backupFile), backupBefore);
+// Linux without Secret Service: the kernel keyring is emptied by a reboot and
+// no backup was ever written, so secrets must stay possible to save.
+test("a lost entry with no backup gets a new key", (t) => {
+  const { keychain, launch } = createInstall(t);
+  const unavailable = fakeSafeStorage({ available: false });
+  launch(unavailable).encrypt("lost-secret");
+
+  keychain.value = null;
+  const afterReboot = launch(unavailable);
+  assert.equal(afterReboot.isAvailable(), true);
+  assert.equal(afterReboot.isKeychainLocked(), false);
+  assert.deepEqual(afterReboot.decrypt(afterReboot.encrypt("new-secret")), kept("new-secret"));
+});
+
+test("a lost entry whose backup is damaged gets a new key and backup", (t) => {
+  const { keychain, backupFile, launch } = createInstall(t, { backup: "damaged" });
+  const secretCrypto = launch();
+  assert.deepEqual(secretCrypto.decrypt(secretCrypto.encrypt("new-secret")), kept("new-secret"));
+  assert.equal(secretCrypto.isKeychainLocked(), false);
+  assert.equal(fs.readFileSync(backupFile, "utf8"), `enc:${keychain.value}`);
 });

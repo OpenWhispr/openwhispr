@@ -32,7 +32,8 @@ interface AuthenticationStepProps {
   onContinueWithoutAccount?: () => void;
   onAuthComplete: () => void;
   onNeedsVerification: (email: string) => void;
-  onBeginExternalAuth?: () => void;
+  /** Runs as any sign-in or sign-up starts, before it can sign the user in. */
+  onBeginAuth?: () => void;
   /** Rendering inside SignInDialog rather than the onboarding window. */
   embedded?: boolean;
   /**
@@ -138,7 +139,7 @@ export default function AuthenticationStep({
   onContinueWithoutAccount,
   onAuthComplete,
   onNeedsVerification,
-  onBeginExternalAuth,
+  onBeginAuth,
   embedded = false,
   autoContinue = true,
   onSignOut,
@@ -280,7 +281,7 @@ export default function AuthenticationStep({
 
   const handleSocialSignIn = useCallback(
     async (provider: SocialProvider) => {
-      onBeginExternalAuth?.();
+      onBeginAuth?.();
       pendingBrowserSignInRef.current = { kind: "social", provider };
       setIsSocialLoading(provider);
       setError(null);
@@ -298,7 +299,7 @@ export default function AuthenticationStep({
         setIsSocialLoading(null);
       }
     },
-    [onBeginExternalAuth, t]
+    [onBeginAuth, t]
   );
 
   const startSSOSignIn = useCallback(
@@ -307,7 +308,7 @@ export default function AuthenticationStep({
         setError(t("auth.sso.emailRequired"));
         return;
       }
-      onBeginExternalAuth?.();
+      onBeginAuth?.();
       pendingBrowserSignInRef.current = { kind: "sso" };
       setIsSSOLoading(true);
       setError(null);
@@ -320,7 +321,7 @@ export default function AuthenticationStep({
         setIsSSOLoading(false);
       }
     },
-    [onBeginExternalAuth, t]
+    [onBeginAuth, t]
   );
 
   const handleSSOSignIn = useCallback(() => startSSOSignIn(email), [email, startSSOSignIn]);
@@ -390,6 +391,7 @@ export default function AuthenticationStep({
         return;
       }
 
+      onBeginAuth?.();
       pendingBrowserSignInRef.current = null;
       setIsSubmitting(true);
       setError(null);
@@ -447,7 +449,7 @@ export default function AuthenticationStep({
         setIsSubmitting(false);
       }
     },
-    [authMode, email, fullName, password, onAuthComplete, onNeedsVerification, t]
+    [authMode, email, fullName, password, onAuthComplete, onBeginAuth, onNeedsVerification, t]
   );
 
   const handleBack = useCallback(() => {

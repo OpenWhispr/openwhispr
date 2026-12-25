@@ -20,37 +20,6 @@ function _backupPath() {
   return path.join(app.getPath("userData"), "secure-keys", BACKUP_FILE);
 }
 
-function _tokenPath() {
-  return path.join(app.getPath("userData"), "auth-token.bin");
-}
-
-function _isNoEntryError(error) {
-  const code = String(error?.code || "");
-  const message = String(error?.message || "");
-  return (
-    code === "NoEntry" ||
-    code === "PasswordNotFound" ||
-    /\bnoentry\b|no matching entry|passwordnotfound|specified item could not be found in the keychain/i.test(
-      message
-    )
-  );
-}
-
-function _isPlainToken(buf) {
-  return buf.length > 0 && /^[\x21-\x7e]+$/.test(buf.toString("latin1"));
-}
-
-function _hasExistingEncryptedData() {
-  if (fs.existsSync(_backupPath())) return true;
-  try {
-    const tokenBuf = fs.readFileSync(_tokenPath());
-    if (tokenBuf.length > 0 && !_isPlainToken(tokenBuf)) return true;
-  } catch {
-    // Missing or unreadable token file.
-  }
-  return false;
-}
-
 function _saveMasterKeyBackup() {
   if (!masterKey || !safeStorage.isEncryptionAvailable()) return;
   const target = _backupPath();
@@ -103,20 +72,8 @@ function _initKeychain() {
 
   try {
     const entry = new Entry(SERVICE, ACCOUNT);
-    let stored = null;
-    try {
-      stored = entry.getPassword();
-    } catch (error) {
-      if (!_isNoEntryError(error)) {
-        keychainLocked = true;
-        debugLogger.warn(
-          "OS keychain read failed — preserving existing master key and backup",
-          { error: error?.message, code: error?.code, platform: process.platform },
-          "secretCrypto"
-        );
-        return false;
-      }
-    }
+    // null only for a missing entry; a locked or denied keychain throws.
+    const stored = entry.getPassword();
     if (stored) {
       const key = _decodeMasterKey(stored);
       if (!key) throw new Error("stored key length invalid");
@@ -136,23 +93,14 @@ function _initKeychain() {
           "secretCrypto"
         );
       }
-    } else if (_hasExistingEncryptedData()) {
-      keychainLocked = true;
-      debugLogger.warn(
-        "OS keychain entry missing with existing encrypted data — refusing to overwrite master key",
-        { platform: process.platform },
-        "secretCrypto"
-      );
-      return false;
+    } else if (!safeStorage.isEncryptionAvailable() && fs.existsSync(_backupPath())) {
+      // On Linux an entry also reads as missing while Secret Service isn't up,
+      // since the kernel keyring stands in for it. The backup can be read once
+      // it is, so a new key must not replace it.
+      throw new Error("entry missing and its backup can't be read yet");
     } else {
-      const candidate = crypto.randomBytes(KEY_LEN);
-      try {
-        entry.setPassword(candidate.toString("base64"));
-      } catch (error) {
-        candidate.fill(0);
-        throw error;
-      }
-      masterKey = candidate;
+      masterKey = crypto.randomBytes(KEY_LEN);
+      entry.setPassword(masterKey.toString("base64"));
       // Write the safeStorage backup only when the key is first generated.
       // Re-writing on every launch invokes a second Keychain backend on macOS.
       _saveMasterKeyBackup();

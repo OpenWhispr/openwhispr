@@ -2156,8 +2156,8 @@ declare global {
         completed: boolean;
         authSkipped: boolean;
       }>;
-      markOnboardingCompleted?: (state?: { authSkipped?: boolean }) => Promise<boolean>;
-      clearOnboardingCompleted?: () => Promise<boolean>;
+      markOnboardingCompleted?: (state: { authSkipped: boolean }) => Promise<void>;
+      clearOnboardingCompleted?: () => Promise<void>;
       openPermissionGuide?: (state: PermissionGuideState) => Promise<boolean>;
       closePermissionGuide?: () => Promise<boolean>;
       getPermissionGuideState?: () => Promise<PermissionGuideState | null>;
