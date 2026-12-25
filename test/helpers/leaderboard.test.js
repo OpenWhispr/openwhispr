@@ -3,41 +3,64 @@ const assert = require("node:assert/strict");
 
 const load = () => import("../../src/helpers/leaderboard.ts");
 
-test("lifetime metrics force all time and weekly selection hides them", async () => {
+test("lifetime metrics force all time and period selection hides them", async () => {
   const { normalizeLeaderboardSelection, selectionForRange } = await load();
-  assert.deepEqual(normalizeLeaderboardSelection("words_per_minute", "week"), {
+  assert.deepEqual(normalizeLeaderboardSelection("words_per_minute", "last_7_days"), {
     metric: "words_per_minute",
     range: "all",
   });
-  assert.deepEqual(selectionForRange("current_daily_streak", "week"), {
+  assert.deepEqual(selectionForRange("current_daily_streak", "month_to_date"), {
     metric: "total_words",
-    range: "week",
+    range: "month_to_date",
   });
-  assert.deepEqual(normalizeLeaderboardSelection("mobile_words", "week"), {
+  assert.deepEqual(normalizeLeaderboardSelection("mobile_words", "today"), {
     metric: "mobile_words",
-    range: "week",
+    range: "today",
   });
 });
 
 // The picker's two tiers and the rules that move a selection between them are
-// one fact, so a metric offered under "This week" must survive that range.
+// one fact, so a metric offered for a period must survive every period.
 test("the metric tiers agree with the selection rules", async () => {
-  const { ALL_TIME_METRICS, WEEKLY_METRICS, normalizeLeaderboardSelection, selectionForRange } =
-    await load();
-  assert.deepEqual(WEEKLY_METRICS, ["total_words", "desktop_words", "mobile_words"]);
+  const {
+    ALL_TIME_METRICS,
+    LEADERBOARD_RANGES,
+    PERIOD_METRICS,
+    normalizeLeaderboardSelection,
+    selectionForRange,
+  } = await load();
+  assert.deepEqual(PERIOD_METRICS, ["total_words", "desktop_words", "mobile_words"]);
   assert.deepEqual(ALL_TIME_METRICS, [
-    ...WEEKLY_METRICS,
+    ...PERIOD_METRICS,
     "words_per_minute",
     "current_daily_streak",
   ]);
-  for (const metric of WEEKLY_METRICS) {
-    assert.deepEqual(normalizeLeaderboardSelection(metric, "week"), { metric, range: "week" });
-    assert.deepEqual(selectionForRange(metric, "week"), { metric, range: "week" });
+  for (const range of LEADERBOARD_RANGES.filter((value) => value !== "all")) {
+    for (const metric of PERIOD_METRICS) {
+      assert.deepEqual(normalizeLeaderboardSelection(metric, range), { metric, range });
+      assert.deepEqual(selectionForRange(metric, range), { metric, range });
+    }
+    for (const metric of ALL_TIME_METRICS.filter((value) => !PERIOD_METRICS.includes(value))) {
+      assert.equal(normalizeLeaderboardSelection(metric, range).range, "all");
+      assert.equal(selectionForRange(metric, range).metric, "total_words");
+    }
   }
-  for (const metric of ALL_TIME_METRICS.filter((value) => !WEEKLY_METRICS.includes(value))) {
-    assert.equal(normalizeLeaderboardSelection(metric, "week").range, "all");
-    assert.equal(selectionForRange(metric, "week").metric, "total_words");
+  for (const metric of ALL_TIME_METRICS) {
+    assert.deepEqual(selectionForRange(metric, "all"), { metric, range: "all" });
   }
+});
+
+test("the period picker lists the presets in order, ending with all time", async () => {
+  const { LEADERBOARD_RANGES } = await load();
+  assert.deepEqual(LEADERBOARD_RANGES, [
+    "today",
+    "last_7_days",
+    "last_4_weeks",
+    "last_6_months",
+    "month_to_date",
+    "quarter_to_date",
+    "all",
+  ]);
 });
 
 test("rank jumps and pagination clamp safely at 20 rows per page", async () => {
@@ -174,38 +197,29 @@ test("leaderboard surfaces fail closed on unknown participation before scope sta
   );
 });
 
-test("leaderboard request identity changes with every ranking control", async () => {
+test("leaderboard request identity changes with every ranking control and the day", async () => {
   const { leaderboardRequestKey } = await load();
-  const current = leaderboardRequestKey("workspace:one", "total_words", "week", null, 0);
-  assert.equal(current, leaderboardRequestKey("workspace:one", "total_words", "week", null, 0));
+  const key = (...overrides) => {
+    const [scope, metric, range, today, page] = [
+      "workspace:one",
+      "total_words",
+      "today",
+      "2026-11-30",
+      0,
+    ].map((value, index) => (index in overrides ? overrides[index] : value));
+    return leaderboardRequestKey(scope, metric, range, today, page);
+  };
+  const current = key();
+  assert.equal(current, key());
   for (const changed of [
-    leaderboardRequestKey("workspace:two", "total_words", "week", null, 0),
-    leaderboardRequestKey("workspace:one", "desktop_words", "week", null, 0),
-    leaderboardRequestKey("workspace:one", "total_words", "all", null, 0),
-    leaderboardRequestKey("workspace:one", "total_words", "week", "2026-08-24", 0),
-    leaderboardRequestKey("workspace:one", "total_words", "week", null, 1),
+    key("workspace:two"),
+    key(undefined, "desktop_words"),
+    key(undefined, undefined, "all"),
+    key(undefined, undefined, undefined, "2026-12-01"),
+    key(undefined, undefined, undefined, undefined, 1),
   ]) {
     assert.notEqual(changed, current);
   }
-});
-
-test("available leaderboard weeks refresh only when the per-scope cache expires", async () => {
-  const { mergeLeaderboardWeekStarts, shouldFetchLeaderboardWeekStarts } = await load();
-  const now = 1_000;
-
-  assert.equal(shouldFetchLeaderboardWeekStarts(undefined, now), true);
-  assert.equal(
-    shouldFetchLeaderboardWeekStarts({ values: ["2026-08-31"], expiresAt: now + 1 }, now),
-    false
-  );
-  assert.equal(
-    shouldFetchLeaderboardWeekStarts({ values: ["2026-08-31"], expiresAt: now }, now),
-    true
-  );
-  assert.deepEqual(
-    mergeLeaderboardWeekStarts(["2026-08-24", "2026-08-31"], ["2026-09-07", "2026-08-31"]),
-    ["2026-09-07", "2026-08-31", "2026-08-24"]
-  );
 });
 
 test("workspace defaults are readable and derived only from the company domain", async () => {
@@ -252,4 +266,30 @@ test("the partial-participation strip appears only while a board has at most one
   assert.equal(shouldShowLeaderboardEmptyStrip(5, 0), true);
   assert.equal(shouldShowLeaderboardEmptyStrip(5, 2), false);
   assert.equal(shouldShowLeaderboardEmptyStrip(1, 1), false);
+});
+
+test("growing a company board invites into the active workspace when the user can", async () => {
+  const { leaderboardInviteScope } = await load();
+  const domain = { key: "domain:acme.com", kind: "domain", id: "acme.com" };
+  const first = { key: "workspace:one", kind: "workspace", id: "one" };
+  const active = { key: "workspace:two", kind: "workspace", id: "two" };
+  const scopes = [domain, first, active];
+  const canInvite = (scope) => scope.kind === "workspace";
+
+  // A selected workspace board invites into that workspace.
+  assert.equal(leaderboardInviteScope(first, scopes, "two", canInvite), first);
+  // A company board prefers the active workspace, then the first one the user can invite to.
+  assert.equal(leaderboardInviteScope(domain, scopes, "two", canInvite), active);
+  assert.equal(leaderboardInviteScope(domain, scopes, null, canInvite), first);
+  assert.equal(
+    leaderboardInviteScope(domain, scopes, "two", (scope) => scope.id === "one"),
+    first
+  );
+  assert.equal(leaderboardInviteScope(domain, [domain], "two", canInvite), undefined);
+  // A workspace board the user can't invite to never falls back to another workspace.
+  assert.equal(
+    leaderboardInviteScope(first, scopes, "two", () => false),
+    undefined
+  );
+  assert.equal(leaderboardInviteScope(undefined, scopes, "two", canInvite), undefined);
 });

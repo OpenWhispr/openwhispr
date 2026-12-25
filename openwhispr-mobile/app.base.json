@@ -4,12 +4,12 @@
     "slug": "openwhispr-mobile",
     "scheme": "openwhispr",
     "owner": "gizmo-labs",
-    "version": "1.2.1",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "splash": {
-      "backgroundColor": "#007AFF"
+      "backgroundColor": "#3466E2"
     },
     "ios": {
       "supportsTablet": true,
@@ -21,13 +21,37 @@
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": ["audio"],
         "NSSupportsLiveActivities": true,
-        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x"]
+        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x", "mailto"],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "org.xiph.opus",
+            "UTTypeDescription": "Opus Audio",
+            "UTTypeConformsTo": ["public.audio"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["opus"],
+              "public.mime-type": ["audio/opus", "audio/x-opus"]
+            }
+          },
+          {
+            "UTTypeIdentifier": "org.xiph.ogg",
+            "UTTypeDescription": "Ogg Audio",
+            "UTTypeConformsTo": ["public.audio"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["ogg", "oga"],
+              "public.mime-type": ["audio/ogg", "application/ogg", "audio/x-ogg"]
+            }
+          }
+        ]
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
             "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
           }
         ]
       },
@@ -75,14 +99,24 @@
       "./plugins/provider-networking/withProviderNetworking",
       "./plugins/ios-cxx-standard/withIosCxxStandard",
       "./plugins/pod-deployment-target/withPodDeploymentTarget",
+      "./modules/background-uploader/app.plugin",
       "./plugins/storekit/withStoreKitConfiguration",
       "./plugins/keyboard-extension/withKeyboardExtension",
       "./plugins/activity-extension/withActivityExtension",
+      "./plugins/share-extension/withShareExtension",
       "./plugins/settings-bundle/withSettingsBundle",
       "./plugins/hotkey-dictation/withHotkeyDictation",
       "./plugins/speaker-diarization/withSpeakerDiarization",
       "expo-web-browser",
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to attach screenshots when you send feedback.",
+          "cameraPermission": false,
+          "microphonePermission": "Allow $(PRODUCT_NAME) to access your microphone for voice recording and transcription."
+        }
+      ],
       "expo-video",
       "expo-router",
       "expo-secure-store",
@@ -93,7 +127,7 @@
       [
         "expo-notifications",
         {
-          "color": "#007AFF"
+          "color": "#4577E9"
         }
       ],
       [
@@ -102,7 +136,8 @@
           "userTrackingPermission": "Allow tracking to help us measure which ads lead to OpenWhispr installs and subscriptions. Your voice and text are never used for advertising."
         }
       ],
-      "react-native-appsflyer"
+      "react-native-appsflyer",
+      "./plugins/app-delegate-links/withAppDelegateLinks"
     ],
     "experiments": {
       "reactCompiler": true
@@ -124,6 +159,13 @@
                 {
                   "targetName": "OpenWhisprActivity",
                   "bundleIdentifier": "com.gizmolabs.openwhispr.activity",
+                  "entitlements": {
+                    "com.apple.security.application-groups": ["group.com.gizmolabs.openwhispr"]
+                  }
+                },
+                {
+                  "targetName": "OpenWhisprShare",
+                  "bundleIdentifier": "com.gizmolabs.openwhispr.share",
                   "entitlements": {
                     "com.apple.security.application-groups": ["group.com.gizmolabs.openwhispr"]
                   }

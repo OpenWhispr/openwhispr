@@ -2,7 +2,8 @@ import React from 'react';
 import { act, fireEventAsync, renderAsync, screen } from '@testing-library/react-native';
 
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ canGoBack: () => true, back: jest.fn(), replace: jest.fn() }),
+  Stack: { Screen: () => null },
+  useLocalSearchParams: () => ({}),
 }));
 // nativewind's cssInterop breaks jest's transform; same stub the other screen suites use.
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
@@ -55,6 +56,7 @@ jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
 
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
 import {
+  RIBBON_1_ZIP_BYTES,
   useModelDownloadStore,
   type LocalModelKey,
   type ModelDownloadStatus,
@@ -64,9 +66,9 @@ import ModelDownloadScreen from '../ModelDownloadScreen';
 const mockParakeet = LocalParakeetService as jest.Mocked<typeof LocalParakeetService>;
 const MB = 1024 * 1024;
 
-const setDownloadStatus = (key: LocalModelKey, status: ModelDownloadStatus): void =>
+const setDownloadStatus = (key: LocalModelKey, status: ModelDownloadStatus, error?: string): void =>
   useModelDownloadStore.setState((state) => ({
-    downloads: { ...state.downloads, [key]: { ...state.downloads[key], status } },
+    downloads: { ...state.downloads, [key]: { ...state.downloads[key], status, error } },
   }));
 
 beforeEach(() => {
@@ -99,6 +101,27 @@ describe('ModelDownloadScreen — partial Parakeet download', () => {
 
     expect(mockParakeet.cancelModelDownload).toHaveBeenCalledWith('v2');
     expect(screen.queryByText(/Clear partial download/)).not.toBeOnTheScreen();
+  });
+
+  it('offers Clear partial alongside Try Again inside the hero error callout when bytes are staged', async () => {
+    mockParakeet.stagedDownloadBytes.mockImplementation(async (version) =>
+      version === 'ribbon-1' ? RIBBON_1_ZIP_BYTES : 0,
+    );
+    setDownloadStatus('openwhispr-ribbon-1', 'error', 'Download interrupted');
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(screen.getByText('Download interrupted')).toBeTruthy();
+    expect(screen.getByText('Try Again')).toBeTruthy();
+    expect(
+      screen.getByText(/530\.2 MB saved from an earlier attempt will be reused\./),
+    ).toBeTruthy();
+
+    const clearAction = screen.getByText(/Clear 530\.2 MB/);
+    mockParakeet.stagedDownloadBytes.mockResolvedValue(0);
+    await fireEventAsync.press(clearAction);
+
+    expect(mockParakeet.cancelModelDownload).toHaveBeenCalledWith('ribbon-1');
+    expect(screen.queryByText(/Clear 530\.2 MB/)).not.toBeOnTheScreen();
   });
 
   it('shows nothing when no partial download is staged', async () => {
@@ -148,6 +171,7 @@ describe('ModelDownloadScreen — model languages', () => {
   it('offers the language list beside each multi-language model', async () => {
     await renderAsync(<ModelDownloadScreen />);
 
+    expect(screen.getByLabelText('OpenWhispr Ribbon 1 languages')).toBeTruthy();
     expect(screen.getByText('Parakeet v3')).toBeTruthy();
     expect(screen.getByLabelText('Parakeet v3 languages')).toBeTruthy();
     expect(screen.getByLabelText('Whisper base languages')).toBeTruthy();

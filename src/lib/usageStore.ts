@@ -16,6 +16,34 @@ export function highestPlan(plans: string[]): string {
   );
 }
 
+export type ProviderStore = "app_store" | "play_store";
+
+/** A subscription bought in the mobile app, billed and managed by the store. */
+export interface StoreBilling {
+  /** `null` when the API predates `providerStore`. */
+  store: ProviderStore | null;
+  status: string;
+}
+
+/**
+ * The workspace `/api/usage` answered for: the request named it, so the plan and the limits
+ * describe that workspace. `source` says where its plan comes from: the workspace's own, or a
+ * personal plan (Stripe or a store) on the account's own workspace.
+ */
+export interface WorkspaceScope {
+  workspaceId: string;
+  plan: string;
+  source: "workspace" | "personal" | "store" | "none";
+}
+
+/** OpenWhispr Cloud meeting transcription this UTC month. */
+export interface MeetingUsage {
+  usedSeconds: number;
+  /** -1 when the plan has no meeting limit. */
+  limitSeconds: number;
+  resetAt: string;
+}
+
 export interface UsageData {
   wordsUsed: number;
   wordsRemaining: number;
@@ -30,8 +58,14 @@ export interface UsageData {
   resetAt: string;
   entitlementSources: {
     personal: boolean;
+    provider: boolean;
+    providerStore: ProviderStore | null;
     workspaceIds: string[];
   };
+  /** `null` when the API predates meeting metering. */
+  meeting: MeetingUsage | null;
+  /** `null` when the request named no workspace or the API predates the workspace scope. */
+  workspaceScope: WorkspaceScope | null;
 }
 
 /** Raw `/api/usage` payload. Every field is optional: older API builds omit some. */
@@ -49,8 +83,12 @@ export interface UsageResponse {
   resetAt?: string;
   entitlementSources?: {
     personal: boolean;
+    provider?: boolean;
+    providerStore?: string | null;
     workspaceIds: string[];
   };
+  meeting?: MeetingUsage;
+  workspaceScope?: WorkspaceScope | null;
 }
 
 /** Resolves with the payload or throws; `error.code` carries the API refusal code. */
@@ -121,17 +159,57 @@ export function normalizeUsage(response: UsageResponse): UsageData {
     resetAt: response.resetAt ?? "rolling",
     // Pre-unified-billing API builds have no entitlementSources; infer a
     // personal source from the plan so those clients keep working.
-    entitlementSources: response.entitlementSources ?? {
-      personal:
-        response.isTrial === true ||
-        (PAID_PLANS.has(plan) && ["active", "trialing"].includes(subscriptionStatus)),
-      workspaceIds: [],
-    },
+    entitlementSources: response.entitlementSources
+      ? {
+          personal: response.entitlementSources.personal,
+          provider: response.entitlementSources.provider ?? false,
+          providerStore: toProviderStore(response.entitlementSources.providerStore),
+          workspaceIds: response.entitlementSources.workspaceIds,
+        }
+      : {
+          personal:
+            response.isTrial === true ||
+            (PAID_PLANS.has(plan) && ["active", "trialing"].includes(subscriptionStatus)),
+          provider: false,
+          providerStore: null,
+          workspaceIds: [],
+        },
+    meeting: response.meeting ?? null,
+    workspaceScope: toWorkspaceScope(response.workspaceScope),
   };
 }
 
+const SCOPE_SOURCES = new Set<WorkspaceScope["source"]>(["workspace", "personal", "store", "none"]);
+
+function toWorkspaceScope(value: WorkspaceScope | null | undefined): WorkspaceScope | null {
+  if (!value || typeof value.workspaceId !== "string" || typeof value.plan !== "string")
+    return null;
+  return {
+    workspaceId: value.workspaceId,
+    plan: value.plan,
+    source: SCOPE_SOURCES.has(value.source) ? value.source : "none",
+  };
+}
+
+function toProviderStore(value: string | null | undefined): ProviderStore | null {
+  return value === "app_store" || value === "play_store" ? value : null;
+}
+
+/**
+ * The API reports the store subscription's plan and status only when no Stripe
+ * subscription entitles the account, so a Stripe subscriber is never store-billed.
+ */
+export function storeBillingOf(data: UsageData): StoreBilling | null {
+  const { personal, provider, providerStore } = data.entitlementSources;
+  if (personal || !provider) return null;
+  return { store: providerStore, status: data.subscriptionStatus };
+}
+
+/** Stripe past due only: the store runs its own billing retry and tells the user itself. */
 export function isPastDueUsage(data: UsageData): boolean {
-  return PAID_PLANS.has(data.plan) && data.subscriptionStatus === "past_due";
+  return (
+    PAID_PLANS.has(data.plan) && data.subscriptionStatus === "past_due" && !storeBillingOf(data)
+  );
 }
 
 export function setUsageAccount(accountId: string | null): void {

@@ -1,4 +1,4 @@
-import type { NativeStackNavigationOptions } from '@react-navigation/native-stack';
+import type { NativeStackNavigationOptions } from 'expo-router';
 import { displayFontFamily } from '@/lib/fonts';
 
 export const glassStackOptions: NativeStackNavigationOptions = {

@@ -135,14 +135,60 @@ test("dropping a key kills its listener process and stops tracking it", () => {
   assert.equal(manager.listeners.size, 0);
 });
 
+// linux-key-listener exits 2 for a hotkey naming a key it doesn't know, rather
+// than watching that hotkey's modifiers alone. It would refuse it again.
+test("a hotkey the listener refuses is reported once and never started again", () => {
+  const { LinuxKeyManager, spawnCalls } = loadManager();
+  const manager = new LinuxKeyManager();
+  const refused = [];
+  const errors = [];
+  manager.on("unrecognized-key", (key) => refused.push(key));
+  manager.on("error", (error) => errors.push(error));
+
+  manager.setKeys(["Control+Plus"]);
+  spawnCalls[0].child.emit("close", 2, null);
+
+  assert.deepEqual(refused, ["Control+Plus"]);
+  assert.deepEqual(errors, [], "a hotkey it can't watch is not a broken listener");
+  assert.equal(manager.listeners.size, 0);
+  assert.deepEqual(manager.checkAvailability("Control+Plus"), {
+    available: false,
+    reason: "unrecognized_key",
+  });
+
+  manager.setKeys(["Control+Plus", "Control+Super"]);
+  assert.deepEqual(
+    spawnCalls.map((call) => call.args[0]),
+    ["Control+Plus", "Control+Super"],
+    "only the other key starts"
+  );
+  assert.deepEqual(refused, ["Control+Plus"]);
+});
+
+test("any other listener exit is still reported as an error", () => {
+  const { LinuxKeyManager, spawnCalls } = loadManager();
+  const manager = new LinuxKeyManager();
+  const events = [];
+  manager.on("unrecognized-key", () => events.push("unrecognized-key"));
+  manager.on("error", () => events.push("error"));
+
+  manager.setKeys(["Control+Up"]);
+  spawnCalls[0].child.emit("close", 1, null);
+
+  assert.deepEqual(events, ["error"]);
+  manager.setKeys(["Control+Up"]);
+  assert.equal(spawnCalls.length, 2, "a failed listener may be started again");
+});
+
 // checkAvailability mirrors the C listener's NO_PERMISSION rule, so these pin
 // the states it has to tell apart. loadManager's `fs` stub only carries
 // statSync, so these load the manager against the real fs and patch it per test.
-function loadManagerWithRealFs() {
+function loadManagerWithRealFs(spawnSync = childProcess.spawnSync) {
   delete require.cache[managerModulePath];
   setPlatform("linux");
 
   Module._load = function loadWithMocks(request, parent, isMain) {
+    if (request === "child_process") return { ...childProcess, spawnSync };
     if (request === "./debugLogger") {
       return { info() {}, warn() {}, debug() {}, error() {} };
     }
@@ -320,4 +366,59 @@ test("checkAvailability trusts a readable node when sysfs cannot describe it", (
   });
 
   assert.deepEqual(new LinuxKeyManager().checkAvailability(), { available: true });
+});
+
+test("mixed device permissions use the native device filter for the requested shortcut", (t) => {
+  let exitCode = 0;
+  const LinuxKeyManager = loadManagerWithRealFs((_binary, args) => {
+    assert.deepEqual(args, ["--check", "MediaPlayPause"]);
+    return { status: exitCode };
+  });
+  stubBinaryFound(t, true);
+  stubInputDir(t, {
+    entries: ["event0", "event1"],
+    readable: ["/dev/input/event1"],
+    keyboards: [],
+  });
+
+  const manager = new LinuxKeyManager();
+  const probe = () => manager.checkAvailability("MediaPlayPause");
+  assert.deepEqual(probe(), { available: true });
+  exitCode = 3;
+  assert.deepEqual(probe(), { available: false, reason: "input_access_denied" });
+  exitCode = 2;
+  assert.deepEqual(probe(), { available: false, reason: "unrecognized_key" });
+  exitCode = null;
+  assert.deepEqual(probe(), { available: false, reason: "input_devices_unavailable" });
+});
+
+test("a readable typing keyboard cannot stand in for an inaccessible media key", (t) => {
+  const LinuxKeyManager = loadManagerWithRealFs((_binary, args) => {
+    assert.deepEqual(args, ["--check", "Control+MediaPlayPause"]);
+    return { status: 3 };
+  });
+  stubBinaryFound(t, true);
+  stubInputDir(t, { entries: ["event0", "event1"], readable: ["/dev/input/event0"] });
+  assert.deepEqual(new LinuxKeyManager().checkAvailability("Control+MediaPlayPause"), {
+    available: false,
+    reason: "input_access_denied",
+  });
+});
+
+test("checkAvailability refuses unrecognized hotkeys synchronously when all input devices are readable", (t) => {
+  const LinuxKeyManager = loadManagerWithRealFs();
+  stubBinaryFound(t, true);
+  stubInputDir(t, { entries: ["event0"], readable: ["/dev/input/event0"] });
+
+  const manager = new LinuxKeyManager();
+  assert.deepEqual(manager.checkAvailability("Control+Plus"), {
+    available: false,
+    reason: "unrecognized_key",
+  });
+  assert.deepEqual(manager.checkAvailability("Up+Down"), {
+    available: false,
+    reason: "unrecognized_key",
+  });
+  assert.deepEqual(manager.checkAvailability("RightControl+Up"), { available: true });
+  assert.deepEqual(manager.checkAvailability("Control+Up"), { available: true });
 });

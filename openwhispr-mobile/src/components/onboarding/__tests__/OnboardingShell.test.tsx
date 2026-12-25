@@ -70,7 +70,7 @@ it('reports an unexpected failure and shows the fallback instead of its text', a
 });
 
 it('shows a failure written for the user as is', async () => {
-  const message = 'Cloud needs a connection to set up. Try again or use Local for now.';
+  const message = 'Cloud needs a connection to set up. Try again or use Local Mode for now.';
   render(
     <OnboardingShell
       title="Mode"
@@ -133,4 +133,24 @@ it('offers a help button only on steps that provide help', () => {
   fireEvent.press(screen.getByRole('button', { name: 'Help' }));
 
   expect(onHelp).toHaveBeenCalledTimes(1);
+});
+
+it('tells the step when its disabled button is tapped, without running it', () => {
+  const onCta = jest.fn();
+  const onDisabledCtaPress = jest.fn();
+  render(
+    <OnboardingShell
+      title="Set up Local Mode"
+      ctaLabel="Continue"
+      ctaDisabled
+      onCta={onCta}
+      onDisabledCtaPress={onDisabledCtaPress}
+    />,
+  );
+
+  fireEvent.press(screen.getByText('Continue'));
+
+  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  expect(onDisabledCtaPress).toHaveBeenCalledTimes(1);
+  expect(onCta).not.toHaveBeenCalled();
 });

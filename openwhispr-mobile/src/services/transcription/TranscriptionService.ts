@@ -1,5 +1,10 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { TranscriptionRequest, TranscriptionResponse } from '../../types';
+import {
+  AudioPurpose,
+  TranscriptionRequest,
+  TranscriptionResponse,
+  WhisperSegment,
+} from '../../types';
 import {
   API_ENDPOINTS,
   CLOUD_CHUNK_CONCURRENCY,
@@ -11,10 +16,23 @@ import { LocalWhisperService } from './LocalWhisperService';
 import { LocalTranscriptionService } from './LocalTranscriptionService';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getClientVersionHeader } from '../../lib/apiClient';
-import { buildDictationHints, isDictationContext } from '../../lib/dictationHints';
-import { dictionaryPromptLimit, trimDictionaryPrompt } from '../../lib/transcriptionPromptCap';
+import {
+  buildDictationHintTiers,
+  buildLlmDictionary,
+  isDictationContext,
+} from '../../lib/dictationHints';
+import {
+  MAX_SHARED_KEYTERMS,
+  cloudDictationPrompt,
+  dictionaryPromptLength,
+  dictionaryPromptLimit,
+  dictionaryReachesTranscriptionModel,
+  formatDictionaryPrompt,
+  localWhisperPrompt,
+  sharedDictionaryPromptChars,
+} from '../../lib/transcriptionPromptCap';
 import { BackgroundUploader } from '../../../modules/background-uploader/src';
-import { AudioTools } from '../../../modules/audio-tools/src';
+import { AudioTools, type ChunkBounds } from '../../../modules/audio-tools/src';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../../modules/app-group-storage/src';
 import { CLEANUP_TIMEOUT_MS } from '../../lib/cleanupTranscript';
 import { withRetry } from '../../lib/retry';
@@ -66,8 +84,11 @@ const MIME_TO_EXTENSION: Record<string, string> = {
   'audio/wave': 'wav',
   'audio/flac': 'flac',
   'audio/ogg': 'ogg',
+  'audio/x-ogg': 'ogg',
   'audio/oga': 'ogg',
+  'application/ogg': 'ogg',
   'audio/opus': 'ogg',
+  'audio/x-opus': 'ogg',
   'audio/webm': 'webm',
 };
 
@@ -96,7 +117,7 @@ const normalizeExtension = (value?: string): string | undefined => {
   if (!sanitized) {
     return undefined;
   }
-  if (sanitized === 'opus') {
+  if (sanitized === 'opus' || sanitized === 'oga') {
     return 'ogg';
   }
   return sanitized;
@@ -106,8 +127,17 @@ const normalizeMimeType = (value?: string): string | undefined => {
   if (!value) {
     return undefined;
   }
-  const lower = value.toLowerCase();
-  if (lower === 'audio/opus') {
+  const lower = value.split(';')[0]?.trim().toLowerCase();
+  if (!lower) {
+    return undefined;
+  }
+  if (
+    lower === 'audio/opus' ||
+    lower === 'audio/x-opus' ||
+    lower === 'audio/oga' ||
+    lower === 'audio/x-ogg' ||
+    lower === 'application/ogg'
+  ) {
     return 'audio/ogg';
   }
   if (lower === 'application/octet-stream') {
@@ -186,17 +216,16 @@ const INLINE_SAFE_EXTENSIONS = new Set(['wav', 'mp3', 'flac', 'webm']);
 // compressed upload; other contexts have no such fallback.
 const KEYBOARD_INLINE_SAFE_EXTENSIONS = new Set([...INLINE_SAFE_EXTENSIONS, 'm4a', 'mp4']);
 
-// normalizeExtension collapses both .ogg and .opus to 'ogg', so this matches
-// any Ogg-Opus upload. AVFoundation can't decode these, so they take the
-// container-split chunking path instead of the WAV transcode path.
+// normalizeExtension collapses .ogg, .oga, and .opus to 'ogg', so this matches
+// any Ogg-Opus upload. Large cloud Ogg-Opus uploads take the container-split
+// chunking path to avoid re-encoding before upload.
 export const isOggOpus = (fileName?: string, mimeType?: string, uri?: string): boolean => {
   const extension =
     getExtensionFromFileName(fileName) || (uri ? getExtensionFromUri(uri) : undefined);
   if (extension === 'ogg') {
     return true;
   }
-  const normalized = (mimeType || '').toLowerCase();
-  return normalized === 'audio/ogg' || normalized === 'audio/opus';
+  return normalizeMimeType(mimeType) === 'audio/ogg';
 };
 
 // Single source of truth for the cloud chunking decision, shared by the
@@ -278,10 +307,60 @@ const uploadWithRetry = async (
   }
 };
 
+const parseCloudSegments = (rawSegments: unknown): WhisperSegment[] | undefined => {
+  if (!Array.isArray(rawSegments) || rawSegments.length === 0) return undefined;
+  const parsed: WhisperSegment[] = [];
+  for (const item of rawSegments) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {
+      start?: unknown;
+      end?: unknown;
+      t0?: unknown;
+      t1?: unknown;
+      text?: unknown;
+    };
+    const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+    if (!text) continue;
+    if (
+      typeof rec.start === 'number' &&
+      Number.isFinite(rec.start) &&
+      typeof rec.end === 'number' &&
+      Number.isFinite(rec.end)
+    ) {
+      const t0 = Math.max(0, Math.round(rec.start * 100));
+      const t1 = Math.max(t0, Math.round(rec.end * 100));
+      parsed.push({ text, t0, t1 });
+    } else if (
+      typeof rec.t0 === 'number' &&
+      Number.isFinite(rec.t0) &&
+      typeof rec.t1 === 'number' &&
+      Number.isFinite(rec.t1)
+    ) {
+      const t0 = Math.max(0, Math.round(rec.t0));
+      const t1 = Math.max(t0, Math.round(rec.t1));
+      parsed.push({ text, t0, t1 });
+    }
+  }
+  return parsed.length > 0 ? parsed : undefined;
+};
+
 // Minimal status/text extraction for chunk uploads, which hit the plain
-// transcribe endpoint and only need the raw text back (no fused cleanup or
-// server-timing parsing — those are single-shot concerns).
-const parseChunkTranscriptionText = (response: { status: number; body: string }): string => {
+// transcribe endpoint and only need the raw text (and optional timed segments)
+// back (no fused cleanup or server-timing parsing — those are single-shot concerns).
+// Null when the chunk heard no speech.
+const parseChunkTranscription = (response: {
+  status: number;
+  body: string;
+}): { text: string; segments?: WhisperSegment[] } | null => {
+  // One silent stretch of a long recording is no words, not a failed transcription;
+  // throwing here would discard every other chunk's text.
+  if (
+    response.status === 422 &&
+    typeof response.body === 'string' &&
+    /NO_SPEECH_DETECTED|no speech/i.test(response.body)
+  ) {
+    return null;
+  }
   if (response.status === 401) {
     throw new Error('Session expired. Please sign in again.');
   }
@@ -301,7 +380,9 @@ const parseChunkTranscriptionText = (response: { status: number; body: string })
     console.error('API transcription error:', response.body);
     throw new TranscriptionApiError('transcribe', response.status, response.body);
   }
-  return parseJsonBody(response.body).text ?? '';
+  const body = parseJsonBody(response.body);
+  const segments = parseCloudSegments(body.segments);
+  return { text: body.text ?? '', ...(segments ? { segments } : {}) };
 };
 
 const stitchChunkTexts = (texts: string[]): string => texts.join(' ').replace(/\s+/g, ' ').trim();
@@ -452,6 +533,7 @@ export class TranscriptionService {
       extraHeaders?: Record<string, string>;
       timeoutSeconds?: number;
       requestContext?: TranscriptionRequest['requestContext'];
+      purpose?: AudioPurpose;
       clientTranscriptionId?: string;
       fusedCleanup?: boolean;
     } = {},
@@ -469,8 +551,16 @@ export class TranscriptionService {
     if (finalMimeType === 'audio/x-m4a' || finalMimeType === 'audio/m4a') {
       finalMimeType = 'audio/mp4';
     }
-    const uploadFileName =
+    const rawUploadFileName =
       fileName || getFileNameFromUri(audioUri) || `recording.${normalizedExtension}`;
+    // Match chunked Ogg uploads (`.ogg` + `audio/ogg`) so upstream cloud providers that
+    // infer codec from the filename extension never reject `.opus`, `.oga`, or extensionless names.
+    const uploadFileName =
+      finalMimeType === 'audio/ogg'
+        ? rawUploadFileName.includes('.')
+          ? rawUploadFileName.replace(/\.(opus|oga)$/i, '.ogg')
+          : `${rawUploadFileName}.ogg`
+        : rawUploadFileName;
 
     const parameters: Record<string, string> = {
       clientType: 'mobile',
@@ -500,19 +590,20 @@ export class TranscriptionService {
     if (options.requestContext) {
       parameters.requestContext = options.requestContext;
     }
+    if (options.purpose) {
+      parameters.purpose = options.purpose;
+    }
     if (options.requestContext === 'keyboard') {
       parameters.normalizeAudio = '1';
       parameters.audioNormalization = 'speech-16k-mono';
       parameters.clientAudioMimeType = finalMimeType;
       parameters.clientAudioFileName = uploadFileName;
     }
-    // TODO(prompt-token-cap): Whisper's `prompt` parameter is capped at ~244
-    // tokens. A dictionary larger than ~50-100 entries will silently truncate.
-    // When this matters, prioritize entries (recency, source, usage frequency)
-    // and/or split context across multiple requests rather than naive join.
-    const promptHints = buildDictationHints(isDictationContext(options.requestContext));
-    if (promptHints.length > 0) {
-      parameters.prompt = promptHints.join(', ');
+    const prompt = cloudDictationPrompt(
+      buildDictationHintTiers(isDictationContext(options.requestContext)),
+    );
+    if (prompt) {
+      parameters.prompt = prompt;
     }
 
     const endpointPath = options.endpointPath ?? TRANSCRIBE_ENDPOINT;
@@ -547,12 +638,22 @@ export class TranscriptionService {
           : INLINE_SAFE_EXTENSIONS,
       );
       if (plan === 'ogg') {
-        const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
-        return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie);
+        try {
+          const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
+          // Ogg chunks are cut by size, so their lengths in time are unknown.
+          return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+        } catch (oggSplitError) {
+          // Chained, multiplexed, or oversized-header Ogg-Opus files cannot be container-split;
+          // fall back to streaming WAV chunking via OggOpusDecoder unless disk is full.
+          const code = (oggSplitError as { code?: string } | null | undefined)?.code;
+          if (code === 'AUDIO_DISK_FULL_ERROR') {
+            throw oggSplitError;
+          }
+          return this.transcribeWavChunks(audioUri, parameters, sessionCookie);
+        }
       }
       if (plan === 'wav') {
-        const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
-        return this.transcribeChunked(chunks, 'audio/wav', parameters, sessionCookie);
+        return this.transcribeWavChunks(audioUri, parameters, sessionCookie);
       }
     }
 
@@ -694,11 +795,14 @@ export class TranscriptionService {
       );
     }
 
+    const segments = parseCloudSegments(data.segments);
+
     return {
       text,
       originalText: originalText || undefined,
       duration: 0,
       provider: 'cloud',
+      ...(segments ? { segments, segmentGranularity: 'utterance' as const } : {}),
       endpoint: endpointPath,
       cleanupApplied,
       fusedCleanup: options.fusedCleanup || false,
@@ -745,6 +849,28 @@ export class TranscriptionService {
     );
   }
 
+  private static async transcribeWavChunks(
+    audioUri: string,
+    parameters: Record<string, string>,
+    sessionCookie: string,
+  ): Promise<TranscriptionResponse> {
+    const { chunks, bounds } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
+    return this.transcribeChunked(
+      chunks,
+      'audio/wav',
+      parameters,
+      sessionCookie,
+      // The splitter cuts in pauses, so a chunk starts where it reports. One that reports
+      // nothing cut every CLOUD_CHUNK_SECONDS.
+      bounds?.length === chunks.length
+        ? bounds
+        : chunks.map((_, index) => ({
+            startMs: index * CLOUD_CHUNK_SECONDS * 1000,
+            durationMs: CLOUD_CHUNK_SECONDS * 1000,
+          })),
+    );
+  }
+
   // Uploads chunks with bounded concurrency, preserves order, and owns their
   // cleanup (deleted even on failure). On the first failure, workers stop
   // picking up new chunks so a quota (429) failure can't keep spending backend
@@ -755,11 +881,14 @@ export class TranscriptionService {
     chunkMimeType: string,
     parameters: Record<string, string>,
     sessionCookie: string,
+    chunkBounds: ChunkBounds[] | null,
   ): Promise<TranscriptionResponse> {
     try {
       const texts: string[] = new Array(chunkUris.length);
+      const chunkSegments: Array<WhisperSegment[] | undefined> = new Array(chunkUris.length);
       let nextIndex = 0;
       let firstError: unknown = null;
+      let heardNoSpeech = false;
 
       const worker = async (): Promise<void> => {
         while (firstError === null) {
@@ -786,7 +915,10 @@ export class TranscriptionService {
                 ),
               'transcribe',
             );
-            texts[index] = parseChunkTranscriptionText(response);
+            const parsedChunk = parseChunkTranscription(response);
+            if (parsedChunk === null) heardNoSpeech = true;
+            texts[index] = parsedChunk?.text ?? '';
+            chunkSegments[index] = parsedChunk?.segments;
           } catch (error) {
             firstError ??= error;
             return;
@@ -797,7 +929,48 @@ export class TranscriptionService {
       const workerCount = Math.min(CLOUD_CHUNK_CONCURRENCY, chunkUris.length);
       await Promise.all(Array.from({ length: workerCount }, () => worker()));
       if (firstError !== null) throw firstError;
-      return { text: stitchChunkTexts(texts), duration: 0, provider: 'cloud' };
+      const text = stitchChunkTexts(texts);
+      // A wholly silent recording reports no speech as a single upload does, so callers
+      // show their no-speech state rather than saving an empty transcript.
+      if (!text && heardNoSpeech) throw new Error('No speech detected');
+      if (chunkBounds === null) return { text, duration: 0, provider: 'cloud' };
+      // Per-chunk times let a meeting place this text on its recording's clock. When
+      // the server returned phrase-level segments, shift them by the chunk offset.
+      const segments: WhisperSegment[] = [];
+      // False once any chunk's text had to be timed as the whole chunk.
+      let phraseTimed = true;
+      texts.forEach((chunkText, index) => {
+        const { startMs, durationMs } = chunkBounds[index];
+        const offsetCs = Math.round(startMs / 10);
+        const maxChunkCs = Math.max(0, Math.round(durationMs / 10));
+        const subSegments = chunkSegments[index];
+        if (subSegments && subSegments.length > 0) {
+          for (const seg of subSegments) {
+            const clampedT0 = Math.min(maxChunkCs, Math.max(0, seg.t0));
+            const clampedT1 = Math.min(maxChunkCs, Math.max(clampedT0, seg.t1));
+            segments.push({
+              text: seg.text,
+              t0: offsetCs + clampedT0,
+              t1: offsetCs + clampedT1,
+            });
+          }
+          return;
+        }
+        if (!chunkText.trim()) return;
+        phraseTimed = false;
+        segments.push({
+          text: chunkText,
+          t0: offsetCs,
+          t1: Math.round((startMs + durationMs) / 10),
+        });
+      });
+      return {
+        text,
+        duration: 0,
+        provider: 'cloud',
+        segments,
+        ...(phraseTimed && segments.length > 0 ? { segmentGranularity: 'utterance' as const } : {}),
+      };
     } finally {
       await AudioTools.cleanup(chunkUris);
     }
@@ -840,6 +1013,7 @@ export class TranscriptionService {
     audioUri: string,
     language?: string,
     requestContext?: TranscriptionRequest['requestContext'],
+    languageOverride?: string | null,
   ): Promise<TranscriptionResponse> {
     if (!LocalTranscriptionService.isAvailable()) {
       throw new Error(
@@ -851,12 +1025,13 @@ export class TranscriptionService {
     // Dictionary words + (dictation-only) snippet triggers as the Whisper initial
     // prompt, so on-device/private transcription recognizes them too. (Parakeet has
     // no prompt input; the facade drops it on that branch.)
-    const hintWords = buildDictationHints(isDictationContext(requestContext));
+    const prompt = localWhisperPrompt(buildDictationHintTiers(isDictationContext(requestContext)));
     const { getPickedLocalModel } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     const response = await LocalTranscriptionService.transcribe(audioUri, {
       language,
-      prompt: hintWords.length > 0 ? hintWords.join(', ') : undefined,
+      languageOverride,
+      prompt: prompt || undefined,
       model: getPickedLocalModel(requestContext === 'file' ? 'upload' : 'dictation'),
     });
     if (__DEV__) {
@@ -883,7 +1058,10 @@ export class TranscriptionService {
     }
 
     const cleanupLanguage =
-      request.language && request.language !== 'auto' ? request.language : undefined;
+      request.cleanupLanguage === null
+        ? undefined
+        : (request.cleanupLanguage ??
+          (request.language && request.language !== 'auto' ? request.language : undefined));
     const extraParameters: Record<string, string> = {
       cleanup: 'full',
       cleanupEnabled: '1',
@@ -894,13 +1072,19 @@ export class TranscriptionService {
       responseFormat: 'text+raw+timings',
     };
 
+    // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses
+    // the default English base prompt.
     if (cleanupLanguage) {
       extraParameters.cleanupLanguage = cleanupLanguage;
-      extraParameters.cleanupLocale = cleanupLanguage;
     }
-    const cleanupHints = buildDictationHints(isDictationContext(request.requestContext));
-    if (cleanupHints.length > 0) {
-      extraParameters.customDictionary = JSON.stringify(cleanupHints);
+    // Teammates' words go in their own field, which the API quotes as data; a
+    // personal-only request is what it always was.
+    const cleanupHints = buildLlmDictionary(isDictationContext(request.requestContext));
+    if (cleanupHints.personal.length > 0) {
+      extraParameters.customDictionary = JSON.stringify(cleanupHints.personal);
+    }
+    if (cleanupHints.shared.length > 0) {
+      extraParameters.sharedDictionary = JSON.stringify(cleanupHints.shared);
     }
 
     const runFusedCleanup = (candidate: TranscriptionRequest) =>
@@ -916,6 +1100,7 @@ export class TranscriptionService {
           extraParameters,
           timeoutSeconds: candidate.timeoutSeconds ?? FUSED_CLEANUP_TIMEOUT_SECONDS,
           requestContext: candidate.requestContext,
+          purpose: candidate.purpose,
           clientTranscriptionId: candidate.clientTranscriptionId,
           fusedCleanup: true,
           extraHeaders: {
@@ -956,6 +1141,7 @@ export class TranscriptionService {
         candidate.jobId,
         {
           requestContext: candidate.requestContext,
+          purpose: candidate.purpose,
           clientTranscriptionId: candidate.clientTranscriptionId,
           timeoutSeconds: candidate.timeoutSeconds,
         },
@@ -968,7 +1154,14 @@ export class TranscriptionService {
         const { transcribeWithProvider } =
           require('@/services/providers/ProviderExecution') as typeof import('@/services/providers/ProviderExecution');
         const scope = request.requestContext === 'file' ? 'upload' : 'dictation';
-        const route = await resolveMobileProviderRoute(scope, request.inferenceRoute);
+        // Local Mode keeps dictation on this iPhone, but an upload goes to the provider saved for
+        // uploads.
+        const route = await resolveMobileProviderRoute(
+          scope,
+          request.inferenceRoute,
+          false,
+          scope === 'upload',
+        );
         const recoveryJobId = request.jobId ?? request.clientTranscriptionId;
         const routeSnapshot = recoveryJobId
           ? JSON.stringify({
@@ -979,14 +1172,23 @@ export class TranscriptionService {
                 provider: 'byok',
                 inferenceRoute: route,
                 cleanupRoute: request.cleanupRoute,
-                agentRoute: request.agentRoute,
                 cleanupUnavailable: request.cleanupUnavailable,
-                agentUnavailable: request.agentUnavailable,
               },
             })
           : undefined;
-        const promptHints = buildDictationHints(isDictationContext(request.requestContext));
-        const prompt = trimDictionaryPrompt(promptHints.join(', '), dictionaryPromptLimit(route));
+        let prompt = '';
+        if (dictionaryReachesTranscriptionModel(route)) {
+          const promptLimit = dictionaryPromptLimit(route);
+          prompt = formatDictionaryPrompt(
+            buildDictationHintTiers(isDictationContext(request.requestContext)),
+            promptLimit,
+            {
+              sharedChars: sharedDictionaryPromptChars(promptLimit),
+              sharedWords: MAX_SHARED_KEYTERMS,
+              measure: dictionaryPromptLength(route),
+            },
+          );
+        }
         const result = await transcribeWithProvider({
           route,
           audioUri,
@@ -1011,7 +1213,12 @@ export class TranscriptionService {
         // Private mode must never silently leave the device. If the on-device
         // model is unavailable we surface the error so the caller can ask the
         // user for explicit consent before any cloud fallback.
-        return await this.transcribeLocally(audioUri, language, request.requestContext);
+        return await this.transcribeLocally(
+          audioUri,
+          language,
+          request.requestContext,
+          request.languageOverride,
+        );
 
       case 'cloud':
         try {
@@ -1050,6 +1257,13 @@ export class TranscriptionService {
     const { getPickedLocalModel } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     await LocalTranscriptionService.prepareForLanguage(language, getPickedLocalModel('dictation'));
+  }
+
+  static setLocalRecordingActive(active: boolean): void {
+    if (!LocalTranscriptionService.isAvailable()) {
+      return;
+    }
+    LocalTranscriptionService.setRecordingActive(active);
   }
 }
 

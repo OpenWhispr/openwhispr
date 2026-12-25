@@ -8,6 +8,8 @@ jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 const account = (overrides: Partial<GoogleCalendarAccount> = {}): GoogleCalendarAccount =>
   ({
     id: 1,
+    ownerUserId: 'user-1',
+    credentialRef: null,
     googleSubject: 'google-sub-1',
     email: 'person@example.com',
     displayName: 'Person Example',

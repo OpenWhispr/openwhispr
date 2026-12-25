@@ -1,15 +1,25 @@
-import type { MeetingNotificationData } from "../types/electron";
+import type { MeetingDetectionApp, MeetingNotificationData } from "../types/electron";
+
+import { meetingAttendeeRefusalKey } from "../helpers/meetingAttendeePolicy.js";
 
 export interface MeetingNotificationPresentation {
   title?: string;
   titleKey?: "meetingNotification.title";
   bodyKey:
+    | "notes.meeting.externalAttendeesBlocked"
+    | "notes.meeting.externalAttendeesUnverifiable"
     | "meetingNotification.body.detected"
     | "meetingNotification.body.starting"
-    | "meetingNotification.body.underway";
-  actionKey: "meetingNotification.start" | "meetingNotification.join";
-  action: "start" | "join";
+    | "meetingNotification.body.underway"
+    | `meetingNotification.folders.errors.${NonNullable<MeetingNotificationData["recordingRefusal"]>}`;
+  actionKey:
+    "meetingNotification.start" | "meetingNotification.join" | "meetingNotification.joinOnly";
+  // "open" joins the meeting without recording it, so it offers no destination.
+  action: "start" | "join" | "open";
   dismissible: true;
+  // The one app whose microphone use raised the prompt, which the card offers
+  // to stop asking about.
+  ignoreApp?: MeetingDetectionApp;
 }
 
 const MEETING_NOTIFICATION_SWIPE_DISTANCE_PX = 80;
@@ -26,12 +36,28 @@ export function getMeetingNotificationPresentation(
 ): MeetingNotificationPresentation {
   const variant = data?.variant ?? "detected";
   const eventTitle = variant !== "detected" ? data?.event?.summary : null;
+  const title = eventTitle
+    ? { title: eventTitle }
+    : { titleKey: "meetingNotification.title" as const };
+  // Main sends a refused card only when it can still join the meeting.
+  if (data?.recordingRefusal) {
+    return {
+      ...title,
+      bodyKey:
+        meetingAttendeeRefusalKey(data.recordingRefusal) ??
+        `meetingNotification.folders.errors.${data.recordingRefusal}`,
+      actionKey: "meetingNotification.joinOnly",
+      action: "open",
+      dismissible: true,
+    };
+  }
   return {
-    ...(eventTitle ? { title: eventTitle } : { titleKey: "meetingNotification.title" }),
+    ...title,
     bodyKey: `meetingNotification.body.${variant}`,
     actionKey: data?.joinUrl ? "meetingNotification.join" : "meetingNotification.start",
     action: data?.joinUrl ? "join" : "start",
     dismissible: true,
+    ...(data?.apps?.length === 1 ? { ignoreApp: data.apps[0] } : {}),
   };
 }
 

@@ -13,6 +13,7 @@ process.resourcesPath = tmpUserData; // Electron-only global; harmless dummy for
 const fakeElectron = {
   app: { getPath: () => tmpUserData },
   safeStorage: { isEncryptionAvailable: () => false },
+  BrowserWindow: { getAllWindows: () => [] },
 };
 const origLoad = Module._load;
 Module._load = function (request, ...rest) {
@@ -23,6 +24,23 @@ Module._load = function (request, ...rest) {
 
 const { BYOK_API_KEYS } = require("../../src/config/secretKeys");
 const EnvironmentManager = require("../../src/helpers/environment");
+// These are accessor/manifest checks, not disk tests. Never read a developer's
+// .env or copy inherited credentials into the fixture's plaintext fallback.
+EnvironmentManager.prototype.loadEnvironmentVariables = () => {};
+const writeEnvFileAtomic = EnvironmentManager.prototype._writeEnvFileAtomic;
+EnvironmentManager.prototype._writeEnvFileAtomic = async () => {};
+
+test("device erasure only starts signed out and stops new credentials until relaunch", () => {
+  const store = require("../../src/helpers/tokenStore");
+  const active = store.set("synthetic-session");
+  assert.equal(store.beginDeviceErase(active.generation), false);
+  const guest = store.clear();
+  assert.equal(store.beginDeviceErase(active.generation), false);
+  assert.equal(store.beginDeviceErase(guest.generation), true);
+  assert.equal(store.set("late-browser-callback").success, false);
+  assert.equal(store.setIfGeneration("late-rotation", guest.generation).success, false);
+  assert.equal(store.get(), null);
+});
 
 test("manifest entries are unique and complete", () => {
   const seen = { base: new Set(), env: new Set(), storeKey: new Set() };
@@ -88,4 +106,33 @@ test("preload BYOK_KEY_BRIDGES mirror the manifest exactly", () => {
   }
   const bridgeCount = (block[1].match(/base:/g) || []).length;
   assert.equal(bridgeCount, BYOK_API_KEYS.length, "no extra/missing preload bridges");
+});
+
+test("self-hosted header JSON round-trips through the existing plaintext fallback without dotenv truncation", async () => {
+  const serialized = JSON.stringify({
+    dictation: [{ name: "X-API-Key", value: "secret#with'quotes\"and\\slashes" }],
+    upload: [{ name: "X-Upload", value: "a#b" }],
+  });
+  const previous = process.env.SELF_HOSTED_STT_HEADERS;
+  try {
+    const env = new EnvironmentManager();
+    // This round trip is a disk test: write the fixture's own .env for real.
+    env._writeEnvFileAtomic = writeEnvFileAtomic;
+    env.saveSelfHostedSttHeaders(serialized);
+    await env.saveAllKeysToEnvFile();
+    const saved = require("dotenv").parse(fs.readFileSync(path.join(tmpUserData, ".env")));
+    assert.ok(saved.SELF_HOSTED_STT_HEADERS.startsWith("base64:"));
+    process.env.SELF_HOSTED_STT_HEADERS = saved.SELF_HOSTED_STT_HEADERS;
+    assert.equal(new EnvironmentManager().getSelfHostedSttHeaders(), serialized);
+    await env.saveAllKeysToEnvFile();
+    const resaved = require("dotenv").parse(fs.readFileSync(path.join(tmpUserData, ".env")));
+    assert.equal(
+      resaved.SELF_HOSTED_STT_HEADERS,
+      saved.SELF_HOSTED_STT_HEADERS,
+      "no double encoding"
+    );
+  } finally {
+    if (previous === undefined) delete process.env.SELF_HOSTED_STT_HEADERS;
+    else process.env.SELF_HOSTED_STT_HEADERS = previous;
+  }
 });

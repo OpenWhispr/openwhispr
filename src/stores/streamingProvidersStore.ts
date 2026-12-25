@@ -19,6 +19,21 @@ export const useStreamingProvidersStore = create<StreamingProvidersState>()(() =
 
 let inFlight: Promise<NoteRecordingConfigResult | null> | null = null;
 
+function normalizeProvider(provider: NoteRecordingProvider): NoteRecordingProvider {
+  if (Array.isArray(provider.models) && provider.models.length > 0) return provider;
+  const fallbackModel =
+    (typeof provider.model === "string" && provider.model.trim()) ||
+    (typeof provider.defaultModel === "string" && provider.defaultModel.trim()) ||
+    "";
+  if (fallbackModel) {
+    return {
+      ...provider,
+      models: [{ id: fallbackModel, name: provider.name || fallbackModel, default: true }],
+    };
+  }
+  return { ...provider, models: [] };
+}
+
 export async function fetchProviders(): Promise<NoteRecordingConfigResult | null> {
   if (inFlight) return inFlight;
   if (!window.electronAPI?.getNoteRecordingConfig) return null;
@@ -31,7 +46,7 @@ export async function fetchProviders(): Promise<NoteRecordingConfigResult | null
         logger.warn("Failed to fetch note recording providers", data, "streamingProviders");
         return data;
       }
-      const providers = Array.isArray(data.providers) ? data.providers : [];
+      const providers = Array.isArray(data.providers) ? data.providers.map(normalizeProvider) : [];
       const result = { ...data, providers };
       useStreamingProvidersStore.setState({ providers });
       return result;

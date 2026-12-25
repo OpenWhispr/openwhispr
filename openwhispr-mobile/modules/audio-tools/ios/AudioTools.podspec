@@ -16,6 +16,7 @@ Pod::Spec.new do |s|
   s.swift_version  = '5.9'
   s.source         = { git: 'https://github.com/OpenWhispr/open-whispr-mobile.git' }
   s.static_framework = true
+  s.frameworks       = 'AVFoundation', 'AudioToolbox'
 
   s.dependency 'ExpoModulesCore'
 

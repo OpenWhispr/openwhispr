@@ -21,5 +21,9 @@
     <!-- Calendar access for the EventKit calendar listener helper -->
     <key>com.apple.security.personal-information.calendars</key>
     <true/>
+
+    <!-- Apple Events for optional one-click Apple Notes import -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
 </dict>
 </plist>

@@ -1,3 +1,4 @@
+const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -46,7 +47,9 @@ Module._load = function loadWithMocks(request, parent, isMain) {
   if (request === "electron") return electronStub;
   if (
     parent?.filename === handlersModulePath &&
-    (request.startsWith("./") || request.startsWith("../"))
+    (request.startsWith("./") || request.startsWith("../")) &&
+    request !== "./hotkeyList" &&
+    request !== "./transformSlots"
   ) {
     return anything();
   }
@@ -83,12 +86,18 @@ test.before(() => {
       isUsingHyprlandHotkeys: () => hotkeyManager.isUsingHyprland(),
       isUsingKDEHotkeys: () => hotkeyManager.isUsingKDE(),
       isUsingNativeShortcutHotkeys: () => hotkeyManager.isUsingNativeShortcut(),
+      getActivationMode: () => "tap",
+      reconcileNativeKeyListeners: () => {},
+      _getTransformHotkeyCallback: () => () => {},
     },
+    environmentManager: { getActivationMode: () => "push" },
   };
   IPCHandlers.prototype.setupHandlers.call(
-    new Proxy(target, {
-      get: (value, property) => (property in value ? value[property] : anything()),
-    })
+    withDevicePolicy(
+      new Proxy(target, {
+        get: (value, property) => (property in value ? value[property] : anything()),
+      })
+    )
   );
 });
 
@@ -193,4 +202,153 @@ test("Windows with its key listener still offers Hold", async () => {
 
   assert.equal(info.supportsPushToTalk, true);
   assert.equal(info.pushToTalkUnavailableReason, null);
+});
+
+// Startup may fall back to Tap for the session while keeping a saved Hold for
+// the next launch. A window that syncs afterwards must show the mode in effect.
+test("renderers read the activation mode in effect, not the saved preference", async () => {
+  assert.equal(await handlers.get("get-activation-mode")({}), "tap");
+});
+
+test("Hold reports a rejected alternate and preserves a comma-key shortcut", async () => {
+  const keys = [];
+  const info = await hotkeyModeInfo(
+    {
+      nativeListenerProbe(key) {
+        keys.push(key);
+        return key === "Control+Plus"
+          ? { available: false, reason: "unrecognized_key" }
+          : { available: true };
+      },
+    },
+    "linux",
+    "Control+,,Control+Plus"
+  );
+
+  assert.deepEqual(keys, ["Control+,", "Control+Plus"]);
+  assert.equal(info.supportsPushToTalk, false);
+  assert.match(info.pushToTalkUnavailableReason, /Control\+Plus/);
+  assert.equal(info.linuxInputAccessDenied, false);
+});
+
+test("a usable standalone media device does not prompt for keyboard access", async () => {
+  const info = await hotkeyModeInfo(
+    {
+      nativeListenerProbe: (key) =>
+        key === "MediaPlayPause" ? { available: true } : inputDenied(),
+    },
+    "linux",
+    "MediaPlayPause"
+  );
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.linuxInputAccessDenied, false);
+});
+
+// Mutter sends no Deactivated when a modifier is released before the hotkey's
+// own key. The evdev listener kept on the dictation hotkey in Hold reports that
+// release, so the hint and the input setup appear only when it can't run.
+const GNOME = DESKTOP_BACKENDS.GNOME;
+
+test("GNOME Hold names the key to release first when the listener can't read the keyboard", async () => {
+  const info = await hotkeyModeInfo(GNOME, "linux", "Control+Shift+D");
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.gnomeHoldReleaseKey, "D");
+  assert.equal(info.gnomeHoldInputAccessDenied, true);
+  assert.equal(info.linuxInputAccessDenied, false, "Hold works, so not the blocking setup box");
+});
+
+test("GNOME Hold needs no hint while the listener can read the keyboard", async () => {
+  const info = await hotkeyModeInfo(
+    { ...GNOME, nativeListenerProbe: () => ({ available: true }) },
+    "linux",
+    "Control+Shift+D"
+  );
+
+  assert.equal(info.gnomeHoldReleaseKey, null);
+  assert.equal(info.gnomeHoldInputAccessDenied, false);
+});
+
+// The input group can't help when the listener binary is missing.
+test("GNOME Hold keeps the hint but offers no input setup without the listener binary", async () => {
+  const info = await hotkeyModeInfo(
+    { ...GNOME, nativeListenerProbe: () => ({ available: false, reason: "binary_missing" }) },
+    "linux",
+    "Control+Shift+D"
+  );
+
+  assert.equal(info.gnomeHoldReleaseKey, "D");
+  assert.equal(info.gnomeHoldInputAccessDenied, false);
+});
+
+test("GNOME Hold shows the release hint without input setup when the listener doesn't recognize the key", async () => {
+  const info = await hotkeyModeInfo(
+    {
+      ...GNOME,
+      nativeListenerProbe: (key) =>
+        key === "Control+Plus"
+          ? { available: false, reason: "unrecognized_key" }
+          : { available: true },
+    },
+    "linux",
+    "Control+Plus"
+  );
+
+  assert.equal(info.supportsPushToTalk, true);
+  assert.equal(info.gnomeHoldReleaseKey, "Plus");
+  assert.equal(info.gnomeHoldInputAccessDenied, false);
+});
+
+test("the GNOME Hold hint answers for the first of several requested hotkeys", async () => {
+  const info = await hotkeyModeInfo(GNOME, "linux", "Alt+Space, F9");
+
+  assert.equal(info.gnomeHoldReleaseKey, "Space");
+});
+
+// The comma key is a valid hotkey, so a plain split on "," would ask about "Control+".
+test("the comma key survives the requested hotkey list", async () => {
+  const info = await hotkeyModeInfo(GNOME, "linux", "Control+,");
+
+  assert.equal(info.gnomeHoldReleaseKey, ",");
+  assert.equal(info.gnomeHoldInputAccessDenied, true);
+});
+
+for (const [label, backend, hotkey] of [
+  ["a single key, which has no release order", GNOME, "F8"],
+  ["a modifier-only hotkey, which GNOME can't hold", GNOME, "Control+Super"],
+  [
+    "GNOME without the shortcuts portal",
+    { useGnome: true, gnomeManager: { supportsPushToTalk: () => false } },
+    "Control+Shift+D",
+  ],
+  ["KDE, which reports the release itself", DESKTOP_BACKENDS.KDE, "Control+Shift+D"],
+]) {
+  test(`no GNOME Hold hint for ${label}`, async () => {
+    const info = await hotkeyModeInfo(backend, "linux", hotkey);
+
+    assert.equal(info.gnomeHoldReleaseKey, null);
+    assert.equal(info.gnomeHoldInputAccessDenied, false);
+  });
+}
+
+test("a transform rename relabels its slot without rebinding the key or emitting hotkey-loaded", async () => {
+  const bindings = [];
+  hotkeyManager = Object.assign(new HotkeyManager(), {
+    useKDE: true,
+    kdeManager: {
+      registerKeybinding: async (hotkey, slotName) => bindings.push([slotName, hotkey]) > 0,
+    },
+  });
+  const loaded = [];
+  hotkeyManager.on("hotkey-loaded", () => loaded.push(true));
+  const update = (label, options) =>
+    handlers.get("update-transform-hotkey")({}, "custom_1", "F7", label, options);
+
+  assert.deepEqual(await update("Formal"), { success: true });
+  assert.deepEqual(await update("Very formal", { labelOnly: true }), { success: true });
+
+  assert.deepEqual(bindings, [["transform:custom_1", "F7"]]);
+  assert.equal(loaded.length, 0, "transform updates never consume the startup hotkey-loaded event");
+  assert.equal(hotkeyManager.slots.get("transform:custom_1").label, "Very formal");
 });

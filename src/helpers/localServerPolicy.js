@@ -16,6 +16,7 @@ export function resolveLocalServerNeeds({
   useCleanupModel,
   cleanupMode,
   cleanupModel,
+  usesTransforms,
   useDictationAgent,
   dictationAgentMode,
   dictationAgentModel,
@@ -31,6 +32,9 @@ export function resolveLocalServerNeeds({
   const dictationAgent = localModelOf(useDictationAgent, dictationAgentMode, dictationAgentModel);
   const models = [
     cleanup,
+    // Transforms run on the cleanup model with cleanup off too, but only when
+    // pressed, so they keep it loaded and never pre-warm it.
+    localModelOf(usesTransforms, cleanupMode, cleanupModel),
     dictationAgent,
     localModelOf(true, noteFormattingMode, noteFormattingModel),
     localModelOf(true, chatAgentMode, chatAgentModel),
@@ -38,6 +42,20 @@ export function resolveLocalServerNeeds({
   ].filter((model, index, all) => model && all.indexOf(model) === index);
 
   return { cleanup, dictationAgent, models };
+}
+
+// The one model launch pre-warms. The server holds a single model, so warming
+// both scopes' models would load one only to replace it with the other. Cleanup
+// runs on every dictation; the Voice Assistant only when summoned.
+export function resolvePrewarmModel({
+  cleanupProvider,
+  cleanupModel,
+  dictationAgentProvider,
+  dictationAgentModel,
+}) {
+  if (cleanupProvider === "local" && cleanupModel) return cleanupModel;
+  if (dictationAgentProvider === "local" && dictationAgentModel) return dictationAgentModel;
+  return "";
 }
 
 // The server holds one model, so it can also go when no scope needs the model

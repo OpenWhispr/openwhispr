@@ -1,0 +1,31 @@
+diff --git a/node_modules/whisper.rn/ios/RNWhisper.mm b/node_modules/whisper.rn/ios/RNWhisper.mm
+index 5076abf..e424ae4 100644
+--- a/node_modules/whisper.rn/ios/RNWhisper.mm
++++ b/node_modules/whisper.rn/ios/RNWhisper.mm
+@@ -235,6 +235,13 @@ void hostClearCache() {
+ 
+ } // namespace rnwhisper_jsi
+ 
++// React Native 0.88 removed RCTCxxBridge. Both the legacy bridge and the bridgeless proxy still
++// expose the JS runtime and call invoker, so read them through a protocol (as whisper.rn 0.7 does).
++@protocol RNWhisperBridgeRuntimeAccess <NSObject>
++@property (nonatomic, readonly) void *runtime;
++@property (nonatomic, readonly) std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker;
++@end
++
+ @implementation RNWhisper {
+     __unsafe_unretained RCTBridge *_bridge;
+ }
+@@ -279,9 +286,10 @@ RCT_EXPORT_METHOD(install:(RCTPromiseResolveBlock)resolve
+         return;
+     }
+ 
+-    RCTCxxBridge *cxxBridge = (RCTCxxBridge *)bridge.batchedBridge;
++    id<RNWhisperBridgeRuntimeAccess> cxxBridge =
++        (id<RNWhisperBridgeRuntimeAccess>)bridge.batchedBridge;
+     if (!cxxBridge) {
+-        cxxBridge = (RCTCxxBridge *)bridge;
++        cxxBridge = (id<RNWhisperBridgeRuntimeAccess>)bridge;
+     }
+ 
+     auto callInvoker = cxxBridge.jsCallInvoker ?: bridge.jsCallInvoker;

@@ -1,16 +1,15 @@
 import { useId, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import { useApprovalText } from "./useApprovalText";
+import {
+  singleLineOutgoingText,
+  withoutHiddenCharacters,
+} from "../../helpers/connectors/outgoingText";
 import { liveCardNotesFor } from "./liveCardNotes";
+import { INLINE_TEXT_FIELD, INLINE_TITLE_FIELD } from "./interactions/cardStyles";
 import type { IssueFieldProblem, IssueFields, IssueVerb } from "../../utils/issueApprovalFields";
 
-const FIELD_CLASS = "w-full rounded-md border border-border/70 bg-background px-2 py-1";
 const TITLE_PROBLEMS: ReadonlySet<IssueFieldProblem> = new Set(["missingTitle", "titleTooLong"]);
-
-// A title is one line in every tracker. A pasted line break becomes a space
-// here, so the card never shows a title main would refuse to send.
-function singleLine(value: string): string {
-  return value.replace(/[\r\n]+/g, " ");
-}
 
 interface IssueApprovalFieldsProps {
   verb: IssueVerb;
@@ -40,6 +39,16 @@ function IssueFieldsLayout({
 }: IssueFieldsLayoutProps): ReactElement {
   const { t } = useTranslation();
   const hasTitle = verb === "issue";
+  const title = useApprovalText(
+    editing && hasTitle ? fields.title : undefined,
+    (title) => onChange({ title }),
+    singleLineOutgoingText
+  );
+  const body = useApprovalText(
+    editing ? fields.body : undefined,
+    (body) => onChange({ body }),
+    withoutHiddenCharacters
+  );
   const titleInvalid = problem !== null && TITLE_PROBLEMS.has(problem);
   const bodyInvalid = problem !== null && !titleInvalid;
   // Both fields are described by the live notes (who Send notifies), and an
@@ -58,7 +67,7 @@ function IssueFieldsLayout({
     return (
       <div>
         {hasTitle && (
-          <p className="font-medium break-words" dir="auto">
+          <p className="font-medium whitespace-pre-wrap break-words" dir="auto">
             {fields.title}
           </p>
         )}
@@ -76,10 +85,9 @@ function IssueFieldsLayout({
           aria-label={t("connectors.approval.issue.titleLabel")}
           {...description(titleInvalid)}
           type="text"
-          className={FIELD_CLASS}
+          className={INLINE_TITLE_FIELD}
           dir="auto"
-          value={fields.title}
-          onChange={(event) => onChange({ title: singleLine(event.target.value) })}
+          {...title}
         />
       )}
       <textarea
@@ -87,10 +95,9 @@ function IssueFieldsLayout({
           hasTitle ? "connectors.approval.issue.bodyLabel" : "connectors.approval.comment.bodyLabel"
         )}
         {...description(bodyInvalid)}
-        className={`min-h-24 ${FIELD_CLASS}`}
+        className={INLINE_TEXT_FIELD}
         dir="auto"
-        value={fields.body}
-        onChange={(event) => onChange({ body: event.target.value })}
+        {...body}
       />
     </div>
   );
@@ -117,7 +124,7 @@ export function IssueApprovalFields({
       {hasNotes && (
         <div id={notesId}>
           {liveNotes.map((note) => (
-            <p key={note.key} className="mt-1 text-xs text-muted-foreground" dir="auto">
+            <p key={note.key} className="mt-1 text-xs text-secondary agent:text-[13px]" dir="auto">
               {t(note.key, note.values)}
             </p>
           ))}

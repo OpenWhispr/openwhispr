@@ -13,11 +13,11 @@ All contributors need:
 
 For iOS development:
 
-- macOS with [Xcode 26.2 or newer](https://docs.expo.dev/versions/v55.0.0/)
+- macOS with [Xcode 27 or newer](https://docs.expo.dev/versions/v58.0.0/) (Expo SDK 58 builds against the iOS 27 SDK)
 - Ruby and Bundler for the locked CocoaPods dependencies
 - An iOS Simulator, or a physical device for device-only testing
 
-The simulator does not require an Apple Developer account. A paid Apple Developer Program membership is required to sign a physical-device build because the keyboard and activity extensions use an App Group capability.
+The simulator does not require an Apple Developer account. A paid Apple Developer Program membership is required to sign a physical-device build because the keyboard, activity, and share extensions use an App Group capability.
 
 For Android development:
 
@@ -91,7 +91,7 @@ OPENWHISPR_DISPLAY_NAME=OpenWhispr Dev
 OPENWHISPR_KEYBOARD_DISPLAY_NAME=OpenWhispr Dev
 ```
 
-`app.config.js` derives matching bundle identifiers for the keyboard and activity extensions and an App Group named `group.<bundle identifier>`. Override `OPENWHISPR_APP_GROUP_ID` or `OPENWHISPR_KEYBOARD_BUNDLE_IDENTIFIER` only when your Apple configuration requires different values.
+`app.config.js` derives matching bundle identifiers for the keyboard, activity, and share extensions and an App Group named `group.<bundle identifier>`. Override `OPENWHISPR_APP_GROUP_ID`, `OPENWHISPR_KEYBOARD_BUNDLE_IDENTIFIER`, or `OPENWHISPR_SHARE_BUNDLE_IDENTIFIER` only when your Apple configuration requires different values.
 
 Verify the resolved configuration and generate the native project:
 
@@ -100,9 +100,15 @@ OPENWHISPR_APP_ENV=development npx expo config --type public
 npm run prebuild:dev -- --clean
 ```
 
-In the generated Xcode workspace, select your Apple development team for the main app, `OpenWhisprKeyboard`, and `OpenWhisprActivity` targets. Your team must own the bundle identifiers and App Group. The generated `ios/` directory is ignored by Git, so these local signing changes should not be committed.
+In the generated Xcode workspace, select your Apple development team for the main app, `OpenWhisprKeyboard`, `OpenWhisprActivity`, and `OpenWhisprShare` targets. Your team must own the bundle identifiers and App Group. The generated `ios/` directory is ignored by Git, so these local signing changes should not be committed.
 
 Maintainers shipping a separate fork must also replace the organization-specific Expo owner, Apple team, EAS project, update URL, and App Store submission values in `app.base.json` and `eas.json`. Those release settings are separate from the local identity overrides above.
+
+## Dependency Overrides
+
+`package.json` can't carry comments, so the reason for each entry under `overrides` is kept here. Remove an override once the package it patches no longer needs it.
+
+- `expo-router` → `@testing-library/react-native`: `expo-router` 58 declares `@testing-library/react-native >= 14.0.0` as a peer dependency while the test suite uses `13.3.3`. Drop this once the test suite upgrades to `@testing-library/react-native` 14.
 
 ## Pull Request Checklist
 
@@ -124,7 +130,11 @@ Use the GitHub issue templates. For security issues, follow [SECURITY.md](./SECU
 
 ## Provider development
 
-Mobile owns its provider code: the catalog is `src/config/providerCatalog.json`, routing is `src/lib/mobileProviders.ts`, and endpoint rules are `src/lib/providerEndpoints.ts`. The catalog is a trimmed copy of the desktop registry's OpenAI and Groq entries; update it by hand when those models change.
+Mobile owns its provider code: the catalog is `src/config/providerCatalog.json`, routing is `src/lib/mobileProviders.ts`, and endpoint rules are `src/lib/providerEndpoints.ts`. The catalog is a trimmed copy of the desktop registry's OpenAI and Groq entries; update it by hand when those models change. Copy desktop's `"legacy": true` flags too: the model picker lists a legacy model only while it is the selection. When a provider shuts a model down, remove it and add it to `src/lib/retiredModels.ts`, which moves saved selections to its replacement.
+
+The notes prompts are copies too. `src/lib/notes/generateNotesPrompt.ts` carries desktop's nothing-to-summarize rule and marker (`NOTHING_TO_SUMMARIZE`, `isNothingToSummarizeReply`) and its owner-and-deadline rule from `src/helpers/builtinActions.js` and `src/stores/actionProcessingStore.ts`; update them by hand when desktop's change.
+
+So is the speaker-turn split. `src/lib/diarization/sentenceBoundaries.ts` copies desktop's `src/helpers/sentenceBoundaries.js`, and `src/lib/diarization/turnSplit.ts` ports `src/helpers/diarizationTurnSplit.js` without the provider sentence times mobile never receives; mobile splits turns of 8 to 30 s. Update them by hand when desktop's change.
 
 From `openwhispr-mobile`, run:
 

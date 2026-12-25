@@ -10,6 +10,12 @@ const {
   resolveBinaryPath,
   gracefulStopProcess,
 } = require("../utils/serverUtils");
+const {
+  MAX_UNKNOWN_OWNER_CHECKS,
+  getPortListenerOwnership,
+  isLiveChild,
+  warnPortOwnerUnchecked,
+} = require("../utils/portListenerOwner");
 const sidecarPidFile = require("./sidecarPidFile");
 const { waitForExit } = require("./sidecarReaper");
 
@@ -43,6 +49,7 @@ class QdrantManager extends EventEmitter {
     super();
     this.process = null;
     this.port = null;
+    this.takenPort = null;
     this.ready = false;
     this.startupPromise = null;
     this.healthCheckInterval = null;
@@ -94,7 +101,9 @@ class QdrantManager extends EventEmitter {
     const binaryPath = this.getBinaryPath();
     if (!binaryPath) throw new Error("qdrant binary not found");
 
-    this.port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END);
+    this.port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, {
+      startAfter: this.takenPort,
+    });
 
     // A deliberate stop (app quit) can land during the port scan, when there
     // is no process for it to kill; abort instead of spawning a child that
@@ -171,30 +180,63 @@ class QdrantManager extends EventEmitter {
       sidecarPidFile.clear("qdrant");
     });
 
-    await this._waitForReady(() => ({ stderr: stderrBuffer, lastErrorLine, exitCode }));
+    try {
+      await this._waitForReady(() => ({ stderr: stderrBuffer, lastErrorLine, exitCode }));
+    } catch (error) {
+      if (this.process === child && !this.stopRequested) await this._stopProcess();
+      throw error;
+    }
     this._startHealthCheck();
 
     debugLogger.info("qdrant started successfully", { port: this.port });
   }
 
   async _waitForReady(getProcessInfo) {
+    const child = this.process;
+    const port = this.port;
+    const isCurrent = () =>
+      !this.stopRequested && this.process === child && this.port === port && isLiveChild(child);
     const startTime = Date.now();
     let pollCount = 0;
+    let lastOwner = null;
+    let consecutiveUnknowns = 0;
 
     while (Date.now() - startTime < STARTUP_TIMEOUT_MS) {
-      if (!this.process || this.process.killed) {
+      pollCount++;
+      // Only a healthy listener owned by this child can make it ready.
+      let owner = "none";
+      if (isCurrent() && (await this._checkHealth())) {
+        owner = await this._checkPortOwner(child);
+      }
+      // Every poll, so an early "unknown" can't decide the deadline's error
+      // after qdrant stopped answering.
+      lastOwner = owner;
+      // A late OS result must not undo a close or stop during either probe.
+      if (!isCurrent()) {
         const info = getProcessInfo ? getProcessInfo() : {};
+        const exitCode = info.exitCode ?? child?.exitCode;
         const details =
           info.lastErrorLine ||
           (info.stderr ? info.stderr.trim() : "") ||
-          (info.exitCode !== null ? `exit code: ${info.exitCode}` : "");
+          (exitCode != null ? `exit code: ${exitCode}` : "");
         throw new Error(
           `qdrant process died during startup${details ? `: ${details.slice(0, 400)}` : ""}`
         );
       }
 
-      pollCount++;
-      if (await this._checkHealth()) {
+      if (owner === "other") {
+        this.takenPort = port;
+        throw Object.assign(new Error(`another process is listening on qdrant's port ${port}`), {
+          portConflict: true,
+        });
+      }
+
+      // "unknown" retries briefly so a slow or briefly failing lookup can
+      // succeed, then falls back to the health answer instead of stalling.
+      consecutiveUnknowns = owner === "unknown" ? consecutiveUnknowns + 1 : 0;
+      const unchecked = owner === "unavailable" || consecutiveUnknowns >= MAX_UNKNOWN_OWNER_CHECKS;
+      if (unchecked) warnPortOwnerUnchecked(debugLogger, "qdrant", port, owner);
+      if (owner === "child" || unchecked) {
         this.ready = true;
         debugLogger.debug("qdrant ready", {
           startupTimeMs: Date.now() - startTime,
@@ -206,7 +248,19 @@ class QdrantManager extends EventEmitter {
       await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_INTERVAL_MS));
     }
 
+    // Still unanswered at the deadline: fall back to the health answer.
+    if (lastOwner === "unknown" && isCurrent()) {
+      warnPortOwnerUnchecked(debugLogger, "qdrant", port, lastOwner);
+      this.ready = true;
+      return;
+    }
     throw new Error(`qdrant failed to start within ${STARTUP_TIMEOUT_MS}ms`);
+  }
+
+  // Who listens on qdrant's port (see getPortListenerOwnership)
+  _checkPortOwner(child) {
+    if (!child || this.process !== child) return Promise.resolve("none");
+    return getPortListenerOwnership(this.port, child.pid);
   }
 
   _checkHealth() {
@@ -218,6 +272,7 @@ class QdrantManager extends EventEmitter {
           path: "/healthz",
           method: "GET",
           timeout: HEALTH_CHECK_TIMEOUT_MS,
+          agent: false,
         },
         (res) => {
           resolve(true);

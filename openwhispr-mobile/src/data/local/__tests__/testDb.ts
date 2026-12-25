@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import * as schema from '@/db/schema';
 import { randomUUID } from '@/lib/uuid';
+import { LocalChatRepository } from '../chatRepository';
 import { LocalNotesRepository } from '../notesRepository';
 
 export type TestDb = ReturnType<typeof drizzle<typeof schema>>;
@@ -34,11 +35,16 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       pending_sync INTEGER NOT NULL DEFAULT 0,
       is_private INTEGER NOT NULL DEFAULT 0,
       space_id INTEGER,
+      private_workspace_id TEXT,
       owner_user_id TEXT,
       updated_by_user_id TEXT,
       cloud_updated_at TEXT,
       conflict_server_note TEXT,
       left_team INTEGER NOT NULL DEFAULT 0,
+      push_attempts INTEGER NOT NULL DEFAULT 0,
+      push_retry_at TEXT,
+      recording_started_at INTEGER,
+      summary_status TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -49,6 +55,7 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       is_default INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       client_folder_id TEXT,
+      private_workspace_id TEXT,
       remote_id TEXT,
       deleted_at TEXT,
       pending_sync INTEGER NOT NULL DEFAULT 0,
@@ -100,6 +107,8 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       client_dict_id TEXT,
       remote_id TEXT,
       deleted_at TEXT,
+      shared_at TEXT,
+      shared_at_cleared INTEGER NOT NULL DEFAULT 0,
       pending_sync INTEGER NOT NULL DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
@@ -148,6 +157,7 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       end_ms INTEGER NOT NULL,
       text TEXT NOT NULL DEFAULT '',
       speaker_label TEXT,
+      untimed INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       client_id TEXT,
       remote_id TEXT,
@@ -172,6 +182,8 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
     CREATE TABLE google_calendar_accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       google_subject TEXT NOT NULL,
+      owner_user_id TEXT,
+      credential_ref TEXT,
       email TEXT,
       display_name TEXT,
       granted_scopes TEXT,
@@ -222,9 +234,14 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       attendees_json TEXT,
       updated TEXT,
       html_link TEXT,
+      event_type TEXT,
+      transparency TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE VIRTUAL TABLE notes_fts
+      USING fts5(transcript_text, tokenize='trigram', detail=none);
 
     CREATE UNIQUE INDEX idx_speaker_profiles_owner
       ON speaker_profiles(is_owner)
@@ -232,8 +249,8 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
     CREATE INDEX idx_speaker_profiles_email
       ON speaker_profiles(email)
       WHERE email IS NOT NULL;
-    CREATE UNIQUE INDEX idx_google_calendar_accounts_subject
-      ON google_calendar_accounts(google_subject);
+    CREATE UNIQUE INDEX idx_google_calendar_accounts_owner_subject
+      ON google_calendar_accounts(owner_user_id, google_subject);
     CREATE UNIQUE INDEX idx_google_calendars_account_calendar
       ON google_calendars(account_id, google_calendar_id);
     CREATE INDEX idx_google_calendars_account_selected
@@ -261,6 +278,27 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
   return {
     repo: new LocalNotesRepository(
       db as unknown as ConstructorParameters<typeof LocalNotesRepository>[0],
+    ),
+    db,
+  };
+};
+
+export const createMemoryChatRepository = (): { repo: LocalChatRepository; db: TestDb } => {
+  const rawDb = new Database(':memory:');
+  rawDb.exec(`
+    CREATE TABLE chat_conversations (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE chat_messages (
+      id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
+      role TEXT NOT NULL, text TEXT NOT NULL,
+      steps_json TEXT, sources_json TEXT, created_at INTEGER NOT NULL);
+    CREATE INDEX idx_chat_messages_conversation ON chat_messages(conversation_id, created_at);
+  `);
+  const db = drizzle(rawDb, { schema });
+  return {
+    repo: new LocalChatRepository(
+      db as unknown as ConstructorParameters<typeof LocalChatRepository>[0],
     ),
     db,
   };

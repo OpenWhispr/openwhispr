@@ -7,6 +7,7 @@ export const GLASS_CAPSULE_SIZE = 36;
 
 type GlassCapsuleProps = {
   size?: number;
+  interactive?: boolean;
   children: React.ReactNode;
 };
 
@@ -15,11 +16,19 @@ type GlassCapsuleProps = {
  * directly when the press is owned by a parent (e.g. a `MenuView` trigger);
  * otherwise prefer `GlassIconButton`.
  */
-export function GlassCapsule({ size = GLASS_CAPSULE_SIZE, children }: GlassCapsuleProps) {
+export function GlassCapsule({
+  size = GLASS_CAPSULE_SIZE,
+  interactive = true,
+  children,
+}: GlassCapsuleProps) {
   return (
-    <Glass.Interactive style={{ width: size, height: size, borderRadius: size / 2 }}>
+    <Glass
+      interactive={interactive}
+      pointerEvents={interactive ? undefined : 'none'}
+      style={{ width: size, height: size, borderRadius: size / 2 }}
+    >
       <View style={styles.center}>{children}</View>
-    </Glass.Interactive>
+    </Glass>
   );
 }
 
@@ -27,6 +36,7 @@ type GlassIconButtonProps = {
   onPress: () => void;
   accessibilityLabel: string;
   size?: number;
+  disabled?: boolean;
   children: React.ReactNode;
 };
 
@@ -39,17 +49,22 @@ export function GlassIconButton({
   onPress,
   accessibilityLabel,
   size = GLASS_CAPSULE_SIZE,
+  disabled = false,
   children,
 }: GlassIconButtonProps) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={disabled}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      accessibilityState={{ disabled }}
+      style={({ pressed }) => ({ opacity: disabled ? 0.35 : pressed ? 0.6 : 1 })}
     >
-      <GlassCapsule size={size}>{children}</GlassCapsule>
+      <GlassCapsule size={size} interactive={!disabled}>
+        {children}
+      </GlassCapsule>
     </Pressable>
   );
 }

@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { FormSheet } from '@/components/ui/FormSheet';
-import { iosColor } from '@/config/colors';
+import { SystemIcon } from '@/components/ui/SystemIcon';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { confirmDestructive } from '@/lib/alerts';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
 import type { Snippet } from '@/lib/snippets';
-
-const LABEL_COLOR = iosColor('label');
-const PLACEHOLDER_COLOR = iosColor('tertiaryLabel');
 
 // Matches desktop's SnippetsView trigger cap.
 const TRIGGER_MAX_LENGTH = 80;
@@ -35,9 +33,10 @@ export function AddSnippetSheet({
   onSubmit,
   onDelete,
 }: Props) {
+  const { palette } = useThemePalette();
   const [trigger, setTrigger] = useState('');
   const [replacement, setReplacement] = useState('');
-  const triggerRef = useRef<TextInput>(null);
+  const triggerRef = useRef<TextInputInstance>(null);
   const isEditing = !!initial;
 
   useEffect(() => {
@@ -57,9 +56,9 @@ export function AddSnippetSheet({
     trimmedTrigger.length > 0 && trimmedReplacement.length > 0 && !isDuplicate && !isTooLong;
 
   const error = isDuplicate
-    ? 'A snippet with that trigger already exists.'
+    ? 'A snippet with that cue already exists.'
     : isTooLong
-      ? `Triggers are limited to ${TRIGGER_MAX_LENGTH} characters.`
+      ? `Cues are limited to ${TRIGGER_MAX_LENGTH} characters.`
       : null;
 
   const handleSubmit = () => {
@@ -88,14 +87,14 @@ export function AddSnippetSheet({
       visible={visible}
       onClose={onClose}
       title={isEditing ? 'Edit snippet' : 'Add snippet'}
-      subtitle="A spoken trigger expands to its replacement text in your dictation."
-      submitLabel={isEditing ? 'Save' : 'Add'}
+      subtitle="Say the cue while you dictate and it becomes the full text."
+      submitLabel={isEditing ? 'Save' : 'Save snippet'}
       canSubmit={canSubmit}
       onSubmit={handleSubmit}
       destructiveAction={destructiveAction}
     >
-      <Text className="mb-1.5 text-[12px] font-medium uppercase tracking-wider text-secondaryLabel">
-        Trigger
+      <Text className="mb-2.5 ml-1 text-[12px] font-semibold uppercase tracking-wider text-secondaryLabel">
+        Cue
       </Text>
       <View
         style={{ borderCurve: 'continuous' }}
@@ -106,17 +105,24 @@ export function AddSnippetSheet({
           value={trigger}
           onChangeText={setTrigger}
           placeholder="e.g. signoff"
-          placeholderTextColor={PLACEHOLDER_COLOR}
+          placeholderTextColor={palette.textTertiary}
           maxLength={TRIGGER_MAX_LENGTH}
           returnKeyType="next"
           autoCorrect={false}
           autoCapitalize="none"
-          style={styles.input}
+          style={[styles.input, { color: palette.textPrimary }]}
         />
       </View>
 
-      <Text className="mb-1.5 mt-4 text-[12px] font-medium uppercase tracking-wider text-secondaryLabel">
-        Replacement
+      <View
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+        className="my-3 items-center"
+      >
+        <SystemIcon name="arrow.down" mdName="ArrowDown" size={18} color="brand" />
+      </View>
+      <Text className="mb-2.5 ml-1 text-[12px] font-semibold uppercase tracking-wider text-secondaryLabel">
+        Full text
       </Text>
       <View
         style={{ borderCurve: 'continuous' }}
@@ -126,9 +132,9 @@ export function AddSnippetSheet({
           value={replacement}
           onChangeText={setReplacement}
           placeholder="e.g. Best regards, Alex"
-          placeholderTextColor={PLACEHOLDER_COLOR}
+          placeholderTextColor={palette.textTertiary}
           multiline
-          style={[styles.input, styles.multiline]}
+          style={[styles.input, styles.multiline, { color: palette.textPrimary }]}
         />
       </View>
 
@@ -139,7 +145,6 @@ export function AddSnippetSheet({
 
 const styles = StyleSheet.create({
   input: {
-    color: LABEL_COLOR,
     fontFamily: AppFont.regular,
     fontSize: 15,
     fontWeight: '400',

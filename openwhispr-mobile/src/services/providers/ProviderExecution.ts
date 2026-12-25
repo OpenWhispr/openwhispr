@@ -1,8 +1,15 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { createProviderCredentialScope } from './ProviderCredentialScope';
 import {
+  dictionaryReachesTranscriptionModel,
+  isUnsupportedPromptError,
+} from '@/lib/transcriptionPromptCap';
+import {
+  DEFAULT_AZURE_TRANSCRIPTION_API_VERSION,
   buildApiUrl,
+  buildAzureTranscriptionUrl,
   getModelListBaseCandidates,
+  isAzureOpenAIEndpoint,
   isSecureHttpEndpoint,
   normalizeBaseUrl,
 } from '@/lib/providerEndpoints';
@@ -20,6 +27,7 @@ import {
 } from './ProviderCredentials';
 import {
   abortError,
+  isPromptUnsupportedResponse,
   requestProviderFileNative,
   requestProviderNative,
 } from './NativeProviderTransport';
@@ -228,18 +236,25 @@ async function prepareRoute(
   return { endpoint, apiKey: await apiKeyForRoute(route, getCredential) };
 }
 
-function authHeaders(apiKey: string | null): Record<string, string> {
-  return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+function authHeaders(apiKey: string | null, endpoint: string): Record<string, string> {
+  if (!apiKey) return {};
+  return isAzureOpenAIEndpoint(endpoint)
+    ? { 'api-key': apiKey }
+    : { Authorization: `Bearer ${apiKey}` };
 }
 
-function checkResponse(route: ProviderRoute, requestUrl: string, response: Response): Response {
+function isRedirectedResponse(requestUrl: string, response: Response): boolean {
   const requestOrigin = new URL(requestUrl).origin;
   const responseOrigin = response.url ? new URL(response.url).origin : requestOrigin;
-  if (
+  return (
     response.redirected ||
     (response.status >= 300 && response.status < 400) ||
     responseOrigin !== requestOrigin
-  ) {
+  );
+}
+
+function checkResponse(route: ProviderRoute, requestUrl: string, response: Response): Response {
+  if (isRedirectedResponse(requestUrl, response)) {
     throw new ProviderExecutionError(
       'REDIRECT_BLOCKED',
       'The provider redirected the request to another endpoint.',
@@ -431,24 +446,31 @@ async function requestChat(
   const { route } = input;
   const modelConfig = catalogModelConfig(route.providerId, route.modelId);
   const conversation = [...(input.messages ?? []), { role: 'user' as const, content: input.text }];
-  const response = await safeRequest(
-    dependencies,
-    route,
-    buildApiUrl(endpoint, '/chat/completions'),
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
-      body: JSON.stringify({
-        model: route.modelId,
-        messages: [{ role: 'system', content: input.systemPrompt }, ...conversation],
-        ...(input.temperature !== undefined && modelConfig.supportsTemperature
-          ? { temperature: input.temperature }
-          : {}),
-        ...(input.maxTokens !== undefined ? { [modelConfig.tokenParam]: input.maxTokens } : {}),
-      }),
-      signal: input.signal,
-    },
-  );
+  const baseChatUrl = buildApiUrl(endpoint, '/chat/completions');
+  let chatUrl = baseChatUrl;
+  if (isAzureOpenAIEndpoint(endpoint) && !/[?&]api-version=/i.test(baseChatUrl)) {
+    try {
+      const parsed = new URL(endpoint);
+      if (/^\/openai\/deployments\/[^/]+\/?$/i.test(parsed.pathname)) {
+        chatUrl = `${baseChatUrl}${baseChatUrl.includes('?') ? '&' : '?'}api-version=${encodeURIComponent(DEFAULT_AZURE_TRANSCRIPTION_API_VERSION)}`;
+      }
+    } catch {
+      // Keep baseChatUrl on malformed URLs.
+    }
+  }
+  const response = await safeRequest(dependencies, route, chatUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
+    body: JSON.stringify({
+      model: route.modelId,
+      messages: [{ role: 'system', content: input.systemPrompt }, ...conversation],
+      ...(input.temperature !== undefined && modelConfig.supportsTemperature
+        ? { temperature: input.temperature }
+        : {}),
+      ...(input.maxTokens !== undefined ? { [modelConfig.tokenParam]: input.maxTokens } : {}),
+    }),
+    signal: input.signal,
+  });
   const payload = await parseJson(response, route.providerId);
   return requireText(responseTextFromChat(payload, route.providerId), route.providerId);
 }
@@ -456,38 +478,73 @@ async function requestChat(
 async function transcribe(
   dependencies: ProviderExecutionDependencies,
   input: ProviderTranscriptionInput,
+  promptUnsupportedRoutes: Set<string>,
 ): Promise<{ text: string; duration: number }> {
   const { route } = input;
   const { endpoint, apiKey } = await prepareRoute(route, dependencies.getCredential);
   const size = await dependencies.fileSize(input.audioUri);
   if (size !== undefined && size > PROVIDER_AUDIO_LIMIT_BYTES) throw audioTooLargeError();
-  const parameters: Record<string, string> = { model: route.modelId };
-  if (input.language && input.language !== 'auto') parameters.language = input.language;
-  if (input.prompt) parameters.prompt = input.prompt;
-  const url = buildApiUrl(endpoint, '/audio/transcriptions');
-  let response: Response;
-  try {
-    response = await dependencies.requestFile({
-      url,
-      fileUri: input.audioUri,
-      fileFieldName: 'file',
-      fileMimeType: input.mimeType || 'audio/m4a',
-      // The native multipart writer refuses quotes, backslashes and line breaks here.
-      fileName: (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
-        /["\\\r\n]/g,
-        '_',
-      ),
-      parameters,
-      headers: authHeaders(apiKey),
-      routeSnapshot: input.routeSnapshot,
-      recoveryAudioUri: input.audioUri,
-      signal: input.signal,
-    });
-  } catch (error) {
-    throw normalizeTransportFailure(error, route.providerId);
+  const url =
+    (isAzureOpenAIEndpoint(endpoint) && buildAzureTranscriptionUrl(endpoint, route.modelId)) ||
+    buildApiUrl(endpoint, '/audio/transcriptions');
+  const promptRouteKey = `${new URL(url).href}\0${route.modelId}`;
+  const baseParameters: Record<string, string> = { model: route.modelId };
+  if (input.language && input.language !== 'auto') baseParameters.language = input.language;
+  const promptToSend =
+    input.prompt &&
+    dictionaryReachesTranscriptionModel({ ...route, endpoint }) &&
+    !(route.providerId === 'custom' && promptUnsupportedRoutes.has(promptRouteKey))
+      ? input.prompt
+      : undefined;
+  const parameters: Record<string, string> = promptToSend
+    ? { ...baseParameters, prompt: promptToSend }
+    : baseParameters;
+  // The native multipart writer refuses quotes, backslashes and line breaks here.
+  const fileName = (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
+    /["\\\r\n]/g,
+    '_',
+  );
+  const headers = authHeaders(apiKey, endpoint);
+  const upload = async (requestParameters: Record<string, string>): Promise<Response> => {
+    try {
+      return await dependencies.requestFile({
+        url,
+        fileUri: input.audioUri,
+        fileFieldName: 'file',
+        fileMimeType: input.mimeType || 'audio/m4a',
+        fileName,
+        parameters: requestParameters,
+        headers,
+        routeSnapshot: input.routeSnapshot,
+        recoveryAudioUri: input.audioUri,
+        signal: input.signal,
+      });
+    } catch (error) {
+      throw normalizeTransportFailure(error, route.providerId);
+    }
+  };
+
+  let response = await upload(parameters);
+  let retriedWithoutPrompt = false;
+  if (
+    route.providerId === 'custom' &&
+    promptToSend &&
+    !isRedirectedResponse(url, response) &&
+    (response.status === 400 || response.status === 422)
+  ) {
+    const promptRejected =
+      isPromptUnsupportedResponse(response) ||
+      isUnsupportedPromptError(response.status, await response.text().catch(() => ''));
+    if (promptRejected) {
+      response = await upload(baseParameters);
+      retriedWithoutPrompt = true;
+    }
   }
   const payload = await parseJson(checkResponse(route, url, response), route.providerId);
   const text = objectValue(payload)?.text;
+  if (retriedWithoutPrompt && typeof text === 'string') {
+    promptUnsupportedRoutes.add(promptRouteKey);
+  }
   // Silence comes back as an empty transcript; report it the way Cloud does.
   if (typeof text === 'string' && !text.trim()) {
     throw new ProviderExecutionError('NO_SPEECH', 'No speech detected');
@@ -517,9 +574,20 @@ async function listModels(
   apiKey: string | null,
 ): Promise<Array<{ id: string; name: string }>> {
   const { route } = input;
-  const response = await safeRequest(dependencies, route, buildApiUrl(endpoint, '/models'), {
+  let modelsUrl = buildApiUrl(endpoint, '/models');
+  if (isAzureOpenAIEndpoint(endpoint)) {
+    try {
+      const parsed = new URL(endpoint);
+      if (/^\/openai\/deployments\/[^/]+\/?$/i.test(parsed.pathname)) {
+        modelsUrl = `${parsed.origin}/openai/v1/models`;
+      }
+    } catch {
+      // Keep default modelsUrl.
+    }
+  }
+  const response = await safeRequest(dependencies, route, modelsUrl, {
     method: 'GET',
-    headers: authHeaders(apiKey),
+    headers: authHeaders(apiKey, endpoint),
     signal: input.signal,
   });
   const payload = objectValue(await parseJson(response, route.providerId));
@@ -586,6 +654,7 @@ const defaultDependencies: ProviderExecutionDependencies = {
 export function createProviderExecution(
   dependencies: ProviderExecutionDependencies,
 ): ProviderExecution {
+  const promptUnsupportedRoutes = new Set<string>();
   const execute = <T>(
     input: ProviderSetupInput,
     operation: (scoped: ProviderExecutionDependencies, signal: AbortSignal) => Promise<T>,
@@ -613,7 +682,9 @@ export function createProviderExecution(
     processProviderText: (input) =>
       execute(input, (scoped, signal) => processText(scoped, { ...input, signal })),
     transcribeWithProvider: (input) =>
-      execute(input, (scoped, signal) => transcribe(scoped, { ...input, signal })),
+      execute(input, (scoped, signal) =>
+        transcribe(scoped, { ...input, signal }, promptUnsupportedRoutes),
+      ),
     discoverProviderModels: (input) =>
       execute(input, (scoped, signal) =>
         discoverModels(withTypedKey(scoped, input.apiKey), { ...input, signal }),

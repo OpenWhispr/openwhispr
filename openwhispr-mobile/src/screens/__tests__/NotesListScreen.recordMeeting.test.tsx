@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import NotesListScreen from '../NotesListScreen';
 
 let mockParams: Record<string, string> = {};
@@ -11,6 +11,7 @@ const mockState = {
   notes: [],
   spaces: [],
   activeFolderId: null,
+  activePrivateWorkspaceId: null as string | null,
   isInitialized: true,
   initialize: jest.fn(),
   setActiveFolderId: jest.fn(),
@@ -28,9 +29,16 @@ const mockState = {
 };
 
 jest.mock('expo-router', () => ({
-  router: { push: jest.fn() },
+  router: { push: jest.fn(), dismissTo: jest.fn() },
   useFocusEffect: jest.fn(),
   useLocalSearchParams: () => mockParams,
+}));
+jest.mock('@/hooks/useNoteRowExtras', () => ({
+  useNoteRowExtras: () => ({
+    pushRejectedIds: new Set(),
+    awaitingConnectionIds: new Set(),
+    transcriptPreviews: new Map(),
+  }),
 }));
 jest.mock('@/store/useNotesStore', () => {
   const useNotesStore = (selector?: (state: unknown) => unknown) =>
@@ -68,6 +76,7 @@ jest.mock('@/components/notes/NoteRow', () => ({ NoteRow: () => null }));
 jest.mock('@/components/notes/SectionHeader', () => ({ SectionHeader: () => null }));
 jest.mock('@/components/notes/MoveToFolderSheet', () => ({ MoveToFolderSheet: () => null }));
 jest.mock('@/components/notes/NewFolderSheet', () => ({ NewFolderSheet: () => null }));
+jest.mock('@/components/notes/ImportCallSheet', () => ({ ImportCallSheet: () => null }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
 jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
 jest.mock('@/lib/alerts', () => ({ confirmDestructive: jest.fn() }));
@@ -81,7 +90,26 @@ const recordMeeting = (params: Record<string, string>): void => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockFabActionPress = null;
+  mockState.activePrivateWorkspaceId = null;
 });
+
+it.each(['folderId', 'spaceId'])(
+  'returns to Folders when Account switches workspaces while browsing by %s',
+  (param) => {
+    mockParams = { [param]: '5' };
+    render(<NotesListScreen />);
+    const [focus] = jest.mocked(useFocusEffect).mock.calls[0];
+    focus();
+    expect(router.dismissTo).not.toHaveBeenCalled();
+    jest.clearAllMocks();
+
+    mockState.activePrivateWorkspaceId = 'team';
+    focus();
+    expect(router.dismissTo).toHaveBeenCalledWith('/(tabs)/(notes)');
+    expect(mockState.setActiveFolderId).not.toHaveBeenCalled();
+    expect(mockState.setActiveSpaceId).not.toHaveBeenCalled();
+  },
+);
 
 describe('NotesListScreen Record meeting', () => {
   it('records into the folder being viewed', () => {

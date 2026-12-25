@@ -1,26 +1,42 @@
-import React, { useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
-import { router } from 'expo-router';
-import { useHeaderHeight } from '@react-navigation/elements';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AppState, Platform, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
 import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
 import type { LucideIconName } from '@/components/ui/SystemIcon';
-import { Text } from '@/components/ui/Text';
 import { Toast } from '@/components/ui/Toast';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useToast } from '@/hooks/useToast';
 import { confirmDestructive } from '@/lib/alerts';
-import { WORKFLOW_LABELS, WORKFLOWS, workflowSummary } from '@/lib/aiWorkflows';
-import { getLocalReasoningReadiness } from '@/lib/localReasoning';
+import {
+  WORKFLOW_LABELS,
+  WORKFLOWS,
+  cloudAccessFor,
+  workflowSelection,
+  workflowSummary,
+} from '@/lib/aiWorkflows';
+import {
+  isLocalCleanupGgufEnabled,
+  isLocalCleanupOptionKey,
+  type LocalCleanupChoice,
+} from '@/lib/localCleanupCatalog';
+import { formatBytes, modelDownloadHref } from '@/lib/modelDownloadLink';
 import type { InferenceSelection, MobileInferenceScope } from '@/lib/mobileProviders';
+import {
+  LocalCleanupModelService,
+  resolveLocalCleanupChoice,
+} from '@/services/reasoning/LocalCleanupModelService';
 import {
   clearProviderCredentials,
   getProviderCredentialReference,
   getProviderCredentialStatus,
   subscribeProviderCredentialChanges,
 } from '@/services/providers/ProviderCredentials';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import type { LocalReasoningReadiness } from '@/types';
 
@@ -29,7 +45,8 @@ const WORKFLOW_ICONS: Record<MobileInferenceScope, { icon: string; mdIcon: Lucid
   upload: { icon: 'square.and.arrow.up', mdIcon: 'Upload' },
   cleanup: { icon: 'sparkles', mdIcon: 'Sparkles' },
   notes: { icon: 'doc.text', mdIcon: 'FileText' },
-  agent: { icon: 'bubble.left.and.bubble.right', mdIcon: 'MessagesSquare' },
+  noteChat: { icon: 'bubble.left.and.bubble.right', mdIcon: 'MessagesSquare' },
+  agent: { icon: 'person.wave.2', mdIcon: 'UserRoundCog' },
 };
 
 function localReasoningStatusLabel(readiness: LocalReasoningReadiness | null): string {
@@ -41,9 +58,15 @@ function localReasoningStatusLabel(readiness: LocalReasoningReadiness | null): s
     case 'appleIntelligenceOff':
       return 'Apple Intelligence off';
     case 'modelNotReady':
-      return 'Model not ready';
+      return 'Downloading model';
+    case 'unsupportedLanguage':
+      return 'Language not supported';
     case 'unavailable':
       return 'Not eligible';
+    case 'unsupportedDevice':
+      return 'Not supported on this iPhone';
+    case 'unsupportedOS':
+      return 'Needs iOS 26';
     default:
       return 'Checking...';
   }
@@ -71,13 +94,22 @@ async function isKeyMissing(selection: InferenceSelection | undefined): Promise<
 export default function AIModelsScreen(): React.JSX.Element {
   const config = useConfigStore((state) => state.config);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
+  const cloudAccess = useAuthStore((state) => cloudAccessFor(state.user));
   const [localReadiness, setLocalReadiness] = useState<LocalReasoningReadiness | null>(null);
+  const [cleanupChoice, setCleanupChoice] = useState<LocalCleanupChoice | null>(null);
+  const [legacyCleanupBytes, setLegacyCleanupBytes] = useState(0);
+  const completedCount = useModelDownloadStore((state) => state.completedCount);
   const localIntelligenceEnabled = config?.appleLocalIntelligenceEnabled ?? true;
   const handleToggleLocalIntelligence = useConfigToggle('appleLocalIntelligenceEnabled');
   const [busy, setBusy] = useState(false);
   const { toast, showToast } = useToast();
   const headerHeight = useHeaderHeight();
   const [missingKeys, setMissingKeys] = useState<MobileInferenceScope[]>([]);
+  const cleanupSelection = workflowSelection(config, 'cleanup', activeMode, cloudAccess);
+  const pickedCleanupModel =
+    cleanupSelection.mode === 'local' && isLocalCleanupOptionKey(cleanupSelection.modelId)
+      ? cleanupSelection.modelId
+      : undefined;
 
   useEffect(() => {
     if (Platform.OS !== 'ios') return undefined;
@@ -99,21 +131,48 @@ export default function AIModelsScreen(): React.JSX.Element {
     };
   }, [config]);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!localIntelligenceEnabled) {
-      setLocalReadiness({ status: 'disabled', tokenCounting: false });
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      if (!localIntelligenceEnabled) {
+        setLocalReadiness({ status: 'disabled', tokenCounting: false });
+      }
+      const check = (): void => {
+        resolveLocalCleanupChoice(pickedCleanupModel, {
+          refreshAppleReadiness: localIntelligenceEnabled,
+        })
+          .then(({ choice, appleReadiness }) => {
+            if (cancelled) return;
+            if (localIntelligenceEnabled) {
+              setLocalReadiness(appleReadiness);
+              setCleanupChoice(choice);
+            } else {
+              setCleanupChoice(choice.engine === 'openwhispr-gguf' ? choice : null);
+            }
+          })
+          .catch(() => undefined);
+        if (!isLocalCleanupGgufEnabled()) {
+          LocalCleanupModelService.getLegacyCleanupStorageBytes()
+            .then((bytes) => {
+              if (!cancelled) setLegacyCleanupBytes(bytes);
+            })
+            .catch(() => undefined);
+        } else {
+          setLegacyCleanupBytes(0);
+        }
+      };
+      check();
+      // Apple Intelligence is turned on, or finishes its model, outside the app.
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') check();
+      });
       return () => {
         cancelled = true;
+        subscription.remove();
       };
-    }
-    getLocalReasoningReadiness({ refresh: true }).then((readiness) => {
-      if (!cancelled) setLocalReadiness(readiness);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [localIntelligenceEnabled]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [completedCount, localIntelligenceEnabled, pickedCleanupModel]),
+  );
 
   function removeAllCredentials(): void {
     confirmDestructive(
@@ -142,9 +201,6 @@ export default function AIModelsScreen(): React.JSX.Element {
   return (
     <View className="flex-1 bg-systemBackground">
       <SettingsScreen>
-        <Text className="mb-4 px-8 text-[13px] text-secondaryLabel">
-          Each workflow picks its own mode.
-        </Text>
         <SettingsSection title="Workflows">
           {WORKFLOWS.map((scope) => (
             <SettingsRow
@@ -155,6 +211,8 @@ export default function AIModelsScreen(): React.JSX.Element {
               subtitle={workflowSummary(config, scope, activeMode, {
                 keyMissing: missingKeys.includes(scope),
                 onDeviceUnavailable,
+                localCleanupChoice: scope === 'cleanup' ? cleanupChoice : undefined,
+                cloudAccess,
               })}
               onPress={() => router.push({ pathname: '/(account)/ai-workflow', params: { scope } })}
             />
@@ -166,7 +224,7 @@ export default function AIModelsScreen(): React.JSX.Element {
             icon="sparkles"
             mdIcon="Sparkles"
             title="Local Apple Intelligence"
-            description={`Status: ${localReasoningStatusLabel(localReadiness)}. Runs On-Device text workflows, and private and signed-out note generation.`}
+            description={`Status: ${localReasoningStatusLabel(localReadiness)}\nRuns On-Device text workflows, and private and signed-out note generation.`}
             rightElement={
               <SettingsSwitch
                 value={localIntelligenceEnabled}
@@ -183,6 +241,16 @@ export default function AIModelsScreen(): React.JSX.Element {
             description="Required for meeting transcription."
             onPress={() => router.push('/(account)/diarization-model')}
           />
+          {legacyCleanupBytes > 0 ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="trash"
+              mdIcon="Trash2"
+              title="Unused Cleanup Models"
+              description={`${formatBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
+              onPress={() => router.push(modelDownloadHref('cleanup'))}
+            />
+          ) : null}
         </SettingsSection>
         {Platform.OS === 'ios' ? (
           <SettingsSection>

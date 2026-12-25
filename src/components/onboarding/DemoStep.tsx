@@ -2,7 +2,16 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import confetti from "canvas-confetti";
-import { ChevronDown, CornerDownLeft, Mic, RefreshCw, Sparkles } from "../icons";
+import {
+  ChevronDown,
+  CircleCheck,
+  CornerDownLeft,
+  Laptop,
+  Loader2,
+  Mic,
+  RefreshCw,
+  Sparkles,
+} from "../icons";
 import { Button } from "../ui/button";
 import { toolIcons } from "../chat/toolIcons";
 import { VoicePill, type VoicePillState } from "../dictation/VoicePill";
@@ -11,6 +20,7 @@ import {
   resolveListeningEntrancePresentation,
   resolveVoiceActivityPresentation,
 } from "../../helpers/voicePillPresentation";
+import type { AssistantDemoEmailKey } from "./assistantDemoScenario";
 import type {
   OnboardingDemoEvent,
   OnboardingDemoKind,
@@ -20,50 +30,26 @@ import founderAvatar from "../../assets/onboarding-founder.webp";
 import gmailMark from "../../assets/icons/gmail.svg";
 
 /**
- * The dictation success celebration: canvas-confetti's "school pride" effect —
- * two cannons firing continuously from the left and right edges while the middle
- * of the screen stays readable.
+ * The dictation success celebration: one soft burst from each side edge, angled
+ * inward and up so the middle of the screen stays readable.
  *
- * Differences from the upstream demo, all deliberate. It runs for under two
- * seconds instead of thirty, because this fires on a success state and not a
- * permanent page decoration. The per-frame particle count tapers with the
- * remaining time so the streams thin out instead of stopping mid-air. The loop is
- * cancelled on unmount — the demo is a bare IIFE with no teardown, which in React
- * would keep firing into a detached canvas. And reduced motion skips the loop
- * outright rather than scheduling ~100 frames of no-ops.
- *
- * Colours are sampled from the reference artwork; `scalar` sizes the pieces (1 is
- * canvas-confetti's default).
+ * One volley of ~70 small pieces in the onboarding blues plus one warm accent,
+ * settling in about a second: an acknowledgement, not a continuous stream.
  */
 const CONFETTI_BASE = {
-  // Sampled from the reference artwork: gold and yellow through orange, then teal,
-  // blue, magenta, purple and green.
-  colors: [
-    "#f5d400",
-    "#f5c518",
-    "#f07800",
-    "#f04800",
-    "#00d0bc",
-    "#2e6be6",
-    "#d8005f",
-    "#8e1a78",
-    "#5fa82a",
-  ],
+  // --color-brand-solid and two lighter tints of it, plus one warm accent.
+  colors: ["#4577e9", "#7da2f2", "#b9cdf8", "#f5c518"],
   shapes: ["circle", "square"] as ("circle" | "square")[],
-  scalar: 1.3,
-  spread: 55,
-  startVelocity: 45,
-  gravity: 1,
-  decay: 0.9,
-  ticks: 200,
+  particleCount: 36,
+  scalar: 0.85,
+  spread: 50,
+  startVelocity: 38,
+  gravity: 0.9,
+  decay: 0.91,
+  ticks: 140,
   // canvas-confetti opts out natively; the CSS in index.css cannot reach a canvas.
   disableForReducedMotion: true,
 };
-
-/** Long enough to register as a celebration, short enough not to be decoration. */
-const STREAM_DURATION_MS = 1800;
-/** Per side, per frame, at full strength; tapers to 1 as the streams wind down. */
-const STREAM_PARTICLES = 7;
 
 function ConfettiLayer() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -74,34 +60,14 @@ function ConfettiLayer() {
 
     // useWorker: false on purpose. The worker path hands the canvas to an
     // OffscreenCanvas, which can only be transferred once, and StrictMode mounts
-    // effects twice in dev — the second pass throws. ~90 particles for 1.5s on the
-    // main thread costs nothing next to that.
+    // effects twice in dev — the second pass throws.
     const fire = confetti.create(canvas, { resize: true, useWorker: false });
 
-    // canvas-confetti already no-ops per call under reduced motion, but bail
-    // before the loop so we don't schedule ~100 frames of nothing.
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    // 60 from the left edge and 120 from the right both angle inward and up.
+    void fire({ ...CONFETTI_BASE, angle: 60, origin: { x: 0, y: 0.7 } });
+    void fire({ ...CONFETTI_BASE, angle: 120, origin: { x: 1, y: 0.7 } });
 
-    const end = performance.now() + STREAM_DURATION_MS;
-    let frameId = 0;
-
-    const frame = (now: number) => {
-      const remaining = Math.max(0, (end - now) / STREAM_DURATION_MS);
-      const shared = {
-        ...CONFETTI_BASE,
-        particleCount: Math.max(1, Math.round(STREAM_PARTICLES * remaining)),
-      };
-      // 60 from the left edge and 120 from the right both angle inward and up.
-      void fire({ ...shared, angle: 60, origin: { x: 0 } });
-      void fire({ ...shared, angle: 120, origin: { x: 1 } });
-      if (now < end) frameId = requestAnimationFrame(frame);
-    };
-    frameId = requestAnimationFrame(frame);
-
-    return () => {
-      cancelAnimationFrame(frameId);
-      fire.reset();
-    };
+    return () => fire.reset();
   }, []);
 
   // Escape the transformed onboarding step so the fixed canvas spans the full
@@ -134,12 +100,13 @@ function FounderAvatar() {
   );
 }
 
-// Figma "Frame 25"/"Frame 27": pill on surface/brand, radius 38, 10/20 padding,
-// Inter Medium 14/140% in light/surface-primary.
+// Figma "Frame 25"/"Frame 27": bubble on surface/brand, 10/20 padding, Inter
+// Medium 14/140% in light/surface-primary. Radius 16 rather than the spec's 38:
+// the second message wraps, and a full pill radius turned two lines into a blob.
 function FounderBubble({ children }: { children: ReactNode }) {
   return (
     <p
-      className="w-fit rounded-[38px] bg-[var(--onboarding-accent)] px-4 py-2 text-sm font-medium leading-[1.4] text-[var(--onboarding-accent-foreground)]"
+      className="w-fit rounded-2xl bg-[var(--onboarding-accent)] px-4 py-2 text-sm font-medium leading-[1.4] text-[var(--onboarding-accent-foreground)]"
       style={BUBBLE_IN}
     >
       {children}
@@ -235,10 +202,10 @@ function TypingBubble() {
   const { t } = useTranslation();
 
   return (
-    // Figma "Onboarding / Frame 25": pill on light/surface-stroke, radius 38,
-    // 10/20 padding, hugging the dots row.
+    // Figma "Onboarding / Frame 25": on light/surface-stroke, 10/20 padding,
+    // hugging the dots row. Radius matches FounderBubble.
     <div
-      className="flex items-center rounded-[38px] bg-[var(--onboarding-control-border)] px-4 py-2"
+      className="flex items-center rounded-2xl bg-[var(--onboarding-control-border)] px-4 py-2"
       style={BUBBLE_IN}
       aria-label={t("onboarding.rehaul.demo.typing")}
     >
@@ -247,10 +214,19 @@ function TypingBubble() {
   );
 }
 
+export interface AssistantScreenContextPrompt {
+  active: boolean;
+  needsRelaunch: boolean;
+  onEnable: () => Promise<unknown>;
+  onRestart?: () => Promise<unknown> | void;
+}
+
 interface DemoStepProps {
   kind: OnboardingDemoKind;
   firstMessage: string;
   secondMessage: string;
+  emailKey?: AssistantDemoEmailKey;
+  screenContextPrompt?: AssistantScreenContextPrompt;
   /** Dictation only; the assistant card uses secondMessage as its placeholder. */
   placeholder?: string;
   listeningLabel: string;
@@ -265,6 +241,8 @@ export default function DemoStep({
   kind,
   firstMessage,
   secondMessage,
+  emailKey = "email",
+  screenContextPrompt,
   placeholder = "",
   listeningLabel,
   processingLabel,
@@ -280,11 +258,25 @@ export default function DemoStep({
   const [transcript, setTranscript] = useState("");
   const [demoId, setDemoId] = useState(() => crypto.randomUUID());
   const [restoredSuccessful, setRestoredSuccessful] = useState(initialSuccessful);
+  const [enablingScreenContext, setEnablingScreenContext] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const prevScreenContextActiveRef = useRef(screenContextPrompt?.active ?? false);
   // Sampled by the pill's waveform from a rAF loop; a ref keeps the ~12 level
   // events a second from re-rendering the step.
   const levelRef = useRef(0);
   const getLevel = useCallback(() => levelRef.current, []);
+
+  // Turning Screen Context on mid-step clears any earlier reply so the updated
+  // screen-aware prompt shows in the composer, ready for another take.
+  useEffect(() => {
+    const active = screenContextPrompt?.active ?? false;
+    if (active && !prevScreenContextActiveRef.current) {
+      setEvent(null);
+      setDraft("");
+      setTranscript("");
+    }
+    prevScreenContextActiveRef.current = active;
+  }, [screenContextPrompt?.active]);
 
   useEffect(() => {
     const first = window.setTimeout(() => setMessageCount(1), 650);
@@ -305,7 +297,13 @@ export default function DemoStep({
         levelRef.current = payload.level ?? 0;
         return;
       }
-      if (payload.status === "listening") levelRef.current = 0;
+      if (payload.status === "listening") {
+        levelRef.current = 0;
+        if (kind === "assistant") {
+          setDraft("");
+          setTranscript("");
+        }
+      }
       setRestoredSuccessful(false);
       setEvent(payload);
       if (payload.text) {
@@ -334,6 +332,16 @@ export default function DemoStep({
     setDemoId(crypto.randomUUID());
   };
 
+  const handleEnableScreenContext = async () => {
+    if (!screenContextPrompt || enablingScreenContext) return;
+    setEnablingScreenContext(true);
+    try {
+      await screenContextPrompt.onEnable();
+    } finally {
+      setEnablingScreenContext(false);
+    }
+  };
+
   const effectiveEvent: OnboardingDemoEvent | null = restoredSuccessful
     ? { demoId, kind, status: "success" }
     : event;
@@ -345,9 +353,9 @@ export default function DemoStep({
     <div
       // One compact width for both demos keeps the two steps from stepping in
       // and out as the flow moves between them.
-      className="relative mx-auto mt-5 w-full max-w-lg"
+      className={`relative mx-auto w-full max-w-lg ${kind === "assistant" ? "mt-4" : "mt-5"}`}
     >
-      {successful && kind === "dictation" && <ConfettiLayer />}
+      {successful && !restoredSuccessful && <ConfettiLayer />}
 
       {kind === "dictation" ? (
         // Frame 2147258978: 40 between the bubbles and the card. Explicit gaps
@@ -399,27 +407,102 @@ export default function DemoStep({
           )}
         </div>
       ) : (
-        <EmailThread body={firstMessage}>
-          <VoiceSurface
-            inputRef={inputRef}
-            value={draft}
-            onChange={setDraft}
-            placeholder={transcript ? "" : secondMessage}
-            event={effectiveEvent}
-            transcript={transcript}
-            getLevel={getLevel}
-            agent
-            listeningLabel={listeningLabel}
-            processingLabel={processingLabel}
-            stopLabel={stopLabel}
-            retryLabel={retryLabel}
-            onRetry={retry}
-            onStop={stop}
-            embedded
-          />
-        </EmailThread>
+        <div className="flex flex-col gap-2.5">
+          <EmailThread body={firstMessage} emailKey={emailKey}>
+            <VoiceSurface
+              inputRef={inputRef}
+              value={draft}
+              onChange={setDraft}
+              placeholder={transcript ? "" : secondMessage}
+              event={effectiveEvent}
+              transcript={transcript}
+              getLevel={getLevel}
+              agent
+              compact={Boolean(screenContextPrompt)}
+              listeningLabel={listeningLabel}
+              processingLabel={processingLabel}
+              stopLabel={stopLabel}
+              retryLabel={retryLabel}
+              onRetry={retry}
+              onStop={stop}
+              embedded
+            />
+          </EmailThread>
+          {screenContextPrompt && (
+            <ScreenContextCallout
+              prompt={screenContextPrompt}
+              busy={enablingScreenContext}
+              onEnable={handleEnableScreenContext}
+            />
+          )}
+        </div>
       )}
     </div>
+  );
+}
+
+function ScreenContextCallout({
+  prompt,
+  busy,
+  onEnable,
+}: {
+  prompt: AssistantScreenContextPrompt;
+  busy: boolean;
+  onEnable: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const { active, needsRelaunch, onRestart } = prompt;
+
+  return (
+    <section
+      aria-label={t("dictationAgent.screenContext.title")}
+      className="flex items-center gap-3 rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)] px-3.5 py-2.5 text-start"
+    >
+      <span
+        aria-hidden="true"
+        className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,transparent)] text-[var(--onboarding-accent)]"
+      >
+        <Laptop className="size-4" strokeWidth={2} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-medium leading-4 text-[var(--onboarding-text-primary)]">
+          {t(
+            needsRelaunch
+              ? "onboarding.rehaul.assistantDemo.screenContext.relaunchTitle"
+              : "onboarding.rehaul.assistantDemo.screenContext.title"
+          )}
+        </p>
+        <p className="mt-0.5 text-xs leading-[1.35] text-[var(--onboarding-text-secondary)]">
+          {t(
+            needsRelaunch
+              ? "onboarding.rehaul.assistantDemo.screenContext.relaunchDescription"
+              : "onboarding.rehaul.assistantDemo.screenContext.description"
+          )}
+        </p>
+      </div>
+      {active ? (
+        <span className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,transparent)] px-3 text-xs font-normal text-[var(--onboarding-accent)]">
+          <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
+          {t("onboarding.rehaul.permissions.enabled")}
+        </span>
+      ) : (
+        <Button
+          type="button"
+          disabled={busy}
+          onClick={() => void (needsRelaunch ? onRestart?.() : onEnable())}
+          className="h-8 shrink-0 gap-1.5 rounded-full px-3.5 text-xs"
+        >
+          {busy && <Loader2 className="size-3.5 shrink-0 animate-spin" />}
+          {busy
+            ? t("common.loading")
+            : t(
+                needsRelaunch
+                  ? "onboarding.permissionGuide.restart"
+                  : "onboarding.rehaul.permissions.enable"
+              )}
+        </Button>
+      )}
+    </section>
   );
 }
 
@@ -427,9 +510,17 @@ export default function DemoStep({
  * One message in a mail client, with the reply composer as the voice surface.
  * Screen context reads this card, so the sender and the ask are plain text.
  */
-function EmailThread({ body, children }: { body: string; children: ReactNode }) {
+function EmailThread({
+  body,
+  emailKey,
+  children,
+}: {
+  body: string;
+  emailKey: AssistantDemoEmailKey;
+  children: ReactNode;
+}) {
   const { t } = useTranslation();
-  const senderName = t("onboarding.rehaul.assistantDemo.email.senderName");
+  const senderName = t(`onboarding.rehaul.assistantDemo.${emailKey}.senderName`);
 
   return (
     <article className="overflow-hidden rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] text-start">
@@ -445,11 +536,11 @@ function EmailThread({ body, children }: { body: string; children: ReactNode }) 
           className="h-3 w-4 shrink-0 select-none"
         />
         <h2 className="truncate text-sm font-medium leading-[1.4] text-[var(--onboarding-text-primary)]">
-          {t("onboarding.rehaul.assistantDemo.email.subject")}
+          {t(`onboarding.rehaul.assistantDemo.${emailKey}.subject`)}
         </h2>
       </header>
 
-      <div className="flex gap-3 px-4 py-3">
+      <div className="flex gap-3 px-4 py-2.5">
         <span
           aria-hidden="true"
           className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,transparent)] text-sm font-semibold text-[var(--onboarding-accent)]"
@@ -464,7 +555,7 @@ function EmailThread({ body, children }: { body: string; children: ReactNode }) 
             {t("onboarding.rehaul.assistantDemo.email.recipient")}
             <ChevronDown className="size-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
           </p>
-          <p className="mt-2 whitespace-pre-line text-sm leading-[1.5] text-[var(--onboarding-text-primary)]">
+          <p className="mt-1.5 whitespace-pre-line text-sm leading-[1.45] text-[var(--onboarding-text-primary)]">
             {body}
           </p>
         </div>
@@ -473,7 +564,7 @@ function EmailThread({ body, children }: { body: string; children: ReactNode }) 
       <div
         role="group"
         aria-label={t("onboarding.rehaul.assistantDemo.email.reply")}
-        className="flex gap-3 border-t border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)] px-4 py-3"
+        className="flex gap-3 border-t border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)] px-4 py-2.5"
       >
         <span
           aria-hidden="true"
@@ -496,6 +587,7 @@ function VoiceSurface({
   transcript,
   getLevel,
   agent = false,
+  compact = false,
   listeningLabel,
   processingLabel,
   stopLabel,
@@ -513,6 +605,7 @@ function VoiceSurface({
   transcript?: string;
   getLevel: () => number | null;
   agent?: boolean;
+  compact?: boolean;
   listeningLabel: string;
   processingLabel: string;
   stopLabel: string;
@@ -530,9 +623,8 @@ function VoiceSurface({
 
   return (
     <div
-      // The assistant variant runs taller so a few-sentence reply fits unscrolled.
       className={`relative flex flex-col rounded-[14px] border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] p-3 ${
-        embedded ? "h-52 min-w-0 flex-1" : "h-36"
+        embedded ? (compact ? "h-40 min-w-0 flex-1" : "h-48 min-w-0 flex-1") : "h-36"
       }`}
     >
       {transcript && (

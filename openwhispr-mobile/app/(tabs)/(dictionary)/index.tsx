@@ -1,2 +1,2 @@
-import DictionaryScreen from '@/screens/DictionaryScreen';
-export default DictionaryScreen;
+import MyStyleScreen from '@/screens/MyStyleScreen';
+export default MyStyleScreen;

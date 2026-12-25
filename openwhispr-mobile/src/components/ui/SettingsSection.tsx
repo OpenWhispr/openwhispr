@@ -1,13 +1,24 @@
 import React from 'react';
-import { View, Pressable, StyleSheet, TextInput, type TextInputProps } from 'react-native';
+import {
+  View,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  type TextInputProps,
+  type AccessibilityState,
+} from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon, type LucideIconName } from './SystemIcon';
-import { BRAND, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 
-type SettingsRowProps = {
-  icon: string;
-  mdIcon?: LucideIconName;
+type SettingsRowIconProps =
+  | { icon: string; mdIcon?: LucideIconName; iconElement?: never }
+  | { icon?: never; mdIcon?: never; iconElement: React.ReactNode };
+
+type SettingsRowProps = SettingsRowIconProps & {
   iconBg?: string;
   iconStyle?: 'tile' | 'line';
   title: string;
@@ -18,15 +29,19 @@ type SettingsRowProps = {
   destructive?: boolean;
   showChevron?: boolean;
   selected?: boolean;
+  accessibilityState?: AccessibilityState;
   // Shown right after the description, such as a help button.
   descriptionAccessory?: React.ReactNode;
+  // Dims the icon and title and ignores taps; the description stays legible to say why.
+  disabled?: boolean;
 };
 
 export function SettingsRow({
   icon,
   mdIcon,
+  iconElement,
   iconBg = BRAND,
-  iconStyle = 'tile',
+  iconStyle = 'line',
   title,
   description,
   subtitle,
@@ -35,14 +50,22 @@ export function SettingsRow({
   destructive = false,
   showChevron = true,
   selected = false,
+  accessibilityState,
   descriptionAccessory,
+  disabled = false,
 }: SettingsRowProps) {
   const isLine = iconStyle === 'line';
+  const dimmed = disabled ? 'opacity-40' : '';
   return (
     <Pressable
-      onPress={onPress}
-      disabled={!onPress && !rightElement}
-      accessibilityState={{ selected }}
+      onPress={disabled ? undefined : onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      disabled={disabled || (!onPress && !rightElement)}
+      accessibilityState={{
+        selected,
+        ...accessibilityState,
+        disabled: disabled || accessibilityState?.disabled,
+      }}
       className={selected ? 'bg-brand/10 active:bg-brand/20' : 'active:bg-tertiarySystemFill'}
     >
       <View
@@ -53,27 +76,35 @@ export function SettingsRow({
         }
       >
         {isLine ? (
-          <View className="h-6 w-6 items-center justify-center">
-            <SystemIcon
-              name={icon}
-              mdName={mdIcon}
-              size={22}
-              color={destructive ? 'systemRed' : 'label'}
-            />
+          <View className={`h-6 w-6 items-center justify-center ${dimmed}`}>
+            {iconElement ??
+              (icon ? (
+                <SystemIcon
+                  name={icon}
+                  mdName={mdIcon}
+                  size={20}
+                  color={destructive ? 'systemRed' : 'secondaryLabel'}
+                />
+              ) : null)}
           </View>
         ) : (
           <View
             style={{ backgroundColor: iconBg, borderCurve: 'continuous' }}
             className="h-7 w-7 items-center justify-center rounded-md"
           >
-            <SystemIcon name={icon} mdName={mdIcon} size={15} color="#FFF" />
+            {iconElement ??
+              (icon ? <SystemIcon name={icon} mdName={mdIcon} size={15} color="#FFF" /> : null)}
           </View>
         )}
 
-        <View className="flex-1">
+        <View
+          className={
+            subtitle && !rightElement && !description ? 'min-w-0 max-w-[55%] shrink' : 'flex-1'
+          }
+        >
           <Text
             numberOfLines={1}
-            className={destructive ? 'text-[17px] text-systemRed' : 'text-[17px] text-label'}
+            className={`${destructive ? 'text-[17px] text-systemRed' : 'text-[17px] text-label'} ${dimmed}`}
           >
             {title}
           </Text>
@@ -88,7 +119,14 @@ export function SettingsRow({
         </View>
 
         {subtitle && !rightElement ? (
-          <Text numberOfLines={1} className="text-[15px] text-secondaryLabel">
+          <Text
+            numberOfLines={1}
+            className={
+              description
+                ? 'max-w-[45%] shrink text-[15px] text-secondaryLabel'
+                : 'min-w-0 flex-1 text-right text-[15px] text-secondaryLabel'
+            }
+          >
             {subtitle}
           </Text>
         ) : null}
@@ -120,14 +158,15 @@ export function SettingsTextFieldRow({
   style,
   ...inputProps
 }: SettingsTextFieldRowProps) {
+  const { palette } = useThemePalette();
   return (
     <View className="min-h-[50px] flex-row items-center gap-4 px-4">
       <View className="h-6 w-6 items-center justify-center">
-        <SystemIcon name={icon} mdName={mdIcon} size={22} color="label" />
+        <SystemIcon name={icon} mdName={mdIcon} size={20} color="secondaryLabel" />
       </View>
       {label ? <Text className="w-[84px] text-[17px] text-label">{label}</Text> : null}
       <TextInput
-        placeholderTextColor={iosColor('tertiaryLabel')}
+        placeholderTextColor={palette.textTertiary}
         autoCorrect={false}
         editable={editable}
         className={`flex-1 py-3 text-[17px] text-label ${editable ? '' : 'opacity-40'}`}
@@ -146,30 +185,36 @@ type SettingsSectionProps = {
 };
 
 export function SettingsSection({ title, borderless = false, children }: SettingsSectionProps) {
+  const { isDark } = useThemePalette();
   const childArray = React.Children.toArray(children);
   return (
-    <View className="mb-7">
+    <View className="mb-6">
       {title ? (
-        <Text className="mb-1.5 px-8 text-[13px] uppercase tracking-wider text-secondaryLabel">
+        <Text className="mb-1.5 px-6 text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
           {title}
         </Text>
       ) : null}
 
       <View
-        className={borderless ? 'mx-4' : 'mx-4 bg-secondarySystemGroupedBackground'}
-        style={borderless ? undefined : styles.cardShadow}
+        className={borderless ? 'mx-4' : 'mx-4 bg-surface-primary'}
+        style={borderless ? undefined : [styles.cardRadius, !isDark && CARD_SHADOW]}
       >
         <View
           style={styles.cardInner}
           className={
             borderless
-              ? 'overflow-hidden rounded-[14px]'
-              : 'overflow-hidden rounded-[14px] border border-separator'
+              ? 'overflow-hidden rounded-[16px]'
+              : 'overflow-hidden rounded-[16px] border border-border-default'
           }
         >
           {childArray.map((child, i) => (
             <React.Fragment key={i}>
-              {i > 0 ? <View className="ml-14 h-px bg-separator" /> : null}
+              {i > 0 ? (
+                <View
+                  className="ml-14 bg-border-default"
+                  style={{ height: StyleSheet.hairlineWidth }}
+                />
+              ) : null}
               {child}
             </React.Fragment>
           ))}
@@ -180,10 +225,9 @@ export function SettingsSection({ title, borderless = false, children }: Setting
 }
 
 const styles = StyleSheet.create({
-  cardShadow: {
-    borderRadius: 14,
+  cardRadius: {
+    borderRadius: CARD_RADIUS,
     borderCurve: 'continuous',
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.10)',
   },
   cardInner: {
     borderCurve: 'continuous',

@@ -161,6 +161,18 @@ describe('failure semantics', () => {
     await expect(result).rejects.toThrow(/stream ended/i);
   });
 
+  it('rejects length-truncated done events without retrying', async () => {
+    setupFetch([
+      ndjsonLine({ type: 'content', text: 'cut off text' }),
+      ndjsonLine({ type: 'done', finishReason: 'length' }),
+    ]);
+
+    const result = streamAgentText({ messages: BASE_MESSAGES, maxRetries: 1 });
+    jest.runAllTimersAsync();
+    await expect(result).rejects.toMatchObject({ code: 'AGENT_RESPONSE_TRUNCATED', status: 422 });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
   it('non-2xx response throws ApiError with status', async () => {
     mockFetch.mockResolvedValue({
       ok: false,

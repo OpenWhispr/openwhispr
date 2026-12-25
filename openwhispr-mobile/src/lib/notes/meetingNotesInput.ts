@@ -13,6 +13,10 @@ export interface BuildMeetingNotesInputArgs {
   meetingContext?: MeetingNotesContext | null;
 }
 
+/** Whether any transcript row names a speaker. Without one, notes are written for nobody in particular. */
+export const transcriptHasSpeakerLabels = (segments: { speakerLabel?: string | null }[]): boolean =>
+  segments.some((segment) => !!segment.speakerLabel?.trim());
+
 const formatParticipantHint = (hint: { label: string; email: string | null }): string | null => {
   const label = hint.label.trim();
   const email = hint.email?.trim().toLowerCase() ?? null;

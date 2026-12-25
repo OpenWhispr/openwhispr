@@ -1,5 +1,9 @@
 const { withPolicyRequestHeaders } = require("./policyRequestHeaders");
 
+const REQUEST_TIMEOUT_MS = 60_000;
+// The slowest upload still worth waiting for (32 KB/s); a sync batch can be megabytes.
+const MIN_UPLOAD_BYTES_PER_MS = 32;
+
 class AuthContextError extends Error {
   constructor(message, code = "AUTH_CONTEXT_CHANGED") {
     super(message);
@@ -8,12 +12,14 @@ class AuthContextError extends Error {
   }
 }
 
-function authFailure(error) {
+// `requestSent` false: the refusal came before anything left this device.
+function authFailure(error, requestSent) {
   return {
     success: false,
     error: error.message,
     code: error.code,
     status: 0,
+    requestSent,
   };
 }
 
@@ -65,14 +71,29 @@ function captureAuthFence(tokenStore, expectedGeneration) {
   };
 }
 
+async function readOptionalJson(response) {
+  try {
+    return await response.json();
+  } catch (error) {
+    // An empty or non-JSON body is a SyntaxError; anything else is a reply cut short.
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 function createCloudApiRequestHandler({
   getApiUrl,
   getAppVersion,
+  getWorkspaceId,
   proxyFetch,
   tokenStore,
   logger,
+  timeoutMs: baseTimeoutMs = REQUEST_TIMEOUT_MS,
 }) {
-  return async function handleCloudApiRequest(opts) {
+  // `statusOnly`: a success status is the whole answer, so its body is not awaited.
+  return async function handleCloudApiRequest(opts, { timeoutMs, statusOnly = false } = {}) {
+    let requestSent = false;
+    let timeoutSignal;
     try {
       const apiUrl = getApiUrl();
       if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
@@ -92,11 +113,16 @@ function createCloudApiRequestHandler({
       // no account fence and remain usable while auth is unresolved.
       const fence = opts.public ? null : captureAuthFence(tokenStore, opts.expectedAuthGeneration);
       const method = (opts.method || "GET").toUpperCase();
+      const isConversationCreate = method === "POST" && opts.path === "/api/conversations/create";
       // Public invitation previews are not policy-aware and intentionally stay
       // on the legacy API contract. Authenticated cloud calls opt into policy
       // v1 using the same exact headers as direct main-process request paths.
       const headers = fence
-        ? withPolicyRequestHeaders({ Authorization: fence.authorization }, getAppVersion())
+        ? withPolicyRequestHeaders(
+            { Authorization: fence.authorization },
+            getAppVersion(),
+            getWorkspaceId?.()
+          )
         : { "x-openwhispr-version": getAppVersion() };
       headers["x-openwhispr-source"] = "desktop";
       const fetchOptions = {
@@ -104,14 +130,39 @@ function createCloudApiRequestHandler({
         headers,
         useSessionCookies: false,
       };
+      if (method === "GET" && opts.cache === "no-store") fetchOptions.cache = "no-store";
       if (opts.body !== undefined) {
         headers["Content-Type"] = "application/json";
         fetchOptions.body = JSON.stringify(opts.body);
       }
 
-      const response = fence
-        ? await fence.awaitBound(() => proxyFetch(requestUrl, fetchOptions))
-        : await proxyFetch(requestUrl, fetchOptions);
+      timeoutSignal = AbortSignal.timeout(
+        timeoutMs ??
+          baseTimeoutMs +
+            Math.ceil(Buffer.byteLength(fetchOptions.body ?? "") / MIN_UPLOAD_BYTES_PER_MS)
+      );
+      fetchOptions.signal = timeoutSignal;
+      requestSent = true;
+      const response =
+        fence && !isConversationCreate
+          ? await fence.awaitBound(() => proxyFetch(requestUrl, fetchOptions))
+          : await proxyFetch(requestUrl, fetchOptions).catch((error) => {
+              fence?.assertCurrent();
+              throw error;
+            });
+
+      if (isConversationCreate) {
+        // A successful create leaves a copy in the sender's cloud, so its result
+        // must reach the sender-bound acknowledgement even after the active
+        // sign-in changes: an unlinked chat would be created again elsewhere.
+        if (response.ok) return { success: true, data: await readOptionalJson(response) };
+        fence?.assertCurrent();
+      }
+
+      if (statusOnly && response.ok) {
+        fence?.assertCurrent();
+        return { success: true, data: null };
+      }
 
       if (response.status === 401) {
         fence?.assertCurrent();
@@ -133,8 +184,11 @@ function createCloudApiRequestHandler({
       }
 
       const data = fence
-        ? await fence.awaitBound(() => response.json().catch(() => null))
-        : await response.json().catch(() => null);
+        ? await fence.awaitBound(() => readOptionalJson(response))
+        : await readOptionalJson(response);
+      // Sync stamps its pull cursors on the server's clock, read from here.
+      const serverDate = response.headers.get("date");
+      const dated = serverDate ? { serverDate } : {};
 
       if (!response.ok) {
         fence?.assertCurrent();
@@ -144,19 +198,34 @@ function createCloudApiRequestHandler({
           error: message,
           status: response.status,
           code: data?.code,
-          details: data?.data,
+          // Shared dictionary 409s put their conflicts beside `code`, not under `data`.
+          details:
+            data?.data ??
+            (data?.conflicts !== undefined ? { conflicts: data.conflicts } : undefined),
           minAppVersion: data?.minAppVersion ?? data?.data?.minAppVersion,
+          ...dated,
         };
       }
 
       fence?.assertCurrent();
-      return { success: true, data };
+      return { success: true, data, ...dated };
     } catch (error) {
-      if (error instanceof AuthContextError) return authFailure(error);
+      if (error instanceof AuthContextError) return authFailure(error, requestSent);
+      const codeStr = typeof error?.code === "string" ? error.code : "";
       logger?.error?.(
-        `Cloud API request error (${opts?.path}): ${error?.message || error} ${error?.code || ""}`.trim(),
+        `Cloud API request error (${opts?.path}): ${error?.message || error} ${codeStr}`.trim(),
         error?.stack
       );
+      // Electron names a timeout during the body AbortError, so ask the signal.
+      if (timeoutSignal?.aborted) {
+        return {
+          success: false,
+          error: "Request timed out",
+          code: "SERVER_ERROR",
+          messageKey: "providerErrors.timeout",
+          messageParams: { provider: "OpenWhispr" },
+        };
+      }
       return { success: false, error: error?.message || String(error) };
     }
   };

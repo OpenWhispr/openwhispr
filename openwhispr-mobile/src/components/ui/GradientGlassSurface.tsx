@@ -3,7 +3,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BRAND_GRADIENT } from '@/config/colors';
 
 type GradientGlassSurfaceProps = {
-  /** Gradient stops rendered diagonally (top-left → bottom-right). Defaults to the brand blue gradient. */
+  /** Gradient stops rendered vertically (top → bottom). Defaults to the desktop Brand Glass blue gradient. */
   colors?: readonly [string, string, ...string[]];
   /** Render the glossy border highlight that sells the Apple-glass sheen. */
   sheen?: boolean;
@@ -36,8 +36,8 @@ export function GradientGlassSurface({
     >
       <LinearGradient
         colors={colors}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
       {sheen && shape === 'circle' ? (

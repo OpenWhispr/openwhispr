@@ -15,15 +15,15 @@ export function customPromptStorageKey(kind: PromptKind): string {
   return `customPrompt.${kind}`;
 }
 
-// Byte-identical to the server default (openwhispr-api/lib/locales/en/prompts.json)
-// and desktop's src/locales/en/prompts.json. When this text changes, move its
+// Byte-identical to desktop's src/locales/en/prompts.json. When this text changes, move its
 // old hash into RETIRED_DEFAULT_PROMPT_HASHES and update
 // CURRENT_DEFAULT_PROMPT_HASHES in ./retiredPrompts.ts; the registry test
 // fails until both are done.
 export const DEFAULT_CLEANUP_PROMPT: string = defaultPrompts.cleanupPrompt;
 
-// The server's instructions for a dictation that addresses the agent by name.
-export const DEFAULT_ACTION_PROMPT: string = defaultPrompts.actionPrompt;
+// Same byte-for-byte rule as the cleanup prompt (desktop's `translatePrompt`);
+// `{{targetLanguage}}` is filled by buildTranslatePrompt in lib/keyboardTranslation.
+export const DEFAULT_TRANSLATE_PROMPT: string = defaultPrompts.translatePrompt;
 
 export function hasAgentNamePlaceholder(text: string): boolean {
   return text.includes(AGENT_NAME_PLACEHOLDER);

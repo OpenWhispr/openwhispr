@@ -17,9 +17,9 @@ export function resolveSelfHostedTranscriptionModel(settings) {
   return model.length > 0 ? model : null;
 }
 
-// The explicit model id opts compatible custom endpoints into Orukeet's PCM
+// The explicit model id opts compatible custom endpoints into Hosted STT's PCM
 // protocol. Other self-hosted models retain their existing HTTP route.
-export function isOrukeetEndpoint(settings) {
+export function isHostedSttEndpoint(settings) {
   return (
     settings?.cloudTranscriptionProvider === "custom" &&
     (settings?.remoteTranscriptionModel || settings?.cloudTranscriptionModel) ===
@@ -28,6 +28,6 @@ export function isOrukeetEndpoint(settings) {
   );
 }
 
-export function isOrukeetStreaming(settings) {
-  return settings?.cloudTranscriptionMode === "byok" && isOrukeetEndpoint(settings);
+export function isHostedSttStreaming(settings) {
+  return settings?.cloudTranscriptionMode === "byok" && isHostedSttEndpoint(settings);
 }

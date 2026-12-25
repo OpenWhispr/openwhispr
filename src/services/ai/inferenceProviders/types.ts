@@ -2,8 +2,8 @@ import type { ReasoningConfig } from "../../BaseReasoningService";
 
 export interface ProviderContext {
   getApiKey(provider: string): Promise<string>;
-  getSystemPrompt(agentName: string | null): string;
-  getCustomDictionary(): string[];
+  getSystemPrompt(agentName: string | null, config: ReasoningConfig): string;
+  getCustomDictionary(extraWords?: readonly string[]): string[];
   getPreferredLanguage(): string;
   getUiLanguage(): string;
   callChatCompletionsApi(
@@ -29,6 +29,7 @@ export interface ProviderCallParams {
   agentName: string | null;
   config: ReasoningConfig;
   ctx: ProviderContext;
+  onManagedCleanupApplied?: () => void;
 }
 
 export interface InferenceProvider {

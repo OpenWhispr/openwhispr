@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { AccessibilityInfo, Modal, Pressable, ScrollView, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
@@ -57,7 +57,11 @@ export function ThatsMeSheet({
       onRequestClose={onClose}
       onDismiss={onDismissed}
     >
-      <View className="flex-1 bg-systemBackground" testID="thats-me-sheet">
+      <SafeAreaView
+        edges={['left', 'right']}
+        className="flex-1 bg-systemBackground"
+        testID="thats-me-sheet"
+      >
         <View className="flex-row items-start justify-between gap-4 px-6 pb-4 pt-8">
           <View className="flex-1">
             <Text accessibilityRole="header" className="text-[22px] font-bold text-label">
@@ -151,7 +155,7 @@ export function ThatsMeSheet({
             </Pressable>
           </ScrollView>
         )}
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

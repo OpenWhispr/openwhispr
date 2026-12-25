@@ -52,7 +52,10 @@ export function UsageMeter({ usage }: { usage: UsageInfo | null }) {
     <View className="px-4 py-3.5">
       <View className="flex-row items-baseline justify-between">
         <Text className="text-[15px] text-label">Words this week</Text>
-        <Text className="text-[15px] font-semibold text-label">
+        <Text
+          className="text-[15px] font-semibold text-label"
+          style={{ fontVariant: ['tabular-nums'] }}
+        >
           {usage.wordsUsed.toLocaleString()} / {usage.limit.toLocaleString()}
         </Text>
       </View>
@@ -101,17 +104,21 @@ export function UsageLimitBanner({
           router.push('/(account)');
         }
       }}
-      className={`mt-2 flex-row items-center gap-2 rounded-xl px-3 py-2.5 active:opacity-80 ${
-        over ? 'bg-systemRed/10' : 'bg-systemOrange/10'
+      className={`mt-2 flex-row items-center gap-2 rounded-[12px] border px-3 py-2.5 active:opacity-80 ${
+        over ? 'border-red-border bg-red-surface' : 'border-amber-border bg-amber-surface'
       }`}
     >
       <SystemIcon
         name="exclamationmark.triangle.fill"
         mdName="AlertTriangle"
         size={14}
-        color={over ? 'systemRed' : 'systemOrange'}
+        color={over ? 'redSolid' : 'amberSolid'}
       />
-      <Text className="flex-1 text-[13px] font-medium text-label">{message}</Text>
+      <Text
+        className={`flex-1 text-[13px] font-medium ${over ? 'text-red-text' : 'text-amber-text'}`}
+      >
+        {message}
+      </Text>
       <SystemIcon name="chevron.right" mdName="ChevronRight" size={12} color="tertiaryLabel" />
     </Pressable>
   );

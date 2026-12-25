@@ -113,7 +113,7 @@ async function mountCompletionHarness(
         onPrepareDictation: noopDispose,
         onCancelDictationPreparation: noopDispose,
         onStopDictation: noopDispose,
-        dictationLifecycleStateChanged: NOOP,
+        dictationLifecycleStateChanged: async () => true,
         completeDictationPreview: NOOP,
         hideDictationPreview: NOOP,
         setScreenContextEnabled: NOOP,
@@ -148,6 +148,7 @@ async function mountCompletionHarness(
     noExternal: ["react-i18next"],
     mockModules: {
       "/helpers/audioManager": FAKE_AUDIO_MANAGER_SOURCE,
+      "/services/runTransform": 'export const runTransformOnText = async () => "";',
       "/stores/settingsStore": SETTINGS_STORE_SOURCE,
       "/stores/policyStore": POLICY_STORE_SOURCE,
       "/utils/logger": LOGGER_SOURCE,

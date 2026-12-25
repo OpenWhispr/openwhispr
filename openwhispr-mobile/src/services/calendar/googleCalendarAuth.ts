@@ -1,3 +1,4 @@
+import type { GoogleCalendarAccount } from '@/data/calendarTypes';
 import * as AuthSession from 'expo-auth-session';
 import * as SecureStore from 'expo-secure-store';
 import { Buffer } from 'buffer';
@@ -39,7 +40,7 @@ export interface ExchangeGoogleCalendarCodeInput {
 
 export interface RefreshGoogleCalendarTokenInput {
   clientId: string;
-  googleSubject: string;
+  credentialRef: string;
 }
 
 interface GoogleTokenResponse {
@@ -72,7 +73,14 @@ export class GoogleCalendarAuthError extends Error {
   }
 }
 
-const tokenStorageKey = (googleSubject: string): string => `${TOKEN_KEY_PREFIX}.${googleSubject}`;
+// Only owned connections from before the per-connection key migration can
+// still use the original subject key. New Google authorizations rotate it.
+export function calendarCredentialRef(account: GoogleCalendarAccount): string {
+  if (!account.ownerUserId) throw new Error('Reconnect Google Calendar first.');
+  return account.credentialRef ?? account.googleSubject;
+}
+
+const tokenStorageKey = (credentialRef: string): string => `${TOKEN_KEY_PREFIX}.${credentialRef}`;
 
 const parseScopes = (value: string | string[] | null | undefined): string[] => {
   if (Array.isArray(value)) return value;
@@ -194,27 +202,27 @@ export async function exchangeGoogleCalendarCode(
 }
 
 export async function saveGoogleCalendarTokens(
-  googleSubject: string,
+  credentialRef: string,
   tokens: GoogleCalendarTokenBundle,
   storage: TokenStorage = SecureStore,
 ): Promise<void> {
-  await storage.setItemAsync(tokenStorageKey(googleSubject), JSON.stringify(tokens));
+  await storage.setItemAsync(tokenStorageKey(credentialRef), JSON.stringify(tokens));
 }
 
 export async function getGoogleCalendarTokens(
-  googleSubject: string,
+  credentialRef: string,
   storage: TokenStorage = SecureStore,
 ): Promise<GoogleCalendarTokenBundle | null> {
-  const raw = await storage.getItemAsync(tokenStorageKey(googleSubject));
+  const raw = await storage.getItemAsync(tokenStorageKey(credentialRef));
   if (!raw) return null;
   return JSON.parse(raw) as GoogleCalendarTokenBundle;
 }
 
 export async function deleteGoogleCalendarTokens(
-  googleSubject: string,
+  credentialRef: string,
   storage: TokenStorage = SecureStore,
 ): Promise<void> {
-  await storage.deleteItemAsync(tokenStorageKey(googleSubject));
+  await storage.deleteItemAsync(tokenStorageKey(credentialRef));
 }
 
 export function isGoogleCalendarAccessTokenFresh(tokens: GoogleCalendarTokenBundle): boolean {
@@ -230,7 +238,7 @@ export async function refreshStoredGoogleCalendarToken(
 ): Promise<GoogleCalendarTokenBundle> {
   const storage = deps.storage ?? SecureStore;
   const httpClient = deps.httpClient ?? globalThis.fetch;
-  const existing = await getGoogleCalendarTokens(input.googleSubject, storage);
+  const existing = await getGoogleCalendarTokens(input.credentialRef, storage);
   if (!existing?.refreshToken) {
     throw new GoogleCalendarAuthError(
       'missing_refresh_token',
@@ -249,7 +257,7 @@ export async function refreshStoredGoogleCalendarToken(
     refreshToken: existing.refreshToken,
     scopes: existing.scopes,
   });
-  await saveGoogleCalendarTokens(input.googleSubject, refreshed, storage);
+  await saveGoogleCalendarTokens(input.credentialRef, refreshed, storage);
   return refreshed;
 }
 

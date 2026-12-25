@@ -85,6 +85,15 @@ test("file transcription enforces Custom endpoint security before IPC", async (t
 
   assert.equal(result.success, true);
   assert.equal(receivedOptions.baseUrl, "http://192.168.1.20:5001/v1");
+  assert.equal(receivedOptions.convertToWav, true);
+
+  const optedOut = await transcribeFile(
+    "/tmp/audio.webm",
+    { ...customConfig("http://192.168.1.20:5001/v1"), customTranscriptionConvertToWav: false },
+    false
+  );
+  assert.equal(optedOut.success, true);
+  assert.equal(receivedOptions.convertToWav, false);
 });
 
 test("self-hosted file transcription bypasses stale Custom endpoint validation", async (t) => {
@@ -118,4 +127,19 @@ test("self-hosted file transcription bypasses stale Custom endpoint validation",
   assert.equal(receivedOptions.transcriptionMode, "self-hosted");
   assert.equal(receivedOptions.remoteTranscriptionUrl, "http://192.168.1.20:9000/v1");
   assert.equal(receivedOptions.remoteTranscriptionModel, "whisper-large-v3");
+  assert.equal(receivedOptions.convertToWav, false);
+
+  const optedIn = await transcribeFile(
+    "/tmp/audio.webm",
+    {
+      ...customConfig(""),
+      transcriptionMode: "self-hosted",
+      remoteTranscriptionUrl: "http://192.168.1.20:9000/v1",
+      remoteTranscriptionModel: "whisper-large-v3",
+      remoteTranscriptionConvertToWav: true,
+    },
+    false
+  );
+  assert.equal(optedIn.success, true);
+  assert.equal(receivedOptions.convertToWav, true);
 });

@@ -1,8 +1,11 @@
-import { requireNativeModule } from 'expo';
+import { EventEmitter, requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
-/** The two shipped Parakeet variants. Precision is fixed at int8 (applies to v3 only; v2 ignores it). */
-export type ParakeetVersion = 'v2' | 'v3';
+/**
+ * Shipped CoreML/FluidAudio TDT speech variants (Parakeet v2/v3, Parakeet TDT-CTC 110M and
+ * OpenWhispr Ribbon 1).
+ */
+export type ParakeetVersion = 'v2' | 'v3' | 'ribbon-1' | '110m';
 
 /** Word-piece timing from the TDT decoder. Times are seconds from the start of the clip. */
 export interface ParakeetTokenTiming {
@@ -15,7 +18,7 @@ export interface ParakeetTokenTiming {
 export interface ParakeetTranscribeOptions {
   /**
    * Base ISO-639-1 code feeding the v3 decoder's language filter. Omit for auto language ID.
-   * Ignored for v2 (English-only).
+   * Ignored for v2 and 110m (English-only).
    */
   language?: string;
   /** Include word-piece timings in the result (used for meeting diarization word timestamps). */
@@ -49,8 +52,18 @@ export interface ParakeetPrepareResult {
 
 /** What the JS downloader needs to fetch one version into the layout FluidAudio loads from. */
 export interface ParakeetModelSpec {
-  /** HuggingFace repo id, e.g. "FluidInference/parakeet-tdt-0.6b-v2-coreml". */
+  /** 'zip' for pinned archive releases (Ribbon 1); 'hf-tree' (default) for loose HuggingFace files. */
+  kind?: 'hf-tree' | 'zip';
+  /** HuggingFace repo id, e.g. "FluidInference/parakeet-tdt-0.6b-v2-coreml" or "OpenWhispr/ribbon-1". */
   repo: string;
+  /** Direct archive URL when kind === 'zip'. */
+  url?: string;
+  /** Expected lowercase hex SHA-256 of the archive when kind === 'zip'. */
+  sha256?: string;
+  /** Exact archive size in bytes when kind === 'zip'. */
+  expectedSizeBytes?: number;
+  /** Top-level directory stripped inside the archive when kind === 'zip'. */
+  archiveRoot?: string;
   /** Absolute path (no file:// scheme) of the directory FluidAudio loads this version from. */
   directory: string;
   /**
@@ -78,6 +91,26 @@ export interface MemorySample {
 interface NativeParakeetASR {
   isModelDownloaded(version: ParakeetVersion): Promise<boolean>;
   modelSpec(version: ParakeetVersion): Promise<ParakeetModelSpec>;
+  installZipArchive(
+    zipUri: string,
+    version: ParakeetVersion,
+    expectedSha256: string | null,
+    archiveRoot: string | null,
+  ): Promise<void>;
+  verifyFileSha256(
+    filePath: string,
+    expectedSha256: string,
+    expectedBytes: number | null,
+  ): Promise<void>;
+  cleanupModelsDirectory(): Promise<string>;
+  downloadFile?: (
+    id: string,
+    url: string,
+    destinationUri: string,
+    expectedBytes: number | null,
+  ) => Promise<void>;
+  cancelDownload?: (id: string) => Promise<void>;
+  existingCleanupModelsDirectory?: () => Promise<string | null>;
   deleteModel(version: ParakeetVersion): Promise<void>;
   modelSizeBytes(version: ParakeetVersion): Promise<number>;
   deviceInfo(): Promise<DeviceInfo>;
@@ -92,6 +125,16 @@ interface NativeParakeetASR {
   stopMemorySampling(): Promise<MemorySample>;
 }
 
+type ParakeetDownloadProgressEvent = {
+  id: string;
+  bytesWritten: number;
+  totalBytes: number;
+};
+
+type ParakeetEvents = {
+  onDownloadProgress: (event: ParakeetDownloadProgressEvent) => void;
+};
+
 // iOS-only (FluidAudio runs on the Neural Engine). Returns null off-iOS or when the native module
 // is not linked (e.g. Expo Go), so callers degrade gracefully instead of crashing.
 const NativeModule: NativeParakeetASR | null = (() => {
@@ -102,6 +145,10 @@ const NativeModule: NativeParakeetASR | null = (() => {
     return null;
   }
 })();
+
+const NativeEvents = NativeModule
+  ? new EventEmitter<ParakeetEvents>(NativeModule as unknown as never)
+  : null;
 
 function requireNative(): NativeParakeetASR {
   if (!NativeModule) {
@@ -122,6 +169,92 @@ export const ParakeetASR = {
   /** Repo id, install and staging directories, and required entries for a version, from FluidAudio's own model tables. */
   async modelSpec(version: ParakeetVersion): Promise<ParakeetModelSpec> {
     return requireNative().modelSpec(version);
+  },
+
+  /** Verify SHA-256, stream-extract a CoreML zip archive, and atomically install it for `version`. */
+  async installZipArchive(
+    zipUri: string,
+    version: ParakeetVersion,
+    expectedSha256?: string,
+    archiveRoot?: string,
+  ): Promise<void> {
+    await requireNative().installZipArchive(
+      zipUri,
+      version,
+      expectedSha256 ?? null,
+      archiveRoot ?? null,
+    );
+  },
+
+  /** Verify a file's optional exact byte count and streaming SHA-256 natively. */
+  async verifyFileSha256(
+    filePath: string,
+    expectedSha256: string,
+    expectedBytes?: number,
+  ): Promise<void> {
+    await requireNative().verifyFileSha256(filePath, expectedSha256, expectedBytes ?? null);
+  },
+
+  /** Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
+  async cleanupModelsDirectory(): Promise<string | null> {
+    return NativeModule ? NativeModule.cleanupModelsDirectory() : null;
+  },
+
+  /**
+   * True when the installed native iOS binary exposes the multi-stream FastModelDownloader bridge.
+   * Guarded separately from `isAvailable()` so JS OTA updates on older binaries fall back cleanly
+   * to `expo-file-system`.
+   */
+  isFastDownloaderAvailable(): boolean {
+    return (
+      NativeModule !== null &&
+      typeof NativeModule.downloadFile === 'function' &&
+      typeof NativeModule.cancelDownload === 'function'
+    );
+  },
+
+  /**
+   * High-throughput foreground multi-stream HTTP Range downloader on iOS (off main thread,
+   * 200 ms throttled progress, disk-backed `.partial.parts` resume).
+   */
+  async downloadFile(
+    id: string,
+    url: string,
+    destinationUri: string,
+    expectedBytes?: number,
+    onProgress?: (bytesWritten: number, totalBytes: number) => void,
+  ): Promise<void> {
+    const mod = requireNative();
+    if (typeof mod.downloadFile !== 'function') {
+      throw new Error('FastModelDownloader is not available in this native build.');
+    }
+    const sub =
+      onProgress && NativeEvents
+        ? NativeEvents.addListener('onDownloadProgress', (event) => {
+            if (event.id === id) {
+              onProgress(event.bytesWritten, event.totalBytes);
+            }
+          })
+        : null;
+    try {
+      await mod.downloadFile(id, url, destinationUri, expectedBytes ?? null);
+    } finally {
+      sub?.remove();
+    }
+  },
+
+  async cancelDownload(id: string): Promise<void> {
+    if (NativeModule && typeof NativeModule.cancelDownload === 'function') {
+      await NativeModule.cancelDownload(id);
+    }
+  },
+
+  /** Existing Application Support/CleanupModels directory without creating it, or null if absent. */
+  async existingCleanupModelsDirectory(): Promise<string | null> {
+    if (!NativeModule) return null;
+    return typeof NativeModule.existingCleanupModelsDirectory === 'function'
+      ? NativeModule.existingCleanupModelsDirectory()
+      : NativeModule.cleanupModelsDirectory();
   },
 
   async deleteModel(version: ParakeetVersion): Promise<void> {

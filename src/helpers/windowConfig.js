@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const { getLinuxSessionInfo } = require("./linuxSession");
 const { ASSISTANT_PANEL_SIZE_LIMITS } = require("./voiceSurfaceGeometry");
@@ -129,7 +130,7 @@ function fitDictationErrorWindowToWorkArea(requestedSize, workArea) {
 // classes); the remaining area is click-through headroom so the hover
 // tooltip and the Signal glow's halo render without clipping at the window
 // bounds. Sized with dictation-panel.css's dock insets — change together.
-// The box fits the compact pill + gap + hover cancel (134px) inside its 184px
+// The box fits the compact pill + gap + hover cancel (156px) inside its 184px
 // usable width, so the cancel control never clips. Those three numbers are
 // VOICE_PILL_FOOTPRINT.recording and VOICE_PILL_CANCEL in
 // src/helpers/voicePillPresentation.js — the renderer-side half of this
@@ -153,7 +154,6 @@ const WINDOW_SIZES = {
   WITH_MENU: { width: 240, height: 280 },
   WITH_TOAST: { width: 400, height: 500 },
   EXPANDED: { width: 400, height: 500 },
-  ASSISTANT: ASSISTANT_WINDOW_SIZE,
 };
 
 /**
@@ -204,13 +204,86 @@ const MAIN_WINDOW_CONFIG = {
   type: OVERLAY_WINDOW_TYPES.main,
 };
 
+// Full-screen annotation overlay (`?annotate=true`): covers the active display
+// edge-to-edge with a frozen high-res screenshot so the user can annotate UI
+// elements while dictating. Always focusable so Esc/Enter/1-5 shortcuts work.
+const ANNOTATE_WINDOW_CONFIG = {
+  title: "Annotate",
+  webPreferences: {
+    preload: path.join(__dirname, "..", "..", "preload.js"),
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    backgroundThrottling: false,
+  },
+  frame: false,
+  alwaysOnTop: true,
+  resizable: false,
+  movable: false,
+  transparent: false,
+  backgroundColor: "#000000",
+  show: false,
+  skipTaskbar: true,
+  focusable: true,
+  visibleOnAllWorkspaces: process.platform !== "win32",
+  fullscreenable: false,
+  enableLargerThanScreen: true,
+  hasShadow: false,
+  acceptFirstMouse: true,
+  type: process.platform === "darwin" ? "panel" : "normal",
+};
+
+// The assistant's own window: a pill, a composer above it, or a modal, sized to
+// whichever is shown (agentWindowPlacement.js). Web security stays on: it renders
+// model and tool output. Its focusability is per platform (agentWindowManager.js).
+const AGENT_WINDOW_CONFIG = {
+  title: "Assistant",
+  webPreferences: {
+    preload: path.join(__dirname, "..", "..", "preload.js"),
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    // Streaming and the waveform must not stall while another app is in front.
+    backgroundThrottling: false,
+  },
+  frame: false,
+  alwaysOnTop: true,
+  resizable: false,
+  transparent: true,
+  show: false,
+  skipTaskbar: true,
+  visibleOnAllWorkspaces: process.platform !== "win32",
+  fullscreenable: false,
+  hasShadow: false,
+  acceptFirstMouse: true,
+  type: OVERLAY_WINDOW_TYPES.main,
+};
+
 // The expanded flow deliberately uses a denser frame than the main control
 // panel. Its typography, cards and spacing are sized for this 1000x740 canvas;
 // clampedBounds still handles displays whose work area is smaller.
 const ONBOARDING_WINDOW_SIZES = {
   COMPACT: { width: 480, height: 624 },
   EXPANDED: { width: 1000, height: 740 },
+  // The local setup step is the one expanded step taller than 740: its heading,
+  // computer summary, three model rows, action buttons, foot line and footer
+  // navigation fit cleanly inside 840px across supported translations.
+  LOCAL_SETUP: { width: 1000, height: 840 },
 };
+
+// Linux: a window without an icon has no _NET_WM_ICON, so a taskbar that cannot
+// match it to a desktop entry (an AppImage run without integration, for one)
+// falls back to a generic icon. macOS and Windows take the icon from the bundle.
+function getLinuxWindowIconPath() {
+  if (process.platform !== "linux") return null;
+  const candidates = [
+    process.resourcesPath && path.join(process.resourcesPath, "src", "assets", "icon.png"),
+    path.join(__dirname, "..", "assets", "icon.png"),
+  ].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+}
+
+const LINUX_WINDOW_ICON_PATH = getLinuxWindowIconPath();
 
 // Control panel window configuration
 const CONTROL_PANEL_CONFIG = {
@@ -218,8 +291,9 @@ const CONTROL_PANEL_CONFIG = {
   height: 800,
   // macOS: fully transparent, so nothing paints into the compact onboarding
   // frame's rounded corners. Windows/Linux keep an opaque backing (the renderer
-  // paints its own background on top) — see the transparent flag below.
-  backgroundColor: process.platform === "darwin" ? "#00000000" : "#1c1c2e",
+  // paints its own background on top) — see the transparent flag below. The
+  // backing is surface/secondary in Dark, the window chrome's own fill.
+  backgroundColor: process.platform === "darwin" ? "#00000000" : "#1a1a1a",
   webPreferences: {
     preload: path.join(__dirname, "..", "..", "preload.js"),
     nodeIntegration: false,
@@ -246,7 +320,7 @@ const CONTROL_PANEL_CONFIG = {
   // macOS only: transparent so a renderer that insets or rounds itself shows
   // the desktop rather than a square page backing bleeding out behind it. Safe
   // for the other control panel screens because each paints its own opaque
-  // background (ControlPanel's root is `bg-background`); only the compact
+  // background (ControlPanel's root is `bg-surface-primary`); only the compact
   // onboarding steps clear body/#root — see index.css. Not on Windows/Linux:
   // transparency is creation-time-only and this window outlives onboarding, and
   // on Windows `transparent` forces thickFrame:false (no maximize/Aero-snap)
@@ -258,14 +332,15 @@ const CONTROL_PANEL_CONFIG = {
   closable: true,
   fullscreenable: true,
   skipTaskbar: false,
+  ...(LINUX_WINDOW_ICON_PATH && { icon: LINUX_WINDOW_ICON_PATH }),
   alwaysOnTop: false,
   visibleOnAllWorkspaces: false,
   type: "normal",
 };
 
 const NOTIFICATION_WINDOW_CONFIG = {
-  width: 392,
-  height: 92,
+  width: 416,
+  height: 84,
   frame: false,
   transparent: true,
   alwaysOnTop: true,
@@ -284,6 +359,21 @@ const NOTIFICATION_WINDOW_CONFIG = {
   visibleOnAllWorkspaces: process.platform !== "win32",
   type: OVERLAY_WINDOW_TYPES.notification,
 };
+
+function fitMeetingNotificationWindow(contentHeight, workArea) {
+  const width = Math.max(1, Math.min(NOTIFICATION_WINDOW_CONFIG.width, workArea.width));
+  const height = Math.max(1, Math.min(Math.ceil(contentHeight), 512, workArea.height));
+  const marginX = Math.min(16, Math.max(0, workArea.width - width));
+  const marginY = Math.min(16, Math.max(0, workArea.height - height));
+  return {
+    x: workArea.x + workArea.width - width - marginX,
+    y: workArea.y + marginY,
+    width,
+    height,
+  };
+}
+
+const fullscreenWorkspacesApplied = new WeakSet();
 
 class WindowPositionUtil {
   static getMainWindowPosition(display, customSize = null, position = "bottom-right") {
@@ -326,37 +416,29 @@ class WindowPositionUtil {
   }
 
   static getNotificationPosition(display) {
-    const { width, height } = NOTIFICATION_WINDOW_CONFIG;
-    const MARGIN = 16;
-    const workArea = display.workArea || display.bounds;
-    // Same negative-origin trap as getMainWindowPosition: clamp to the display,
-    // not to zero, or a monitor above the primary one puts the prompt nowhere.
-    const bounds = {
-      x: workArea.x + workArea.width - width - MARGIN,
-      y: workArea.y + MARGIN,
-      width,
-      height,
-    };
-    return { ...WindowPositionUtil.clampToWorkArea(bounds, display), width, height };
+    return fitMeetingNotificationWindow(
+      NOTIFICATION_WINDOW_CONFIG.height,
+      display.workArea || display.bounds
+    );
   }
 
-  // `level` only applies on macOS; Windows and Linux already use the strongest
-  // level their window managers honor.
+  // `level` applies on macOS and for "screen-saver" on Windows; Linux already
+  // uses the strongest level each desktop honors.
   static setupAlwaysOnTop(window, { level = "floating" } = {}) {
     if (process.platform === "darwin") {
       // macOS: Use panel level for proper floating behavior
       // This ensures the window stays on top across spaces and fullscreen apps
       window.setAlwaysOnTop(true, level, 1);
-      // Re-applying the collection behavior when nothing drifted makes the
-      // window server momentarily pull the window out of the active Space,
-      // which blinks the entire visible window. Enforce calls land on hot
-      // paths (assistant panel open/close, window show), so Spaces membership
-      // is only touched when it was actually lost.
-      if (!window.isVisibleOnAllWorkspaces()) {
+      // BrowserWindow({ visibleOnAllWorkspaces: true }) sets CanJoinAllSpaces
+      // without FullScreenAuxiliary, while isVisibleOnAllWorkspaces() still
+      // returns true. Apply visibleOnFullScreen once per window, then only
+      // re-apply if Spaces membership is lost so hot resizes don't blink.
+      if (!fullscreenWorkspacesApplied.has(window) || !window.isVisibleOnAllWorkspaces()) {
         window.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
           skipTransformProcessType: true, // Keep Dock/Command-Tab behaviour
         });
+        fullscreenWorkspacesApplied.add(window);
       }
       if (window.isFullScreenable()) {
         window.setFullScreenable(false);
@@ -366,7 +448,7 @@ class WindowPositionUtil {
         window.setAlwaysOnTop(true, level, 1);
       }
     } else if (process.platform === "win32") {
-      window.setAlwaysOnTop(true, "pop-up-menu");
+      window.setAlwaysOnTop(true, level === "screen-saver" ? "screen-saver" : "pop-up-menu");
     } else if (usesGnomeOverlayPolicy(linuxSession)) {
       window.setAlwaysOnTop(true, "floating");
     } else {
@@ -377,6 +459,9 @@ class WindowPositionUtil {
 }
 
 module.exports = {
+  fitMeetingNotificationWindow,
+  AGENT_WINDOW_CONFIG,
+  ANNOTATE_WINDOW_CONFIG,
   MAIN_WINDOW_CONFIG,
   CONTROL_PANEL_CONFIG,
   ONBOARDING_WINDOW_SIZES,

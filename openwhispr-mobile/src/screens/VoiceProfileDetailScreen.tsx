@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { GroupedList } from '@/components/notes/GroupedList';
 import { SectionHeader } from '@/components/notes/SectionHeader';
 import { SpeakerAvatar } from '@/components/notes/SpeakerAvatar';
 import { useNotesStore } from '@/store/useNotesStore';
 import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 
 const formatDate = (value: string | null): string => {
@@ -37,6 +38,7 @@ function FieldRow({
   onBlur: () => void;
   testID?: string;
 }) {
+  const { palette } = useThemePalette();
   return (
     <View className="min-h-[50px] flex-row items-center px-4">
       <Text className="w-[84px] text-[16px] text-secondaryLabel">{label}</Text>
@@ -46,7 +48,7 @@ function FieldRow({
         onBlur={onBlur}
         onSubmitEditing={onBlur}
         placeholder={placeholder}
-        placeholderTextColor={iosColor('tertiaryLabel')}
+        placeholderTextColor={palette.textTertiary}
         keyboardType={keyboardType}
         autoCapitalize={autoCapitalize}
         autoCorrect={false}
@@ -148,7 +150,7 @@ export default function VoiceProfileDetailScreen() {
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 40 }]}
       >
         <View className="items-center gap-2.5 pb-1 pt-2">
           <SpeakerAvatar name={profile.displayName} isOwner={isOwner} size={76} />

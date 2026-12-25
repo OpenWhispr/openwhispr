@@ -9,6 +9,7 @@ const { PassThrough } = require("stream");
 function createElectronMock(response) {
   return {
     app: { isReady: () => false },
+    session: { fromPartition: () => ({}) },
     net: {
       request() {
         const request = new EventEmitter();
@@ -26,7 +27,11 @@ function loadWithNetFetch(fetchImpl) {
   const downloadUtilsPath = require.resolve("../../src/helpers/downloadUtils.js");
   const originalElectronCache = require.cache[electronPath];
   require.cache[electronPath] = {
-    exports: { app: { isReady: () => false }, net: { fetch: fetchImpl } },
+    exports: {
+      app: { isReady: () => false },
+      net: { fetch: fetchImpl },
+      session: { fromPartition: () => ({ fetch: fetchImpl }) },
+    },
   };
   delete require.cache[downloadUtilsPath];
   return {
@@ -92,6 +97,45 @@ test("fetchJson forwards caller init and keeps the User-Agent alongside caller h
     "User-Agent": "OpenWhispr/1.0",
     Accept: "application/vnd.github+json",
   });
+});
+
+test("createDownloadSignal exposes a native AbortSignal that stays wired after onAbort changes", (t) => {
+  const { downloadUtils, restore } = loadWithNetFetch(async () => Response.json({}));
+  t.after(restore);
+
+  const { signal, abort } = downloadUtils.createDownloadSignal();
+  assert.ok(signal.nativeSignal instanceof AbortSignal);
+  assert.equal(signal.aborted, false);
+  assert.equal(signal.nativeSignal.aborted, false);
+
+  let nativeAbortCount = 0;
+  signal.nativeSignal.addEventListener("abort", () => {
+    nativeAbortCount++;
+  });
+
+  // downloadFile assigns and clears signal.onAbort per attempt; nativeSignal must stay linked.
+  let overwrittenCalled = false;
+  signal.onAbort = () => {
+    overwrittenCalled = true;
+  };
+  signal.onAbort = null;
+
+  let activeOnAbortCalled = false;
+  signal.onAbort = () => {
+    activeOnAbortCalled = true;
+  };
+
+  abort();
+
+  assert.equal(signal.aborted, true);
+  assert.equal(signal.nativeSignal.aborted, true);
+  assert.equal(nativeAbortCount, 1);
+  assert.equal(overwrittenCalled, false);
+  assert.equal(activeOnAbortCalled, true);
+
+  // Subsequent abort() calls remain idempotent for nativeSignal.
+  abort();
+  assert.equal(nativeAbortCount, 1);
 });
 
 test("downloadFile waits for a cancelled write stream to close before removing its temp file", async () => {

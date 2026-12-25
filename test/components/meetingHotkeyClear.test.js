@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const ts = require("typescript");
 
 // Exercise the actual Settings callback without loading unrelated settings panels.
-const filename = path.join(__dirname, "../../src/components/SettingsPage.tsx");
+const filename = path.join(__dirname, "../../src/components/settings/HotkeysSection.tsx");
 const source = ts.createSourceFile(
   filename,
   fs.readFileSync(filename, "utf8"),

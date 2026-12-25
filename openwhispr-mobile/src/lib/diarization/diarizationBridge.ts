@@ -13,8 +13,8 @@ const CENTISECONDS_TO_MS = 10;
 const SECONDS_TO_MS = 1000;
 
 /**
- * whisper.rn segments (t0/t1 in CENTISECONDS) -> M1 Word[] (ms). Trims token text and
- * drops empty/whitespace-only tokens (mergeSegments joins with single spaces, no trim).
+ * whisper.rn segments (t0/t1 in CENTISECONDS) -> M1 Word[] (ms), dropping empty tokens. A token
+ * the engine marked as continuing a word keeps that mark, so it joins the word without a space.
  */
 export const whisperSegmentsToWords = (segments: WhisperSegment[]): Word[] =>
   segments
@@ -22,6 +22,7 @@ export const whisperSegmentsToWords = (segments: WhisperSegment[]): Word[] =>
       text: seg.text.trim(),
       startMs: Math.round(seg.t0 * CENTISECONDS_TO_MS),
       endMs: Math.round(seg.t1 * CENTISECONDS_TO_MS),
+      ...(seg.startsWord === false ? { startsWord: false } : {}),
     }))
     .filter((word) => word.text.length > 0);
 

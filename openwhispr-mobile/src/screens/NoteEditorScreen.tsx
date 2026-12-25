@@ -7,23 +7,33 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  AccessibilityInfo,
   Alert,
+  findNodeHandle,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { isMicPermissionError, showMicPermissionAlert } from '@/lib/permissions';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
+import { usePreventRemove } from 'expo-router/react-navigation';
+import { useLiveMeetingNoteId, useMeetingOpen } from '@/components/notes/liveMeetingNote';
+import { isMeetingBarShown, meetingBarStackOffset } from '@/components/notes/meetingBarLayout';
+import { isCaptureLeaseHeld } from '@/lib/captureLease';
+import { MEETING_RECORDING_REFUSAL } from '@/lib/meetingRecordingRefusal';
 import { useNotesStore } from '@/store/useNotesStore';
 import { useActionsStore } from '@/store/useActionsStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useHandoffStore } from '@/store/useHandoffStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { extractCorrections } from '@/lib/correctionLearner';
+import { buildDictationHintTiers, buildEffectiveDictionaryWords } from '@/lib/dictationHints';
 import { useActionProcessing } from '@/hooks/useActionProcessing';
 import { useAudioRecording } from '@/hooks/useAudioRecording';
+import { useChatSendGate } from '@/hooks/useChatSendGate';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { useUsageLimitRecovery } from '@/hooks/useUsageLimitRecovery';
 import { EditableMarkdown } from '@/components/notes/EditableMarkdown';
@@ -34,6 +44,7 @@ import {
   resolveNoteBodyView,
   type NoteBodyView,
 } from '@/lib/notes/noteBodyTabs';
+import { parseSummaryStatus } from '@/lib/notes/summaryStatus';
 import { NoteShareSheet } from '@/components/notes/NoteShareSheet';
 import { NoteActionsMenu } from '@/components/notes/NoteActionsMenu';
 import { ConflictBanner } from '@/components/notes/ConflictBanner';
@@ -43,13 +54,13 @@ import { shouldOfferVoiceSetup, voiceSetupCandidates } from '@/lib/notes/voiceSe
 import { SpeakerProfileOwnerAlreadyExistsError } from '@/data/local/notesRepository';
 import { VOICE_ALREADY_TAUGHT_ALERT } from '@/lib/voiceEnrollmentMessages';
 import { NoteChatSheet } from '@/components/notes/NoteChatSheet';
-import { isDictationAgentEnabled } from '@/lib/dictationAgent';
 import { SpeakerTranscript } from '@/components/notes/SpeakerTranscript';
 import { TranscriptSheet } from '@/components/notes/TranscriptSheet';
 import { NoteMetaRow } from '@/components/notes/NoteMetaRow';
 import { AttendeesSheet } from '@/components/notes/AttendeesSheet';
 import { MoveToFolderSheet } from '@/components/notes/MoveToFolderSheet';
 import { useMoveNote } from '@/hooks/useMoveNote';
+import { foldersInPrivateWorkspace, privateWorkspaceOf } from '@/lib/privateWorkspaces';
 import {
   formatAttendeeChipLabel,
   formatNoteMetaDate,
@@ -64,12 +75,15 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { Glass } from '@/components/ui/Glass';
 import { GlassBackButton } from '@/components/ui/GlassBackButton';
+import { TAB_BAR_CLEARANCE } from '@/components/ui/tabBarClearance';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
 import { buildNoteShareContent, exportNote } from '@/lib/noteExport';
 import { AppFont } from '@/lib/fonts';
 import { makeContentHash, safeHaptics } from '@/lib/utils';
 import { isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
 import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import {
   cloudModeRequiresAccount,
   handleAccountRequiredError,
@@ -77,24 +91,51 @@ import {
   showAccountRequiredAlert,
 } from '@/lib/accountAccess';
 import { promptLocalModelFallback } from '@/lib/privateMode';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import {
   getLocalReasoningReadiness,
   getLocalReasoningUnavailableMessage,
   isLocalContextLimitError,
   isLocalReasoningRequired,
+  LocalReasoningError,
   shouldUseLocalReasoning,
 } from '@/lib/localReasoning';
+import { ChatEmptyAnswerError, toChatErrorMessage } from '@/lib/chat/chatErrorMessage';
 import { providerDisplayName } from '@/lib/mobileProviders';
 import { promptLocalReasoningFallback } from '@/lib/localReasoningFallback';
-import { confirmCloudOnce, confirmDestructive } from '@/lib/alerts';
+import {
+  alertConflictCopySaved,
+  alertMeetingWaitingForConnection,
+  confirmCloudOnce,
+  confirmDestructive,
+} from '@/lib/alerts';
 import { randomUUID } from '@/lib/uuid';
-import { buildMeetingNotesInput } from '@/lib/notes/meetingNotesInput';
-import { isDefaultGenerateNotesAction } from '@/lib/notes/generateNotesPrompt';
+import { buildMeetingNotesInput, transcriptHasSpeakerLabels } from '@/lib/notes/meetingNotesInput';
+import {
+  isDefaultGenerateNotesAction,
+  nothingToSummarizeHash,
+} from '@/lib/notes/generateNotesPrompt';
 import { isRegenerableNoteTitle } from '@/lib/notes/regenerableNoteTitle';
 import {
   getCalendarSpeakerLabelSuggestions,
+  getHumanParticipants,
   parseCalendarParticipants,
 } from '@/lib/calendar/meetingContext';
+import { findTodaysLinkedEvent, formatMeetingTimeRange } from '@/lib/calendar/upcomingMeetings';
+import { isTranscriptionInProgress } from '@/lib/diarization/transcriptionStatus';
+import { canRecordIntoMeetingNote } from '@/lib/notes/meetingNote';
+import { calendarRepository } from '@/data/calendarRepository';
+import { MeetingNoteHeader } from '@/components/notes/MeetingNoteHeader';
+import { RecordMeetingCapsule } from '@/components/notes/RecordMeetingCapsule';
+import { RecordingCapsule } from '@/components/ui/RecordingCapsule';
+import { useElapsedSeconds } from '@/hooks/useElapsedSeconds';
+import { useMeetingRecorderHealth } from '@/hooks/useMeetingRecorderHealth';
+import {
+  PARTIAL_DICTATION_TITLE,
+  captureCoverage,
+  partialDictationMessage,
+  spokenDuration,
+} from '@/lib/notes/meetingCapture';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import type { Note } from '@/data/types';
@@ -105,14 +146,33 @@ import {
   formatTranscriptForExport,
   getSpeakerDisplayName,
   groupTranscriptSegments,
+  groupTranscriptSegmentsForDisplay,
   type TranscriptBlock,
 } from '@/lib/diarization/transcriptDisplay';
+import { readableColumn } from '@/components/ui/readableColumn';
+import { useReadableInset } from '@/components/ui/horizontalSafeArea';
 
 const NOTE_EDITOR_BOTTOM_PADDING = 180;
 const NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING = 8;
+const NOTE_EDITOR_KEYBOARD_RECORDING_BOTTOM_PADDING = 148;
+const LONG_NOTE_DICTATION_NUDGE_SECONDS = 3 * 60;
 
 export const isAudioTranscriptNote = (note: Note | null | undefined): boolean =>
   note?.diarizationEnabled === 1 || note?.noteType === 'meeting' || note?.noteType === 'upload';
+
+function OpenMeetingButton({ onPress }: { onPress: () => void }): React.JSX.Element {
+  return (
+    <Pressable
+      testID="open-meeting-button"
+      accessibilityRole="button"
+      onPress={onPress}
+      hitSlop={8}
+      className="rounded-full border border-brand-border bg-brand-surface px-3 py-1.5"
+    >
+      <Text className="text-[13px] font-medium text-brand-text">Open meeting</Text>
+    </Pressable>
+  );
+}
 
 const transcriptStatusText = (status: string): string => {
   switch (status) {
@@ -127,24 +187,62 @@ const transcriptStatusText = (status: string): string => {
   }
 };
 
-export default function NoteEditorScreen() {
+/** Where the editor sits: the screens it opens are pushed onto the same tab's stack. */
+export interface NoteEditorStack {
+  /** Where Back goes when there is nothing to go back to. */
+  root: Href;
+  /** The prefix of the stack's actions and voice-enrollment routes. */
+  routePrefix: string;
+}
+
+const NOTES_EDITOR_STACK: NoteEditorStack = {
+  root: '/(tabs)/(notes)',
+  routePrefix: '/(tabs)/(notes)',
+};
+
+export default function NoteEditorScreen({
+  stack = NOTES_EDITOR_STACK,
+}: {
+  stack?: NoteEditorStack;
+}): React.JSX.Element {
   const { id } = useLocalSearchParams<{ id: string }>();
   const noteId = parseInt(id ?? '', 10);
   const router = useRouter();
+  const liveMeetingNoteId = useLiveMeetingNoteId();
+  const meetingOpen = useMeetingOpen();
+  const handoffActive = useHandoffStore((s) => s.isActive);
+  const signedInForMeetingBar = useAuthStore((s) => s.user != null || s.isGuest);
+  const meetingBarShown = isMeetingBarShown({
+    meetingOpen,
+    signedIn: signedInForMeetingBar,
+    handoffActive,
+    onMeetingScreen: false,
+  });
 
-  const { notes, updateNote, deleteNote, getNoteById } = useNotesStore();
+  const { palette } = useThemePalette();
+  const notes = useNotesStore((s) => s.notes);
+  const updateNote = useNotesStore((s) => s.updateNote);
+  const deleteNote = useNotesStore((s) => s.deleteNote);
+  const getNoteById = useNotesStore((s) => s.getNoteById);
   const transcriptRevision = useNotesStore((s) => s.transcriptRevision);
   const getNoteSegments = useNotesStore((s) => s.getNoteSegments);
   const getNoteSpeakers = useNotesStore((s) => s.getNoteSpeakers);
   const retryMeetingTranscription = useNotesStore((s) => s.retryMeetingTranscription);
+  const retryMeetingSummary = useNotesStore((s) => s.retryMeetingSummary);
+  const isMeetingAwaitingConnection = useNotesStore((s) => s.isMeetingAwaitingConnection);
   const renameSpeaker = useNotesStore((s) => s.renameSpeaker);
   const mergeSpeakers = useNotesStore((s) => s.mergeSpeakers);
   const confirmSpeakerSuggestion = useNotesStore((s) => s.confirmSpeakerSuggestion);
   const rejectSpeakerSuggestion = useNotesStore((s) => s.rejectSpeakerSuggestion);
   const getConflictedNote = useNotesStore((s) => s.getConflictedNote);
   const resolveConflictKeepMine = useNotesStore((s) => s.resolveConflictKeepMine);
+  const resolveConflictKeepBoth = useNotesStore((s) => s.resolveConflictKeepBoth);
+  const parkDraftConflict = useNotesStore((s) => s.parkDraftConflict);
   const resolveConflictUseServer = useNotesStore((s) => s.resolveConflictUseServer);
   const privateFolders = useNotesStore((s) => s.folders);
+  const getAllPrivateFolders = useNotesStore((s) => s.getAllPrivateFolders);
+  const defaultPrivateWorkspaceId = useNotesStore((s) => s.defaultPrivateWorkspaceId);
+  const privateWorkspaces = useNotesStore((s) => s.privateWorkspaces);
   const spaceFolders = useNotesStore((s) => s.spaceFolders);
   const spaces = useNotesStore((s) => s.spaces);
   const getSpaceFolders = useNotesStore((s) => s.getSpaceFolders);
@@ -175,14 +273,8 @@ export default function NoteEditorScreen() {
   const autoLearnEnabled = useConfigStore((s) => s.config?.autoLearnCorrections ?? true);
   const notesMode = useConfigStore((s) => s.config?.inference?.notes?.mode);
   const notesProviderId = useConfigStore((s) => s.config?.inference?.notes?.providerId);
-  const chatMode = useConfigStore((s) => s.config?.inference?.agent?.mode);
-  // Note chat shares the Chat & Voice Assistant switch with the voice assistant.
-  const chatEnabled = useConfigStore((s) => (s.config ? isDictationAgentEnabled(s.config) : true));
+  const { chatEnabled, gate: gateChatSend } = useChatSendGate();
   const providerNotes = notesMode === 'providers';
-  // Only an unset or OpenWhispr chat route reaches Cloud, so only it needs an account and the paywall.
-  const cloudChat = chatMode !== 'providers' && chatMode !== 'local';
-  const dictionaryEntries = useDictionaryStore((s) => s.entries);
-  const dictionaryWords = useMemo(() => dictionaryEntries.map((e) => e.word), [dictionaryEntries]);
   const addLearnedWords = useDictionaryStore((s) => s.addLearnedWords);
 
   const actions = useActionsStore((s) => s.actions);
@@ -218,8 +310,15 @@ export default function NoteEditorScreen() {
   const [chatLastQuestion, setChatLastQuestion] = useState('');
   const [isChatProcessing, setIsChatProcessing] = useState(false);
   const [isRetryingTranscript, setIsRetryingTranscript] = useState(false);
+  // What a failed meeting's mark said, for the read it answers.
+  const [awaitingConnectionRead, setAwaitingConnectionRead] = useState<{
+    key: string;
+    waiting: boolean;
+  } | null>(null);
+  const [awaitingConnectionCheck, setAwaitingConnectionCheck] = useState(0);
   const keyboardHeight = useKeyboardHeight();
   const insets = useSafeAreaInsets();
+  const columnInset = useReadableInset();
 
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -237,8 +336,6 @@ export default function NoteEditorScreen() {
   const learnedBaselineRef = useRef(note?.content ?? '');
   const autoLearnEnabledRef = useRef(autoLearnEnabled);
   autoLearnEnabledRef.current = autoLearnEnabled;
-  const dictionaryWordsRef = useRef(dictionaryWords);
-  dictionaryWordsRef.current = dictionaryWords;
   const chatAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -306,11 +403,39 @@ export default function NoteEditorScreen() {
       originalContentRef.current = note.content;
       learnedBaselineRef.current = note.content;
     }
+    // A pull replaced text you have changed and not saved. Saving the draft now would overwrite
+    // that edit unseen, so both are kept and the banner asks which to use.
+    const titleDraft = titleRef.current !== originalTitleRef.current;
+    const contentDraft = contentRef.current !== originalContentRef.current;
+    const titleOverwritten =
+      titleDraft && note.title !== originalTitleRef.current && note.title !== titleRef.current;
+    const contentOverwritten =
+      contentDraft &&
+      note.content !== originalContentRef.current &&
+      note.content !== contentRef.current;
+    if (
+      (titleOverwritten || contentOverwritten) &&
+      parkDraftConflict(note.id, {
+        ...(titleDraft ? { title: titleRef.current } : {}),
+        ...(contentDraft ? { content: contentRef.current } : {}),
+      })
+    ) {
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+      originalTitleRef.current = titleRef.current;
+      originalContentRef.current = contentRef.current;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.title, note?.content]);
 
   const isAudioTranscript = isAudioTranscriptNote(note);
   const transcriptStatus = note?.transcriptionStatus ?? 'idle';
+  // Only the note the live session is recording has a meeting to go back to; a note stuck in
+  // "recording" after a crash is waiting for recovery and keeps the plain wording.
+  const isLiveMeetingNote = transcriptStatus === 'recording' && liveMeetingNoteId === noteId;
+  const openMeeting = useCallback((): void => {
+    router.push('/(tabs)/(notes)/meeting-record' as Href);
+  }, [router]);
   // transcriptRevision is an intentional cache-bust dep: it bumps on local speaker/segment writes
   // (which don't change note identity) to force these reads to re-run.
   const transcriptSegments = useMemo(
@@ -327,6 +452,12 @@ export default function NoteEditorScreen() {
     () => groupTranscriptSegments(transcriptSegments, speakers),
     [speakers, transcriptSegments],
   );
+  // What is on screen breaks a long stretch by one speaker up. Exports, prompts and the hash a
+  // summary is checked against read `transcriptBlocks`, whose text older builds produced too.
+  const displayBlocks = useMemo(
+    () => groupTranscriptSegmentsForDisplay(transcriptSegments, speakers),
+    [speakers, transcriptSegments],
+  );
   const [voiceSetupVisible, setVoiceSetupVisible] = useState(false);
   const readScriptAfterSheetRef = useRef(false);
   const voiceCandidates = useMemo(
@@ -340,8 +471,7 @@ export default function NoteEditorScreen() {
     [meetingSpeakerEmbeddings, note, speakers, transcriptSegments, voiceProfiles],
   );
   const showVoiceSetupBanner = shouldOfferVoiceSetup({
-    isOnDeviceMeeting:
-      note?.noteType === 'meeting' && isManagedMeetingAudioUri(note.id, note.sourceFile),
+    hasSpeakerLabels: note?.noteType === 'meeting' && note.diarizationEnabled === 1,
     transcriptStatus,
     hasOwnerProfile: voiceProfiles.some((profile) => profile.isOwner === 1),
     dismissed: voiceSetupDismissed,
@@ -372,18 +502,52 @@ export default function NoteEditorScreen() {
   // and its notes must never be moved into private folders.
   const isSpaceUnknown = note?.spaceId != null && !noteSpace;
   const scopeSpaceId = noteSpace?.kind === 'team' ? noteSpace.id : null;
+  // A personal note opened from search may sit in another workspace's Private than the one on
+  // screen: it is offered its own Private's folders, and the others only as explicit moves.
+  const notePrivate = useMemo(() => {
+    if (scopeSpaceId != null || isSpaceUnknown) return null;
+    const all = getAllPrivateFolders();
+    const folder = all.find((f) => f.id === note?.folderId);
+    const placed = folder
+      ? privateWorkspaceOf(folder, defaultPrivateWorkspaceId)
+      : (note?.privateWorkspaceId ?? defaultPrivateWorkspaceId);
+    const listed = privateWorkspaces.map((w) => w.id);
+    // A workspace the account left shows under the default's Private, so its notes move from
+    // there too: a folder created in the lost workspace would be refused.
+    const workspaceId = placed && !listed.includes(placed) ? defaultPrivateWorkspaceId : placed;
+    return {
+      workspaceId,
+      folders: foldersInPrivateWorkspace(all, workspaceId, defaultPrivateWorkspaceId, listed),
+    };
+    // getAllPrivateFolders reads the repository; privateFolders stands in as the reload signal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    defaultPrivateWorkspaceId,
+    getAllPrivateFolders,
+    isSpaceUnknown,
+    note?.folderId,
+    note?.privateWorkspaceId,
+    privateFolders,
+    privateWorkspaces,
+    scopeSpaceId,
+  ]);
   const targetFolders = useMemo(
     () =>
-      isSpaceUnknown ? [] : scopeSpaceId != null ? getSpaceFolders(scopeSpaceId) : privateFolders,
+      isSpaceUnknown
+        ? []
+        : scopeSpaceId != null
+          ? getSpaceFolders(scopeSpaceId)
+          : (notePrivate?.folders ?? privateFolders),
     // getSpaceFolders reads the repository, so the store's folder lists stand in as the signal to
     // re-read: every folder reload (create, rename, move, sync) replaces them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [getSpaceFolders, isSpaceUnknown, privateFolders, scopeSpaceId, spaceFolders],
+    [getSpaceFolders, isSpaceUnknown, notePrivate, privateFolders, scopeSpaceId, spaceFolders],
   );
   const folderName = targetFolders.find((folder) => folder.id === note?.folderId)?.name ?? null;
   const move = useMoveNote({
     scopeSpaceId,
     targetFolders,
+    ...(notePrivate ? { privateWorkspaceId: notePrivate.workspaceId } : {}),
     excludeFolderId: note?.folderId ?? null,
   });
   const closeMove = move.close;
@@ -402,15 +566,44 @@ export default function NoteEditorScreen() {
     [calendarParticipants, note?.ownerUserId, user?.email, user?.id],
   );
   const attendeeLabel = formatAttendeeChipLabel(attendees);
+  // A meeting note made from Coming up, not recorded yet: it shows when the meeting is, who's
+  // invited, and a capsule to record it. Only this app's calendar link counts: a note desktop
+  // linked to an event (a notes-only join, a manual start) keeps the usual editor and dictation.
+  const isUnrecordedMeeting =
+    note != null &&
+    canRecordIntoMeetingNote(
+      note,
+      user?.id,
+      note.spaceId == null || noteSpace?.kind === 'private',
+      hasTranscriptSegments,
+    );
+  const calendarOwnerId = calendarOwnerUserId(user);
+  const linkedEvent = useMemo(() => {
+    if (!isUnrecordedMeeting || !calendarOwnerId) return null;
+    try {
+      return findTodaysLinkedEvent(
+        note?.calendarEventId ?? null,
+        calendarRepository.getAccounts(),
+        calendarRepository,
+      );
+    } catch {
+      return null;
+    }
+  }, [calendarOwnerId, isUnrecordedMeeting, note?.calendarEventId]);
+  const meetingAttendeeChips = useMemo(() => getHumanParticipants(attendees), [attendees]);
+  const recordMeeting = useCallback((): void => {
+    router.push(`/(tabs)/(notes)/meeting-record?noteId=${noteId}` as Href);
+  }, [noteId, router]);
+  const hasSpeakerLabels = transcriptHasSpeakerLabels(transcriptSegments);
   const meetingNotesContext = useMemo(
     () =>
       note?.calendarEventId
         ? {
             eventTitle: title,
-            participants: calendarParticipants,
+            participants: hasSpeakerLabels ? calendarParticipants : [],
           }
         : undefined,
-    [calendarParticipants, note?.calendarEventId, title],
+    [calendarParticipants, hasSpeakerLabels, note?.calendarEventId, title],
   );
   const actionInputText = usesSegmentTranscript
     ? buildMeetingNotesInput({ rawNotes: content, transcript: transcriptText })
@@ -439,8 +632,11 @@ export default function NoteEditorScreen() {
   const lastEnhancementInputHashRef = useRef('');
   const usesSegmentTranscriptRef = useRef(usesSegmentTranscript);
   usesSegmentTranscriptRef.current = usesSegmentTranscript;
-  // Desktop stores an uploaded file's flat transcript as the note body.
-  const contentIsTranscript = note?.noteType === 'upload';
+  const hasSpeakerLabelsRef = useRef(hasSpeakerLabels);
+  hasSpeakerLabelsRef.current = hasSpeakerLabels;
+  // Desktop used to store an uploaded file's flat transcript as the note body. It now
+  // stores it as the transcript, leaving the body for the user's own notes.
+  const contentIsTranscript = note?.noteType === 'upload' && !hasTranscriptSegments;
   // Notes typed beside a recording, never the transcript itself.
   const hasTypedMeetingNotes = isAudioTranscript && !contentIsTranscript;
   const activeSpeaker =
@@ -456,9 +652,7 @@ export default function NoteEditorScreen() {
       (suggestion) => suggestion.label.trim().toLowerCase() !== currentName,
     );
   }, [activeSpeakerName, calendarParticipants]);
-  const isTranscriptInProgress = ['recording', 'transcribing', 'diarizing'].includes(
-    transcriptStatus,
-  );
+  const isTranscriptInProgress = isTranscriptionInProgress(transcriptStatus);
   const shouldShowTranscriptStatus =
     isAudioTranscript && !hasTranscriptSegments && isTranscriptInProgress;
   const shouldShowTranscriptFailed =
@@ -469,19 +663,62 @@ export default function NoteEditorScreen() {
   const shouldRenderPlainEditorRef = useRef(shouldRenderPlainEditor);
   shouldRenderPlainEditorRef.current = shouldRenderPlainEditor;
   const transcriptPending = shouldShowTranscriptStatus || shouldShowTranscriptFailed;
+  // A failed meeting may only be waiting for the connection. Until its mark is read this is
+  // null, so neither Retry nor the wait flashes up first.
+  const awaitingConnectionKey = shouldShowTranscriptFailed
+    ? `${noteId}:${note?.sourceFile ?? ''}:${awaitingConnectionCheck}`
+    : null;
+  const awaitingConnection =
+    awaitingConnectionKey == null
+      ? false
+      : awaitingConnectionRead?.key === awaitingConnectionKey
+        ? awaitingConnectionRead.waiting
+        : null;
+  useEffect(() => {
+    // Read again each time the note fails: an upload tried meanwhile changes the answer.
+    if (awaitingConnectionKey == null) {
+      setAwaitingConnectionRead(null);
+      return;
+    }
+    let cancelled = false;
+    const settle = (waiting: boolean): void => {
+      if (!cancelled) setAwaitingConnectionRead({ key: awaitingConnectionKey, waiting });
+    };
+    isMeetingAwaitingConnection(noteId).then(settle, () => settle(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [awaitingConnectionKey, isMeetingAwaitingConnection, noteId]);
   const hasEnhanced = !!note?.enhancedContent;
   // An open editor keeps its tab, so clearing the notes to rewrite them doesn't close it.
   const hasEnhancedTab = hasEnhanced || enhancedEditing;
+  // The summary pass only starts once the transcript is done, so its status shows only then.
+  const summaryStatus =
+    !hasEnhancedTab && transcriptStatus === 'done' ? parseSummaryStatus(note?.summaryStatus) : null;
+  const summaryPending = summaryStatus != null;
   const bodyTabInput = useMemo(
     () => ({
+      isUpload: note?.noteType === 'upload',
       usesSegmentTranscript,
       transcriptPending,
       contentIsTranscript,
       hasEnhanced: hasEnhancedTab,
+      summaryPending,
     }),
-    [contentIsTranscript, hasEnhancedTab, transcriptPending, usesSegmentTranscript],
+    [
+      contentIsTranscript,
+      hasEnhancedTab,
+      note?.noteType,
+      summaryPending,
+      transcriptPending,
+      usesSegmentTranscript,
+    ],
   );
-  const requiresCloudConfirmation = note?.isPrivate === 1 || activeMode === 'private';
+  // A private note asks before any AI leaves this iPhone. Local Mode asks too for note chat; note
+  // formatting follows its own selection there.
+  const formattingRequiresCloudConfirmation = note?.isPrivate === 1;
+  const chatRequiresCloudConfirmation =
+    formattingRequiresCloudConfirmation || activeMode === 'private';
 
   const handleKeepMine = useCallback(() => {
     safeHaptics('selection');
@@ -512,8 +749,8 @@ export default function NoteEditorScreen() {
   );
 
   const openVoiceScript = useCallback(() => {
-    router.push(`/(tabs)/(notes)/voice-enrollment?owner=1&noteId=${noteId}`);
-  }, [noteId, router]);
+    router.push(`${stack.routePrefix}/voice-enrollment?owner=1&noteId=${noteId}`);
+  }, [noteId, router, stack.routePrefix]);
 
   // iOS drops a push made while a page sheet is still sliding away, so it waits for the
   // sheet's onDismiss; Android's Modal has no onDismiss.
@@ -539,7 +776,8 @@ export default function NoteEditorScreen() {
       if (!autoLearnEnabledRef.current) return;
       const baseline = learnedBaselineRef.current;
       if (baseline === newContent) return;
-      const corrections = extractCorrections(baseline, newContent, dictionaryWordsRef.current);
+      // Shared words count as known, so a team word is never learned into Personal.
+      const corrections = extractCorrections(baseline, newContent, buildEffectiveDictionaryWords());
       if (corrections.length > 0) {
         addLearnedWords(corrections);
       }
@@ -554,6 +792,30 @@ export default function NoteEditorScreen() {
     const titleChanged = titleRef.current !== originalTitleRef.current;
     const contentChanged = contentRef.current !== originalContentRef.current;
     if (!titleChanged && !contentChanged) return;
+    // A sync pull can write a remote edit to SQLite before its store reload reaches this screen.
+    // Check the live row so flushing an unsaved draft parks a conflict instead of overwriting it.
+    const current = getNoteById(noteId);
+    const remoteTitleChanged =
+      titleChanged &&
+      current != null &&
+      current.title !== originalTitleRef.current &&
+      current.title !== titleRef.current;
+    const remoteContentChanged =
+      contentChanged &&
+      current != null &&
+      current.content !== originalContentRef.current &&
+      current.content !== contentRef.current;
+    if (
+      (remoteTitleChanged || remoteContentChanged) &&
+      parkDraftConflict(noteId, {
+        ...(titleChanged ? { title: titleRef.current } : {}),
+        ...(contentChanged ? { content: contentRef.current } : {}),
+      })
+    ) {
+      originalTitleRef.current = titleRef.current;
+      if (contentChanged) originalContentRef.current = contentRef.current;
+      return;
+    }
     updateNote(noteId, {
       ...(titleChanged ? { title: titleRef.current } : {}),
       ...(contentChanged ? { content: contentRef.current } : {}),
@@ -565,7 +827,7 @@ export default function NoteEditorScreen() {
       // transcript aren't transcription corrections.
       if (shouldRenderPlainEditorRef.current) maybeLearnCorrections(contentRef.current);
     }
-  }, [noteId, updateNote, maybeLearnCorrections]);
+  }, [noteId, getNoteById, parkDraftConflict, updateNote, maybeLearnCorrections]);
 
   const debouncedSave = useCallback((): void => {
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
@@ -613,33 +875,53 @@ export default function NoteEditorScreen() {
     [flushEnhancedSave],
   );
 
+  const adoptServerCopy = useCallback(
+    (resolve: () => void) => {
+      safeHaptics('selection');
+      // Unsaved local edits would land on top of the server copy the user just chose.
+      discardEnhancedSave();
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+      setEnhancedEditorRevision((revision) => revision + 1);
+      resolve();
+      // The editor's title/content state is a local draft, not derived straight from `note` on
+      // every render — refresh it explicitly now that the repository holds the server's copy.
+      const refreshed = getNoteById(noteId);
+      if (refreshed) {
+        setTitle(refreshed.title);
+        setContent(refreshed.content);
+        titleRef.current = refreshed.title;
+        contentRef.current = refreshed.content;
+        const end = refreshed.content.length;
+        setSelection({ start: end, end });
+        originalTitleRef.current = refreshed.title;
+        originalContentRef.current = refreshed.content;
+        learnedBaselineRef.current = refreshed.content;
+        setViewMode(
+          defaultNoteBodyView({
+            isAudioTranscript: isAudioTranscriptNote(refreshed),
+            hasEnhanced: !!refreshed.enhancedContent,
+          }),
+        );
+      }
+    },
+    [discardEnhancedSave, noteId, getNoteById],
+  );
+
   const handleUseServerCopy = useCallback(() => {
-    safeHaptics('selection');
-    // Unsaved local edits would land on top of the server copy the user just chose.
-    discardEnhancedSave();
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    saveTimeoutRef.current = null;
-    setEnhancedEditorRevision((revision) => revision + 1);
-    resolveConflictUseServer(noteId);
-    // The editor's title/content state is a local draft, not derived straight from `note` on
-    // every render — refresh it explicitly now that the repository holds the server's copy.
-    const refreshed = getNoteById(noteId);
-    if (refreshed) {
-      setTitle(refreshed.title);
-      setContent(refreshed.content);
-      const end = refreshed.content.length;
-      setSelection({ start: end, end });
-      originalTitleRef.current = refreshed.title;
-      originalContentRef.current = refreshed.content;
-      learnedBaselineRef.current = refreshed.content;
-      setViewMode(
-        defaultNoteBodyView({
-          isAudioTranscript: isAudioTranscriptNote(refreshed),
-          hasEnhanced: !!refreshed.enhancedContent,
-        }),
-      );
-    }
-  }, [discardEnhancedSave, noteId, resolveConflictUseServer, getNoteById]);
+    adoptServerCopy(() => resolveConflictUseServer(noteId));
+  }, [adoptServerCopy, noteId, resolveConflictUseServer]);
+
+  const handleKeepBoth = useCallback(() => {
+    // The copy is made from the saved note, so what is on screen is saved first.
+    flushDraft();
+    flushEnhancedSave();
+    let copyId: number | null = null;
+    adoptServerCopy(() => {
+      copyId = resolveConflictKeepBoth(noteId);
+    });
+    if (copyId != null) alertConflictCopySaved();
+  }, [adoptServerCopy, flushDraft, flushEnhancedSave, noteId, resolveConflictKeepBoth]);
 
   // Leaving the note flushes an unfinished edit to the generated notes; it carries its own id.
   useEffect(() => () => flushEnhancedSaveRef.current(), [noteId]);
@@ -674,6 +956,7 @@ export default function NoteEditorScreen() {
       if (generatedTitle && isRegenerableNoteTitle(titleRef.current)) {
         updates.title = generatedTitle;
         setTitle(generatedTitle);
+        titleRef.current = generatedTitle;
         originalTitleRef.current = generatedTitle;
       }
       updateNote(noteId, updates);
@@ -682,6 +965,19 @@ export default function NoteEditorScreen() {
     [noteId, updateNote],
   );
 
+  const handleNothingToSummarize = useCallback(() => {
+    // Notes the user already has are kept, and so is the hash they were written from.
+    if (!getNoteById(noteId)?.enhancedContent?.trim()) {
+      updateNote(noteId, {
+        enhancedAtContentHash: nothingToSummarizeHash(lastEnhancementInputHashRef.current),
+      });
+    }
+    Alert.alert(
+      'Nothing to summarize',
+      'This note has only greetings or filler, so no notes were written.',
+    );
+  }, [getNoteById, noteId, updateNote]);
+
   const handleEnhanceError = useCallback((message: string, error: unknown) => {
     if (handleAccountRequiredError(error, 'AI actions', { cloudOnly: true })) return;
     Alert.alert('Action failed', message);
@@ -689,11 +985,16 @@ export default function NoteEditorScreen() {
 
   const { state: processingState, runAction } = useActionProcessing({
     onSuccess: handleEnhanceSuccess,
+    onNothingToSummarize: handleNothingToSummarize,
     onError: handleEnhanceError,
   });
 
+  const pendingPartialCheckRef = useRef<{ capturedMs: number; elapsedMs: number } | null>(null);
+
   const handleDictationComplete = useCallback(
     (text: string) => {
+      const partialCheck = pendingPartialCheckRef.current;
+      pendingPartialCheckRef.current = null;
       if (usesSegmentTranscriptRef.current) return;
       const current = contentRef.current;
       const { start, end } = selectionRef.current;
@@ -713,11 +1014,18 @@ export default function NoteEditorScreen() {
       if (useProcessingModeStore.getState().activeMode === 'cloud') {
         useUsageStore.getState().load(true);
       }
+      if (partialCheck) {
+        const coverage = captureCoverage(partialCheck.capturedMs, partialCheck.elapsedMs);
+        if (coverage.isPartial) {
+          Alert.alert(PARTIAL_DICTATION_TITLE, partialDictationMessage(coverage));
+        }
+      }
     },
     [debouncedSave],
   );
 
   const handleDictationError = useCallback((error: Error) => {
+    pendingPartialCheckRef.current = null;
     if (isMicPermissionError(error)) {
       // Only redirect to Settings when iOS couldn't show its own prompt —
       // see the matching comment in HomeScreen's onError.
@@ -729,18 +1037,134 @@ export default function NoteEditorScreen() {
     Alert.alert('Dictation failed', error.message);
   }, []);
 
-  const { isRecording, isProcessing, currentText, startRecording, stopRecording } =
-    useAudioRecording({
-      onComplete: handleDictationComplete,
-      onError: handleDictationError,
-      onLocalModelMissing: promptLocalModelFallback,
-      onUsageLimitReached: handleUsageLimitReached,
-    });
+  const allowsNoteBackgroundRecording = Platform.OS === 'ios';
+  const {
+    isRecording,
+    isProcessing,
+    currentText,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+    canResumeRecording,
+    audioRecorder,
+  } = useAudioRecording({
+    allowsBackgroundRecording: allowsNoteBackgroundRecording,
+    captureLeaseOwner: 'in-app-dictation',
+    onComplete: handleDictationComplete,
+    onError: handleDictationError,
+    // A declined cloud retry keeps the recording, which the failed history row holds for a retry.
+    onLocalModelMissing: (retryWithCloud) => promptLocalModelFallback(retryWithCloud),
+    onUsageLimitReached: handleUsageLimitReached,
+    recordsDictation: true,
+  });
+
+  // Never auto-resume MediaRecorder in the background on Android without a foreground service.
+  const canResumeNoteRecording = useCallback(
+    () => allowsNoteBackgroundRecording && (canResumeRecording?.() ?? false),
+    [allowsNoteBackgroundRecording, canResumeRecording],
+  );
+  const hasHealthRecorder = audioRecorder != null;
+  const dictationHealth = useMeetingRecorderHealth(
+    audioRecorder ?? null,
+    isRecording,
+    canResumeNoteRecording,
+  );
+  const fallbackDictationSeconds = useElapsedSeconds(isRecording && !hasHealthRecorder);
+  const dictationCapturing = hasHealthRecorder ? dictationHealth.capturing : isRecording;
+  const dictationSeconds = hasHealthRecorder
+    ? Math.floor(dictationHealth.capturedMs / 1000)
+    : fallbackDictationSeconds;
+  const dictationStartedAtRef = useRef<number | null>(null);
+  const dictationCapturedMsRef = useRef(0);
+  dictationCapturedMsRef.current = dictationHealth.capturedMs;
+  const stoppingDictationRef = useRef(false);
+  const [longDictationNudgeDismissed, setLongDictationNudgeDismissed] = useState(false);
+
+  useEffect(() => {
+    if (isRecording) {
+      dictationStartedAtRef.current = Date.now();
+      pendingPartialCheckRef.current = null;
+      setLongDictationNudgeDismissed(false);
+    } else {
+      dictationStartedAtRef.current = null;
+    }
+  }, [isRecording]);
+
+  const prevDictationCapturingRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!isRecording) {
+      prevDictationCapturingRef.current = null;
+      return;
+    }
+    if (
+      prevDictationCapturingRef.current !== null &&
+      prevDictationCapturingRef.current !== dictationCapturing
+    ) {
+      AccessibilityInfo.announceForAccessibility(
+        dictationCapturing ? 'Dictation resumed' : 'Dictation paused',
+      );
+    }
+    prevDictationCapturingRef.current = dictationCapturing;
+  }, [isRecording, dictationCapturing]);
+
+  usePreventRemove(isRecording, ({ repeat }) => {
+    confirmDestructive(
+      'Discard recording?',
+      'Leaving now will stop and discard your active dictation recording.',
+      () => {
+        Promise.resolve(cancelRecording?.())
+          .catch(() => undefined)
+          .finally(() => {
+            repeat();
+          });
+      },
+      { destructiveLabel: 'Discard' },
+    );
+  });
+  // The dictation button goes away when a take starts and the stop goes away when it is being
+  // transcribed, so VoiceOver is moved to the stop and told what happens next.
+  const dictationStopRef = useRef<React.ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (!isRecording) return;
+    const timer = setTimeout(() => {
+      const node = findNodeHandle(dictationStopRef.current);
+      if (node != null) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [isRecording]);
+  const wasProcessingDictationRef = useRef(false);
+  useEffect(() => {
+    if (isProcessing) AccessibilityInfo.announceForAccessibility('Transcribing dictation');
+    else if (wasProcessingDictationRef.current) {
+      AccessibilityInfo.announceForAccessibility('Dictation finished');
+    }
+    wasProcessingDictationRef.current = isProcessing;
+  }, [isProcessing]);
 
   const handleDictate = useCallback(async () => {
+    // First, so a refused press gives no haptic and never reaches the paywall.
+    if (!isRecording && isCaptureLeaseHeld()) {
+      Alert.alert('Dictation failed', MEETING_RECORDING_REFUSAL);
+      return;
+    }
     safeHaptics('medium');
     if (isRecording) {
-      await stopRecording();
+      if (stoppingDictationRef.current) return;
+      stoppingDictationRef.current = true;
+      // Measure elapsed time at Stop — never after stopRecording(), which awaits upload/cleanup.
+      const startedAt = dictationStartedAtRef.current;
+      const elapsedMs = startedAt !== null ? Date.now() - startedAt : null;
+      const capturedMs = dictationCapturedMsRef.current;
+      pendingPartialCheckRef.current =
+        hasHealthRecorder && elapsedMs !== null ? { capturedMs, elapsedMs } : null;
+      try {
+        await stopRecording();
+      } catch {
+        pendingPartialCheckRef.current = null;
+        // Hook's onError → handleDictationError already surfaced this to the user.
+      } finally {
+        stoppingDictationRef.current = false;
+      }
       return;
     }
     if (cloudModeRequiresAccount(activeMode, user)) {
@@ -763,7 +1187,15 @@ export default function NoteEditorScreen() {
     } catch {
       // Hook's onError → handleDictationError already surfaced this to the user.
     }
-  }, [activeMode, isRecording, registerSuperwallGate, startRecording, stopRecording, user]);
+  }, [
+    activeMode,
+    hasHealthRecorder,
+    isRecording,
+    registerSuperwallGate,
+    startRecording,
+    stopRecording,
+    user,
+  ]);
 
   const handleExport = useCallback(
     (format: 'md' | 'txt'): void => {
@@ -829,16 +1261,29 @@ export default function NoteEditorScreen() {
           ? generatedMeetingInputRef.current
           : actionInputRef.current;
       lastEnhancementInputHashRef.current = makeContentHash(inputText);
+      const isMeetingTranscript = usesSegmentTranscriptRef.current && note?.noteType === 'meeting';
+      // On-device notes are written from the saved note, so the raw notes are saved first.
+      if (isMeetingTranscript) flushDraft();
       runAction(action, inputText, {
         inputKind: usesSegmentTranscriptRef.current ? 'meeting-transcript' : 'plain-note',
-        customDictionary: dictionaryWordsRef.current,
+        hasSpeakerLabels: hasSpeakerLabelsRef.current,
+        dictionaryTiers: buildDictationHintTiers(false),
+        meetingNoteId: isMeetingTranscript ? noteId : undefined,
         routing: {
           isPrivateNote: note?.isPrivate === 1,
           ...routing,
         },
       });
     },
-    [flushEnhancedSave, note?.isPrivate, processingState, runAction],
+    [
+      flushDraft,
+      flushEnhancedSave,
+      note?.isPrivate,
+      note?.noteType,
+      noteId,
+      processingState,
+      runAction,
+    ],
   );
 
   const runActionWithRouting = useCallback(
@@ -859,7 +1304,7 @@ export default function NoteEditorScreen() {
       }
 
       const localRequired = providerNotes
-        ? requiresCloudConfirmation
+        ? formattingRequiresCloudConfirmation
         : isLocalReasoningRequired(routing);
 
       if (localRequired) {
@@ -900,7 +1345,7 @@ export default function NoteEditorScreen() {
         }).catch(() => {});
       };
 
-      if (requiresCloudConfirmation) {
+      if (formattingRequiresCloudConfirmation) {
         confirmCloudOnce(
           `${action.name} sends this note to cloud AI for this request. Your note privacy and sync settings will not change.`,
           () => gateAndRun({ ...routing, allowCloudFallback: true }),
@@ -916,7 +1361,7 @@ export default function NoteEditorScreen() {
       notesProviderId,
       providerNotes,
       registerSuperwallGate,
-      requiresCloudConfirmation,
+      formattingRequiresCloudConfirmation,
       runSelectedAction,
       user,
     ],
@@ -1000,6 +1445,7 @@ export default function NoteEditorScreen() {
           response = await askAbout(sourceContext);
         }
         if (controller.signal.aborted) return;
+        if (!response.text.trim()) throw new ChatEmptyAnswerError();
         setChatMessages((current) => [
           ...current,
           {
@@ -1011,7 +1457,15 @@ export default function NoteEditorScreen() {
         ]);
       } catch (error) {
         if (controller.signal.aborted) return;
-        setChatError(error instanceof Error ? error.message : 'Chat failed');
+        // An on-device error's text comes from the native layer, so it gets the same worded copy as
+        // the Chat tab, and so does an empty answer.
+        setChatError(
+          error instanceof LocalReasoningError || error instanceof ChatEmptyAnswerError
+            ? toChatErrorMessage(error, { surface: 'noteChat' })
+            : error instanceof Error
+              ? error.message
+              : 'Chat failed',
+        );
       } finally {
         if (chatAbortRef.current === controller) {
           chatAbortRef.current = null;
@@ -1024,37 +1478,19 @@ export default function NoteEditorScreen() {
 
   const runChatWithCloudConfirmation = useCallback(
     (question: string, appendUserMessage: boolean) => {
-      if (cloudChat && requiresRealAccount(user)) {
-        showAccountRequiredAlert('AI chat', { cloudOnly: true });
-        return;
-      }
-
-      const gateAndRun = (allowRemoteContent = false) => {
-        if (!cloudChat) {
-          startChatRequest(question, appendUserMessage, allowRemoteContent).catch(() => {});
-          return;
-        }
-        registerSuperwallGate({
-          placement: SUPERWALL_PLACEMENTS.noteChatStart,
-          params: { source: 'note_chat' },
-          requiresAccount: false,
-          feature: () => {
-            startChatRequest(question, appendUserMessage, allowRemoteContent).catch(() => {});
-          },
-        }).catch(() => {});
-      };
-
-      if (requiresCloudConfirmation && chatMode !== 'local') {
-        confirmCloudOnce(
-          'Chat sends this note context to your selected AI service for this request. Your note privacy and sync settings will not change.',
-          () => gateAndRun(true),
-        );
-        return;
-      }
-
-      gateAndRun();
+      gateChatSend(
+        (allowCloudFallback) => {
+          startChatRequest(question, appendUserMessage, allowCloudFallback).catch(() => {});
+        },
+        {
+          consentMessage: chatRequiresCloudConfirmation
+            ? 'Chat sends this note context to your selected AI service for this request. Your note privacy and sync settings will not change.'
+            : null,
+          source: 'note_chat',
+        },
+      );
     },
-    [chatMode, cloudChat, registerSuperwallGate, requiresCloudConfirmation, startChatRequest, user],
+    [chatRequiresCloudConfirmation, gateChatSend, startChatRequest],
   );
 
   const handleAskNote = useCallback(() => {
@@ -1100,8 +1536,8 @@ export default function NoteEditorScreen() {
   }, []);
 
   const handleManageActions = useCallback(() => {
-    router.push('/(tabs)/(notes)/actions');
-  }, [router]);
+    router.push(`${stack.routePrefix}/actions`);
+  }, [router, stack.routePrefix]);
 
   const handleDelete = useCallback(() => {
     confirmDestructive('Delete Note', 'This note will be deleted permanently.', () => {
@@ -1116,7 +1552,11 @@ export default function NoteEditorScreen() {
     safeHaptics('medium');
     setIsRetryingTranscript(true);
     try {
-      await retryMeetingTranscription(note.id);
+      const outcome = await retryMeetingTranscription(note.id);
+      if (outcome === 'waiting-for-connection') {
+        alertMeetingWaitingForConnection();
+        setAwaitingConnectionCheck((check) => check + 1);
+      }
     } catch (error) {
       Alert.alert(
         'Retry failed',
@@ -1126,6 +1566,12 @@ export default function NoteEditorScreen() {
       setIsRetryingTranscript(false);
     }
   }, [isRetryingTranscript, note, retryMeetingTranscription]);
+
+  const handleRetrySummary = useCallback(() => {
+    flushDraft();
+    safeHaptics('medium');
+    void retryMeetingSummary(noteId);
+  }, [flushDraft, noteId, retryMeetingSummary]);
 
   const handleSpeakerPress = useCallback((block: TranscriptBlock) => {
     if (block.speakerId == null) return;
@@ -1193,15 +1639,22 @@ export default function NoteEditorScreen() {
     chatEnabled && usesSegmentTranscript && !isTranscriptInProgress && !contentEmpty;
   // The tab bar is hidden on the note editor, so the pill sits on the home-indicator inset.
   const askPillBottom = insets.bottom + ASK_PILL_GAP;
+  // The pill lines up with the note's text column, which a wide window centres.
+  const askPillSide = columnInset + 20;
   // Uploads can be lectures or voice memos, so only meetings get meeting-worded shortcuts.
   const chatSuggestions = getNoteChatSuggestions(
     usesSegmentTranscript && note?.noteType !== 'upload',
   );
 
+  // A deleted note can still be opened from a chat's source link. Both stacks hide the native
+  // header and the tab bar here, so the back button is the only way out.
   if (!note && !isNaN(noteId)) {
     return (
-      <View className="flex-1 items-center justify-center">
-        <Text className="text-tertiaryLabel">Note not found</Text>
+      <View className="flex-1 bg-systemBackground">
+        <TabScreenHeader title="" left={<GlassBackButton fallbackRoute={stack.root} />} />
+        <View className="flex-1 items-center justify-center">
+          <Text className="text-tertiaryLabel">Note not found</Text>
+        </View>
       </View>
     );
   }
@@ -1209,17 +1662,21 @@ export default function NoteEditorScreen() {
   const bodyTabs = getNoteBodyTabs(bodyTabInput);
   const bodyView = resolveNoteBodyView(viewMode, bodyTabInput);
   const actionInputHash = makeContentHash(actionInputText);
-  const generatedMeetingInputHash =
-    usesSegmentTranscript && note?.calendarEventId
-      ? makeContentHash(generatedMeetingInputText)
-      : actionInputHash;
-  // The note row stores the input hash, not the action id. Accept either hash so
-  // custom actions (plain input) and default generated meeting notes (calendar context input)
-  // both avoid false stale markers without depending on the async action store.
+  const generatedMeetingInputHash = usesSegmentTranscript
+    ? makeContentHash(generatedMeetingInputText)
+    : actionInputHash;
+  // The note row stores the input hash, not the action id. Accept either hash so custom actions
+  // (plain input) and default generated meeting notes (meeting input) both avoid false stale
+  // markers without depending on the async action store.
   const isStale =
     hasEnhanced &&
     note?.enhancedAtContentHash !== actionInputHash &&
     note?.enhancedAtContentHash !== generatedMeetingInputHash;
+  // Only a run that answered with the marker stores this value, so notes the user emptied, which
+  // keep their plain hash, never show the notice.
+  const hasNothingToSummarize =
+    !hasEnhancedTab &&
+    note?.enhancedAtContentHash === nothingToSummarizeHash(generatedMeetingInputHash);
   const isEnhancing = processingState === 'processing';
 
   // iOS only presents a modal above another when it is rendered inside it, so these follow the
@@ -1273,7 +1730,7 @@ export default function NoteEditorScreen() {
       ) : null}
       <TabScreenHeader
         title={title || 'Untitled'}
-        left={<GlassBackButton fallbackRoute="/(tabs)/(notes)" />}
+        left={<GlassBackButton fallbackRoute={stack.root} />}
         right={
           <NoteActionsMenu
             noteId={noteId}
@@ -1288,7 +1745,9 @@ export default function NoteEditorScreen() {
             onCopyGeneratedNote={note?.enhancedContent ? handleCopyGeneratedNote : undefined}
             onViewTranscript={usesSegmentTranscript ? handleViewTranscript : undefined}
             onShare={() => setShareVisible(true)}
-            onDelete={handleDelete}
+            onDelete={
+              liveMeetingNoteId === noteId || isRecording || isProcessing ? undefined : handleDelete
+            }
           />
         }
       />
@@ -1301,43 +1760,81 @@ export default function NoteEditorScreen() {
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingTop: 16,
-            paddingBottom:
-              keyboardHeight > 0
-                ? NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
-                : showAskPill
-                  ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP * 2
-                  : NOTE_EDITOR_BOTTOM_PADDING,
-          }}
+          contentContainerStyle={[
+            readableColumn,
+            {
+              paddingHorizontal: 20,
+              paddingTop: 16,
+              paddingBottom:
+                keyboardHeight > 0
+                  ? isRecording || isProcessing
+                    ? NOTE_EDITOR_KEYBOARD_RECORDING_BOTTOM_PADDING
+                    : NOTE_EDITOR_KEYBOARD_BOTTOM_PADDING
+                  : showAskPill
+                    ? askPillBottom + ASK_PILL_HEIGHT + ASK_PILL_GAP * 2
+                    : NOTE_EDITOR_BOTTOM_PADDING,
+            },
+          ]}
         >
           <TextInput
             value={title}
             onChangeText={handleTitleChange}
             placeholder="Title"
-            placeholderTextColor="rgba(0,0,0,0.2)"
+            placeholderTextColor={palette.textTertiary}
             multiline
             className="mb-3 text-3xl font-bold leading-9 text-label"
             style={{ fontFamily: AppFont.bold }}
           />
 
-          <NoteMetaRow
-            dateLabel={formatNoteMetaDate(
-              noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
-              new Date(),
-            )}
-            attendeeLabel={attendeeLabel}
-            folderLabel={folderName}
-            onPressAttendees={() => setAttendeesVisible(true)}
-            onPressFolder={note && !isSpaceUnknown ? () => move.open(note.id) : undefined}
-          />
+          {isUnrecordedMeeting ? (
+            <MeetingNoteHeader
+              whenLabel={
+                linkedEvent
+                  ? `Today · ${formatMeetingTimeRange(linkedEvent)}`
+                  : formatNoteMetaDate(
+                      noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
+                      new Date(),
+                    )
+              }
+              attendees={meetingAttendeeChips}
+              onPressAttendees={() => setAttendeesVisible(true)}
+            />
+          ) : (
+            <NoteMetaRow
+              dateLabel={formatNoteMetaDate(
+                noteTakenAt(note?.createdAt, note?.cloudUpdatedAt ?? note?.updatedAt),
+                new Date(),
+              )}
+              attendeeLabel={attendeeLabel}
+              folderLabel={folderName}
+              onPressAttendees={() => setAttendeesVisible(true)}
+              onPressFolder={note && !isSpaceUnknown ? () => move.open(note.id) : undefined}
+            />
+          )}
 
-          {conflict ? (
+          {conflict && !isTranscriptInProgress ? (
             <ConflictBanner
+              mine={{
+                editedAt: note?.updatedAt ?? null,
+                title,
+                content,
+                enhancedContent: note?.enhancedContent ?? null,
+              }}
+              server={
+                conflict.conflictServerNote
+                  ? {
+                      editedAt: conflict.conflictServerNote.updated_at,
+                      title: conflict.conflictServerNote.title,
+                      content: conflict.conflictServerNote.content,
+                      enhancedContent: conflict.conflictServerNote.enhanced_content ?? null,
+                      deleted: conflict.conflictServerNote.deleted_at != null,
+                    }
+                  : null
+              }
               canUseServerCopy={conflict.conflictServerNote != null}
               onKeepMine={handleKeepMine}
               onUseServer={handleUseServerCopy}
+              onKeepBoth={handleKeepBoth}
             />
           ) : null}
 
@@ -1349,54 +1846,68 @@ export default function NoteEditorScreen() {
           ) : null}
 
           {bodyTabs.length > 1 ? (
-            <View
-              className="mb-4 flex-row bg-tertiarySystemFill p-0.5"
-              style={{ borderRadius: 12, borderCurve: 'continuous' }}
+            <SegmentedControl
+              size="sm"
+              itemAccessibilityRole="tab"
+              className="mb-4"
+              value={bodyView}
+              onChange={(tab) => {
+                safeHaptics('selection');
+                setViewMode(tab);
+              }}
+              options={bodyTabs.map((tab) => ({
+                value: tab,
+                label: getNoteBodyTabLabel(tab, bodyTabInput),
+                testID: `note-tab-${tab}`,
+                liveDot: tab === 'enhanced' && isStale,
+                dotColor: 'amber',
+                dotTestID: tab === 'enhanced' ? 'enhanced-stale-indicator' : undefined,
+              }))}
+            />
+          ) : null}
+
+          {hasNothingToSummarize ? (
+            <Text
+              testID="nothing-to-summarize-notice"
+              className="mb-3 text-[13px] text-secondaryLabel"
             >
-              {bodyTabs.map((tab) => {
-                const active = bodyView === tab;
-                return (
-                  <Pressable
-                    key={tab}
-                    testID={`note-tab-${tab}`}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => {
-                      safeHaptics('selection');
-                      setViewMode(tab);
-                    }}
-                    className={
-                      'flex-1 flex-row items-center justify-center gap-1 py-1.5 ' +
-                      (active ? 'bg-brand' : 'bg-transparent')
-                    }
-                    style={{ borderRadius: 10, borderCurve: 'continuous' }}
-                  >
-                    <Text
-                      className={
-                        'text-[13px] font-medium ' + (active ? 'text-white' : 'text-secondaryLabel')
-                      }
-                    >
-                      {getNoteBodyTabLabel(tab, bodyTabInput)}
-                    </Text>
-                    {tab === 'enhanced' && isStale ? (
-                      <View
-                        testID="enhanced-stale-indicator"
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: '#FF9500' }}
-                      />
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
+              Nothing to summarize: this note has only greetings or filler.
+            </Text>
           ) : null}
 
           {isRecording && currentText ? (
-            <Text className="mb-2 text-[15px] italic text-link/60">{currentText}</Text>
+            <Text className="mb-2 text-[15px] italic text-brand-text opacity-70">
+              {currentText}
+            </Text>
           ) : null}
 
           <View className="relative">
-            {bodyView === 'enhanced' ? (
+            {bodyView === 'enhanced' && summaryStatus === 'failed' ? (
+              <View testID="summary-failed" className="min-h-[180px] justify-center">
+                <Text className="text-[15px] font-medium text-label">Summary failed</Text>
+                <Text className="mt-1 text-[14px] leading-5 text-secondaryLabel">
+                  The summary for this meeting could not be written. Your transcript is saved.
+                </Text>
+                <Pressable
+                  testID="summary-retry"
+                  accessibilityRole="button"
+                  onPress={handleRetrySummary}
+                  className="relative mt-4 h-11 flex-row items-center justify-center self-start overflow-hidden rounded-full bg-brand px-5 active:opacity-85"
+                >
+                  <GradientGlassSurface />
+                  <SystemIcon name="arrow.clockwise" mdName="RotateCcw" size={15} color="#FFFFFF" />
+                  <Text className="ml-2 text-[14px] font-semibold text-white">Retry summary</Text>
+                </Pressable>
+              </View>
+            ) : bodyView === 'enhanced' && summaryStatus != null ? (
+              <View
+                testID="summary-in-progress"
+                className="min-h-[180px] flex-row items-center justify-center gap-2"
+              >
+                <ActivityIndicator size="small" color={palette.textTertiary} />
+                <Text className="text-[15px] text-secondaryLabel">Writing summary…</Text>
+              </View>
+            ) : bodyView === 'enhanced' ? (
               <EditableMarkdown
                 key={`${noteId}-${enhancedEditorRevision}`}
                 content={note?.enhancedContent ?? ''}
@@ -1406,7 +1917,14 @@ export default function NoteEditorScreen() {
               />
             ) : bodyView === 'notes' ? (
               <>
-                {transcriptStatus === 'recording' ? (
+                {isLiveMeetingNote ? (
+                  <View className="mb-2 flex-row items-center justify-between gap-3">
+                    <Text className="flex-1 text-[13px] text-secondaryLabel">
+                      This meeting is still recording.
+                    </Text>
+                    <OpenMeetingButton onPress={openMeeting} />
+                  </View>
+                ) : transcriptStatus === 'recording' ? (
                   <Text className="mb-2 text-[13px] text-secondaryLabel">
                     You can edit these notes once the recording stops.
                   </Text>
@@ -1417,8 +1935,14 @@ export default function NoteEditorScreen() {
                   onChangeText={handleContentChange}
                   selection={selection}
                   onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
-                  placeholder={hasTypedMeetingNotes ? 'Add your own notes…' : 'Type or dictate…'}
-                  placeholderTextColor="rgba(0,0,0,0.2)"
+                  placeholder={
+                    isUnrecordedMeeting
+                      ? 'Write notes here, or record the meeting and OpenWhispr writes them for you.'
+                      : hasTypedMeetingNotes
+                        ? 'Add your own notes…'
+                        : 'Type or dictate…'
+                  }
+                  placeholderTextColor={palette.textTertiary}
                   multiline
                   // The recording screen still writes these notes until the recording stops.
                   editable={!isEnhancing && transcriptStatus !== 'recording'}
@@ -1431,8 +1955,21 @@ export default function NoteEditorScreen() {
               <View className="min-h-[180px] flex-row items-center gap-3">
                 <ActivityIndicator size="small" color={BRAND} />
                 <Text className="text-[15px] text-secondaryLabel">
-                  {transcriptStatusText(transcriptStatus)}
+                  {isLiveMeetingNote
+                    ? 'This meeting is still recording.'
+                    : transcriptStatusText(transcriptStatus)}
                 </Text>
+                {isLiveMeetingNote ? <OpenMeetingButton onPress={openMeeting} /> : null}
+              </View>
+            ) : shouldShowTranscriptFailed && awaitingConnection !== false ? (
+              <View className="min-h-[180px] justify-center">
+                {awaitingConnection ? (
+                  <Text className="text-[15px] leading-5 text-secondaryLabel">
+                    {
+                      "Waiting for a connection. This meeting will be transcribed when you're back online."
+                    }
+                  </Text>
+                ) : null}
               </View>
             ) : shouldShowTranscriptFailed ? (
               <View className="min-h-[180px] justify-center">
@@ -1444,8 +1981,9 @@ export default function NoteEditorScreen() {
                   <Pressable
                     onPress={handleRetryTranscript}
                     disabled={isRetryingTranscript}
-                    className="mt-4 h-11 flex-row items-center justify-center rounded-full bg-brand px-5 active:opacity-85 disabled:opacity-50"
+                    className="relative mt-4 h-11 flex-row items-center justify-center overflow-hidden rounded-full bg-brand px-5 active:opacity-85 disabled:opacity-50"
                   >
+                    <GradientGlassSurface />
                     {isRetryingTranscript ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
@@ -1470,7 +2008,8 @@ export default function NoteEditorScreen() {
               </View>
             ) : (
               <SpeakerTranscript
-                blocks={transcriptBlocks}
+                blocks={displayBlocks}
+                showSpeakerNames={speakers.length > 0}
                 selectedSpeakerId={activeSpeakerId}
                 selectable
                 onSpeakerPress={handleSpeakerPress}
@@ -1489,29 +2028,102 @@ export default function NoteEditorScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-      {shouldRenderPlainEditor ? (
-        <Pressable
-          onPress={handleDictate}
-          disabled={isProcessing || isEnhancing || isRecoveringUsageLimit}
-          accessibilityRole="button"
-          accessibilityLabel={
-            isRecording
-              ? 'Stop dictation'
-              : isProcessing
-                ? 'Processing dictation'
-                : 'Start dictation'
-          }
+      {isUnrecordedMeeting ? (
+        keyboardHeight > 0 || meetingOpen ? null : (
+          <View
+            pointerEvents="box-none"
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: insets.bottom + ASK_PILL_GAP,
+              alignItems: 'center',
+            }}
+          >
+            <RecordMeetingCapsule onPress={recordMeeting} />
+          </View>
+        )
+      ) : shouldRenderPlainEditor && (isRecording || isProcessing) ? (
+        <View
+          testID="dictation-capsule-dock"
+          pointerEvents="box-none"
           style={{
             position: 'absolute',
-            right: 20,
+            left: 0,
+            right: 0,
+            // Plain notes have no ask pill, so the capsule sits where the meeting bar does (the tab
+            // bar is hidden here); while a meeting is open or finishing, it stacks above the bar.
+            bottom:
+              (keyboardHeight > 0 ? keyboardHeight + 12 : insets.bottom + 12) +
+              (meetingBarShown ? meetingBarStackOffset() : 0),
+            alignItems: 'center',
+          }}
+        >
+          {isRecording &&
+          !longDictationNudgeDismissed &&
+          dictationSeconds >= LONG_NOTE_DICTATION_NUDGE_SECONDS ? (
+            <View
+              testID="long-dictation-meeting-nudge"
+              className="mb-2 mx-4 flex-row items-center gap-2 rounded-2xl border border-separator bg-secondarySystemGroupedBackground px-3.5 py-2 shadow-sm"
+              style={{ borderCurve: 'continuous', maxWidth: 360 }}
+            >
+              <Text className="flex-1 text-[12px] leading-4 text-secondaryLabel">
+                Recording a long session? Use Record Meeting for live transcript and recovery.
+              </Text>
+              <Pressable
+                onPress={() => setLongDictationNudgeDismissed(true)}
+                hitSlop={10}
+                className="p-2"
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss tip"
+              >
+                <SystemIcon name="xmark" mdName="X" size={12} color="tertiaryLabel" />
+              </Pressable>
+            </View>
+          ) : null}
+          {isRecording ? (
+            <RecordingCapsule
+              testID="dictation-capsule"
+              label={dictationCapturing ? 'RECORDING' : 'NOT RECORDING'}
+              recordingAudio={dictationCapturing}
+              seconds={dictationSeconds}
+              accessibilityLabel={
+                dictationCapturing
+                  ? `Dictating, ${spokenDuration(dictationSeconds)}`
+                  : `Dictation paused, ${spokenDuration(dictationSeconds)}`
+              }
+              onStop={() => {
+                handleDictate().catch(() => undefined);
+              }}
+              stopAccessibilityLabel="Stop dictation"
+              stopRef={dictationStopRef}
+            />
+          ) : (
+            <RecordingCapsule
+              testID="dictation-capsule"
+              label="TRANSCRIBING…"
+              recordingAudio={false}
+              accessibilityLabel="Transcribing dictation"
+            />
+          )}
+        </View>
+      ) : shouldRenderPlainEditor ? (
+        <Pressable
+          onPress={handleDictate}
+          disabled={isEnhancing || isRecoveringUsageLimit}
+          accessibilityRole="button"
+          accessibilityLabel="Start dictation"
+          style={{
+            position: 'absolute',
+            right: columnInset + 20,
             bottom: FAB_BOTTOM,
             width: 56,
             height: 56,
             borderRadius: 28,
-            backgroundColor: isRecording ? SYSTEM_RED : BRAND,
+            backgroundColor: BRAND,
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: isProcessing || isRecoveringUsageLimit ? 0.5 : 1,
+            opacity: isRecoveringUsageLimit ? 0.5 : 1,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 4 },
             shadowOpacity: 0.18,
@@ -1519,13 +2131,8 @@ export default function NoteEditorScreen() {
             elevation: 6,
           }}
         >
-          {!isRecording ? <GradientGlassSurface shape="circle" /> : null}
-          <SystemIcon
-            name={isRecording ? 'stop.fill' : isProcessing ? 'waveform' : 'mic.fill'}
-            mdName={isRecording ? 'Square' : isProcessing ? 'AudioWaveform' : 'Mic'}
-            size={24}
-            color="#FFF"
-          />
+          <GradientGlassSurface shape="circle" />
+          <SystemIcon name="mic.fill" mdName="Mic" size={24} color="#FFF" />
         </Pressable>
       ) : null}
       {showAskPill ? (
@@ -1540,8 +2147,8 @@ export default function NoteEditorScreen() {
           accessibilityHint="Opens a chat about this note"
           style={{
             position: 'absolute',
-            left: 20,
-            right: 20,
+            left: askPillSide,
+            right: askPillSide,
             bottom: askPillBottom,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 4 },
@@ -1586,7 +2193,8 @@ export default function NoteEditorScreen() {
       {isSpaceUnknown ? null : <MoveToFolderSheet {...move.sheetProps} />}
       <TranscriptSheet
         visible={transcriptSheetVisible}
-        blocks={transcriptBlocks}
+        blocks={displayBlocks}
+        showSpeakerNames={speakers.length > 0}
         selectedSpeakerId={activeSpeakerId}
         shareText={transcriptText}
         onSpeakerPress={handleSpeakerPress}
@@ -1608,10 +2216,7 @@ export default function NoteEditorScreen() {
   );
 }
 
-// Approximate height of the iOS 18 floating NativeTabs bar (incl. home-indicator
-// inset). Used to lift the floating mic FAB clear of the tab bar.
-const TAB_BAR_OFFSET = Platform.OS === 'ios' ? 110 : 70;
-const FAB_BOTTOM = TAB_BAR_OFFSET + 32;
+// Lifts the floating mic FAB clear of the tab bar.
+const FAB_BOTTOM = TAB_BAR_CLEARANCE + 32;
 const ASK_PILL_HEIGHT = 52;
 const ASK_PILL_GAP = 12;
-const SYSTEM_RED = '#FF3B30';

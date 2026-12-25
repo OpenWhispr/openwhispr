@@ -144,6 +144,21 @@ test("an activation timeout is retried after the transient TTL", async (t) => {
   assert.equal(manager.probeCalls(), 2);
 });
 
+test("busy output devices failing probe recover after the transient TTL", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  setPlatform("win32");
+  const manager = createManager({
+    probe: async (call) =>
+      call === 1 ? { ok: false, error: "no_loopback_endpoint (hr=0x8889000a)" } : NATIVE_OK,
+  });
+
+  assert.equal((await manager.getCapability()).available, false);
+  assert.equal((await manager.getCapability()).available, false);
+  t.mock.timers.tick(30_001);
+  assert.equal((await manager.getCapability()).available, true);
+  assert.equal(manager.probeCalls(), 2);
+});
+
 test("a probe spawn failure is logged and retried after the transient TTL", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   setPlatform("win32");

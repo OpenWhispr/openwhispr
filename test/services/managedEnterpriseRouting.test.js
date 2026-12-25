@@ -14,6 +14,14 @@ const SCOPES = [
   "dictationTranslation",
 ];
 
+const SCOPE_SETTINGS = [
+  ["dictationCleanup", "cleanup"],
+  ["dictationAgent", "dictationAgent"],
+  ["noteFormatting", "noteFormatting"],
+  ["chatIntelligence", "chatAgent"],
+  ["dictationTranslation", "translation"],
+];
+
 const MANAGED_MODEL = "anthropic.claude-sonnet-4-20250514-v1:0";
 
 function managedBedrockConfig() {
@@ -69,7 +77,7 @@ function buildPolicy({ llmModes, llmEnterpriseProviders = [] }) {
 // access used to win the route, so prompts left through the employee's own server while the UI
 // reported "Managed by your organization" — silently defeating managed_required.
 test("managed enterprise access outranks a leftover self-hosted route", async (t) => {
-  installBrowserGlobals(t);
+  const { window } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-managed-routing-test-",
   });
@@ -141,6 +149,41 @@ test("managed enterprise access outranks a leftover self-hosted route", async (t
       { message: REASONING_RESTRICTED }
     );
   });
+
+  await t.test(
+    "the first cleanup after five idle minutes uses the newly required provider",
+    async (t) => {
+      let now = 0;
+      t.mock.method(Date, "now", () => now);
+      usePolicyStore.setState({ status: "unmanaged", managed: false, policy: null });
+      const scope = { accountId: "account-a", workspaceId: "workspace-a", authGeneration: 1 };
+      window.electronAPI.getManagedEnterpriseConfig = async () => ({
+        ...scope,
+        success: false,
+        code: "ENTERPRISE_REQUIRED",
+      });
+      await useEnterpriseIdentityStore
+        .getState()
+        .refresh(scope.accountId, scope.workspaceId, scope.authGeneration);
+      now += 5 * 60_000;
+      window.electronAPI.getManagedEnterpriseConfig = async () => ({
+        ...scope,
+        success: true,
+        config: managedBedrockConfig(),
+      });
+      const enterprise = t.mock.fn(async () => ({ success: true, text: "Managed result" }));
+      window.electronAPI.processEnterpriseReasoning = enterprise;
+      t.mock.method(globalThis, "fetch", async () => {
+        throw new Error("Unexpected personal request");
+      });
+      const text = await reasoningService.processText("fixture", "", null, {
+        inferenceScope: "dictationCleanup",
+        systemPrompt: "Use the fixture",
+      });
+      assert.equal(text, "Managed result");
+      assert.equal(enterprise.mock.calls[0].arguments[3].managedContext.provider, "bedrock");
+    }
+  );
 });
 
 test("enterprise call settings cannot omit or bypass a resolved managed route", async (t) => {
@@ -244,4 +287,440 @@ test("required managed access fails closed when workspace policy forbids it", as
   assert.equal(unavailable.mode, "enterprise");
   assert.equal(unavailable.provider, "");
   assert.equal(unavailable.model, "");
+});
+
+test("manual enterprise requests follow the desktop provider catalog without erasing preferences", async (t) => {
+  const requests = [];
+  let streamListener;
+  const personalSettings = Object.fromEntries(
+    SCOPE_SETTINGS.flatMap(([, prefix]) => [
+      [`${prefix}Mode`, "enterprise"],
+      [`${prefix}Provider`, "azure"],
+      [`${prefix}Model`, "personal-deployment"],
+    ])
+  );
+  const { storage } = installBrowserGlobals(t, {
+    initialStorage: {
+      _providerSettingsMigrated: "1",
+      uploadTranscriptionMigrated: "true",
+      enterpriseSetupMode: "manual",
+      ...personalSettings,
+    },
+    window: {
+      electronAPI: {
+        processEnterpriseReasoning: async (_text, model, _agentName, config) => {
+          requests.push({ model, config });
+          return { success: true, text: "Processed text" };
+        },
+        onEnterpriseStreamPart: (listener) => {
+          streamListener = listener;
+          return () => {};
+        },
+        enterpriseStreamStart: async ({ streamId, modelId, provider, config }) => {
+          requests.push({ model: modelId, config: { ...config, provider } });
+          streamListener({ streamId, done: true });
+          return { success: true };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t);
+  const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
+  t.after(() => service.destroy());
+  const { createEnterpriseChatModel } = await vite.ssrLoadModule(
+    "/services/ai/enterpriseChatModel.ts"
+  );
+  const { useSettingsStore, getSettings, selectResolvedLLMConfig } = await vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  useSettingsStore.setState({
+    azureApiKey: "personal-test-key",
+    azureEndpoint: "https://personal.example.invalid",
+  });
+  const setManagedPolicy = (providers) =>
+    usePolicyStore.setState({
+      status: "managed",
+      policy: buildPolicy({ llmModes: ["enterprise"], llmEnterpriseProviders: providers }),
+    });
+  const run = async (scope, transport) => {
+    const { provider, model } = selectResolvedLLMConfig(getSettings(), scope);
+    if (transport === "standard") {
+      return service.processText("Text", model, null, {
+        provider,
+        inferenceScope: scope,
+        systemPrompt: "Process text",
+      });
+    }
+    if (transport === "agent") {
+      const stream = service.processTextStreamingAI(
+        [{ role: "user", content: "Text" }],
+        model,
+        provider,
+        { inferenceScope: scope, systemPrompt: "Process text" }
+      );
+      try {
+        return await stream.next();
+      } finally {
+        await stream.return();
+      }
+    }
+    const { stream } = await createEnterpriseChatModel(provider, model, scope).doStream({
+      prompt: [],
+    });
+    assert.equal((await stream.getReader().read()).done, true);
+  };
+
+  await t.test(
+    "an Azure-only workspace stops both transports before sending personal credentials",
+    async () => {
+      setManagedPolicy(["azure"]);
+      for (const scope of SCOPES) {
+        for (const transport of ["standard", "streaming", "agent"]) {
+          await assert.rejects(run(scope, transport), {
+            code: "POLICY_RESTRICTED",
+            messageKey: "common.policyAiProcessingRestricted",
+          });
+        }
+      }
+      assert.deepEqual(requests, []);
+    }
+  );
+
+  await t.test("a supported Bedrock fallback remains usable", async () => {
+    setManagedPolicy(["bedrock", "azure"]);
+    for (const scope of SCOPES) {
+      for (const transport of ["standard", "streaming"]) {
+        await run(scope, transport);
+        assert.equal(requests.at(-1).config.provider, "bedrock");
+        assert.equal(requests.at(-1).config.managedContext, undefined);
+      }
+    }
+  });
+
+  await t.test("removing the policy restores personal Azure in every scope", async () => {
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
+    for (const [scope, prefix] of SCOPE_SETTINGS) {
+      assert.equal(useSettingsStore.getState()[`${prefix}Provider`], "azure");
+      assert.equal(storage.getItem(`${prefix}Provider`), "azure");
+      assert.equal(storage.getItem(`${prefix}Model`), "personal-deployment");
+      for (const transport of ["standard", "streaming"]) {
+        await run(scope, transport);
+        const request = requests.at(-1);
+        assert.equal(request.model, "personal-deployment");
+        assert.equal(request.config.provider, "azure");
+        assert.equal(request.config.apiKey, "personal-test-key");
+        assert.equal(request.config.azureEndpoint, "https://personal.example.invalid");
+        assert.equal(request.config.managedContext, undefined);
+      }
+    }
+  });
+
+  await t.test(
+    "organization-provisioned Azure still runs under an Azure-only policy",
+    async (managedTest) => {
+      setManagedPolicy(["azure"]);
+      const config = managedBedrockConfig();
+      config.providers[0] = {
+        ...config.providers[0],
+        provider: "azure",
+        config: {
+          tenantId: "11111111-1111-4111-8111-111111111111",
+          clientId: "22222222-2222-4222-8222-222222222222",
+          endpoint: "https://workspace.openai.azure.com",
+          apiVersion: "v1",
+          allowedDeployments: ["workspace-deployment"],
+          scopeDefaults: Object.fromEntries(SCOPES.map((scope) => [scope, "workspace-deployment"])),
+        },
+      };
+      useEnterpriseIdentityStore.setState({
+        status: "ready",
+        config,
+        accountId: "account-a",
+        workspaceId: "workspace-a",
+        authGeneration: 1,
+      });
+      for (const scope of SCOPES) {
+        for (const transport of ["standard", "streaming"]) {
+          await run(scope, transport);
+          const request = requests.at(-1);
+          assert.equal(request.model, "workspace-deployment");
+          assert.equal(request.config.managedContext.provider, "azure");
+          assert.equal(request.config.managedContext.inferenceScope, scope);
+        }
+      }
+
+      await managedTest.test(
+        "optional managed Azure requires opting into the organization setup",
+        async () => {
+          useEnterpriseIdentityStore.setState({
+            config: {
+              ...config,
+              providers: config.providers.map((record) => ({
+                ...record,
+                mode: "managed_default",
+                allowManualSetup: true,
+              })),
+            },
+          });
+          const requestsBefore = requests.length;
+          await assert.rejects(run("dictationCleanup", "standard"), { code: "POLICY_RESTRICTED" });
+          await assert.rejects(run("chatIntelligence", "agent"), { code: "POLICY_RESTRICTED" });
+          assert.equal(requests.length, requestsBefore);
+          useSettingsStore.getState().setEnterpriseSetupMode("auto");
+          await run("chatIntelligence", "streaming");
+          assert.equal(requests.at(-1).config.managedContext.provider, "azure");
+          assert.equal(requests.at(-1).model, "workspace-deployment");
+        }
+      );
+    }
+  );
+});
+
+test("managed Anthropic dispatches every text scope through enterprise IPC", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t, { cachePrefix: "managed-anthropic-text-" });
+  const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
+  t.after(() => service.destroy());
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useSettingsStore, selectIsCloudCleanupMode } = await vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const model = "claude-company-model";
+  const config = managedBedrockConfig();
+  config.providers[0] = {
+    ...config.providers[0],
+    provider: "anthropic",
+    config: {
+      allowedModels: [model],
+      scopeDefaults: Object.fromEntries(SCOPES.map((scope) => [scope, model])),
+    },
+  };
+  useSettingsStore.setState({
+    isSignedIn: true,
+    cleanupMode: "openwhispr",
+    cleanupCloudMode: "openwhispr",
+    enterpriseSetupMode: "auto",
+  });
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.12.3",
+    policy: buildPolicy({ llmModes: ["enterprise"], llmEnterpriseProviders: ["anthropic"] }),
+  });
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config,
+    managedScopes: SCOPES,
+    enforcedScopes: SCOPES,
+  });
+  const readPersonalKey = t.mock.fn(() => {
+    throw new Error("Unexpected credential read");
+  });
+  window.electronAPI.getAnthropicKey = readPersonalKey;
+  window.electronAPI.getOpenAIKey = readPersonalKey;
+  const ipc = t.mock.fn(async () => ({ success: true, text: "Company response" }));
+  window.electronAPI.processEnterpriseReasoning = ipc;
+  window.electronAPI.processAnthropicReasoning = () => assert.fail("personal Anthropic IPC");
+  assert.equal(selectIsCloudCleanupMode(useSettingsStore.getState()), false);
+  const { LLM_ENTERPRISE_POLICY_PROVIDER_IDS } = await vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  assert.deepEqual(LLM_ENTERPRISE_POLICY_PROVIDER_IDS, ["bedrock"]);
+  for (const scope of SCOPES) {
+    assert.equal(
+      await service.processText("Synthetic", "personal-model", null, {
+        inferenceScope: scope,
+        provider: "anthropic",
+        systemPrompt: "Format text",
+        baseUrl: "https://example.invalid",
+        customApiKey: "fixture",
+      }),
+      "Company response"
+    );
+    const [, dispatchedModel, , options] = ipc.mock.calls.at(-1).arguments;
+    assert.equal(dispatchedModel, model);
+    assert.equal(options.managedContext.inferenceScope, scope);
+    assert.equal(options.managedContext.workspaceId, "workspace-a");
+    assert.equal(options.managedContext.setupMode, "auto");
+    assert.equal(options.customApiKey, undefined);
+    assert.equal(options.baseUrl, undefined);
+    assert.equal(options.bedrockSecretAccessKey, undefined);
+  }
+  assert.equal(readPersonalKey.mock.callCount(), 0);
+  // A member with saved enterpriseSetupMode="manual" under an Anthropic-only policy + managed_default
+  // must dispatch effective setupMode="auto", never stranding on raw "manual".
+  useSettingsStore.setState({ enterpriseSetupMode: "manual" });
+  useEnterpriseIdentityStore.setState({
+    config: {
+      ...config,
+      providers: [{ ...config.providers[0], mode: "managed_default", allowManualSetup: true }],
+    },
+  });
+  await service.processText("Synthetic manual", "personal-model", null, {
+    inferenceScope: "dictationCleanup",
+  });
+  assert.equal(ipc.mock.calls.at(-1).arguments[3].managedContext.setupMode, "auto");
+  useSettingsStore.setState({ enterpriseSetupMode: "auto" });
+  useEnterpriseIdentityStore.setState({ config });
+  const { cancelRequest } = await vite.ssrLoadModule("/services/ai/requestCancellation.ts");
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  window.electronAPI.processEnterpriseReasoning = async () => {
+    entered.resolve();
+    return finish.promise;
+  };
+  const cancel = t.mock.fn();
+  window.electronAPI.cancelEnterpriseReasoning = cancel;
+  const note = service.processText("meeting", model, null, {
+    requestId: "note-b",
+    inferenceScope: "noteFormatting",
+  });
+  await entered.promise;
+  cancelRequest("note-b");
+  finish.resolve({ success: true, text: "late" });
+  await assert.rejects(note);
+  assert.deepEqual(
+    cancel.mock.calls.map((call) => call.arguments),
+    [["note-b"]]
+  );
+
+  useEnterpriseIdentityStore.setState({ status: "ready", config: { ...config, providers: [] } });
+  // The route still runs, to report the policy message instead of skipping cleanup.
+  assert.equal(await service.isAvailable(), true);
+  assert.equal(readPersonalKey.mock.callCount(), 0);
+  const AudioManager = (await vite.ssrLoadModule("/helpers/audioManager.js")).default;
+  useSettingsStore.setState({ useCleanupModel: true, useDictationAgent: false });
+  const recorder = Object.create(AudioManager.prototype);
+  assert.equal(await recorder.processTranscriptionCore("original text", "local"), "original text");
+  assert.equal(recorder.pendingCleanupFailure.messageKey, "common.managedConfigUnavailable");
+});
+
+test("enterprise chat cancellation never starts an aborted request and releases the active stream", async (t) => {
+  let subscribed = 0;
+  const started = t.mock.fn(() => new Promise(() => {}));
+  const cancel = t.mock.fn(async () => {});
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        enterpriseStreamStart: started,
+        enterpriseStreamCancel: cancel,
+        onEnterpriseStreamPart: () => {
+          subscribed++;
+          return () => {
+            subscribed--;
+          };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, { cachePrefix: "managed-stream-cancel-" });
+  const { createEnterpriseChatModel } = await vite.ssrLoadModule(
+    "/services/ai/enterpriseChatModel.ts"
+  );
+  const model = createEnterpriseChatModel("bedrock", "fixture");
+  await assert.rejects(model.doStream({ prompt: [], abortSignal: AbortSignal.abort() }), {
+    name: "AbortError",
+  });
+  assert.equal(subscribed, 0);
+  assert.equal(started.mock.callCount(), 0);
+  const controller = new AbortController();
+  const { stream } = await model.doStream({ prompt: [], abortSignal: controller.signal });
+  const pending = stream.getReader().read();
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(subscribed, 0);
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(cancel.mock.calls[0].arguments[0], started.mock.calls[0].arguments[0].streamId);
+});
+
+test("a managed chat turn's tool steps keep its workspace and follow a token rotation", async (t) => {
+  const started = [];
+  let listener;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        onEnterpriseStreamPart: (next) => {
+          listener = next;
+          return () => {};
+        },
+        enterpriseStreamStart: async (payload) => {
+          started.push(payload);
+          listener({ streamId: payload.streamId, done: true });
+          return { success: true };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, { cachePrefix: "managed-chat-steps-" });
+  const { createEnterpriseChatModel } = await vite.ssrLoadModule(
+    "/services/ai/enterpriseChatModel.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  usePolicyStore.setState({
+    status: "managed",
+    policy: buildPolicy({ llmModes: ["enterprise"], llmEnterpriseProviders: ["anthropic"] }),
+  });
+  const config = (workspaceId, generation) => ({
+    workspaceId,
+    version: 1,
+    generation,
+    providers: [
+      {
+        provider: "anthropic",
+        mode: "managed_required",
+        allowManualSetup: false,
+        version: 1,
+        config: {
+          allowedModels: ["claude-haiku-4-5"],
+          scopeDefaults: { chatIntelligence: "claude-haiku-4-5" },
+        },
+      },
+    ],
+  });
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config: config("workspace-a", 1),
+  });
+  const model = createEnterpriseChatModel("anthropic", "claude-haiku-4-5");
+  const step = async () => {
+    const { stream } = await model.doStream({ prompt: [] });
+    const reader = stream.getReader();
+    while (!(await reader.read()).done);
+  };
+  await step();
+  useEnterpriseIdentityStore.setState({ authGeneration: 2, config: config("workspace-a", 2) });
+  await step();
+  assert.deepEqual(
+    started.map(({ config: { managedContext } }) => [
+      managedContext.workspaceId,
+      managedContext.authGeneration,
+      managedContext.generation,
+    ]),
+    [
+      ["workspace-a", 1, 1],
+      ["workspace-a", 2, 2],
+    ],
+    "a later step carries the rotated token and the current configuration"
+  );
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-b",
+    config: config("workspace-b", 1),
+  });
+  await assert.rejects(step(), { code: "MANAGED_CONFIG_CHANGED" });
+  assert.equal(started.length, 2, "a step never moves to another workspace");
 });

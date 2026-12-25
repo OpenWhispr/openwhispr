@@ -6,6 +6,11 @@ const crypto = require("crypto");
 const debugLogger = require("./debugLogger");
 const { isPortAvailable } = require("../utils/serverUtils");
 const { broadcastToWindows } = require("./windowBroadcast");
+const { NOTE_TEXT_FIELDS } = require("./noteFieldSync");
+const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
+const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
+const { isScreenContextBlocked } = require("./workspacePolicyManager");
+const { cropCaptureRegion, deleteCaptureFiles } = require("./captureStorage");
 
 const PORT_RANGE_START = 8200;
 const PORT_RANGE_END = 8219;
@@ -101,6 +106,82 @@ function unwrapMutationResult(result, label) {
     throw new Error(result?.error || `Failed to write ${label}`);
   }
   return result[label];
+}
+
+// What a CLI edit may change: a note's own content and its folder. Its space,
+// identity and sync state belong to sync and main's move rules (D31, D39), which
+// a raw cloud_id or client_note_id from a local caller would get around. Those
+// are dropped, as the cloud v1 PATCH drops keys it doesn't take, so a CLI that
+// sends back the whole row it read still saves its edit (D44). Only a space_id
+// naming another space is refused: a move goes through folder_id and the rules,
+// and must never look like it worked. Anything else is dropped, as updateNote
+// always ignored it.
+const CLI_NOTE_EDIT_FIELDS = [
+  "title",
+  "content",
+  "enhanced_content",
+  "enhancement_prompt",
+  "enhancement_template_id",
+  "enhanced_at_content_hash",
+  "transcript",
+  "calendar_event_id",
+  "participants",
+  "diarization_enabled",
+  "expected_speaker_count",
+  "folder_id",
+  "clear_fields",
+];
+const SYNC_OWNED_NOTE_FIELDS = new Set([
+  "space_id",
+  "cloud_id",
+  "client_note_id",
+  "sync_status",
+  "left_team",
+  "account_id",
+  "deleted_at",
+  "cloud_updated_at",
+  "cloud_revision",
+  "cloud_create_rejected",
+  "cloud_create_pending",
+  "cloud_create_attempted",
+  "owner_user_id",
+  "updated_by_user_id",
+  "content_sync_operation",
+  "enhanced_content_sync_operation",
+]);
+
+function cliNoteEdit(body, note) {
+  if ("space_id" in body && String(body.space_id ?? "") !== String(note.space_id ?? "")) {
+    const err = new Error("space_id can't be changed; move the note with folder_id");
+    err.code = "VALIDATION";
+    throw err;
+  }
+  const dropped = Object.keys(body).filter((field) => SYNC_OWNED_NOTE_FIELDS.has(field));
+  if (dropped.length > 0) {
+    debugLogger.debug(
+      "CLI bridge dropped sync-owned note fields",
+      { noteId: note.id, fields: dropped },
+      "cli-bridge"
+    );
+  }
+  const edit = Object.fromEntries(
+    CLI_NOTE_EDIT_FIELDS.filter((field) => field in body).map((field) => [field, body[field]])
+  );
+  return withProvidedBlanksCleared(edit);
+}
+
+// The public v1 contract: a provided blank content or enhanced_content clears
+// that field. updateNote treats a bare blank as unconfirmed (never synced as a
+// clear), so the bridge states the intent; updateNote still validates it.
+function withProvidedBlanksCleared(body) {
+  const blanks = NOTE_TEXT_FIELDS.filter(
+    (field) =>
+      field in body &&
+      (body[field] == null || (typeof body[field] === "string" && !body[field].trim()))
+  );
+  if (blanks.length === 0 || (body.clear_fields !== undefined && !Array.isArray(body.clear_fields)))
+    return body;
+  return { ...body, clear_fields: [...new Set([...(body.clear_fields ?? []), ...blanks])] };
 }
 
 class CliBridge {
@@ -239,6 +320,19 @@ class CliBridge {
       sendV1Error(res, 400, "validation_error", err.message);
       return;
     }
+    if (err.code === "LOCAL_MODEL_BUSY") {
+      sendV1Error(res, 409, "conflict", err.message);
+      return;
+    }
+    // The cloud /v1 API answers every organization policy denial this way.
+    if (
+      isAudioPolicyRefusal(err) ||
+      isLocalModelPolicyRefusal(err) ||
+      err.code === "DEVICE_POLICY_BLOCKED"
+    ) {
+      sendV1Error(res, 403, "forbidden", err.message);
+      return;
+    }
     debugLogger.error("CLI bridge route error", { error: err.message }, "cli-bridge");
     sendV1Error(res, 500, "internal_error", err.message || "Internal server error");
   }
@@ -288,6 +382,22 @@ class CliBridge {
         throw err;
       }
       return id;
+    };
+
+    // Stored screenshots are screen context: no verdict yet reads as blocked.
+    // Deleting stays open so a user can always remove what is stored.
+    const requireCaptureReadAllowed = () => {
+      const held = ipc.effectivePolicyManager?.getCurrent?.();
+      if (
+        held &&
+        held.status !== "error" &&
+        held.status !== "loading" &&
+        !isScreenContextBlocked(held)
+      )
+        return;
+      const err = new Error("Screen captures are disabled by organization policy");
+      err.code = "DEVICE_POLICY_BLOCKED";
+      throw err;
     };
 
     const requireWordList = (value, field) => {
@@ -344,9 +454,12 @@ class CliBridge {
 
     // Picks the requested model, or the one the app is set to use, and refuses
     // anything not on disk so the engines' own errors stay genuine failures.
-    const requireLocalModel = (models, requested) => {
+    const requireLocalModel = async (models, requested, scope = "transcription") => {
+      const isCleanup = scope === "llm";
+      const field = isCleanup ? "cleanupModel" : "model";
+      const settingsPath = isCleanup ? "AI Models" : "Speech to Text";
       if (requested !== undefined && typeof requested !== "string") {
-        const err = new Error("'model' must be a string");
+        const err = new Error(`'${field}' must be a string`);
         err.code = "VALIDATION";
         throw err;
       }
@@ -356,20 +469,33 @@ class CliBridge {
       if (!match) {
         const err = new Error(
           requested
-            ? `Unknown model '${requested}'. Available: ${models.map((m) => m.model).join(", ")}`
-            : "No local transcription model is selected. Choose one in OpenWhispr under Settings → Transcription, or pass 'model'."
+            ? `Unknown ${isCleanup ? "cleanup model" : "model"} '${requested}'. Known models: ${models.map((m) => m.model).join(", ")}`
+            : `No local ${isCleanup ? "cleanup" : "transcription"} model is selected. Choose one in OpenWhispr under Settings → ${settingsPath}, or pass '${field}'.`
         );
         err.code = "VALIDATION";
         throw err;
       }
+      const lease = await ipc._localModelPolicy.authorize(scope, match.model);
+      ipc._localModelPolicy.release(lease);
+      if (match.error) throw Object.assign(new Error(match.error), { code: match.code });
       if (!match.downloaded) {
         const err = new Error(
-          `Model '${match.model}' is not downloaded. Open OpenWhispr and download it under Settings → Transcription.`
+          `${isCleanup ? "Cleanup model" : "Model"} '${match.model}' is not downloaded. Open OpenWhispr and download it under Settings → ${settingsPath}.`
         );
         err.code = "VALIDATION";
         throw err;
       }
       return match;
+    };
+
+    const filterPolicyAllowedModels = async (scope, models) => {
+      await ipc._localModelPolicy.resolve();
+      return models.filter((model) => {
+        const denied = ipc._localModelPolicy.failure(scope, model.model);
+        if (denied && !["POLICY_MODEL_BLOCKED", "POLICY_LOCAL_MODE_BLOCKED"].includes(denied.code))
+          throw denied;
+        return !denied;
+      });
     };
 
     const requireSuccess = (result, message) => {
@@ -380,8 +506,90 @@ class CliBridge {
       }
     };
 
+    const requireWindowManager = () => {
+      const wm = ipc.windowManager;
+      if (!wm) {
+        throw new Error("Desktop window manager is not ready");
+      }
+      return wm;
+    };
+
+    const dictationStatusPayload = (wm) => {
+      const state = wm.getDictationLifecycleState?.() ?? "idle";
+      return { state, recording: state === "recording" };
+    };
+
+    const waitForDictationState = async (wm, previousState, shouldWait, fallbackState) => {
+      const immediate = wm.getDictationLifecycleState?.() ?? "idle";
+      if (!shouldWait || immediate !== previousState) return immediate;
+      const deadline = Date.now() + 120;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const next = wm.getDictationLifecycleState?.() ?? "idle";
+        if (next !== previousState) return next;
+      }
+      return fallbackState ?? wm.getDictationLifecycleState?.() ?? "idle";
+    };
+
     return [
       exact("GET", "/v1/health", () => ({ data: { ok: true, version: 1 } })),
+      exact("GET", "/v1/dictation/status", () => {
+        const wm = requireWindowManager();
+        return { data: dictationStatusPayload(wm) };
+      }),
+      exact("POST", "/v1/dictation/toggle", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        wm.sendToggleDictation();
+        const state = await waitForDictationState(wm, before, Boolean(wm.mainWindow));
+        return { data: { action: "toggle", state } };
+      }),
+      exact("POST", "/v1/dictation/start", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        const accepted = wm.startDictationExternal();
+        const state = await waitForDictationState(
+          wm,
+          before,
+          Boolean(accepted && before === "idle" && wm.mainWindow),
+          accepted && before === "idle" ? "preparing" : undefined
+        );
+        return { data: { action: "start", state } };
+      }),
+      exact("POST", "/v1/dictation/stop", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        const accepted = wm.stopDictationExternal();
+        const state = await waitForDictationState(wm, before, Boolean(accepted && wm.mainWindow));
+        return { data: { action: "stop", state } };
+      }),
+      exact("POST", "/v1/dictation/cancel", async () => {
+        const wm = requireWindowManager();
+        const before = dictationStatusPayload(wm).state;
+        const accepted = wm.cancelDictationExternal();
+        const state = await waitForDictationState(
+          wm,
+          before,
+          Boolean(accepted && before !== "idle" && wm.mainWindow),
+          accepted ? "idle" : undefined
+        );
+        return { data: { action: "cancel", state } };
+      }),
+      exact("POST", "/v1/voice-agent/toggle", () => {
+        const wm = requireWindowManager();
+        wm.sendToggleVoiceAgent();
+        return { data: { action: "toggle", target: "voice-agent" } };
+      }),
+      exact("POST", "/v1/translation/toggle", () => {
+        const wm = requireWindowManager();
+        wm.sendToggleTranslation();
+        return { data: { action: "toggle", target: "translation" } };
+      }),
+      exact("POST", "/v1/meeting/toggle", async () => {
+        const wm = requireWindowManager();
+        await wm.startManualMeeting({ activate: false, startSource: "hotkey" });
+        return { data: { action: "toggle", target: "meeting" } };
+      }),
       exact("GET", "/v1/notes/list", ({ query }) => {
         const noteType = query.get("note_type") || null;
         const limit = parsePositiveIntQuery(query, "limit", 100);
@@ -438,7 +646,7 @@ class CliBridge {
           err.code = "NOT_FOUND";
           throw err;
         }
-        const result = db.updateNote(id, body || {});
+        const result = db.updateNote(id, cliNoteEdit(body || {}, existing));
         // The note exists, so a remaining error names a folder or space that doesn't.
         if (result.error) {
           const err = new Error(result.error);
@@ -464,7 +672,12 @@ class CliBridge {
         "POST",
         "/v1/folders/create",
         ({ body }) => {
-          const result = db.createFolder(body?.name);
+          const result = db.createFolder(body?.name, null, body?.parent_folder_id);
+          if (result.error) {
+            const err = new Error(result.error);
+            err.code = "VALIDATION";
+            throw err;
+          }
           const folder = unwrapMutationResult(result, "folder");
           setImmediate(() => broadcastToWindows("folder-created", folder));
           return { data: folder };
@@ -524,27 +737,86 @@ class CliBridge {
           },
         };
       }),
-      exact("GET", "/v1/transcribe/models", () => ({ data: ipc.listLocalTranscriptionModels() })),
+      exact("GET", "/v1/transcribe/models", async () => ({
+        data: await filterPolicyAllowedModels("transcription", ipc.listLocalTranscriptionModels()),
+      })),
+      exact("GET", "/v1/cleanup/models", async () => ({
+        data: await filterPolicyAllowedModels("llm", await ipc.listLocalCleanupModels()),
+      })),
       // The CLI runs on this machine, so it sends a path and the app reads the
       // file itself: no audio crosses the bridge and the user's downloaded
       // models do the work.
       exact("POST", "/v1/transcribe", async ({ body }) => {
+        if (body?.cleanup !== undefined && typeof body.cleanup !== "boolean") {
+          const err = new Error("'cleanup' must be a boolean");
+          err.code = "VALIDATION";
+          throw err;
+        }
+        if (body?.cleanupModel !== undefined && typeof body.cleanupModel !== "string") {
+          const err = new Error("'cleanupModel' must be a string");
+          err.code = "VALIDATION";
+          throw err;
+        }
+        const useCleanup =
+          body?.cleanup === true || (body?.cleanup !== false && Boolean(body?.cleanupModel));
         const real = requireAudioFile(body?.path);
-        const { provider, model } = requireLocalModel(
+        const { provider, model } = await requireLocalModel(
           ipc.listLocalTranscriptionModels(),
           body?.model
         );
+        const cleanupTarget = useCleanup
+          ? await requireLocalModel(await ipc.listLocalCleanupModels(), body?.cleanupModel, "llm")
+          : null;
         const language =
           typeof body?.language === "string" && body.language ? body.language : undefined;
-        ipc.approveAudioPath(real);
-        const result = await ipc.transcribeLocalFile(real, { provider, model, language });
+        const result = await ipc._audioFeaturePolicy.run({}, "upload", async (signal) => {
+          ipc.approveAudioPath(real);
+          const sttResult = await ipc.transcribeLocalFile(real, {
+            provider,
+            model,
+            language,
+            signal,
+          });
+          if (!sttResult?.success || !cleanupTarget || !sttResult.text?.trim()) {
+            return sttResult;
+          }
+          const llmResult = await ipc.cleanupLocalTranscript(sttResult.text, {
+            model: cleanupTarget.model,
+            language,
+            signal,
+          });
+          return { ...sttResult, cleaned: llmResult };
+        });
         if (!result?.success) {
           if (result?.code === "NO_SPEECH_DETECTED" || result?.message === "No audio detected") {
-            return { data: { text: "", provider, model, warning: "No speech detected" } };
+            return {
+              data: {
+                text: "",
+                provider,
+                model,
+                ...(cleanupTarget ? { rawText: "", cleanupModel: cleanupTarget.model } : {}),
+                warning: "No speech detected",
+              },
+            };
           }
-          throw new Error(result?.error || result?.message || "Local transcription failed");
+          throw Object.assign(
+            new Error(result?.error || result?.message || "Local transcription failed"),
+            { code: result?.code }
+          );
         }
-        return { data: { text: result.text, provider, model } };
+        if (!cleanupTarget) {
+          return { data: { text: result.text, provider, model } };
+        }
+        return {
+          data: {
+            text: result.cleaned ? result.cleaned.text : result.text,
+            rawText: result.text,
+            provider,
+            model,
+            cleanupModel: cleanupTarget.model,
+            ...(result.cleaned?.warning ? { warning: result.cleaned.warning } : {}),
+          },
+        };
       }),
       exact("GET", "/v1/transcriptions/list", ({ query }) => {
         const limit = parsePositiveIntQuery(query, "limit", 50);
@@ -572,6 +844,11 @@ class CliBridge {
       }),
       param("DELETE", "/v1/transcriptions/", "/audio", "id", ({ params }) => {
         const id = requireId(params, "transcription");
+        if (!db.getTranscriptionById(id)) {
+          const err = new Error(`Transcription ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
         const result = ipc.audioStorageManager.deleteAudio(id);
         if (!result?.success) {
           throw new Error(`Failed to delete audio for transcription ${id}`);
@@ -582,6 +859,84 @@ class CliBridge {
           provider: null,
           model: null,
         });
+        return NO_CONTENT;
+      }),
+      exact("GET", "/v1/captures/list", ({ query }) => {
+        requireCaptureReadAllowed();
+        const limit = parsePositiveIntQuery(query, "limit", 50);
+        const host = query.get("host") || null;
+        return {
+          data: db.getCaptures({ limit, host }),
+          has_more: false,
+          next_cursor: null,
+        };
+      }),
+      param("GET", "/v1/captures/", "", "id", ({ params }) => {
+        requireCaptureReadAllowed();
+        const id = requireId(params, "capture");
+        const capture = db.getCapture(id);
+        if (!capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        return { data: capture };
+      }),
+      param("POST", "/v1/captures/", "/zoom", "id", ({ params, body }) => {
+        requireCaptureReadAllowed();
+        const id = requireId(params, "capture");
+        const capture = db.getCapture(id);
+        if (!capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        const { x, y, w, h, raw } = body || {};
+        if (
+          typeof x !== "number" ||
+          typeof y !== "number" ||
+          typeof w !== "number" ||
+          typeof h !== "number" ||
+          !Number.isFinite(x) ||
+          !Number.isFinite(y) ||
+          !Number.isFinite(w) ||
+          !Number.isFinite(h) ||
+          x < 0 ||
+          y < 0 ||
+          w <= 0 ||
+          h <= 0
+        ) {
+          const err = new Error("Provide numeric non-negative x, y and positive w, h coordinates");
+          err.code = "VALIDATION";
+          throw err;
+        }
+        const usedRaw = raw === true && Boolean(capture.raw_image_path);
+        const sourcePath = usedRaw ? capture.raw_image_path : capture.image_path;
+        const cropped = cropCaptureRegion(sourcePath, { x, y, w, h });
+        return {
+          data: {
+            capture_id: id,
+            raw: usedRaw,
+            path: cropped.path,
+            x: cropped.x,
+            y: cropped.y,
+            width: cropped.width,
+            height: cropped.height,
+            source_width: cropped.sourceWidth,
+            source_height: cropped.sourceHeight,
+          },
+        };
+      }),
+      param("DELETE", "/v1/captures/", "", "id", ({ params }) => {
+        const id = requireId(params, "capture");
+        const result = db.deleteCapture(id);
+        if (!result?.success || !result.capture) {
+          const err = new Error(`Capture ${id} not found`);
+          err.code = "NOT_FOUND";
+          throw err;
+        }
+        deleteCaptureFiles([result.capture.image_path, result.capture.raw_image_path]);
+        setImmediate(() => broadcastToWindows("saved-captures-changed"));
         return NO_CONTENT;
       }),
     ];

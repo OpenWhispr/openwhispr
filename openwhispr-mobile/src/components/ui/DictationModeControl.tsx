@@ -1,21 +1,28 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, AppState, Pressable, StyleSheet, View } from 'react-native';
 import { Glass } from './Glass';
 import { SystemIcon } from './SystemIcon';
 import { AccountAvatarButton } from './AccountAvatarButton';
 import { Text } from './Text';
-import { BRAND } from '@/config/colors';
+import { LIGHT_TOKENS } from '@/config/themeTokens.generated';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { SPRING_INDICATOR, usePressScale, useReducedMotionFlag } from '@/hooks/useMotion';
 import { safeHaptics } from '@/lib/utils';
 import { LiveActivity } from '../../../modules/live-activity/src';
 
-const TRACK_OFF = '#E3E0DE';
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const TOGGLE_WIDTH = 62;
+const TOGGLE_HEIGHT = 30;
+const TOGGLE_INSET = 3;
+const KNOB_SIZE = 24;
+const KNOB_TRAVEL = TOGGLE_WIDTH - TOGGLE_INSET * 2 - KNOB_SIZE;
 
 type DictationModeControlProps = {
   onModeChange?: (enabled: boolean) => void;
 };
 
 /**
- * Cloud-toggle style power control for Dictation mode.
+ * Cloud-toggle style power control for Dictation mode with a spring-sliding knob.
  */
 function DictationPowerToggle({
   value,
@@ -24,32 +31,71 @@ function DictationPowerToggle({
   value: boolean;
   onToggle: (next: boolean) => void;
 }) {
+  const { palette } = useThemePalette();
+  const reducedMotion = useReducedMotionFlag();
+  const knobX = useRef(new Animated.Value(value ? KNOB_TRAVEL : 0)).current;
+  const { scaleStyle, handlePressIn, handlePressOut } = usePressScale({ pressedScale: 0.94 });
+
+  useEffect(() => {
+    const toValue = value ? KNOB_TRAVEL : 0;
+    if (reducedMotion) {
+      knobX.setValue(toValue);
+      return;
+    }
+    Animated.spring(knobX, {
+      toValue,
+      ...SPRING_INDICATOR,
+    }).start();
+  }, [knobX, reducedMotion, value]);
+
   return (
-    <Pressable
+    <AnimatedPressable
       onPress={() => {
         safeHaptics('selection');
         onToggle(!value);
       }}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
       accessibilityLabel="Dictation mode"
-      className="flex-row items-center rounded-full active:opacity-80"
-      style={[styles.powerToggle, { backgroundColor: value ? BRAND : TRACK_OFF }]}
+      className="flex-row items-center rounded-full"
+      style={[
+        styles.powerToggle,
+        scaleStyle,
+        { backgroundColor: value ? palette.brandSolid : palette.surfaceTertiary },
+      ]}
     >
       {value ? (
-        <Text numberOfLines={1} className="ml-2 mr-1 text-xs font-bold text-white">
+        <Text numberOfLines={1} style={styles.onLabel} className="text-xs font-bold text-white">
           On
         </Text>
-      ) : null}
-      <View style={styles.powerKnob}>
-        <SystemIcon name="power" mdName="Power" size={15} color={value ? 'brand' : '#8E8E93'} />
-      </View>
-      {!value ? (
-        <Text numberOfLines={1} className="ml-1 mr-2 text-xs font-bold text-secondaryLabel">
+      ) : (
+        <Text
+          numberOfLines={1}
+          style={styles.offLabel}
+          className="text-xs font-bold text-secondaryLabel"
+        >
           Off
         </Text>
-      ) : null}
-    </Pressable>
+      )}
+      <Animated.View
+        style={[
+          styles.powerKnob,
+          {
+            backgroundColor: palette.textOnSolid,
+            transform: [{ translateX: knobX }],
+          },
+        ]}
+      >
+        <SystemIcon
+          name="power"
+          mdName="Power"
+          size={15}
+          color={value ? 'brand' : LIGHT_TOKENS.textSecondary}
+        />
+      </Animated.View>
+    </AnimatedPressable>
   );
 }
 
@@ -88,7 +134,7 @@ export function DictationModeControl({ onModeChange }: DictationModeControlProps
 }
 
 const styles = StyleSheet.create({
-  pill: { borderRadius: 999, overflow: 'hidden' },
+  pill: { borderRadius: 999 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -97,19 +143,25 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   powerToggle: {
-    height: 30,
-    borderRadius: 15,
+    width: TOGGLE_WIDTH,
+    height: TOGGLE_HEIGHT,
+    borderRadius: TOGGLE_HEIGHT / 2,
     flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: TOGGLE_INSET,
     boxShadow: '0px 1px 3px rgba(0,0,0,0.18)',
   },
+  onLabel: {
+    position: 'absolute',
+    left: 11,
+  },
+  offLabel: {
+    position: 'absolute',
+    right: 10,
+  },
   powerKnob: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#fff',
+    width: KNOB_SIZE,
+    height: KNOB_SIZE,
+    borderRadius: KNOB_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },

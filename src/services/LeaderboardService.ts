@@ -6,6 +6,7 @@ import type {
   LeaderboardMetric,
   LeaderboardRange,
 } from "../types/electron";
+import { LEADERBOARD_RANGES } from "../helpers/leaderboard";
 import {
   clearPendingLeaderboardLeave,
   readPendingLeaderboardLeave,
@@ -27,10 +28,6 @@ export interface LeaderboardParticipationAuthContext {
   userId: string;
   authGeneration: number;
 }
-
-// The API lists 52 weeks of history plus the current week when it has no rows
-// of its own, so anything longer is not a board this client can have asked for.
-const LEADERBOARD_MAX_WEEK_STARTS = 53;
 
 // The refresh window drives setInterval, which silently clamps a delay past a
 // signed 32-bit millisecond count to 1ms — turning an implausible value into a
@@ -62,15 +59,6 @@ function isNullableString(value: unknown): value is string | null {
 
 function isNonnegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-// The week picker formats these with Intl in the render body, where an
-// unparseable value throws past every async fallback. "Is a string" is not
-// enough: the round trip also rejects a well-shaped day that does not exist.
-function isCalendarDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function responseData(value: unknown, label: string): unknown {
@@ -165,11 +153,7 @@ function isLeaderboard(value: unknown): value is Leaderboard {
     typeof value.scope.name === "string" &&
     isNullableString(value.viewerUserId) &&
     LEADERBOARD_METRICS.has(value.metric as LeaderboardMetric) &&
-    (value.range === "week" || value.range === "all") &&
-    (value.weekStart === null || isCalendarDate(value.weekStart)) &&
-    Array.isArray(value.availableWeekStarts) &&
-    value.availableWeekStarts.length <= LEADERBOARD_MAX_WEEK_STARTS &&
-    value.availableWeekStarts.every(isCalendarDate) &&
+    LEADERBOARD_RANGES.includes(value.range as LeaderboardRange) &&
     Array.isArray(value.leaders) &&
     value.leaders.every(isLeaderboardMember) &&
     Array.isArray(value.members) &&
@@ -409,18 +393,19 @@ async function getLeaderboard(
   query: {
     metric: LeaderboardMetric;
     range: LeaderboardRange;
-    weekStart?: string | null;
-    includeWeekStarts?: boolean;
+    /** The viewer's calendar day, which every period but All time ends on. */
+    today: string;
     page: number;
   }
 ): Promise<Leaderboard> {
   const params = new URLSearchParams({
     metric: query.metric,
     range: query.range,
+    today: query.today,
     page: String(query.page),
+    // Week history only feeds the week picker of earlier releases.
+    includeWeekStarts: "false",
   });
-  if (query.range === "week" && query.weekStart) params.set("weekStart", query.weekStart);
-  if (query.includeWeekStarts === false) params.set("includeWeekStarts", "false");
   const path =
     scope.kind === "workspace"
       ? `/api/workspaces/${encodeURIComponent(scope.id)}/leaderboard`

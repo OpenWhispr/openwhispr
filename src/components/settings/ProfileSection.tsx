@@ -33,10 +33,16 @@ const AUTH_ERROR_KEYS: Record<string, string> = {
 
 interface ProfileSectionProps {
   name: string;
+  /** No validated session (offline): show the profile without offering changes. */
+  readOnly?: boolean;
   onSessionRefresh: () => void;
 }
 
-export default function ProfileSection({ name, onSessionRefresh }: ProfileSectionProps) {
+export default function ProfileSection({
+  name,
+  readOnly = false,
+  onSessionRefresh,
+}: ProfileSectionProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
 
@@ -105,10 +111,14 @@ export default function ProfileSection({ name, onSessionRefresh }: ProfileSectio
                 placeholder={t("settingsPage.account.profile.name.placeholder")}
                 aria-label={t("settingsPage.account.profile.name.label")}
                 maxLength={MAX_NAME_LENGTH}
-                disabled={savingName}
+                disabled={savingName || readOnly}
                 className="h-8 w-56 text-xs"
               />
-              <Button size="sm" onClick={handleSaveName} disabled={!nameDirty || savingName}>
+              <Button
+                size="sm"
+                onClick={handleSaveName}
+                disabled={!nameDirty || savingName || readOnly}
+              >
                 {savingName
                   ? t("settingsPage.account.profile.name.saving")
                   : t("settingsPage.account.profile.name.save")}
@@ -123,7 +133,12 @@ export default function ProfileSection({ name, onSessionRefresh }: ProfileSectio
               label={t("settingsPage.account.profile.password.label")}
               description={t("settingsPage.account.profile.password.description")}
             >
-              <Button variant="outline" size="sm" onClick={() => setPasswordOpen(true)}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPasswordOpen(true)}
+                disabled={readOnly}
+              >
                 <KeyRound className="me-1.5 h-3.5 w-3.5" />
                 {t("settingsPage.account.profile.password.change")}
               </Button>
@@ -134,6 +149,7 @@ export default function ProfileSection({ name, onSessionRefresh }: ProfileSectio
 
       <ChangePasswordDialog
         open={passwordOpen}
+        readOnly={readOnly}
         onOpenChange={setPasswordOpen}
         describeError={describeError}
       />
@@ -143,11 +159,17 @@ export default function ProfileSection({ name, onSessionRefresh }: ProfileSectio
 
 interface ChangePasswordDialogProps {
   open: boolean;
+  readOnly: boolean;
   onOpenChange: (open: boolean) => void;
   describeError: (error: AuthActionError) => string;
 }
 
-function ChangePasswordDialog({ open, onOpenChange, describeError }: ChangePasswordDialogProps) {
+function ChangePasswordDialog({
+  open,
+  readOnly,
+  onOpenChange,
+  describeError,
+}: ChangePasswordDialogProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [currentPassword, setCurrentPassword] = useState("");
@@ -189,6 +211,7 @@ function ChangePasswordDialog({ open, onOpenChange, describeError }: ChangePassw
     currentPassword.length > 0 &&
     newPassword.length >= MIN_PASSWORD_LENGTH &&
     newPassword === confirmPassword &&
+    !readOnly &&
     !submitting;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -233,7 +256,7 @@ function ChangePasswordDialog({ open, onOpenChange, describeError }: ChangePassw
                 type="password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
-                disabled={submitting}
+                disabled={submitting || readOnly}
                 autoComplete="current-password"
                 autoFocus
               />
@@ -249,11 +272,11 @@ function ChangePasswordDialog({ open, onOpenChange, describeError }: ChangePassw
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 minLength={MIN_PASSWORD_LENGTH}
-                disabled={submitting}
+                disabled={submitting || readOnly}
                 autoComplete="new-password"
               />
               {tooShort && (
-                <p className="text-xs text-destructive leading-snug">
+                <p className="text-xs text-red leading-snug">
                   {t("settingsPage.account.profile.password.minLength")}
                 </p>
               )}
@@ -268,11 +291,11 @@ function ChangePasswordDialog({ open, onOpenChange, describeError }: ChangePassw
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                disabled={submitting}
+                disabled={submitting || readOnly}
                 autoComplete="new-password"
               />
               {mismatch && (
-                <p className="text-xs text-destructive leading-snug">
+                <p className="text-xs text-red leading-snug">
                   {t("settingsPage.account.profile.password.mismatch")}
                 </p>
               )}
@@ -282,18 +305,18 @@ function ChangePasswordDialog({ open, onOpenChange, describeError }: ChangePassw
                 type="checkbox"
                 checked={revokeOtherSessions}
                 onChange={(e) => setRevokeOtherSessions(e.target.checked)}
-                disabled={submitting}
-                className="h-3.5 w-3.5 rounded border-border accent-primary cursor-pointer"
+                disabled={submitting || readOnly}
+                className="h-3.5 w-3.5 rounded border-default accent-brand-solid cursor-pointer"
               />
-              <span className="text-xs text-foreground">
+              <span className="text-xs text-primary">
                 {t("settingsPage.account.profile.password.revokeOthers")}
               </span>
             </label>
           </div>
           {error && (
-            <div className="px-2.5 py-1.5 rounded bg-destructive/5 border border-destructive/20 flex items-center gap-1.5">
-              <AlertCircle className="w-3 h-3 text-destructive shrink-0" />
-              <p className="text-xs text-destructive leading-snug">{error}</p>
+            <div className="px-2.5 py-1.5 rounded bg-red-solid/5 border border-red-solid/20 flex items-center gap-1.5">
+              <AlertCircle className="w-3 h-3 text-red-solid shrink-0" />
+              <p className="text-xs text-red leading-snug">{error}</p>
             </div>
           )}
           <DialogFooter>

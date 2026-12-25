@@ -1,10 +1,12 @@
 import { Stack } from 'expo-router';
-import { glassStackOptions } from '@/config/navigation';
+import { customHeaderStackOptions, glassStackOptions } from '@/config/navigation';
+import { useHorizontalSafeAreaStyle } from '@/components/ui/horizontalSafeArea';
 
 export default function RecordLayout() {
+  const contentStyle = useHorizontalSafeAreaStyle();
   return (
-    <Stack screenOptions={glassStackOptions}>
-      <Stack.Screen name="index" options={{ headerShown: false }} />
+    <Stack screenOptions={{ ...glassStackOptions, contentStyle }}>
+      <Stack.Screen name="index" options={customHeaderStackOptions} />
     </Stack>
   );
 }

@@ -36,7 +36,7 @@ test("accepts legacy stops but rejects an expected ID for another active session
 });
 
 test("auto-end stop requests stop only sessions with a usable ID", async () => {
-  const { requestMeetingRecordingAutoEnd } = await load();
+  const { requestMeetingRecordingStop } = await load();
   const requestedSessions = [];
   const errors = [];
   const stopRecording = async (sessionId) => {
@@ -45,11 +45,11 @@ test("auto-end stop requests stop only sessions with a usable ID", async () => {
   const onError = (error, sessionId) => errors.push({ error, sessionId });
 
   assert.equal(
-    requestMeetingRecordingAutoEnd({ sessionId: "meeting-2" }, stopRecording, onError),
+    requestMeetingRecordingStop({ sessionId: "meeting-2" }, stopRecording, onError),
     true
   );
-  assert.equal(requestMeetingRecordingAutoEnd({ sessionId: "" }, stopRecording, onError), false);
-  assert.equal(requestMeetingRecordingAutoEnd(null, stopRecording, onError), false);
+  assert.equal(requestMeetingRecordingStop({ sessionId: "" }, stopRecording, onError), false);
+  assert.equal(requestMeetingRecordingStop(null, stopRecording, onError), false);
   await Promise.resolve();
   await Promise.resolve();
 
@@ -58,7 +58,7 @@ test("auto-end stop requests stop only sessions with a usable ID", async () => {
 });
 
 test("a rejected auto-end stop is reported instead of swallowed", async () => {
-  const { requestMeetingRecordingAutoEnd } = await load();
+  const { requestMeetingRecordingStop } = await load();
   const errors = [];
   const stopFailure = new Error("stop failed");
   const stopRecording = async () => {
@@ -66,7 +66,7 @@ test("a rejected auto-end stop is reported instead of swallowed", async () => {
   };
 
   assert.equal(
-    requestMeetingRecordingAutoEnd({ sessionId: "meeting-2" }, stopRecording, (error, sessionId) =>
+    requestMeetingRecordingStop({ sessionId: "meeting-2" }, stopRecording, (error, sessionId) =>
       errors.push({ error, sessionId })
     ),
     true

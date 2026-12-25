@@ -50,6 +50,8 @@ const event = (overrides: Partial<GoogleCalendarEvent>): GoogleCalendarEvent =>
 const account = (overrides: Partial<GoogleCalendarAccount> = {}): GoogleCalendarAccount =>
   ({
     id: 1,
+    ownerUserId: 'user-1',
+    credentialRef: null,
     googleSubject: 'google-sub-1',
     email: 'owner@example.com',
     displayName: 'Owner',

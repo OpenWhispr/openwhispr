@@ -128,3 +128,18 @@ test("a draft's fields map is read as an email, with anything missing left empty
     body: "",
   });
 });
+
+test("only a complete address with a right-to-left name part reads as mixed-direction", async () => {
+  const { isMixedDirectionAddress } = await load();
+  assert.equal(isMixedDirectionAddress("\u05D3\u05E0\u05D9@example.com"), true);
+  // Right-to-left throughout is sent as is.
+  assert.equal(
+    isMixedDirectionAddress(
+      "\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC"
+    ),
+    false
+  );
+  for (const address of ["josh@acme.test", "josh", "dana@acme", "Josh <josh@acme.test>"]) {
+    assert.equal(isMixedDirectionAddress(address), false, address);
+  }
+});

@@ -1,0 +1,31 @@
+diff --git a/node_modules/llama.rn/ios/RNLlama.mm b/node_modules/llama.rn/ios/RNLlama.mm
+index 4b9d15e..e6a59e4 100644
+--- a/node_modules/llama.rn/ios/RNLlama.mm
++++ b/node_modules/llama.rn/ios/RNLlama.mm
+@@ -73,6 +73,13 @@ MetalAvailability getMetalAvailability(bool skipGpuDevices) {
+ }
+ } // namespace rnllama_jsi
+ 
++// React Native 0.88 removed RCTCxxBridge. Both the legacy bridge and the bridgeless proxy still
++// expose the JS runtime and call invoker, so read them through a protocol (matching whisper.rn).
++@protocol RNLlamaBridgeRuntimeAccess <NSObject>
++@property (nonatomic, readonly) void *runtime;
++@property (nonatomic, readonly) std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker;
++@end
++
+ @implementation RNLlama {
+     __unsafe_unretained RCTBridge *_bridge;
+ }
+@@ -96,9 +103,10 @@ RCT_EXPORT_METHOD(install:(RCTPromiseResolveBlock)resolve
+         return;
+     }
+ 
+-    RCTCxxBridge *cxxBridge = (RCTCxxBridge *)bridge.batchedBridge;
++    id<RNLlamaBridgeRuntimeAccess> cxxBridge =
++        (id<RNLlamaBridgeRuntimeAccess>)bridge.batchedBridge;
+     if (!cxxBridge) {
+-        cxxBridge = (RCTCxxBridge *)bridge;
++        cxxBridge = (id<RNLlamaBridgeRuntimeAccess>)bridge;
+     }
+     auto callInvoker = cxxBridge.jsCallInvoker ?: bridge.jsCallInvoker;
+     if (!cxxBridge.runtime) {

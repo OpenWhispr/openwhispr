@@ -8,25 +8,39 @@ import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { getDictationAgentName, isDictationAgentEnabled } from '@/lib/dictationAgent';
+import {
+  composerContextBlock,
+  dictationAgentUsesNotes,
+  type ComposerContextBlock,
+} from '@/services/agent/composerContext';
+import { useAuthStore } from '@/store/useAuthStore';
 import { safeHaptics } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 
 const DEFAULT_AGENT_NAME = 'OpenWhispr';
 
+const USE_NOTES_BLOCKED: Record<ComposerContextBlock, string> = {
+  localMode: 'Not available in Local Mode.',
+  chatOff: 'Turn on Chat to let your assistant use your notes and calendar.',
+  chatOnDevice:
+    'Not available while Chat runs on this iPhone, where your notes stay. Choose another AI for Chat in AI Models to use this.',
+  signIn: 'Sign in to let your assistant use your notes and calendar.',
+};
+
 export function DictationAgentScreen(): React.JSX.Element {
+  const { palette } = useThemePalette();
   const config = useConfigStore((state) => state.config);
   const updateConfig = useConfigStore((state) => state.updateConfig);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
+  const user = useAuthStore((state) => state.user);
 
   const agentSelected = !!config?.inference?.agent;
   // Bring Your Own Key skips the assistant until it has a selection of its own.
   const unavailableNotice =
-    activeMode === 'private'
-      ? 'Voice Assistant needs Cloud or Bring Your Own Key mode. Your settings are saved and apply once one is active.'
-      : activeMode === 'providers' && !agentSelected
-        ? 'Bring Your Own Key skips the voice assistant until Chat & Voice Assistant has a selection. Your settings are saved and apply once it does.'
-        : null;
+    activeMode === 'providers' && !agentSelected
+      ? 'Bring Your Own Key skips the voice assistant until you choose a provider for it in AI Models. Your settings are saved and apply once you do.'
+      : null;
   const isAvailable = !unavailableNotice;
   const enabled = config ? isDictationAgentEnabled(config) : true;
   const shareContext = config?.dictationAgentShareContext ?? false;
@@ -34,8 +48,18 @@ export function DictationAgentScreen(): React.JSX.Element {
 
   const [nameValue, setNameValue] = useState(currentName);
 
-  const handleToggleEnabled = useConfigToggle('dictationAgentEnabled');
+  const handleToggleEnabled = useCallback(
+    (value: boolean): void => {
+      safeHaptics('light');
+      void updateConfig({ dictationAgentEnabled: value });
+    },
+    [updateConfig],
+  );
   const handleToggleShareContext = useConfigToggle('dictationAgentShareContext');
+  const handleToggleUseNotes = useConfigToggle('dictationAgentUseNotes');
+  const usesNotes = dictationAgentUsesNotes(config, activeMode, user);
+  // Where the switch can't apply, it is dimmed and says why instead of taking taps.
+  const useNotesBlock = composerContextBlock(config, activeMode, user);
 
   const commitName = useCallback((): void => {
     const trimmed = nameValue.trim();
@@ -52,9 +76,11 @@ export function DictationAgentScreen(): React.JSX.Element {
       <SettingsScreen keyboardShouldPersistTaps="handled">
         <View className="mx-4 mb-2 px-4">
           <Text className="text-[13px] text-secondaryLabel">
-            When you say your assistant’s name while dictating, OpenWhispr rewrites what you said
-            into polished, ready-to-use text instead of inserting it word for word. Requires Cloud
-            or Bring Your Own Key mode.
+            Tap the wand on the OpenWhispr keyboard and say what to write, like a reply or a rewrite
+            of the selected text. With OpenWhispr open in the background you can also ask a
+            question, like when your next meeting is. Your assistant drafts or answers for you to
+            insert, copy, regenerate or change. Saying its name while dictating gives no command. It
+            runs on the AI chosen for the Voice Assistant in AI Models, whatever Dictation uses.
           </Text>
         </View>
 
@@ -75,10 +101,11 @@ export function DictationAgentScreen(): React.JSX.Element {
             icon="person.wave.2"
             mdIcon="UserRoundCog"
             title="Enable Voice Assistant"
-            description="Say your assistant’s name while dictating to have OpenWhispr rewrite what you said. Also turns note chat on or off."
+            description="Use the wand on the OpenWhispr keyboard."
             rightElement={
               <SettingsSwitch
-                value={enabled}
+                // Shows what runs: the voice assistant is off wherever it can't run.
+                value={enabled && isAvailable}
                 onValueChange={handleToggleEnabled}
                 disabled={!isAvailable}
               />
@@ -95,7 +122,7 @@ export function DictationAgentScreen(): React.JSX.Element {
               onBlur={commitName}
               onSubmitEditing={commitName}
               placeholder={DEFAULT_AGENT_NAME}
-              placeholderTextColor={iosColor('tertiaryLabel')}
+              placeholderTextColor={palette.textTertiary}
               autoCapitalize="words"
               autoCorrect={false}
               returnKeyType="done"
@@ -107,9 +134,7 @@ export function DictationAgentScreen(): React.JSX.Element {
         </SettingsSection>
         <View className="mx-4 -mt-5 mb-7 px-4">
           <Text className="text-[13px] text-secondaryLabel">
-            Start with this name, or say &quot;Hey&quot; and the name, to trigger the voice
-            assistant. A mention mid-sentence is transcribed as usual. The name is automatically
-            added to your transcription hints so the speech model recognises it.
+            Shown on the keyboard while you tell your assistant what to write.
           </Text>
         </View>
 
@@ -125,6 +150,25 @@ export function DictationAgentScreen(): React.JSX.Element {
                 value={shareContext}
                 onValueChange={handleToggleShareContext}
                 disabled={!isAvailable}
+              />
+            }
+            showChevron={false}
+          />
+          <SettingsRow
+            iconStyle="line"
+            icon="note.text"
+            mdIcon="NotebookText"
+            title="Use My Notes and Calendar"
+            description={
+              useNotesBlock
+                ? USE_NOTES_BLOCKED[useNotesBlock]
+                : 'When you ask about your schedule or something in your notes, your assistant looks up your meetings for the next week and the notes that match, and sends them with your request to the AI chosen for it. Your keyboard keeps a copy of the week’s meetings, so your schedule also works with OpenWhispr closed; notes need it open in the background. Private notes are never sent.'
+            }
+            rightElement={
+              <SettingsSwitch
+                value={usesNotes}
+                onValueChange={handleToggleUseNotes}
+                disabled={!isAvailable || useNotesBlock !== null}
               />
             }
             showChevron={false}

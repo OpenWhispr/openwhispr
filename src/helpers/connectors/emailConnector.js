@@ -1,7 +1,7 @@
 const { execFile } = require("child_process");
 const {
   buildComposeRequest,
-  isValidEmailAddress,
+  isContactEmailAddress,
   recipientLabel,
   COMPOSE_TARGETS,
 } = require("./emailCompose");
@@ -65,7 +65,9 @@ function createEmailConnector({
         message,
         destinationLabel,
       });
-      if (to.length === 0 || [...to, ...cc].some((address) => !isValidEmailAddress(address))) {
+      // The compose window shows the user every address in their own email
+      // app, so only the Gmail card needs isValidEmailAddress's display rule.
+      if (to.length === 0 || [...to, ...cc].some((address) => !isContactEmailAddress(address))) {
         return failed("invalid_address", "Every recipient must be a full email address.");
       }
       const target = COMPOSE_TARGETS.includes(args.target) ? args.target : "mailto";

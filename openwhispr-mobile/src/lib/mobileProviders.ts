@@ -1,7 +1,14 @@
 import catalog from '@/config/providerCatalog.json';
 import { isSecureHttpEndpoint, normalizeBaseUrl } from '@/lib/providerEndpoints';
 
-export type InferenceScope = 'dictation' | 'upload' | 'meeting' | 'cleanup' | 'notes' | 'agent';
+export type InferenceScope =
+  | 'dictation'
+  | 'upload'
+  | 'meeting'
+  | 'cleanup'
+  | 'notes'
+  | 'noteChat'
+  | 'agent';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 export interface InferenceSelection {
   mode: InferenceMode;
@@ -13,6 +20,8 @@ export interface InferenceSelection {
 export interface ProviderModel {
   id: string;
   name: string;
+  // Superseded: offered only while it is the selection, so a saved one keeps working.
+  legacy?: boolean;
 }
 export interface ProviderDefinition {
   id: string;
@@ -29,7 +38,7 @@ export type InferencePolicy =
   | { status: 'pending' }
   | { status: 'managed'; transcription: ScopePolicy; llm: ScopePolicy; agentEnabled?: boolean };
 export type InferenceRoute =
-  | { mode: 'openwhispr' | 'local'; scope: InferenceScope }
+  | { mode: 'openwhispr' | 'local'; scope: InferenceScope; modelId?: string }
   | {
       mode: 'providers';
       scope: InferenceScope;
@@ -144,11 +153,20 @@ export function resolveMobileInferenceRoute(input: {
     const scopedPolicy = isTranscriptionScope(scope) ? policy.transcription : policy.llm;
     if (
       !isAllowedByScopePolicy(scopedPolicy, selection) ||
-      (scope === 'agent' && policy.agentEnabled === false)
+      ((scope === 'agent' || scope === 'noteChat') && policy.agentEnabled === false)
     )
       return { ok: false, code: 'POLICY_BLOCKED' };
   }
-  if (selection.mode !== 'providers') return { ok: true, route: { mode: selection.mode, scope } };
+  if (selection.mode !== 'providers') {
+    return {
+      ok: true,
+      route: {
+        mode: selection.mode,
+        scope,
+        ...(selection.mode === 'local' && selection.modelId ? { modelId: selection.modelId } : {}),
+      },
+    };
+  }
   const provider = getMobileProvidersForScope(scope).find(
     (candidate) => candidate.id === selection.providerId,
   );

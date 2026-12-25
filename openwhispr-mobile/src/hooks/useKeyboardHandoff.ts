@@ -14,13 +14,32 @@ import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import type { AuthUser, CachedSession } from '@/lib/authClient';
 import {
   TranscriptionService,
   isLocalModelMissingError,
 } from '@/services/transcription/TranscriptionService';
 import { cleanupTranscript } from '@/lib/cleanupTranscript';
+import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { transcribeAndCleanup } from '@/lib/transcribeAndCleanup';
-import { snapshotKeyboardTone, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
+import {
+  snapshotKeyboardTone,
+  readKeyboardToneSnapshot,
+  snapshotKeyboardStyleRule,
+  readKeyboardStyleRuleSnapshot,
+} from '@/lib/keyboardToneSync';
+import { applyStyleRuleToRequest, resolveCleanupStyleForKeyboard } from '@/lib/keyboardStyleRules';
+import {
+  snapshotKeyboardTranslation,
+  readKeyboardTranslationSnapshot,
+} from '@/lib/keyboardTranslationSync';
+import {
+  isTranslationApplicable,
+  shouldTranslate,
+  translationFailureReason,
+  withTranslationWarning,
+} from '@/lib/keyboardTranslation';
+import { translateTranscript } from '@/lib/translateTranscript';
 import {
   snapshotKeyboardAgentRequest,
   readKeyboardAgentJob,
@@ -30,6 +49,13 @@ import {
 } from '@/lib/keyboardAgentSync';
 import { generateForJob, handleAgentAction } from '@/services/agent/AgentComposerService';
 import { expandSnippets } from '@/lib/snippets';
+import {
+  captureDictationContext,
+  recordDictationCompleted,
+  type ProductEventsCaptureContext,
+} from '@/lib/productEvents';
+import { countSpokenWords } from '@/lib/wordCount';
+import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import { analyzeSpeechActivity, serializeSpeechActivityMetrics } from '@/lib/speechActivity';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
@@ -52,8 +78,8 @@ const NO_SPEECH_DISPLAY_MS = 2200;
 
 const KEYBOARD_DICTATION_ROUTE = 'keyboard-dictation';
 // Opened by the keyboard's "Turn on Full Access" pill. Navigation is expo-router's
-// (app/keyboard-full-access.tsx); this handler only stamps the recovery store so a
-// concurrent warm resume can't bounce the screen, and must never start a job.
+// (app/keyboard-full-access.tsx); this handler only records the deep link in case
+// AuthScreen is currently mounted, and must never start a job.
 const KEYBOARD_FULL_ACCESS_ROUTE = 'keyboard-full-access';
 const HANDOFF_THROTTLE_MS = 45_000;
 // How long an Activate tap recorded by the keyboard stays actionable. Covers a
@@ -169,14 +195,68 @@ function waitForAuthInitialized(): Promise<void> {
   });
 }
 
-export function useKeyboardHandoff() {
+export function useKeyboardHandoff(
+  startupReady = true,
+  cachedSession: CachedSession | null = null,
+): void {
+  const cachedSessionRef = useRef(cachedSession);
+  cachedSessionRef.current = cachedSession;
+  const startupReadyRef = useRef(startupReady);
+  startupReadyRef.current = startupReady;
+  const releaseStartupRef = useRef<(() => void) | null>(null);
   const activeRef = useRef(false);
   const startedAtRef = useRef<number | null>(null);
   const currentJobIdRef = useRef<string | null>(null);
   const orphanCleanupInFlightRef = useRef(false);
+  const dictationCaptureRef = useRef<{
+    jobId: string;
+    context: ProductEventsCaptureContext;
+  } | null>(null);
 
   useEffect(() => {
     let mounted = true;
+    let pendingUrl: string | null = null;
+    let startupReleased = false;
+
+    const captureDictationForJob = (jobId: string): void => {
+      if (dictationCaptureRef.current?.jobId === jobId) return;
+      const { isInitialized, isGuest, user } = useAuthStore.getState();
+      const cached = !isInitialized && !isGuest && !user ? cachedSessionRef.current : null;
+      const context =
+        isInitialized || user
+          ? captureDictationContext()
+          : captureDictationContext(
+              cached
+                ? {
+                    userId: cached.user.id,
+                    isAnonymous: cached.user.isAnonymous,
+                    cookie: cached.sessionCookie,
+                  }
+                : null,
+            );
+      dictationCaptureRef.current = { jobId, context };
+    };
+
+    // The account a job starts under. Before sign-in is restored the auth store is empty, so a
+    // signed-in user would read as nobody; the cached session says who they are.
+    const accountForJob = (): AuthUser | null => {
+      const { isInitialized, isGuest, user } = useAuthStore.getState();
+      if (user || isInitialized || isGuest) return user;
+      return cachedSessionRef.current?.user ?? null;
+    };
+
+    let recordingHoldJobId: string | null = null;
+    const acquireLocalRecordingHold = (jobId?: string | null) => {
+      if (useProcessingModeStore.getState().activeMode !== 'private') return;
+      recordingHoldJobId = jobId || '__active__';
+      TranscriptionService.setLocalRecordingActive?.(true);
+    };
+    const releaseLocalRecordingHold = (jobId?: string | null) => {
+      if (recordingHoldJobId === null) return;
+      if (jobId && recordingHoldJobId !== jobId) return;
+      recordingHoldJobId = null;
+      TranscriptionService.setLocalRecordingActive?.(false);
+    };
 
     const begin = (jobId?: string | null) => {
       activeRef.current = true;
@@ -230,14 +310,26 @@ export function useKeyboardHandoff() {
       }
     };
 
-    const prepareLocalModelIfNeeded = () => {
+    const prepareLocalModelIfNeeded = (options?: { prewarmCleanup?: boolean }) => {
       const { activeMode } = useProcessingModeStore.getState();
-      if (activeMode !== 'private') return;
-      TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage()).catch((error) => {
-        if (__DEV__) {
-          console.warn('[keyboard-handoff] local model warm-up failed', error);
+      const shouldPrewarmCleanup =
+        options?.prewarmCleanup === true && AppState.currentState === 'active';
+      const runCleanupPrewarm = () => {
+        if (shouldPrewarmCleanup && AppState.currentState === 'active') {
+          prewarmLocalCleanup({ context: 'keyboard' }).catch(() => undefined);
         }
-      });
+      };
+      if (activeMode === 'private') {
+        TranscriptionService.prepareLocal(getPreferredTranscriptionLanguage())
+          .catch((error) => {
+            if (__DEV__) {
+              console.warn('[keyboard-handoff] local model warm-up failed', error);
+            }
+          })
+          .finally(runCleanupPrewarm);
+        return;
+      }
+      runCleanupPrewarm();
     };
 
     const markTiming = (name: string) => {
@@ -375,6 +467,8 @@ export function useKeyboardHandoff() {
                 requestContext: 'keyboard',
                 jobId: providerJobId,
                 keyboardTone: readKeyboardToneSnapshot(providerJobId),
+                keyboardStyleRule: readKeyboardStyleRuleSnapshot(providerJobId) ?? undefined,
+                translationTarget: readKeyboardTranslationSnapshot(providerJobId) ?? undefined,
                 errorMessage:
                   'The provider upload was interrupted. Retry uses the original provider.',
               });
@@ -425,27 +519,103 @@ export function useKeyboardHandoff() {
         } catch {
           recoveredRoute = undefined;
         }
-        if (!recoveredRoute)
-          cleanupWarning =
-            'The original cleanup route is unavailable. Your raw transcript is saved.';
+        const rawRule = readKeyboardStyleRuleSnapshot(rawJobId);
+        const rawStyle = applyStyleRuleToRequest(
+          {
+            language: getPreferredTranscriptionLanguage(),
+            keyboardTone: readKeyboardToneSnapshot(rawJobId),
+            translationTarget: readKeyboardTranslationSnapshot(rawJobId) ?? undefined,
+            localOnly: recoveredRoute?.provider === 'local',
+          },
+          rawRule,
+        );
+        const translationTarget = rawStyle.translationTarget ?? null;
+        // The server already cleaned this text (fused cleanup); the native uploader kept it in the
+        // orphan slot only so its translation runs here.
+        const alreadyCleaned =
+          !providerResult &&
+          AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID) ===
+            rawJobId;
+        if (!recoveredRoute) {
+          if (!alreadyCleaned && !rawStyle.skipCleanup) {
+            cleanupWarning =
+              'The original cleanup route is unavailable. Your raw transcript is saved.';
+          } else if (translationTarget) {
+            cleanupWarning = translationFailureReason(translationTarget);
+          }
+        }
+        const orphanCleanupStyle = resolveCleanupStyleForKeyboard(
+          {
+            cleanupMode: recoveredRoute?.cleanupRoute?.mode,
+            activeMode: useProcessingModeStore.getState().activeMode,
+          },
+          rawStyle,
+        );
         const cleaned =
-          !recoveredRoute || recoveredRoute.provider === 'local'
+          alreadyCleaned ||
+          rawStyle.skipCleanup ||
+          !recoveredRoute ||
+          recoveredRoute.provider === 'local'
             ? rawText
             : await cleanupTranscript(rawText, {
                 inferenceRoute: recoveredRoute.cleanupRoute,
-                agentRoute: recoveredRoute.agentRoute,
                 cleanupUnavailable: recoveredRoute.cleanupUnavailable,
-                agentUnavailable: recoveredRoute.agentUnavailable,
                 requireProvider: recoveredRoute.provider === 'byok',
                 onSkipped: (reason): void => {
                   cleanupWarning = reason;
                 },
-                tone: readKeyboardToneSnapshot(rawJobId),
+                tone: orphanCleanupStyle.tone,
+                customStyle: orphanCleanupStyle.customStyle,
+                fromStyleRule: orphanCleanupStyle.fromStyleRule,
+                language: rawStyle.cleanupLanguage,
                 includeSnippetTriggers: true,
                 context: 'keyboard',
               });
-        const finalText = expandSnippets(cleaned, useSnippetsStore.getState().entries);
+        const expanded = expandSnippets(cleaned, useSnippetsStore.getState().entries);
         markTiming('cleanup_done');
+
+        // Same translation step transcribeAndCleanup applies, on the same route as cleanup above.
+        let finalText = expanded;
+        let translatedTo: string | undefined;
+        const ruleRequestedTranslation = Boolean(
+          rawRule?.overrides?.translationTarget && rawRule.overrides.translationTarget !== 'off',
+        );
+        const authUser = useAuthStore.getState().user;
+        const ruleTranslationAllowed =
+          !ruleRequestedTranslation ||
+          isTranslationApplicable({
+            mode: recoveredRoute?.cleanupRoute?.mode ?? null,
+            cleanupUnavailable: Boolean(recoveredRoute?.cleanupUnavailable),
+            guest: !authUser || Boolean(authUser.isAnonymous),
+          });
+        const orphanSourceLanguage =
+          rawStyle.cleanupLanguage === null
+            ? undefined
+            : (rawStyle.cleanupLanguage ?? rawStyle.language);
+        if (
+          recoveredRoute &&
+          recoveredRoute.provider !== 'local' &&
+          translationTarget &&
+          ruleTranslationAllowed &&
+          shouldTranslate(orphanSourceLanguage, translationTarget) &&
+          !isCancelRequested() &&
+          expanded.trim()
+        ) {
+          markTiming('translate_start');
+          const translation = await translateTranscript(expanded, {
+            target: translationTarget,
+            inferenceRoute: recoveredRoute.cleanupRoute,
+            cleanupUnavailable: recoveredRoute.cleanupUnavailable,
+            onSkipped: (reason): void => {
+              cleanupWarning = withTranslationWarning(cleanupWarning, reason);
+            },
+            shouldCancel: isCancelRequested,
+          });
+          if (translation.translated) {
+            finalText = translation.text;
+            translatedTo = translationTarget;
+          }
+        }
 
         if (isCancelRequested()) {
           recoverySaved = true;
@@ -488,11 +658,10 @@ export function useKeyboardHandoff() {
           provider: recoveredRoute?.provider ?? 'cloud',
           inferenceRoute: recoveredRoute?.inferenceRoute,
           cleanupRoute: recoveredRoute?.cleanupRoute,
-          agentRoute: recoveredRoute?.agentRoute,
           cleanupUnavailable: recoveredRoute?.cleanupUnavailable,
-          agentUnavailable: recoveredRoute?.agentUnavailable,
           cleanupWarning,
           requestContext: 'keyboard',
+          translatedTo,
         });
         recoverySaved = true;
         if (
@@ -517,6 +686,7 @@ export function useKeyboardHandoff() {
         if (recoverySaved && (!orphanSlotJobId || orphanSlotJobId === rawJobId)) {
           AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT);
           AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_RAW_TRANSCRIPT_JOB_ID);
+          AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_ORPHANED_TRANSCRIPT_CLEANED_JOB_ID);
         }
         orphanCleanupInFlightRef.current = false;
         cleanup({ resetStatus: false });
@@ -550,10 +720,9 @@ export function useKeyboardHandoff() {
         return;
       }
       // expo-router navigates to the recovery screen on its own, so there is no
-      // recording and no handoff state to set up. The stamp is the one thing that
-      // must happen here rather than in the screen: the warm-resume reset runs off
-      // `didBecomeActive` and would otherwise replace the screen with Home before
-      // its mount effect could claim it.
+      // recording and no handoff state to set up. Record the link in case
+      // AuthScreen is currently rendered instead of the navigator, so the
+      // post-auth effect can route there once sign-in finishes.
       if (route === KEYBOARD_FULL_ACCESS_ROUTE) {
         useKeyboardRecoveryStore.getState().markRecoveryDeepLink();
         return;
@@ -579,6 +748,11 @@ export function useKeyboardHandoff() {
         return;
       }
 
+      if (!startupReadyRef.current) {
+        pendingUrl = incomingUrl;
+        return;
+      }
+
       if (activeRef.current) {
         const startedAt = startedAtRef.current;
         if (!startedAt || Date.now() - startedAt < HANDOFF_THROTTLE_MS) {
@@ -597,12 +771,17 @@ export function useKeyboardHandoff() {
       const recordingFormat = resolveKeyboardRecordingFormat(activeMode);
 
       const jobId = createKeyboardJobId();
+      const agentJob = intent === 'dictation' ? null : snapshotKeyboardAgentRequest(jobId);
+      if (intent === 'agent-recording' && !agentJob) {
+        setKeyboardStatus('agent_error', 'request_expired');
+        if (!selfHosted) void returnToHost();
+        return;
+      }
       setCurrentJobId(jobId);
       begin(jobId);
       snapshotKeyboardTone(jobId);
-      // Snapshot any pending keyboard_agent_request into a per-job record.
-      // Returns null (no-op) for normal dictation; idempotent per jobId.
-      snapshotKeyboardAgentRequest(jobId);
+      snapshotKeyboardStyleRule(jobId);
+      snapshotKeyboardTranslation(jobId, accountForJob());
       try {
         snapshotKeyboardInferenceRoute(jobId);
       } catch {
@@ -627,17 +806,22 @@ export function useKeyboardHandoff() {
       }
       clearPendingTranscriptState();
       setKeyboardStatus('recording');
-      prepareLocalModelIfNeeded();
+      acquireLocalRecordingHold(jobId);
+      prepareLocalModelIfNeeded({
+        prewarmCleanup: selfHosted && intent !== 'agent-recording' && !agentJob,
+      });
 
       const trimmedReturn = returnScheme?.trim();
       if (trimmedReturn) AppGroupStorage.setItem('keyboard_return_url', trimmedReturn);
       const trimmedHost = hostBundle?.trim();
       if (trimmedHost) AppGroupStorage.setItem('keyboard_return_bundle', trimmedHost);
 
+      captureDictationForJob(jobId);
       const started = AppGroupStorage.startNativeRecording();
       if (!started) {
         if (__DEV__) console.log('[keyboard-handoff] startNativeRecording failed');
         setKeyboardStatus('error', 'start_native_recording_failed');
+        releaseLocalRecordingHold(jobId);
         cleanup({ resetStatus: false });
         // Return the user to the app they were dictating into — the keyboard
         // surfaces the error state there. Leaving them in OpenWhispr with no
@@ -671,6 +855,7 @@ export function useKeyboardHandoff() {
       }
       handleAgentAction(action, {
         setKeyboardStatus: (status, detail) => setKeyboardStatus(status as KeyboardStatus, detail),
+        user: accountForJob(),
       }).catch((error) => {
         console.error('[keyboard-handoff] agent action failed:', error);
         setKeyboardStatus('agent_error', error instanceof Error ? error.message : 'agent_error');
@@ -694,8 +879,10 @@ export function useKeyboardHandoff() {
       const raw = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_HANDOFF_INTENT_AT_MS);
       if (!raw) return;
       AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_HANDOFF_INTENT_AT_MS);
-      const intentAtMs = Number(raw);
-      if (!Number.isFinite(intentAtMs) || Date.now() - intentAtMs > HANDOFF_INTENT_FRESH_MS) {
+      const agent = raw.startsWith('agent:');
+      const intentAtMs = Number(agent ? raw.slice('agent:'.length) : raw);
+      const age = Date.now() - intentAtMs;
+      if (!Number.isFinite(intentAtMs) || age < 0 || age > HANDOFF_INTENT_FRESH_MS) {
         return;
       }
       markTiming('handoff_intent_fallback');
@@ -706,7 +893,9 @@ export function useKeyboardHandoff() {
       const params = hostBundle
         ? `?source=keyboard-intent&hostBundle=${encodeURIComponent(hostBundle)}`
         : '?source=keyboard-intent';
-      handleUrl(`openwhispr://${KEYBOARD_DICTATION_ROUTE}${params}`);
+      handleUrl(
+        `openwhispr://${KEYBOARD_DICTATION_ROUTE}${params}${agent ? '&intent=agent-recording' : ''}`,
+      );
     };
 
     const stoppedSub = addRecordingStoppedListener(
@@ -727,6 +916,9 @@ export function useKeyboardHandoff() {
           return;
         }
 
+        // A recovered stop without an observed start has no trustworthy capture owner.
+        const captureContext =
+          dictationCaptureRef.current?.jobId === jobId ? dictationCaptureRef.current.context : null;
         setCurrentJobId(jobId);
         begin(jobId);
         markTiming('recording_stopped_event');
@@ -747,6 +939,7 @@ export function useKeyboardHandoff() {
           AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_CANCEL_REQUESTED) === '1';
         AppGroupStorage.removeItem(APP_GROUP_KEYS.KEYBOARD_CANCEL_REQUESTED);
         if (cancelRequested) {
+          releaseLocalRecordingHold(jobId);
           cleanup();
           return;
         }
@@ -761,15 +954,19 @@ export function useKeyboardHandoff() {
             'setup_required',
             'This recording could not be routed. Check AI Models, then record again.',
           );
+          releaseLocalRecordingHold(jobId);
           cleanup({ resetStatus: false });
           return;
         }
         const provider = jobRoute.provider;
         const transcriptId = jobId;
         const keyboardTone = readKeyboardToneSnapshot(jobId);
+        const keyboardStyleRule = readKeyboardStyleRuleSnapshot(jobId) ?? undefined;
+        const translationTarget = readKeyboardTranslationSnapshot(jobId) ?? undefined;
         let retainedAudioUrl: string | null = null;
 
         const flagNoSpeech = () => {
+          releaseLocalRecordingHold(jobId);
           markTiming('no_speech_detected');
           setKeyboardStatus('no_speech');
           useHandoffStore.getState().setNoSpeechDetected(true);
@@ -789,9 +986,8 @@ export function useKeyboardHandoff() {
         };
 
         // Agent job path: the recorded audio is a *spoken instruction*, not
-        // dictation to insert. Transcribe it RAW (no cleanup — so the wake-word
-        // agentName detection that lives in cleanupTranscript never fires — no
-        // snippets, no history/pending-transcript write, no insert) and hand the
+        // dictation to insert. Transcribe it RAW (no cleanup, no snippets, no
+        // history/pending-transcript write, no insert) and hand the
         // instruction to the composer, which writes the result and the terminal
         // agent_ready/agent_error status itself and validates job currency. As
         // with the normal path, endProcessingTask (via cleanup) is deferred to
@@ -805,17 +1001,23 @@ export function useKeyboardHandoff() {
           }
           try {
             markTiming('agent_transcribe_start');
+            const agentApplied = applyStyleRuleToRequest(
+              { language: getPreferredTranscriptionLanguage(), keyboardTone },
+              keyboardStyleRule,
+            );
             const transcription = await TranscriptionService.transcribe({
               ...jobRoute,
               audioUri: fileUri,
               provider,
-              language: getPreferredTranscriptionLanguage(),
+              language: agentApplied.language,
+              languageOverride: agentApplied.languageOverride,
               fileName,
               mimeType,
               // A provider jobId saves the result for relaunch recovery, which
               // would bring the spoken instruction back as a dictation.
               ...(provider === 'byok' ? {} : { jobId }),
               requestContext: 'keyboard',
+              purpose: 'dictation',
               keyboardTone,
             });
             writeTranscriptionMetrics(transcription);
@@ -859,6 +1061,7 @@ export function useKeyboardHandoff() {
               setKeyboardStatus: (status, detail) =>
                 setKeyboardStatus(status as KeyboardStatus, detail),
               agentRoute: jobRoute.agentRoute,
+              user: accountForJob(),
             });
             if (readKeyboardAgentJob(jobId)) clearKeyboardAgentJob();
             cleanup({ resetStatus: false });
@@ -877,6 +1080,7 @@ export function useKeyboardHandoff() {
             cleanup({ resetStatus: false });
           }
         };
+        let spokenDurationMs = normalizeSpokenDurationMs(recordingDurationMs);
         const addFailedKeyboardTranscript = async (error: unknown) => {
           if (!retainedAudioUrl) return;
           try {
@@ -886,14 +1090,15 @@ export function useKeyboardHandoff() {
               audioFileName: fileName,
               audioMimeType: mimeType,
               duration: recordingDurationMs ? recordingDurationMs / 1000 : undefined,
+              ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
               provider,
               inferenceRoute: jobRoute.inferenceRoute,
               cleanupRoute: jobRoute.cleanupRoute,
-              agentRoute: jobRoute.agentRoute,
               cleanupUnavailable: jobRoute.cleanupUnavailable,
-              agentUnavailable: jobRoute.agentUnavailable,
               requestContext: 'keyboard',
               keyboardTone,
+              keyboardStyleRule,
+              translationTarget,
               jobId,
               errorMessage: toFriendlyTranscriptionErrorMessage(error),
             });
@@ -917,6 +1122,11 @@ export function useKeyboardHandoff() {
           const speechAnalysis = await analyzeSpeechActivity(fileUri, 'keyboard');
           markTiming('vad_done');
           if (speechAnalysis) {
+            // Prefer exact audio-frame length from VAD over wall-clock recordingDurationMs.
+            const analyzedDurationMs = normalizeSpokenDurationMs(speechAnalysis.durationMs);
+            if (analyzedDurationMs !== undefined) {
+              spokenDurationMs = analyzedDurationMs;
+            }
             Object.entries(serializeSpeechActivityMetrics(speechAnalysis)).forEach(
               ([key, value]) => {
                 writeTimingMetric(key, value);
@@ -951,15 +1161,20 @@ export function useKeyboardHandoff() {
           let cleanupStartedAt = Date.now();
           const processed = await transcribeAndCleanup(
             {
-              ...jobRoute,
               audioUri: retainedAudioUrl,
               provider,
+              inferenceRoute: jobRoute.inferenceRoute,
+              cleanupRoute: jobRoute.cleanupRoute,
+              cleanupUnavailable: jobRoute.cleanupUnavailable,
               language: getPreferredTranscriptionLanguage(),
               fileName,
               mimeType,
               jobId,
               requestContext: 'keyboard',
+              purpose: 'dictation',
               keyboardTone,
+              keyboardStyleRule,
+              translationTarget,
             },
             {
               shouldCancel: isCancelRequested,
@@ -972,6 +1187,13 @@ export function useKeyboardHandoff() {
                     markTiming('cleanup_start');
                     markTiming('transcribe_cleanup_start');
                   }
+                  return;
+                }
+                // Translation follows cleanup; the keyboard keeps showing its cleaning state,
+                // and cleanup's own timing is left as it was measured.
+                if (stage === 'translating') {
+                  setKeyboardStatus('cleaning');
+                  markTiming('translate_start');
                   return;
                 }
 
@@ -1054,6 +1276,16 @@ export function useKeyboardHandoff() {
             return;
           }
           const delivered = writePendingTranscript(finalText, jobId);
+          if (delivered && captureContext) {
+            recordDictationCompleted({
+              context: captureContext,
+              captureId: jobId,
+              words: countSpokenWords(processed.originalText),
+              provider: processed.transcription.provider,
+              source: 'keyboard',
+              retranscribe: false,
+            });
+          }
           await Clipboard.setStringAsync(finalText);
 
           // Once the keyboard has the text, a failed history save must not keep the
@@ -1066,15 +1298,16 @@ export function useKeyboardHandoff() {
             audioFileName: fileName,
             audioMimeType: mimeType,
             duration: processed.transcription.duration,
+            ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
             provider: processed.transcription.provider,
             inferenceRoute: processed.transcription.inferenceRoute,
             cleanupRoute: processed.transcription.cleanupRoute,
-            agentRoute: processed.transcription.agentRoute,
             cleanupUnavailable: processed.transcription.cleanupUnavailable,
-            agentUnavailable: processed.transcription.agentUnavailable,
             cleanupWarning: processed.transcription.cleanupWarning,
             requestContext: 'keyboard',
             keyboardTone,
+            keyboardStyleRule,
+            translatedTo: processed.translatedTo,
             jobId,
           }).catch((error: unknown) => {
             if (!delivered) throw error;
@@ -1118,25 +1351,38 @@ export function useKeyboardHandoff() {
           await addFailedKeyboardTranscript(error);
           setKeyboardStatus('error', toFriendlyTranscriptionErrorMessage(error));
           cleanup({ resetStatus: false });
+        } finally {
+          releaseLocalRecordingHold(jobId);
         }
       },
     );
 
     const errorSub = addRecordingErrorListener(({ message }) => {
-      begin();
-      console.error('[keyboard-handoff] onRecordingError:', message);
-      setKeyboardStatus('error', message);
+      if (__DEV__) {
+        console.warn('[keyboard-handoff] onRecordingError:', message);
+      }
+      // Native already stamped the terminal keyboard status (error or idle on pre-speech cancel)
+      // and posted Darwin; only clean up JS session state and any pending agent job here.
+      const activeJobId = readActiveJobId();
+      if (activeJobId && readKeyboardAgentJob(activeJobId)) {
+        clearKeyboardAgentJob();
+      }
+      releaseLocalRecordingHold(activeJobId);
       cleanup({ resetStatus: false });
     });
 
     const bgStartedSub = addBackgroundRecordingStartedListener(() => {
       const bgJobId = readActiveJobId();
       begin(bgJobId);
+      let bgAgentJob: KeyboardAgentJob | null = null;
       if (bgJobId) {
+        captureDictationForJob(bgJobId);
         snapshotKeyboardTone(bgJobId);
+        snapshotKeyboardStyleRule(bgJobId);
+        snapshotKeyboardTranslation(bgJobId, accountForJob());
         // Mirror the tone snapshot: capture a pending agent request for this
         // job. No-op (null) when none is pending; idempotent per jobId.
-        snapshotKeyboardAgentRequest(bgJobId);
+        bgAgentJob = snapshotKeyboardAgentRequest(bgJobId);
         try {
           if (!readKeyboardInferenceRoute(bgJobId)) snapshotKeyboardInferenceRoute(bgJobId);
         } catch {
@@ -1158,7 +1404,10 @@ export function useKeyboardHandoff() {
       if (AppState.currentState === 'active') {
         LiveActivity.startSession();
       }
-      prepareLocalModelIfNeeded();
+      acquireLocalRecordingHold(bgJobId);
+      prepareLocalModelIfNeeded({
+        prewarmCleanup: AppState.currentState === 'active' && !bgAgentJob,
+      });
     });
 
     const statusSub = addKeyboardStatusChangedListener((event) => {
@@ -1171,10 +1420,21 @@ export function useKeyboardHandoff() {
     // dropped poke is handled by handlePendingHandoffIntent.
     const agentActionSub = addAgentActionListener(() => runAgentAction('poke'));
 
-    // The hardware-keyboard hotkey (plugins/hotkey-dictation) waits for this
-    // before a cold-start recording, so native never records before the
-    // started/stopped listeners above exist.
-    AppGroupStorage.markHotkeyJsReady();
+    // Native hotkeys also wait for local startup, so their start event snapshots
+    // the same restored preferences as a URL handoff. Auth can still be in flight.
+    releaseStartupRef.current = (): void => {
+      if (!mounted || !startupReadyRef.current || startupReleased) return;
+      startupReleased = true;
+      const url = pendingUrl;
+      pendingUrl = null;
+      if (url) {
+        if (isCancelRequested()) cleanup();
+        else handleUrl(url);
+      }
+      // A URL creates its new job first, superseding any native request queued during startup.
+      AppGroupStorage.markHotkeyJsReady();
+    };
+    releaseStartupRef.current();
 
     runOrphanCleanup('mount');
     const orphanPoll = setInterval(() => {
@@ -1206,6 +1466,9 @@ export function useKeyboardHandoff() {
 
     return () => {
       mounted = false;
+      pendingUrl = null;
+      releaseStartupRef.current = null;
+      releaseLocalRecordingHold();
       stoppedSub?.remove();
       errorSub?.remove();
       bgStartedSub?.remove();
@@ -1217,4 +1480,8 @@ export function useKeyboardHandoff() {
       clearInterval(orphanPoll);
     };
   }, []);
+
+  useEffect(() => {
+    releaseStartupRef.current?.();
+  }, [startupReady]);
 }

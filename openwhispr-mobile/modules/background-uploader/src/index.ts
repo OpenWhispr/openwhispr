@@ -40,6 +40,7 @@ export interface ProviderRequestResult {
   body: string;
   url: string;
   headers: Record<string, string>;
+  promptUnsupported?: boolean;
 }
 
 interface NativeBackgroundUploader {

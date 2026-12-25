@@ -97,6 +97,7 @@ test("cohere language resolution maps app languages to supported codes", () => {
 test("only verified offline NeMo models skip sherpa metadata detection", () => {
   assert.equal(getSherpaModelType("parakeet-tdt-0.6b-v3"), "nemo_transducer");
   assert.equal(getSherpaModelType("orukeet-v0.1.0"), "nemo_transducer");
+  assert.equal(getSherpaModelType("openwhispr-ribbon-1"), "nemo_transducer");
   assert.equal(getSherpaModelType("parakeet-unified-en-0.6b"), null);
   assert.equal(getSherpaModelType("cohere-transcribe-03-2026"), null);
   assert.equal(getSherpaModelType("nemotron-speech-streaming-en-0.6b"), null);
@@ -109,13 +110,32 @@ test("sherpa provider check covers nvidia and cohere only", () => {
   assert.ok(!isSherpaLocalProvider("whisper"));
 });
 
+test("Ribbon 1 is the recommended OpenWhispr Parakeet TDT v3 model", () => {
+  const id = "openwhispr-ribbon-1";
+  const model = modelData.parakeetModels[id];
+  const stock = modelData.parakeetModels["parakeet-tdt-0.6b-v3"];
+  assert.equal(model.name, "Ribbon 1");
+  assert.equal(model.organization.id, "openwhispr");
+  assert.equal(model.recommended, true);
+  assert.equal(getModelRuntime(id), "offline");
+  assert.equal(getModelType(id), "transducer");
+  assert.deepEqual(getRequiredModelFiles(id), getRequiredModelFiles("parakeet-tdt-0.6b-v3"));
+  assert.deepEqual(model.supportedLanguages, stock.supportedLanguages);
+  assert.equal(resolveModelLanguage(id, "fr"), null);
+  assert.match(
+    model.downloadUrl,
+    /^https:\/\/huggingface\.co\/OpenWhispr\/ribbon-1\/resolve\/[a-f0-9]{40}\/.+\.tar\.bz2$/
+  );
+  assert.equal(model.extractDir, "sherpa-onnx-ribbon-1-int8");
+});
+
 test("Orukeet uses the existing Parakeet TDT v3 runtime and model layout", () => {
   const id = "orukeet-v0.1.0";
   const model = modelData.parakeetModels[id];
   const stock = modelData.parakeetModels["parakeet-tdt-0.6b-v3"];
   assert.equal(model.name, "Orukeet");
   assert.equal(model.organization.id, "oruk");
-  assert.equal(model.recommended, true);
+  assert.equal(model.recommended, undefined);
   assert.equal(model.engine, undefined);
   assert.equal(getModelRuntime(id), "offline");
   assert.equal(getModelType(id), "transducer");

@@ -5,13 +5,15 @@ const { spawn } = require("child_process");
  * Windows doesn't support SIGTERM/SIGKILL signals the same way Unix does
  * @param {ChildProcess} proc - The process to kill
  * @param {string} signal - Signal name ('SIGTERM' or 'SIGKILL')
+ * @param {string} platform - Platform to kill for (defaults to process.platform)
  */
-function killProcess(proc, signal = "SIGTERM") {
+function killProcess(proc, signal = "SIGTERM", platform = process.platform) {
   if (!proc || proc.exitCode !== null) return;
 
   try {
-    if (process.platform === "win32") {
-      if (signal === "SIGKILL") {
+    if (platform === "win32") {
+      // Without a pid there is nothing for taskkill to target; kill() still works.
+      if (signal === "SIGKILL" && proc.pid != null) {
         const taskkill = spawn("taskkill", ["/pid", proc.pid.toString(), "/f", "/t"], {
           stdio: "ignore",
           windowsHide: true,

@@ -41,13 +41,6 @@ const SETTINGS_SELF_HOSTED = {
 const loadTranscriptionRoute = () => import("../../src/helpers/transcriptionRoute.ts");
 
 async function routeAfterOnboardingSave(step) {
-  // OnboardingFlow's byok-dictation continue runs this fan-out after the step saves.
-  await React.act(async () =>
-    step.state().setCloudTranscriptionForAllScopes({
-      useLocalWhisper: false,
-      cloudTranscriptionMode: "byok",
-    })
-  );
   const { resolveTranscriptionRoute } = await loadTranscriptionRoute();
   return resolveTranscriptionRoute({ settings: step.state() });
 }
@@ -66,6 +59,40 @@ async function uploadRoute(step) {
       remoteTranscriptionUrl: state.remoteTranscriptionUrl,
       remoteTranscriptionModel: state.remoteTranscriptionModel,
     },
+  });
+}
+
+async function saveElevenLabs(step, model) {
+  await step.chooseProvider("elevenlabs");
+  if (model) await step.chooseModel(model);
+  await step.type(PLACEHOLDER.hostedKey, "test-elevenlabs-key");
+  await step.passConnectionTest();
+  await step.proceed();
+}
+
+async function saveGroq(step) {
+  await step.chooseProvider("groq");
+  await step.type(PLACEHOLDER.hostedKey, "gsk-test-key");
+  await step.passConnectionTest();
+  await step.proceed();
+}
+
+async function meetingRecording(step, managedProviders) {
+  const { selectResolvedMeetingTranscription } = await step.vite.ssrLoadModule(
+    "/stores/settingsStore.ts"
+  );
+  const { getMeetingStreamingTranscriptionProviders } = await step.vite.ssrLoadModule(
+    "/models/ModelRegistry.ts"
+  );
+  const { resolveMeetingTranscriptionOptions } =
+    await import("../../src/helpers/meetingTranscriptionRouting.js");
+  const meeting = selectResolvedMeetingTranscription(step.state());
+  return resolveMeetingTranscriptionOptions({
+    transcriptionMode: meeting.transcriptionMode,
+    selectedProvider: meeting.cloudTranscriptionProvider,
+    selectedModel: meeting.cloudTranscriptionModel,
+    byokProviders: getMeetingStreamingTranscriptionProviders(),
+    managedProviders,
   });
 }
 
@@ -93,6 +120,89 @@ test("a first run opens blank", async (t) => {
     assert.equal(step.value(PLACEHOLDER.endpoint), "");
     assert.equal(step.value(PLACEHOLDER.modelId), "");
   });
+});
+
+test("batch-only Groq onboarding keeps the streaming provider an existing meeting inherits", async (t) => {
+  const step = await mountByokStep(t, {
+    settings: {
+      cloudTranscriptionProvider: "deepgram",
+      cloudTranscriptionModel: "nova-3",
+      cloudTranscriptionMode: "byok",
+      meetingTranscriptionMode: "providers",
+      meetingFollowsTranscription: "false",
+    },
+  });
+  assert.equal(step.state().meetingCloudTranscriptionProvider, "");
+  assert.equal(step.state().meetingCloudTranscriptionModel, "");
+  await saveGroq(step);
+
+  const dictation = await routeAfterOnboardingSave(step);
+  const upload = await uploadRoute(step);
+  for (const route of [dictation, upload]) {
+    assert.equal(route.provider, "groq");
+    assert.equal(route.model, "whisper-large-v3");
+  }
+
+  const recording = await meetingRecording(step);
+  assert.equal(recording.provider, "deepgram-realtime");
+  assert.equal(recording.model, "nova-3");
+  assert.equal(step.state().transcriptionModelByProvider["meeting:groq"], undefined);
+});
+
+test("batch-only Groq onboarding preserves a Cloud recording model inherited from dictation", async (t) => {
+  const step = await mountByokStep(t, {
+    settings: {
+      cloudTranscriptionProvider: "openwhispr",
+      cloudTranscriptionModel: "gpt-4o-transcribe",
+      meetingFollowsTranscription: "false",
+    },
+  });
+  const managedProviders = [
+    {
+      id: "openai",
+      models: [{ id: "gpt-4o-mini-transcribe", default: true }, { id: "gpt-4o-transcribe" }],
+    },
+  ];
+  assert.equal(step.state().meetingCloudTranscriptionModel, "");
+  const before = await meetingRecording(step, managedProviders);
+  assert.equal(before.model, "gpt-4o-transcribe");
+
+  await saveGroq(step);
+
+  assert.equal(step.state().cloudTranscriptionProvider, "groq");
+  assert.deepEqual(await meetingRecording(step, managedProviders), before);
+});
+
+test("ElevenLabs Scribe v3 Live onboarding configures dictation and meeting streaming and batch upload", async (t) => {
+  const step = await mountByokStep(t, {});
+  await saveElevenLabs(step, "scribe_v3_live");
+
+  assert.equal(step.state().cloudTranscriptionProvider, "elevenlabs");
+  assert.equal(step.state().cloudTranscriptionModel, "scribe_v3_live");
+  const upload = await uploadRoute(step);
+  assert.equal(upload.provider, "elevenlabs");
+  assert.equal(upload.model, "scribe_v3");
+  const recording = await meetingRecording(step);
+  assert.equal(recording.provider, "elevenlabs-realtime");
+  assert.equal(recording.model, "scribe_v3_live");
+});
+
+test("the surcharge notice follows the ElevenLabs dictation choice before Proceed", async (t) => {
+  const step = await mountByokStep(t, {});
+  const notice = "transcription.elevenlabs.keytermsNote";
+  assert.equal(step.showsText(notice), false);
+  await step.chooseProvider("elevenlabs");
+  assert.equal(step.showsText(notice), true);
+  await step.toggleSelfHosted();
+  assert.equal(step.showsText(notice), false);
+  await step.toggleSelfHosted();
+  assert.equal(step.showsText(notice), true);
+  await step.chooseProvider("openai");
+  assert.equal(step.showsText(notice), false);
+
+  await saveElevenLabs(step);
+  assert.equal(step.state().meetingTranscriptionMode, "providers");
+  assert.equal(step.state().meetingCloudTranscriptionProvider, "elevenlabs");
 });
 
 test("a saved hosted provider reopens with its model and key, and the draft stays key-free", async (t) => {
@@ -501,6 +611,27 @@ test("policy removing self-hosting mid-step keeps the hosted half and loads its 
   });
   assert.deepEqual(step.selectValues(), ["groq", "whisper-large-v3-turbo"]);
   assert.equal(step.value(PLACEHOLDER.hostedKey), "gsk-saved-key");
+});
+
+test("a policy that ends self-hosting mid-edit still checks the hosted half", async (t) => {
+  const step = await mountByokStep(t, {
+    settings: HOSTED_GROQ,
+    secrets: { groqApiKey: "gsk-saved-key" },
+  });
+  await step.toggleSelfHosted();
+  await step.type(PLACEHOLDER.endpoint, "http://127.0.0.1:8791/v1");
+  await step.type(PLACEHOLDER.modelId, "local-model");
+  await step.focusEndpoint();
+
+  await applyTranscriptionPolicy(step, {
+    allowedModes: ["providers"],
+    allowedByokProviders: ["groq"],
+  });
+  await step.wait(500);
+  assert.deepEqual(
+    step.connectionRequests().map((config) => config.provider),
+    ["groq"]
+  );
 });
 
 test("a seeded provider that policy removes after mount cannot be saved", async (t) => {

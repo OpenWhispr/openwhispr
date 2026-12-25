@@ -1,5 +1,6 @@
 import React from 'react';
 import { ScrollView, StyleSheet, type ScrollViewProps } from 'react-native';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 type Props = ScrollViewProps & {
   children: React.ReactNode;
@@ -10,7 +11,7 @@ export function SettingsScreen({ children, contentContainerStyle, ...rest }: Pro
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       className="bg-systemBackground"
-      contentContainerStyle={[styles.content, contentContainerStyle]}
+      contentContainerStyle={[readableColumn, styles.content, contentContainerStyle]}
       {...rest}
     >
       {children}

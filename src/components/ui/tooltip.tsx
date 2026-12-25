@@ -1,12 +1,23 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "../lib/utils";
+
+function isKeyboardFocus(target: EventTarget): boolean {
+  try {
+    return target instanceof Element && target.matches(":focus-visible");
+  } catch {
+    // An engine that can't parse the selector shows no tooltip on focus.
+    return false;
+  }
+}
 
 interface TooltipProps {
   children: React.ReactNode;
   content: string;
+  className?: string;
 }
 
-export const Tooltip = ({ children, content }: TooltipProps) => {
+export const Tooltip = ({ children, content, className }: TooltipProps) => {
   const [isVisible, setIsVisible] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -48,9 +59,18 @@ export const Tooltip = ({ children, content }: TooltipProps) => {
     <>
       <div
         ref={triggerRef}
-        className="relative inline-flex"
+        className={cn("relative inline-flex", className)}
         onMouseEnter={() => setIsVisible(true)}
         onMouseLeave={() => setIsVisible(false)}
+        // Keyboard focus only: the focus a dialog or menu hands back when it
+        // closes isn't :focus-visible, so it doesn't pop a tooltip.
+        onFocus={(event) => {
+          if (isKeyboardFocus(event.target)) setIsVisible(true);
+        }}
+        onBlur={() => setIsVisible(false)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setIsVisible(false);
+        }}
       >
         {children}
       </div>
@@ -59,7 +79,7 @@ export const Tooltip = ({ children, content }: TooltipProps) => {
         createPortal(
           <div
             ref={tooltipRef}
-            className="fixed px-2.5 py-1.5 text-xs font-medium text-popover-foreground bg-popover border border-border rounded-md whitespace-nowrap z-[9999] shadow-lg animate-in fade-in-0 zoom-in-95 duration-150 pointer-events-none"
+            className="fixed px-2.5 py-1.5 text-xs font-medium text-primary bg-surface-primary border border-default rounded-md whitespace-nowrap z-[9999] shadow-lg animate-in fade-in-0 zoom-in-95 duration-150 pointer-events-none"
             style={{
               top: position.top,
               left: position.left,
@@ -67,7 +87,7 @@ export const Tooltip = ({ children, content }: TooltipProps) => {
             }}
           >
             {content}
-            <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-popover" />
+            <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-surface-primary" />
           </div>,
           document.body
         )}

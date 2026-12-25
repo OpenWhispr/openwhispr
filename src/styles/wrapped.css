@@ -1,0 +1,854 @@
+/* ==========================================================================
+   OpenWhispr Wrapped — kinetic motion choreography
+   ========================================================================== */
+
+/* Directional slide entrances */
+@keyframes wrapped-enter-next {
+  from {
+    opacity: 0;
+    transform: translate3d(34px, 0, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes wrapped-enter-prev {
+  from {
+    opacity: 0;
+    transform: translate3d(-34px, 0, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Masked kinetic typography rise */
+@keyframes wrapped-mask-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 115%, 0) rotate(2deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -4%, 0) rotate(-0.4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes wrapped-reveal-headline {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0) scale(0.78) rotate(-2deg);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1.06) rotate(0.6deg);
+  }
+  80% {
+    transform: translate3d(0, 2px, 0) scale(0.985) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes wrapped-reveal-sub {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes wrapped-stagger-card {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.9);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Compositor-only drifting diagonal stripes & contour waves */
+@keyframes wrapped-stripes-drift {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(72px, 72px, 0);
+  }
+}
+
+@keyframes wrapped-contour-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-18px, -10px, 0) scale(1.05);
+  }
+}
+
+/* Compositor-only floating mesh blobs (transform only, no border-radius repaints) */
+@keyframes wrapped-blob-morph-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(-24px, 22px, 0) scale(1.16, 1.06) rotate(35deg);
+  }
+  66% {
+    transform: translate3d(18px, -14px, 0) scale(0.94, 1.08) rotate(-25deg);
+  }
+}
+
+@keyframes wrapped-blob-morph-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(26px, -24px, 0) scale(1.2, 1.05) rotate(-42deg);
+  }
+}
+
+/* Flowing SVG ribbon oscillation */
+@keyframes wrapped-ribbon-wave {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  50% {
+    transform: translate3d(-16px, 8px, 0) scaleY(1.08);
+  }
+}
+
+/* Expanding beat-drop shockwave on Tap to Reveal */
+@keyframes wrapped-shockwave {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(3.4);
+  }
+}
+
+@keyframes wrapped-curtain-flash {
+  0% {
+    opacity: 0.42;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Drumroll bouncing equalizer bars & sonar ripples */
+@keyframes wrapped-eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes wrapped-ripple {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes wrapped-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  18% {
+    transform: rotate(-10deg) scale(1.08);
+  }
+  36% {
+    transform: rotate(10deg) scale(1.08);
+  }
+  54% {
+    transform: rotate(-5deg) scale(1.03);
+  }
+  72% {
+    transform: rotate(5deg) scale(1.03);
+  }
+}
+
+/* Floating & rotating icons / stickers */
+@keyframes wrapped-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) rotate(3.5deg);
+  }
+}
+
+@keyframes wrapped-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes wrapped-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+/* Button sheen sweep */
+@keyframes wrapped-sheen {
+  0%,
+  60% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  100% {
+    transform: translateX(270%) skewX(-22deg);
+  }
+}
+
+@keyframes wrapped-sheen-once {
+  from {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  to {
+    transform: translateX(270%) skewX(-22deg);
+  }
+}
+
+/* Radial confetti sparks on reveal */
+@keyframes wrapped-spark {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateY(0) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateY(-88px) scale(0.2);
+  }
+}
+
+/* Slide 2 (Top Word): Slot-machine tick & final crash slam */
+@keyframes wrapped-slot-tick {
+  0% {
+    opacity: 0.55;
+    transform: translate3d(0, -10px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes wrapped-slot-land {
+  0% {
+    opacity: 0.3;
+    transform: translate3d(0, -18px, 0) scale(0.84);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, 4px, 0) scale(1.12);
+  }
+  80% {
+    transform: translate3d(0, -2px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Slide 3 (Peak Hour): Groove dynamically, then crash flat to 0% */
+@keyframes wrapped-bar-groove-crash {
+  0% {
+    transform: scaleY(0.2);
+    opacity: 0.5;
+  }
+  16% {
+    transform: scaleY(var(--peak-a, 6));
+    opacity: 1;
+  }
+  32% {
+    transform: scaleY(var(--peak-b, 3));
+    opacity: 0.95;
+  }
+  48% {
+    transform: scaleY(var(--peak-c, 9));
+    opacity: 1;
+  }
+  64% {
+    transform: scaleY(var(--peak-a, 6));
+    opacity: 0.95;
+  }
+  78% {
+    transform: scaleY(0.6);
+    opacity: 0.85;
+  }
+  88% {
+    transform: scaleY(1.35);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 0.72;
+  }
+}
+
+/* Slide 4 (Aura): Ghost materialize, bob, eye blink, orbiting satellites */
+@keyframes wrapped-ghost-bob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, -12px, 0) rotate(3.5deg);
+  }
+}
+
+@keyframes wrapped-ghost-blink {
+  0%,
+  42%,
+  48%,
+  100% {
+    transform: scaleY(1);
+  }
+  45% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes wrapped-orbit {
+  from {
+    transform: rotate(0deg) translateX(62px) rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg) translateX(62px) rotate(-360deg);
+  }
+}
+
+/* Slide 5 (Meeting Topic): Alternating shake keyframes so clicks replay without remounting */
+@keyframes wrapped-shake-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-9px, 0, 0) rotate(-1.5deg);
+  }
+  36% {
+    transform: translate3d(9px, 0, 0) rotate(1.5deg);
+  }
+  54% {
+    transform: translate3d(-6px, 0, 0) rotate(-0.8deg);
+  }
+  72% {
+    transform: translate3d(5px, 0, 0) rotate(0.6deg);
+  }
+}
+
+@keyframes wrapped-shake-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-9px, 0, 0) rotate(-1.5deg);
+  }
+  36% {
+    transform: translate3d(9px, 0, 0) rotate(1.5deg);
+  }
+  54% {
+    transform: translate3d(-6px, 0, 0) rotate(-0.8deg);
+  }
+  72% {
+    transform: translate3d(5px, 0, 0) rotate(0.6deg);
+  }
+}
+
+@keyframes wrapped-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(2.1) rotate(-18deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.9) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-6deg);
+  }
+}
+
+@keyframes wrapped-scanline {
+  0% {
+    transform: translateY(-120%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(380%);
+    opacity: 0;
+  }
+}
+
+/* Slide 6 (OpenWhispr Twin): Two silhouettes slide together into a 100% match Venn merge */
+@keyframes wrapped-twin-left {
+  0% {
+    opacity: 0;
+    transform: translate3d(-44px, 0, 0) scale(0.8);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(5px, 0, 0) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes wrapped-twin-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(44px, 0, 0) scale(0.8);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(-5px, 0, 0) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes wrapped-match-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) rotate(-8deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.14) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+/* Slide 7 (Plot Twist): High-speed odometer roll + 0 KB slam */
+@keyframes wrapped-odometer-tick {
+  from {
+    opacity: 0.5;
+    transform: translate3d(0, -14px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes wrapped-zero-land {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.4;
+  }
+  52% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  78% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Utility classes */
+.wrapped-banner {
+  contain: layout paint;
+}
+
+.wrapped-stage-bg {
+  transform: translate3d(0px, 0px, 0);
+}
+
+.wrapped-card-tilt {
+  transform: perspective(850px) rotateX(0deg) rotateY(0deg);
+}
+
+.wrapped-card-glare {
+  background: radial-gradient(
+    circle at var(--wrapped-gx, 50%) var(--wrapped-gy, 50%),
+    rgba(216, 255, 78, 0.5),
+    transparent 60%
+  );
+}
+
+.wrapped-paused,
+.wrapped-paused::before,
+.wrapped-paused::after,
+.wrapped-paused *,
+.wrapped-paused *::before,
+.wrapped-paused *::after {
+  animation-play-state: paused !important;
+}
+
+.wrapped-enter-next {
+  animation: wrapped-enter-next 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped-enter-prev {
+  animation: wrapped-enter-prev 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[dir="rtl"] .wrapped-enter-next {
+  animation-name: wrapped-enter-prev;
+}
+
+[dir="rtl"] .wrapped-enter-prev {
+  animation-name: wrapped-enter-next;
+}
+
+.wrapped-mask-wrap {
+  overflow: hidden;
+  padding-bottom: 2px;
+}
+
+.wrapped-mask-rise {
+  animation: wrapped-mask-rise 0.56s cubic-bezier(0.22, 1, 0.36, 1) var(--mask-delay, 0ms) both;
+}
+
+.wrapped-reveal-headline {
+  animation: wrapped-reveal-headline 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped-reveal-sub {
+  animation: wrapped-reveal-sub 0.44s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+.wrapped-stagger-item {
+  animation: wrapped-stagger-card 0.48s cubic-bezier(0.22, 1, 0.36, 1) var(--stagger, 0ms) both;
+}
+
+.wrapped-pattern-stripes {
+  background-image: repeating-linear-gradient(
+    -35deg,
+    rgba(255, 255, 255, 0.065) 0,
+    rgba(255, 255, 255, 0.065) 14px,
+    transparent 14px,
+    transparent 42px
+  );
+  background-size: 72px 72px;
+  animation: wrapped-stripes-drift 8s linear infinite;
+}
+
+.wrapped-pattern-stripes-dark {
+  background-image: repeating-linear-gradient(
+    -35deg,
+    rgba(17, 17, 21, 0.065) 0,
+    rgba(17, 17, 21, 0.065) 14px,
+    transparent 14px,
+    transparent 42px
+  );
+  background-size: 72px 72px;
+  animation: wrapped-stripes-drift 8s linear infinite;
+}
+
+.wrapped-contour-drift {
+  animation: wrapped-contour-drift 7.5s ease-in-out infinite;
+}
+
+.wrapped-orb-a {
+  animation: wrapped-blob-morph-a 8.5s ease-in-out infinite;
+}
+
+.wrapped-orb-b {
+  animation: wrapped-blob-morph-b 10.5s ease-in-out infinite;
+}
+
+.wrapped-ribbon-wave {
+  animation: wrapped-ribbon-wave 6.5s ease-in-out infinite;
+}
+
+.wrapped-shockwave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 110px;
+  height: 110px;
+  border-radius: 9999px;
+  border-width: 6px;
+  border-style: solid;
+  pointer-events: none;
+  opacity: 0;
+  animation: wrapped-shockwave 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.wrapped-curtain-flash {
+  pointer-events: none;
+  opacity: 0;
+  animation: wrapped-curtain-flash 0.48s ease-out both;
+}
+
+.wrapped-eq-bar {
+  transform-origin: bottom;
+  animation: wrapped-eq-bounce 0.85s ease-in-out var(--eq-delay, 0ms) infinite;
+}
+
+.wrapped-anim-float {
+  animation: wrapped-float 4.6s ease-in-out infinite;
+}
+
+.wrapped-anim-spin {
+  animation: wrapped-spin 20s linear infinite;
+}
+
+.wrapped-anim-spin-reverse {
+  animation: wrapped-spin-reverse 14s linear infinite;
+}
+
+.wrapped-ripple {
+  animation: wrapped-ripple 2.5s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
+}
+
+.wrapped-ripple-delayed {
+  animation: wrapped-ripple 2.5s cubic-bezier(0.22, 0.85, 0.36, 1) 1.25s infinite;
+}
+
+.wrapped-wiggle {
+  animation: wrapped-wiggle 2s ease-in-out infinite;
+}
+
+.wrapped-btn-sheen,
+.wrapped-btn-sheen-hover {
+  position: relative;
+  overflow: hidden;
+}
+
+.wrapped-btn-sheen::after,
+.wrapped-btn-sheen-hover::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.5) 50%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-22deg);
+  pointer-events: none;
+}
+
+.wrapped-btn-sheen::after {
+  animation: wrapped-sheen 2.6s ease-in-out infinite;
+}
+
+.wrapped-btn-sheen-hover:hover::after,
+.wrapped-btn-sheen-hover:focus-visible::after {
+  animation: wrapped-sheen-once 0.75s ease-in-out 1;
+}
+
+.wrapped-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 18px;
+  border-radius: 9999px;
+  pointer-events: none;
+  opacity: 0;
+  animation: wrapped-spark 0.62s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.wrapped-slot-tick {
+  animation: wrapped-slot-tick 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped-slot-land {
+  animation: wrapped-slot-land 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped-bar-groove-crash {
+  transform-origin: bottom;
+  animation: wrapped-bar-groove-crash 1.55s cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 0ms)
+    both;
+}
+
+.wrapped-ghost-bob {
+  animation: wrapped-ghost-bob 3s ease-in-out infinite;
+}
+
+.wrapped-ghost-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wrapped-ghost-blink 3.8s ease-in-out infinite;
+}
+
+.wrapped-orbit-dot {
+  animation: wrapped-orbit 5.2s linear infinite;
+}
+
+.wrapped-orbit-dot-slow {
+  animation: wrapped-orbit 8.4s linear reverse infinite;
+}
+
+.wrapped-twin-left {
+  animation: wrapped-twin-left 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+.wrapped-twin-right {
+  animation: wrapped-twin-right 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+[dir="rtl"] .wrapped-twin-left {
+  animation-name: wrapped-twin-right;
+}
+
+[dir="rtl"] .wrapped-twin-right {
+  animation-name: wrapped-twin-left;
+}
+
+.wrapped-match-pop {
+  animation: wrapped-match-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.36s both;
+}
+
+.wrapped-odometer-tick {
+  animation: wrapped-odometer-tick 0.08s ease-out both;
+}
+
+.wrapped-zero-land {
+  animation: wrapped-zero-land 0.54s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped-anim-shake-a {
+  animation: wrapped-shake-a 0.38s ease-in-out;
+}
+
+.wrapped-anim-shake-b {
+  animation: wrapped-shake-b 0.38s ease-in-out;
+}
+
+.wrapped-anim-stamp {
+  animation: wrapped-stamp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped-scanline {
+  opacity: 0;
+  animation: wrapped-scanline 0.48s ease-out both;
+}
+
+.wrapped-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 1.25px, transparent 1.25px);
+  background-size: 16px 16px;
+}
+
+.wrapped-dots-dark {
+  background-image: radial-gradient(rgba(0, 0, 0, 0.14) 1.25px, transparent 1.25px);
+  background-size: 14px 14px;
+}
+
+.wrapped-redacted-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.1),
+    rgba(255, 255, 255, 0.1) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-shockwave,
+  .wrapped-curtain-flash,
+  .wrapped-spark,
+  .wrapped-scanline,
+  .wrapped-btn-sheen::after,
+  .wrapped-btn-sheen-hover::after,
+  .wrapped-orbit-dot,
+  .wrapped-orbit-dot-slow,
+  .wrapped-ripple,
+  .wrapped-ripple-delayed {
+    display: none !important;
+  }
+
+  .wrapped-enter-next,
+  .wrapped-enter-prev,
+  .wrapped-mask-rise,
+  .wrapped-reveal-headline,
+  .wrapped-reveal-sub,
+  .wrapped-stagger-item,
+  .wrapped-pattern-stripes,
+  .wrapped-pattern-stripes-dark,
+  .wrapped-contour-drift,
+  .wrapped-orb-a,
+  .wrapped-orb-b,
+  .wrapped-ribbon-wave,
+  .wrapped-eq-bar,
+  .wrapped-anim-float,
+  .wrapped-anim-spin,
+  .wrapped-anim-spin-reverse,
+  .wrapped-wiggle,
+  .wrapped-slot-tick,
+  .wrapped-slot-land,
+  .wrapped-bar-groove-crash,
+  .wrapped-ghost-bob,
+  .wrapped-ghost-eyes,
+  .wrapped-twin-left,
+  .wrapped-twin-right,
+  .wrapped-match-pop,
+  .wrapped-odometer-tick,
+  .wrapped-zero-land,
+  .wrapped-anim-shake-a,
+  .wrapped-anim-shake-b,
+  .wrapped-anim-stamp {
+    animation: none !important;
+  }
+}

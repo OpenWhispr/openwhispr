@@ -1,5 +1,7 @@
 import React, { Children, isValidElement, ReactNode } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
+import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import {
   NOTES_GROUP_RADIUS,
   NOTES_ROW_CONTENT_INSET,
@@ -76,26 +78,35 @@ export function GroupedList({
   tinted = false,
   children,
 }: GroupedListProps) {
+  const { palette, isDark } = useThemePalette();
   const rows = Children.toArray(children).filter(isValidElement);
-  const containerClass = tinted
-    ? 'overflow-hidden border border-separator'
-    : 'overflow-hidden bg-secondarySystemGroupedBackground';
-
   const radiusStyle = { borderRadius: radius };
+
   return (
     <View
-      className="bg-secondarySystemGroupedBackground"
-      style={[styles.shadow, styles.continuous, radiusStyle]}
+      className={tinted ? undefined : 'bg-surface-primary'}
+      style={[!tinted && !isDark && CARD_SHADOW, styles.continuous, radiusStyle]}
     >
       <View
-        className={containerClass}
-        style={[!tinted && styles.opaqueBackground, styles.continuous, radiusStyle]}
+        className={
+          tinted
+            ? 'overflow-hidden border border-border-default bg-surface-secondary'
+            : 'overflow-hidden border border-border-default bg-surface-primary'
+        }
+        style={[
+          !tinted && { backgroundColor: palette.surfacePrimary },
+          styles.continuous,
+          radiusStyle,
+        ]}
       >
         {rows.map((row, i) => (
           <React.Fragment key={i}>
             {row}
             {i < rows.length - 1 && (
-              <View className="h-px bg-separator" style={{ marginLeft: dividerInset }} />
+              <View
+                className="bg-border-default"
+                style={{ marginLeft: dividerInset, height: StyleSheet.hairlineWidth }}
+              />
             )}
           </React.Fragment>
         ))}
@@ -107,12 +118,6 @@ export function GroupedList({
 GroupedList.Row = Row;
 
 const styles = StyleSheet.create({
-  opaqueBackground: {
-    backgroundColor: '#FFFFFF',
-  },
-  shadow: {
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.10)',
-  },
   continuous: {
     borderCurve: 'continuous',
   },

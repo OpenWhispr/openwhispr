@@ -140,7 +140,7 @@ class MeetingAecManager {
         finish(false);
       });
 
-      child.on("exit", (code, signal) => {
+      child.on("close", (code, signal) => {
         const wasStopping = this.isStopping;
         if (this.process === child) {
           this.process = null;
@@ -193,7 +193,7 @@ class MeetingAecManager {
         finish();
       }, STOP_TIMEOUT_MS);
 
-      child.once("exit", () => {
+      child.once("close", () => {
         clearTimeout(timeout);
         finish();
       });

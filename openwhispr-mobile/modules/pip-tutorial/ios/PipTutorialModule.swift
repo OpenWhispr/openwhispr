@@ -118,15 +118,24 @@ public class PipTutorialModule: Module {
         self.teardownOnMain(outcome: StartOutcome.controllerFailed)
         return
       }
-      if #available(iOS 14.2, *) {
-        pipController.canStartPictureInPictureAutomaticallyFromInline = true
-      }
+      pipController.canStartPictureInPictureAutomaticallyFromInline = true
+      // Hide the 15s skip-forward/skip-back scrubber buttons on a short looping tutorial.
+      pipController.requiresLinearPlayback = true
       let delegate = PipDelegate(
         onDidStart: { [weak self] in
           self?.resolveStart(StartOutcome.started)
         },
-        onFailedToStart: { [weak self] error in
-          self?.resolveStart(StartOutcome.failed(error))
+        onFailedToStart: { [weak self] controller, error in
+          DispatchQueue.main.async {
+            guard let self = self, self.pipController === controller else { return }
+            self.teardownOnMain(outcome: StartOutcome.failed(error))
+          }
+        },
+        onDidStop: { [weak self] controller in
+          DispatchQueue.main.async {
+            guard let self = self, self.pipController === controller else { return }
+            self.teardownOnMain()
+          }
         }
       )
       pipController.delegate = delegate
@@ -147,14 +156,15 @@ public class PipTutorialModule: Module {
       self.statusObserver = pipController.observe(
         \.isPictureInPicturePossible, options: [.initial, .new]
       ) { [weak self] controller, _ in
-        log.info("isPictureInPicturePossible = \(controller.isPictureInPicturePossible, privacy: .public)")
-        if controller.isPictureInPicturePossible, !controller.isPictureInPictureActive {
-          DispatchQueue.main.async {
+        DispatchQueue.main.async {
+          guard let self = self, self.pipController === controller else { return }
+          log.info("isPictureInPicturePossible = \(controller.isPictureInPicturePossible, privacy: .public)")
+          if controller.isPictureInPicturePossible, !controller.isPictureInPictureActive {
+            self.statusObserver?.invalidate()
+            self.statusObserver = nil
             controller.startPictureInPicture()
             log.info("startPictureInPicture() invoked")
           }
-          self?.statusObserver?.invalidate()
-          self?.statusObserver = nil
         }
       }
 
@@ -241,11 +251,17 @@ public class PipTutorialModule: Module {
 
 private final class PipDelegate: NSObject, AVPictureInPictureControllerDelegate {
   private let onDidStart: () -> Void
-  private let onFailedToStart: (Error) -> Void
+  private let onFailedToStart: (AVPictureInPictureController, Error) -> Void
+  private let onDidStop: (AVPictureInPictureController) -> Void
 
-  init(onDidStart: @escaping () -> Void, onFailedToStart: @escaping (Error) -> Void) {
+  init(
+    onDidStart: @escaping () -> Void,
+    onFailedToStart: @escaping (AVPictureInPictureController, Error) -> Void,
+    onDidStop: @escaping (AVPictureInPictureController) -> Void
+  ) {
     self.onDidStart = onDidStart
     self.onFailedToStart = onFailedToStart
+    self.onDidStop = onDidStop
   }
 
   func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
@@ -260,12 +276,13 @@ private final class PipDelegate: NSObject, AVPictureInPictureControllerDelegate 
     failedToStartPictureInPictureWithError error: Error
   ) {
     log.error("PiP failed to start: \(error.localizedDescription)")
-    onFailedToStart(error)
+    onFailedToStart(controller, error)
   }
   func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
     log.info("PiP will stop")
   }
   func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
     log.info("PiP did stop")
+    onDidStop(controller)
   }
 }

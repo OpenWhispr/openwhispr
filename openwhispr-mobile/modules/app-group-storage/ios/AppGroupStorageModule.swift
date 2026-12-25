@@ -2,6 +2,7 @@ import ExpoModulesCore
 import UIKit
 import AVFoundation
 import GameController
+import Security
 
 public class AppGroupStorageModule: Module {
   private var appBundleId: String {
@@ -12,6 +13,10 @@ public class AppGroupStorageModule: Module {
   }
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
+  private let cancelRequestedKey = "keyboard_cancel_requested"
+  // Stamped by the keyboard (requestStart) and the hotkey (startWarm) before
+  // they post startRecording; the start observer consumes it (DarwinStartRequest).
+  private let startRequestedAtMsKey = "keyboard_start_requested_at_ms"
   private let hotkeyJsReadyAtMsKey = "hotkey_js_ready_at_ms"
   private let transcriptionStatusKey = "keyboard_transcription_status"
   private let transcriptionErrorKey = "keyboard_transcription_error"
@@ -57,13 +62,30 @@ public class AppGroupStorageModule: Module {
   // audioStateLock; the input tap only ever takes audioStateLock, so the
   // audio thread never waits on pipeline work.
   private let audioPipelineLock = NSRecursiveLock()
+  // A meeting recording shares this process's AVAudioSession. While it holds
+  // the lease the warm mic stays parked and never deactivates the session.
+  // Its own lock, never held while calling into the pipeline, so it stays
+  // out of the audioPipelineLock/audioStateLock order.
+  private let captureLeaseLock = NSLock()
+  private var captureLease = CaptureLeasePolicy()
+  // Published to the App Group while the lease is held, so the keyboard
+  // extension (another process) leaves the microphone to the meeting. Main only.
+  // The keyboard reads it (plugins/keyboard-extension/ios/MeetingCaptureLease.swift)
+  // and counts one older than 15 s as free, so the interval stays well under that.
+  private var captureLeaseHeartbeatTimer: Timer?
+  private let captureLeaseHeartbeatKey = "capture_lease_heartbeat_ms"
+  private let captureLeaseHeartbeatIntervalSeconds: TimeInterval = 5.0
   private var audioEngine: AVAudioEngine?
   private var recordingFile: AVAudioFile?
   private var recordingFileUrl: URL?
   private var recordingConverter: AVAudioConverter?
   private var recordingTargetFormat: AVAudioFormat?
+  private static let minSpeechDurationMs: Double = 250
   private var isClipRecording: Bool = false
   private var clipStartedAtMs: Int64 = 0
+  private var clipStartedUptime: TimeInterval = 0
+  private var clipWrittenFrames: AVAudioFramePosition = 0
+  private var clipTargetSampleRate: Double = 16_000
   private var currentRecordingJobId: String?
   private var latestAudioLevel: Float = 0
   private var didLogFileWriteError: Bool = false
@@ -76,15 +98,26 @@ public class AppGroupStorageModule: Module {
   private var engineStartedAtMs: Int64 = 0
 
   private var meteringTimer: Timer?
+  private var meteringTimerGeneration: UInt64 = 0
+  // Leaf lock serializing keepAliveHeartbeatActive and background_session_heartbeat UserDefaults
+  // writes/removals across JS and main threads without blocking the audio tap's audioStateLock.
+  private let keepAliveHeartbeatLock = NSLock()
   private var keepAliveHeartbeatTimer: Timer?
+  private var keepAliveHeartbeatActive: Bool = false
   private var warmMicIdleTimer: Timer?
+  private var warmMicIdleTimerGeneration: UInt64 = 0
   private let warmMicIdleTimeoutSeconds: TimeInterval = 10 * 60  // 10 min, tunable (spec §3)
   private let dictationModeEnabledKey = "dictation_mode_enabled"
   private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
   private var hardwareKeyboardObserverTokens: [NSObjectProtocol] = []
 
   private var isObservingStopNotification: Bool = false
+  // Guards isObservingStartNotification and startRecheckGeneration across the
+  // JS thread (startNativeRecording) and main (Darwin observer / rechecks).
+  // Leaf lock: never held across UserDefaults I/O or audioPipelineLock.
+  private let darwinStartObserverLock = NSLock()
   private var isObservingStartNotification: Bool = false
+  private var startRecheckGeneration: UInt64 = 0
   private var isObservingStatusNotification: Bool = false
   private var isObservingDictationModeNotification: Bool = false
   private var isObservingAgentActionNotification: Bool = false
@@ -92,11 +125,14 @@ public class AppGroupStorageModule: Module {
   private var backgroundObserverToken: NSObjectProtocol?
   private var audioInterruptionObserverToken: NSObjectProtocol?
   private var mediaServicesResetObserverToken: NSObjectProtocol?
+  private var engineConfigurationObserverToken: NSObjectProtocol?
   // Refreshed while OpenWhispr is foreground so the keyboard can tell it is
   // hosted by our own app (record in place) rather than another app (hand off).
   private var foregroundHeartbeatTimer: Timer?
   private let containingAppForegroundKey = "containing_app_foreground_at_ms"
 
+  // Accessed only on main, like the Darwin recording observers.
+  private var recordingStartupGate = KeyboardRecordingStartupGate()
   private let returnAttemptGate = ReturnAttemptGate()
   // The host the last return resolved, kept for the "Back to <App>" button:
   // the extension keys are cleared on read and the observed host goes stale.
@@ -104,6 +140,10 @@ public class AppGroupStorageModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("AppGroupStorage")
+
+    Constant("supportsKeyboardDirectPauseAudio") { true }
+    Constant("supportsKeyboardAppleCleanup") { true }
+    Constant("supportsKeyboardLeftHandedMode") { true }
 
     Events(
       "onRecordingStopped",
@@ -116,6 +156,8 @@ public class AppGroupStorageModule: Module {
 
     OnCreate {
       self.initializeSharedState()
+      // A crash leaves the last heartbeat behind; a fresh module holds no lease.
+      self.removeCaptureLeaseHeartbeat()
       self.addDarwinStartObserver()
       self.addDarwinStatusObserver()
       self.addDarwinDictationModeObserver()
@@ -158,7 +200,24 @@ public class AppGroupStorageModule: Module {
       }
       defaults.removeObject(forKey: key)
       defaults.synchronize()
+      if key == self.hotkeyJsReadyAtMsKey {
+        DispatchQueue.main.async { [weak self] in self?.recordingStartupGate.reset() }
+      }
       return defaults.object(forKey: key) == nil
+    }
+
+    Function("setKeyboardSessionCredential") { (cookie: String?) -> Bool in
+      self.writeKeyboardSessionCredential(cookie)
+    }
+
+    // Where the keyboard leaves the dictations it handled itself (direct-dictations/).
+    Function("getAppGroupContainerPath") { () -> String? in
+      FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: self.appGroupId)?.path
+    }
+
+    // A take the keyboard was killed before encoding is raw 16 kHz mono 16-bit PCM.
+    Function("wrapPcmAsWav") { (pcmPath: String, wavPath: String) -> Bool in
+      Self.wrapPcmAsWav(pcmPath: pcmPath, wavPath: wavPath)
     }
 
     Function("setKeyboardStatus") { (status: String, detail: String?) -> Void in
@@ -191,8 +250,8 @@ public class AppGroupStorageModule: Module {
       }
     }
 
-    // Called by useKeyboardHandoff once its recording listeners are subscribed.
-    // The hotkey's cold start (plugins/hotkey-dictation) waits for this stamp, and
+    // Called once recording listeners and local preferences are ready. Both
+    // keyboard Darwin requests and the hardware hotkey wait for this stamp, and
     // only trusts one carrying this process's pid: a crash skips the hook's
     // cleanup, and the next launch's intent can read before OnCreate clears it.
     Function("markHotkeyJsReady") { () -> Void in
@@ -200,6 +259,7 @@ public class AppGroupStorageModule: Module {
       let nowMs = Int(Date().timeIntervalSince1970 * 1000)
       defaults.set("\(getpid()):\(nowMs)", forKey: self.hotkeyJsReadyAtMsKey)
       defaults.synchronize()
+      DispatchQueue.main.async { [weak self] in self?.releasePendingDarwinStart() }
     }
 
     // Drives the one-time "Using a keyboard?" nudge toward the hardware-keyboard
@@ -215,6 +275,21 @@ public class AppGroupStorageModule: Module {
       // already configured as keyboards.
       let modes = UITextInputMode.activeInputModes
       return modes.compactMap { $0.primaryLanguage }
+    }
+
+    // Checks iOS's AppleKeyboards list for THIS build's exact keyboard extension
+    // bundle identifier (e.g. com.gizmolabs.openwhispr.keyboard or .preview.keyboard),
+    // avoiding false positives from other multilingual ("mul") keyboards such as
+    // Wispr Flow, Raycast, Function, or another OpenWhispr build on the same device.
+    // Returns nil when AppleKeyboards is unavailable so JS can fall back to activeInputModes.
+    Function("isKeyboardExtensionEnabled") { () -> Bool? in
+      CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+      let keyboardBundleId = "\(self.appBundleId).keyboard"
+      guard let rawKeyboards = UserDefaults.standard.array(forKey: "AppleKeyboards") else {
+        return nil
+      }
+      let keyboards = rawKeyboards.compactMap { $0 as? String }
+      return keyboards.contains(keyboardBundleId)
     }
 
     AsyncFunction("returnToPreviousApp") { (promise: Promise) in
@@ -259,6 +334,21 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    // Resolves only once the warm mic is parked, so meeting capture never
+    // starts while the keyboard pipeline still owns the session.
+    AsyncFunction("acquireCaptureLease") { (owner: String, promise: Promise) in
+      DispatchQueue.main.async {
+        self.acquireCaptureLease(owner: owner)
+        promise.resolve(nil)
+      }
+    }
+
+    Function("releaseCaptureLease") { (owner: String) -> Void in
+      DispatchQueue.main.async {
+        self.releaseCaptureLease(owner: owner)
+      }
+    }
+
     OnDestroy {
       DispatchQueue.main.async {
         self.stopRecording(reason: "module.onDestroy")
@@ -276,10 +366,13 @@ public class AppGroupStorageModule: Module {
         self.stopForegroundHeartbeat()
         self.stopWarmMicIdleTimer()
         self.stopKeepAliveHeartbeat()
+        self.stopCaptureLeaseHeartbeat()
         // Graceful termination: preserve a not-yet-inserted agent RESULT so it
         // survives a clean quit the same way it survives jetsam — the keyboard
         // can still show/insert it on reopen (≤10 min). On-launch clearing (the
         // OnCreate path) still wipes it so a stale reply is never replayed later.
+        // Fresh one-shot request/action keys are kept on both paths: a keyboard
+        // tap racing this teardown relaunches the app, which then consumes them.
         self.initializeSharedState(preserveAgentResult: true)
         self.logMarker("onDestroy.dispatchedCleanup")
       }
@@ -295,6 +388,8 @@ public class AppGroupStorageModule: Module {
     defaults.set("0", forKey: "background_session_warm_mic")
     defaults.removeObject(forKey: stopRequestedKey)
     defaults.removeObject(forKey: stopRequestedAtMsKey)
+    defaults.removeObject(forKey: startRequestedAtMsKey)
+    defaults.removeObject(forKey: cancelRequestedKey)
     defaults.removeObject(forKey: "keyboard_audio_level")
     defaults.removeObject(forKey: "background_session_heartbeat")
     defaults.removeObject(forKey: containingAppForegroundKey)
@@ -305,14 +400,17 @@ public class AppGroupStorageModule: Module {
     // Hotkey dictation (plugins/hotkey-dictation): a fresh process has no JS
     // listeners yet, so a ready stamp from a previous process must not survive.
     defaults.removeObject(forKey: hotkeyJsReadyAtMsKey)
-    // Agent one-shot / per-job keys: cleared on every launch so stale requests
-    // from a previous session are never replayed. Config-mirror keys
-    // (keyboard_agent_enabled / applicable / name / share_context) are NOT
-    // cleared — they persist like the tone mirror keys.
-    defaults.removeObject(forKey: agentRequestKey)
+    // Agent per-job key: cleared on every launch so a job from a previous
+    // session is never replayed. Config-mirror keys (keyboard_agent_enabled /
+    // applicable / name / share_context) are NOT cleared — they persist like
+    // the tone mirror keys.
     defaults.removeObject(forKey: agentJobKey)
-    defaults.removeObject(forKey: agentActionKey)
-    defaults.removeObject(forKey: agentActionAtMsKey)
+    // Agent one-shot keys (request + regenerate action): only stale ones are
+    // cleared. The keyboard writes them and then opens the app, so when that
+    // tap cold-launches us they are the very thing this launch must consume;
+    // wiping them here turned an assistant tap from a dead app into a plain
+    // dictation. JS consumes fresh ones and enforces the same TTL itself.
+    clearStaleAgentOneShots(defaults)
     // The RESULT key holds a generated-but-not-yet-inserted reply. On graceful
     // termination keep it so the keyboard can still insert it on reopen (matches
     // its jetsam survival); on launch it's always cleared so it can't be replayed.
@@ -320,6 +418,35 @@ public class AppGroupStorageModule: Module {
       defaults.removeObject(forKey: agentResultKey)
     }
     defaults.synchronize()
+  }
+
+  // Mirrors FRESH_REQUEST_TTL_MS in src/lib/keyboardAgentSync.ts.
+  private static let agentOneShotFreshMs: Double = 15_000
+
+  private func clearStaleAgentOneShots(_ defaults: UserDefaults) {
+    let nowMs = Date().timeIntervalSince1970 * 1000
+    func isFresh(_ atMs: Double?) -> Bool {
+      guard let atMs = atMs, atMs > 0, atMs <= nowMs else { return false }
+      return nowMs - atMs <= Self.agentOneShotFreshMs
+    }
+
+    // Request: the timestamp lives inside the JSON payload (requestedAtMs).
+    var requestAtMs: Double?
+    if let raw = defaults.string(forKey: agentRequestKey),
+       let data = raw.data(using: .utf8),
+       let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+      requestAtMs = (payload["requestedAtMs"] as? NSNumber)?.doubleValue
+    }
+    if !isFresh(requestAtMs) {
+      defaults.removeObject(forKey: agentRequestKey)
+    }
+
+    // Action: the timestamp is the epoch-ms twin key, written as a string.
+    let actionAtMs = defaults.string(forKey: agentActionAtMsKey).flatMap { Double($0) }
+    if !isFresh(actionAtMs) {
+      defaults.removeObject(forKey: agentActionKey)
+      defaults.removeObject(forKey: agentActionAtMsKey)
+    }
   }
 
   private func setSharedRecordingState(
@@ -486,7 +613,7 @@ public class AppGroupStorageModule: Module {
     let speechActivityMs = analyzedMs * Double(speechFrames) / Double(frameDbValues.count)
     let speechRatio = analyzedMs > 0 ? speechActivityMs / analyzedMs : 0
 
-    let tooShort = durationMs < 250
+    let tooShort = durationMs < Self.minSpeechDurationMs
     let nearlySilent = peakDb < -48
     let littleSpeech =
       speechActivityMs < 160 &&
@@ -829,6 +956,7 @@ public class AppGroupStorageModule: Module {
     var didStart = false
     defer {
       if !didStart {
+        clearPendingStartRequest()
         addDarwinStartObserver()
         // Flowing check: advertising ready=1 off a zombie's isRunning sends
         // the keyboard straight into another doomed Darwin start (thrash).
@@ -843,6 +971,22 @@ public class AppGroupStorageModule: Module {
       }
     }
 
+    // A keyboard clip would reconfigure the session a meeting is recording on.
+    // Checked after the defer is in place so it republishes ready=0.
+    if isCaptureLeaseHeld() {
+      setKeyboardStatus("error", detail: "capture_lease_held")
+      logMarker("startRecording.rejectedCaptureLease", extra: "trigger=\(trigger)")
+      return false
+    }
+
+    // Check cancellation before touching AVAudioSession/AVAudioEngine: if the keyboard's startup
+    // timeout already fired and fell back to direct dictation, relinquish the warm mic cleanly
+    // instead of fighting WebKit over the microphone or re-advertising ready=1.
+    if isDarwinStartCancelled(trigger: trigger) {
+      abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
+      return false
+    }
+
     removeDarwinStartObserver()
 
     // isInputFlowing guards against a zombie engine (suspended-and-resumed
@@ -851,8 +995,14 @@ public class AppGroupStorageModule: Module {
     let engineAlreadyRunning = isAudioEngineRunning() && isInputFlowing()
     if !engineAlreadyRunning {
       do {
-        try configureAudioSessionForCapture()
+        try configureAudioSessionForCapture(isCancelled: {
+          self.isDarwinStartCancelled(trigger: trigger)
+        })
       } catch {
+        if error is CancellationError || isDarwinStartCancelled(trigger: trigger) {
+          abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
+          return false
+        }
         setKeyboardStatus("error", detail: "audio_session_failed")
         sendEvent("onRecordingError", [
           "message": "Failed to configure audio session: \(error.localizedDescription)"
@@ -865,11 +1015,22 @@ public class AppGroupStorageModule: Module {
     }
 
     guard ensureAudioEngineRunning(reason: "startRecording.\(trigger)") else {
+      if isDarwinStartCancelled(trigger: trigger) {
+        abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
+        return false
+      }
       setKeyboardStatus("error", detail: "audio_engine_start_failed")
       sendEvent("onRecordingError", [
         "message": "Failed to start audio engine"
       ])
       logMarker("startRecording.audioEngineStartFailed", extra: "trigger=\(trigger)")
+      return false
+    }
+
+    // Re-check cancellation right before committing a Darwin clip in case the timeout fired while
+    // the engine was spinning up; tear down the engine so defer publishes ready=0 and releases mic.
+    if isDarwinStartCancelled(trigger: trigger) {
+      abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
       return false
     }
 
@@ -885,11 +1046,20 @@ public class AppGroupStorageModule: Module {
       return false
     }
 
+    if isDarwinStartCancelled(trigger: trigger) {
+      try? FileManager.default.removeItem(at: recordingTarget.1)
+      abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
+      return false
+    }
+
     audioStateLock.lock()
     recordingFile = recordingTarget.0
     recordingFileUrl = recordingTarget.1
     isClipRecording = true
     clipStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+    clipStartedUptime = ProcessInfo.processInfo.systemUptime
+    clipWrittenFrames = 0
+    clipTargetSampleRate = recordingTarget.0.processingFormat.sampleRate
     currentRecordingJobId = jobId
     latestAudioLevel = 0
     didLogFileWriteError = false
@@ -898,12 +1068,14 @@ public class AppGroupStorageModule: Module {
     setSharedRecordingState(active: true, ready: true, clearStopRequested: true, clearAudioLevel: true)
     setKeyboardStatus("recording")
     if let defaults = UserDefaults(suiteName: appGroupId) {
-      defaults.removeObject(forKey: "keyboard_cancel_requested")
+      defaults.removeObject(forKey: cancelRequestedKey)
+      // Clear any start stamp superseded by this clip (e.g. JS-triggered handoff).
+      defaults.removeObject(forKey: startRequestedAtMsKey)
+      defaults.synchronize()
     }
     addDarwinStopObserver()
     startMeteringTimer()
     startKeepAliveHeartbeat()
-    updateKeepAliveHeartbeat()
     resetWarmMicIdleTimer()
 
     didStart = true
@@ -911,7 +1083,7 @@ public class AppGroupStorageModule: Module {
     return true
   }
 
-  private func stopRecording(reason: String) {
+  private func stopRecording(reason: String, isAudioInterruption: Bool = false) {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
     logMarker("stopRecording.begin", extra: "reason=\(reason)")
@@ -919,7 +1091,9 @@ public class AppGroupStorageModule: Module {
     audioStateLock.lock()
     let wasRecording = isClipRecording
     let fileUrl = recordingFileUrl
-    let startedAtMs = clipStartedAtMs
+    let startedUptime = clipStartedUptime
+    let writtenFrames = clipWrittenFrames
+    let targetSampleRate = clipTargetSampleRate
     let jobId = currentRecordingJobId ?? sharedRecordingJobId()
     if wasRecording {
       isClipRecording = false
@@ -928,6 +1102,9 @@ public class AppGroupStorageModule: Module {
       recordingConverter = nil
       recordingTargetFormat = nil
       clipStartedAtMs = 0
+      clipStartedUptime = 0
+      clipWrittenFrames = 0
+      clipTargetSampleRate = 16_000
       currentRecordingJobId = nil
       latestAudioLevel = 0
       didLogFileWriteError = false
@@ -939,35 +1116,116 @@ public class AppGroupStorageModule: Module {
       return
     }
 
-    backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
-      self.endBackgroundTask()
-    }
-
     stopMeteringTimer()
     removeDarwinStopObserver()
 
-    let engineRunning = isAudioEngineRunning() && isInputFlowing()
+    // Clear any start stamp written while the start observer was off and re-arm
+    // before advertising active=0 so a rapid next tap during WAV finalization
+    // queues on main instead of being missed or wiped.
+    clearPendingStartRequest()
+    addDarwinStartObserver()
+
+    let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
+    let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
+    let defaults = UserDefaults(suiteName: appGroupId)
+    defaults?.synchronize()
+    let cancelRequested = defaults?.string(forKey: cancelRequestedKey) == "1"
+    // When the keyboard cancelled a runaway clip after falling back to direct dictation, it also
+    // cleared background_session_ready to "0": relinquish the warm mic silently and discard the
+    // clip so the app never fights WebKit over the microphone or re-advertises ready=1.
+    let cancelledForFallback =
+      cancelRequested && defaults?.string(forKey: "background_session_ready") == "0"
+    let stopOutcome = RecordingStopPolicy.evaluate(
+      isAudioInterruption: isAudioInterruption,
+      cancelRequested: cancelRequested,
+      writtenFrames: writtenFrames,
+      capturedAudioMs: capturedAudioMs,
+      durationMs: durationMs,
+      minSpeechDurationMs: Self.minSpeechDurationMs
+    )
+    let shouldReleaseWarmMic: Bool
+    switch stopOutcome {
+    case .stalledZeroFrames, .cancelledBeforeSpeech(releaseWarmMic: true):
+      shouldReleaseWarmMic = true
+    case .transcribe, .interruptedBeforeSpeech, .cancelledBeforeSpeech(releaseWarmMic: false):
+      shouldReleaseWarmMic = false
+    }
+    let relinquishWarmMic = shouldReleaseWarmMic || cancelledForFallback
+    if relinquishWarmMic {
+      releaseWarmMic(
+        reason: cancelledForFallback ? "stopRecording.cancelledForFallback" : "stopRecording.zeroFrames",
+        notifyOthers: !cancelledForFallback
+      )
+    }
+
+    let engineRunning = !relinquishWarmMic && isAudioEngineRunning() && isInputFlowing()
     setSharedRecordingState(active: false, ready: engineRunning, clearStopRequested: true, clearAudioLevel: true)
-    setKeyboardStatus("transcribing")
 
     if let fileUrl {
-      rewriteAsCanonicalWav(at: fileUrl)
-      let fileSize = fileSizeBytes(for: fileUrl)
-      let durationMs = Int64(Date().timeIntervalSince1970 * 1000) - startedAtMs
-      logMarker(
-        "stopRecording.fileReady",
-        extra: "bytes=\(fileSize ?? -1) durationMs=\(durationMs)"
-      )
-      sendEvent("onRecordingStopped", [
-        "fileUri": fileUrl.absoluteString,
-        "fileName": fileUrl.lastPathComponent,
-        "mimeType": recordingMimeType(for: fileUrl),
-        "recordingFormat": fileUrl.pathExtension.lowercased(),
-        "jobId": jobId ?? "",
-        "fileSizeBytes": fileSize ?? 0,
-        "recordingDurationMs": durationMs
-      ])
+      if cancelledForFallback {
+        try? FileManager.default.removeItem(at: fileUrl)
+        defaults?.removeObject(forKey: cancelRequestedKey)
+        defaults?.synchronize()
+        endBackgroundTask()
+        setKeyboardStatus("idle")
+        sendEvent("onRecordingError", [
+          "message": "Recording was cancelled after fallback"
+        ])
+        logMarker(
+          "stopRecording.cancelledForFallback",
+          extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
+        )
+      } else {
+        switch stopOutcome {
+        case let .cancelledBeforeSpeech(releaseWarmMic):
+          try? FileManager.default.removeItem(at: fileUrl)
+          defaults?.removeObject(forKey: cancelRequestedKey)
+          defaults?.synchronize()
+          endBackgroundTask()
+          setKeyboardStatus("idle")
+          sendEvent("onRecordingError", [
+            "message": "Recording was cancelled before speech could be captured"
+          ])
+          logMarker(
+            releaseWarmMic ? "stopRecording.cancelledStalledZeroFrames" : "stopRecording.cancelledBeforeSpeech",
+            extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
+          )
+        case .interruptedBeforeSpeech, .stalledZeroFrames:
+          try? FileManager.default.removeItem(at: fileUrl)
+          endBackgroundTask()
+          setKeyboardStatus("error", detail: "recording_interrupted")
+          sendEvent("onRecordingError", [
+            "message": "Recording was interrupted before speech could be captured"
+          ])
+          logMarker(
+            stopOutcome == .stalledZeroFrames ? "stopRecording.stalledZeroFrames" : "stopRecording.interruptedBeforeSpeech",
+            extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
+          )
+        case .transcribe:
+          endBackgroundTask()
+          backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
+            self.endBackgroundTask()
+          }
+          setKeyboardStatus("transcribing")
+          rewriteAsCanonicalWav(at: fileUrl)
+          let fileSize = fileSizeBytes(for: fileUrl)
+          logMarker(
+            "stopRecording.fileReady",
+            extra: "bytes=\(fileSize ?? -1) durationMs=\(durationMs)"
+          )
+          sendEvent("onRecordingStopped", [
+            "fileUri": fileUrl.absoluteString,
+            "fileName": fileUrl.lastPathComponent,
+            "mimeType": recordingMimeType(for: fileUrl),
+            "recordingFormat": fileUrl.pathExtension.lowercased(),
+            "jobId": jobId ?? "",
+            "fileSizeBytes": fileSize ?? 0,
+            "recordingDurationMs": durationMs
+          ])
+        }
+      }
     } else {
+      endBackgroundTask()
       setKeyboardStatus("error", detail: "recording_missing_file_url")
       sendEvent("onRecordingError", [
         "message": "Recording stopped but no file URL was available"
@@ -975,12 +1233,9 @@ public class AppGroupStorageModule: Module {
       logMarker("stopRecording.missingFileUrl", extra: "reason=\(reason)")
     }
 
-    addDarwinStartObserver()
-
     if engineRunning {
       setWarmMicState(isWarm: true)
       startKeepAliveHeartbeat()
-      updateKeepAliveHeartbeat()
       resetWarmMicIdleTimer()
     } else {
       setWarmMicState(isWarm: false)
@@ -991,19 +1246,51 @@ public class AppGroupStorageModule: Module {
     logMarker("stopRecording.success", extra: "reason=\(reason)")
   }
 
+  private func nextMeteringTimerGeneration() -> UInt64 {
+    audioStateLock.lock()
+    meteringTimerGeneration &+= 1
+    let generation = meteringTimerGeneration
+    audioStateLock.unlock()
+    return generation
+  }
+
+  private func isCurrentMeteringTimerGeneration(_ generation: UInt64) -> Bool {
+    audioStateLock.lock()
+    let current = meteringTimerGeneration == generation
+    audioStateLock.unlock()
+    return current
+  }
+
   private func startMeteringTimer() {
-    stopMeteringTimer()
-    meteringTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
-      self?.onMeteringTick()
+    let generation = nextMeteringTimerGeneration()
+    let start = { [weak self] in
+      guard let self, self.isCurrentMeteringTimerGeneration(generation) else { return }
+      self.meteringTimer?.invalidate()
+      let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
+        self?.onMeteringTick()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.meteringTimer = timer
     }
-    if let meteringTimer {
-      RunLoop.main.add(meteringTimer, forMode: .common)
+    if Thread.isMainThread {
+      start()
+    } else {
+      DispatchQueue.main.async(execute: start)
     }
   }
 
   private func stopMeteringTimer() {
-    meteringTimer?.invalidate()
-    meteringTimer = nil
+    let generation = nextMeteringTimerGeneration()
+    let stop = { [weak self] in
+      guard let self, self.isCurrentMeteringTimerGeneration(generation) else { return }
+      self.meteringTimer?.invalidate()
+      self.meteringTimer = nil
+    }
+    if Thread.isMainThread {
+      stop()
+    } else {
+      DispatchQueue.main.async(execute: stop)
+    }
   }
 
   private func onMeteringTick() {
@@ -1020,39 +1307,81 @@ public class AppGroupStorageModule: Module {
     let levelString = String(format: "%.3f", max(0, min(1, level)))
     defaults.set(levelString, forKey: "keyboard_audio_level")
 
-    if defaults.string(forKey: stopRequestedKey) == "1" {
-      let stopRequestedAtMs = Int64(defaults.string(forKey: stopRequestedAtMsKey) ?? "") ?? 0
-      if stopRequestedAtMs >= startedAtMs && stopRequestedAtMs > 0 {
-        logMarker(
-          "metering.stopRequestedObserved",
-          extra: "stopAtMs=\(stopRequestedAtMs) clipStartMs=\(startedAtMs)"
-        )
-        stopRecording(reason: "metering.stopRequested")
-      } else {
-        defaults.removeObject(forKey: stopRequestedKey)
-        defaults.removeObject(forKey: stopRequestedAtMsKey)
-        logMarker(
-          "metering.ignoredStaleStopRequest",
-          extra: "stopAtMs=\(stopRequestedAtMs) clipStartMs=\(startedAtMs)"
-        )
-      }
+    checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, source: "metering")
+  }
+
+  private func checkStopRequest(defaults: UserDefaults, startedAtMs: Int64, source: String) {
+    let stopRequested = defaults.string(forKey: stopRequestedKey)
+    let stopRequestedAtMsRaw = defaults.string(forKey: stopRequestedAtMsKey)
+    switch DarwinStopRequest.evaluate(
+      stopRequested: stopRequested,
+      stopRequestedAtMs: stopRequestedAtMsRaw,
+      clipStartedAtMs: startedAtMs
+    ) {
+    case .none, .waitingForStamp:
+      return
+    case .stop:
+      logMarker(
+        "\(source).stopRequestedObserved",
+        extra: "stopAtMs=\(stopRequestedAtMsRaw ?? "") clipStartMs=\(startedAtMs)"
+      )
+      stopRecording(reason: "\(source).stopRequested")
+    case .stale:
+      defaults.removeObject(forKey: stopRequestedKey)
+      defaults.removeObject(forKey: stopRequestedAtMsKey)
+      logMarker(
+        "\(source).ignoredStaleStopRequest",
+        extra: "stopAtMs=\(stopRequestedAtMsRaw ?? "") clipStartMs=\(startedAtMs)"
+      )
     }
   }
 
   // MARK: - Audio Engine
 
-  private func configureAudioSessionForCapture() throws {
+  // The warm mic keeps this session live for minutes after a take, so these
+  // options decide how the user's music sounds all that time. Bluetooth HFP
+  // alone (call mode) left AirPods muffled and mono while the mic was warm.
+  // On iOS 26, AirPods that support high-quality recording record and play
+  // at full bandwidth instead; iOS falls back to HFP for any headset that
+  // doesn't, so its mic is still used. A2DP only reaches output-only devices
+  // (speakers, car audio), since iOS prefers HFP on a device that has both.
+  private static var captureCategoryOptions: AVAudioSession.CategoryOptions {
+    var options: AVAudioSession.CategoryOptions = [
+      .defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP, .mixWithOthers,
+    ]
+    if #available(iOS 26.0, *) {
+      options.insert(.bluetoothHighQualityRecording)
+    }
+    return options
+  }
+
+  // Which mic the session got and, for a Bluetooth one, whether it records at
+  // full bandwidth or fell back to call mode. Port types only, never names.
+  private func logCaptureRoute(_ session: AVAudioSession) {
+    guard let input = session.currentRoute.inputs.first else {
+      logMarker("audioSession.route", extra: "input=none")
+      return
+    }
+    var extra = "input=\(input.portType.rawValue)"
+    if #available(iOS 26.0, *), let bluetooth = input.bluetoothMicrophoneExtension {
+      let quality = bluetooth.highQualityRecording
+      extra += " hqSupported=\(quality.isSupported) hqEnabled=\(quality.isEnabled)"
+    }
+    logMarker("audioSession.route", extra: extra)
+  }
+
+  private func configureAudioSessionForCapture(isCancelled: (() -> Bool)? = nil) throws {
     let session = AVAudioSession.sharedInstance()
     // .default (not .measurement) so iOS applies its normal input gain/AGC to
     // the mic. .measurement disables that conditioning for "raw" audio, which
     // captured voice so quietly (~-40 dB peak, only ~12 dB over the noise floor)
     // that the speech-activity check discarded it as no-speech unless the user
-    // nearly shouted. If this still isn't loud enough, .voiceChat applies
-    // stronger voice AGC.
+    // nearly shouted. Keep .default: .bluetoothHighQualityRecording works with
+    // no other mode.
     try session.setCategory(
       .playAndRecord,
       mode: .default,
-      options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
+      options: Self.captureCategoryOptions
     )
 
     // During a cold launch handed off from another app — and equally during a
@@ -1062,19 +1391,25 @@ public class AppGroupStorageModule: Module {
     // first attempt and never sleeps.
     var lastError: Error?
     for attempt in 0..<5 {
+      if isCancelled?() == true { throw CancellationError() }
       do {
         try session.setActive(true, options: [])
+        if isCancelled?() == true { throw CancellationError() }
         if attempt > 0 {
           logMarker("audioSession.activatedAfterRetry", extra: "attempt=\(attempt)")
         }
+        logCaptureRoute(session)
         return
       } catch {
         lastError = error
+        if isCancelled?() == true { throw CancellationError() }
         logMarker(
           "audioSession.activateRetry",
           extra: "attempt=\(attempt) error=\(error.localizedDescription)"
         )
-        Thread.sleep(forTimeInterval: 0.2)
+        if attempt < 4 {
+          Thread.sleep(forTimeInterval: 0.2)
+        }
       }
     }
     throw lastError ?? NSError(domain: "AppGroupStorage", code: -1)
@@ -1119,7 +1454,6 @@ public class AppGroupStorageModule: Module {
       engineStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
       setWarmMicState(isWarm: true)
       startKeepAliveHeartbeat()
-      updateKeepAliveHeartbeat()
       logMarker(
         "audioEngine.started",
         extra: "reason=\(reason) sr=\(Int(inputFormat.sampleRate)) ch=\(inputFormat.channelCount)"
@@ -1132,10 +1466,35 @@ public class AppGroupStorageModule: Module {
     }
   }
 
-  private func shutdownAudioPipeline(reason: String) {
+  private func isDarwinStartCancelled(trigger: String) -> Bool {
+    guard trigger == "darwin.startNotification",
+      let defaults = UserDefaults(suiteName: appGroupId)
+    else { return false }
+    defaults.synchronize()
+    return defaults.string(forKey: cancelRequestedKey) == "1"
+  }
+
+  /// Caller must hold `audioPipelineLock`.
+  private func abortCancelledDarwinStart(trigger: String, jobId: String) {
+    shutdownAudioPipelineLocked(reason: "darwin_start_cancelled", notifyOthers: false)
+    if let defaults = UserDefaults(suiteName: appGroupId) {
+      defaults.removeObject(forKey: cancelRequestedKey)
+      defaults.removeObject(forKey: startRequestedAtMsKey)
+      defaults.synchronize()
+    }
+    logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
+  }
+
+  private func shutdownAudioPipeline(reason: String, notifyOthers: Bool = true) {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
+    shutdownAudioPipelineLocked(reason: reason, notifyOthers: notifyOthers)
+  }
+
+  /// Caller must hold `audioPipelineLock`.
+  private func shutdownAudioPipelineLocked(reason: String, notifyOthers: Bool = true) {
     stopMeteringTimer()
+    stopWarmMicIdleTimer()
 
     audioStateLock.lock()
     isClipRecording = false
@@ -1144,6 +1503,9 @@ public class AppGroupStorageModule: Module {
     recordingConverter = nil
     recordingTargetFormat = nil
     clipStartedAtMs = 0
+    clipStartedUptime = 0
+    clipWrittenFrames = 0
+    clipTargetSampleRate = 16_000
     currentRecordingJobId = nil
     latestAudioLevel = 0
     didLogFileWriteError = false
@@ -1158,11 +1520,26 @@ public class AppGroupStorageModule: Module {
     setWarmMicState(isWarm: false)
     stopKeepAliveHeartbeat()
 
-    do {
-      try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    } catch {
-      logMarker("audioEngine.deactivateSessionFailed", extra: "reason=\(reason) error=\(error.localizedDescription)")
+    // Every teardown path (idle timeout, interruption, media-services reset,
+    // Dictation mode switch, OnDestroy) ends here, so this one check keeps them
+    // all from deactivating the session under a meeting recording.
+    if isCaptureLeaseHeld() {
+      logMarker("audioEngine.keptSessionForCaptureLease", extra: "reason=\(reason)")
+    } else {
+      do {
+        if notifyOthers {
+          try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } else {
+          try AVAudioSession.sharedInstance().setActive(false)
+        }
+      } catch {
+        logMarker("audioEngine.deactivateSessionFailed", extra: "reason=\(reason) error=\(error.localizedDescription)")
+      }
     }
+    // A backgrounded app can suspend now, so LiveActivityController drops the idle
+    // session card before iOS can kill the app without warning.
+    NotificationCenter.default.post(
+      name: Notification.Name("\(Self.notificationPrefix).warmMicReleased"), object: nil)
 
     logMarker("audioEngine.stopped", extra: "reason=\(reason)")
   }
@@ -1344,6 +1721,7 @@ public class AppGroupStorageModule: Module {
     if isClipRecording, let file = recordingFile {
       do {
         try file.write(from: bufferToWrite)
+        clipWrittenFrames += AVAudioFramePosition(bufferToWrite.frameLength)
       } catch {
         writeError = error
       }
@@ -1485,7 +1863,16 @@ public class AppGroupStorageModule: Module {
         let module = Unmanaged<AppGroupStorageModule>.fromOpaque(observer).takeUnretainedValue()
         DispatchQueue.main.async {
           module.logMarker("darwinStopObserver.received")
-          module.stopRecording(reason: "darwin.stopNotification")
+          // Any app can post this name, so it only prompts a check: the clip
+          // stops when the App Group holds a stop request stamped at or after
+          // the clip began.
+          module.audioStateLock.lock()
+          let active = module.isClipRecording
+          let startedAtMs = module.clipStartedAtMs
+          module.audioStateLock.unlock()
+          guard active, let defaults = UserDefaults(suiteName: module.appGroupId) else { return }
+          defaults.synchronize()
+          module.checkStopRequest(defaults: defaults, startedAtMs: startedAtMs, source: "darwin")
         }
       },
       AppGroupStorageModule.darwinStopNotificationName as CFString,
@@ -1514,9 +1901,134 @@ public class AppGroupStorageModule: Module {
     logMarker("darwinStopObserver.removed")
   }
 
-  private func addDarwinStartObserver() {
-    guard !isObservingStartNotification else { return }
+  private func startDarwinRecording() {
+    if startRecording(trigger: "darwin.startNotification") {
+      logMarker("darwinStartObserver.startSucceeded")
+      sendEvent("onBackgroundRecordingStarted", [:])
+    } else {
+      logMarker("darwinStartObserver.startFailed")
+    }
+  }
 
+  private func releasePendingDarwinStart() {
+    // Keep the final replay check and engine start together with JS recorder operations.
+    audioPipelineLock.lock()
+    defer { audioPipelineLock.unlock() }
+    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.synchronize()
+    guard defaults.string(forKey: hotkeyJsReadyAtMsKey)?.hasPrefix("\(getpid()):") == true else {
+      recordingStartupGate.reset()
+      return
+    }
+    let currentJobId = sharedRecordingJobId()
+    let hadMatchingPending =
+      recordingStartupGate.pendingJobId != nil && recordingStartupGate.pendingJobId == currentJobId
+    let cancelled = defaults.string(forKey: cancelRequestedKey) == "1"
+    if recordingStartupGate.release(
+      currentJobId: currentJobId,
+      stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
+      cancelled: cancelled
+    ) {
+      startDarwinRecording()
+    } else if cancelled && hadMatchingPending {
+      defaults.removeObject(forKey: cancelRequestedKey)
+      defaults.synchronize()
+      releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
+    }
+  }
+
+  private func clearPendingStartRequest() {
+    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.removeObject(forKey: startRequestedAtMsKey)
+    defaults.synchronize()
+  }
+
+  /// Takes a fresh start request out of the App Group and returns its job id.
+  /// Only removes the stamp once both the fresh stamp and a non-empty job id
+  /// are visible so a stale cfprefsd snapshot or lagging key can retry cleanly.
+  private func consumeStartRequest(_ defaults: UserDefaults) -> String? {
+    guard
+      let stamp = defaults.string(forKey: startRequestedAtMsKey),
+      DarwinStartRequest.isFresh(
+        stampMs: stamp, nowMs: Int64(Date().timeIntervalSince1970 * 1000)),
+      let jobId = defaults.string(forKey: recordingJobIdKey)?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      !jobId.isEmpty
+    else {
+      return nil
+    }
+    defaults.removeObject(forKey: startRequestedAtMsKey)
+    defaults.synchronize()
+    return jobId
+  }
+
+  // Darwin notifications carry no sender and any app can post ours, so the
+  // start post only prompts a check: a recording starts only for a start
+  // request the keyboard or hotkey stamped in the App Group, under the job id
+  // it wrote there.
+  private func handleDarwinStartNotification(rechecksLeft: Int, generation: UInt64) {
+    darwinStartObserverLock.lock()
+    let isCurrent = isObservingStartNotification && generation == startRecheckGeneration
+    darwinStartObserverLock.unlock()
+    guard isCurrent else { return }
+    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.synchronize()
+    guard let jobId = consumeStartRequest(defaults) else {
+      // If the keyboard's startup timeout already fired before we woke up, cancelProcessingJob()
+      // removed startRequestedAtMsKey while raising cancelRequestedKey and clearing
+      // background_session_ready. Relinquish the warm mic silently so we don't keep AVAudioEngine
+      // running alongside direct dictation.
+      if defaults.string(forKey: cancelRequestedKey) == "1",
+         defaults.string(forKey: "background_session_ready") == "0",
+         defaults.string(forKey: transcriptionStatusKey) == "idle" {
+        audioStateLock.lock()
+        let recording = isClipRecording
+        audioStateLock.unlock()
+        if !recording {
+          defaults.removeObject(forKey: cancelRequestedKey)
+          defaults.synchronize()
+          releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
+          return
+        }
+      }
+      if rechecksLeft > 0 {
+        // The senders flush before posting, but synchronize() doesn't promise
+        // this process sees another's write at once: keep looking for a while
+        // before refusing, as the old handler would have started anyway.
+        DispatchQueue.main.asyncAfter(
+          deadline: .now() + .milliseconds(DarwinStartRequest.recheckIntervalMs)
+        ) { [weak self] in
+          self?.handleDarwinStartNotification(
+            rechecksLeft: rechecksLeft - 1, generation: generation)
+        }
+      } else {
+        logMarker("darwinStartObserver.ignoredNoStartRequest")
+      }
+      return
+    }
+    let ready = defaults.string(forKey: hotkeyJsReadyAtMsKey)?.hasPrefix("\(getpid()):") == true
+    let cancelled = defaults.string(forKey: cancelRequestedKey) == "1"
+    if recordingStartupGate.requestStart(
+      jobId: jobId, isReady: ready,
+      stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
+      cancelled: cancelled
+    ) {
+      startDarwinRecording()
+    } else if cancelled {
+      defaults.removeObject(forKey: cancelRequestedKey)
+      defaults.synchronize()
+      releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
+    }
+  }
+
+  private func addDarwinStartObserver() {
+    darwinStartObserverLock.lock()
+    guard !isObservingStartNotification else {
+      darwinStartObserverLock.unlock()
+      return
+    }
+
+    isObservingStartNotification = true
     let center = CFNotificationCenterGetDarwinNotifyCenter()
     let observer = Unmanaged.passUnretained(self).toOpaque()
 
@@ -1528,25 +2040,35 @@ public class AppGroupStorageModule: Module {
         let module = Unmanaged<AppGroupStorageModule>.fromOpaque(observer).takeUnretainedValue()
         DispatchQueue.main.async {
           module.logMarker("darwinStartObserver.received")
-          if module.startRecording(trigger: "darwin.startNotification") {
-            module.logMarker("darwinStartObserver.startSucceeded")
-            module.sendEvent("onBackgroundRecordingStarted", [:])
-          } else {
-            module.logMarker("darwinStartObserver.startFailed")
+          module.darwinStartObserverLock.lock()
+          guard module.isObservingStartNotification else {
+            module.darwinStartObserverLock.unlock()
+            return
           }
+          module.startRecheckGeneration &+= 1
+          let generation = module.startRecheckGeneration
+          module.darwinStartObserverLock.unlock()
+          module.handleDarwinStartNotification(
+            rechecksLeft: DarwinStartRequest.maxRechecks,
+            generation: generation)
         }
       },
       AppGroupStorageModule.darwinStartNotificationName as CFString,
       nil,
       .deliverImmediately
     )
+    darwinStartObserverLock.unlock()
 
-    isObservingStartNotification = true
     logMarker("darwinStartObserver.added")
   }
 
   private func removeDarwinStartObserver() {
-    guard isObservingStartNotification else { return }
+    darwinStartObserverLock.lock()
+    startRecheckGeneration &+= 1
+    guard isObservingStartNotification else {
+      darwinStartObserverLock.unlock()
+      return
+    }
 
     let center = CFNotificationCenterGetDarwinNotifyCenter()
     let observer = Unmanaged.passUnretained(self).toOpaque()
@@ -1559,6 +2081,7 @@ public class AppGroupStorageModule: Module {
     )
 
     isObservingStartNotification = false
+    darwinStartObserverLock.unlock()
     logMarker("darwinStartObserver.removed")
   }
 
@@ -1706,6 +2229,13 @@ public class AppGroupStorageModule: Module {
     ) { [weak self] _ in
       self?.handleMediaServicesReset()
     }
+    engineConfigurationObserverToken = center.addObserver(
+      forName: .AVAudioEngineConfigurationChange,
+      object: nil,
+      queue: .main
+    ) { [weak self] notification in
+      self?.handleAudioEngineConfigurationChange(notification)
+    }
     logMarker("audioSessionObservers.added")
   }
 
@@ -1718,6 +2248,10 @@ public class AppGroupStorageModule: Module {
     if let token = mediaServicesResetObserverToken {
       center.removeObserver(token)
       mediaServicesResetObserverToken = nil
+    }
+    if let token = engineConfigurationObserverToken {
+      center.removeObserver(token)
+      engineConfigurationObserverToken = nil
     }
   }
 
@@ -1745,7 +2279,7 @@ public class AppGroupStorageModule: Module {
       if recording {
         // Finalize the clip so speech captured before the interruption still
         // gets transcribed; stopRecording handles the file and the JS handoff.
-        stopRecording(reason: "audioSession.interruption")
+        stopRecording(reason: "audioSession.interruption", isAudioInterruption: true)
       }
       // The system already took the mic; drop the warm pipeline and shared
       // flags now so the keyboard falls back to Activate immediately instead
@@ -1776,10 +2310,30 @@ public class AppGroupStorageModule: Module {
     audioStateLock.unlock()
     logMarker("audioSession.mediaServicesReset", extra: "recording=\(recording)")
     if recording {
-      stopRecording(reason: "audioSession.mediaServicesReset")
+      stopRecording(reason: "audioSession.mediaServicesReset", isAudioInterruption: true)
     }
-    shutdownAudioPipeline(reason: "audioSession.mediaServicesReset")
+    shutdownAudioPipelineLocked(reason: "audioSession.mediaServicesReset")
     armWarmMic(reason: "mediaServicesReset")
+  }
+
+  /// The engine stops itself when the input format changes (a Bluetooth headset
+  /// connecting, another audio client changing the category), with no other signal.
+  /// Left alone, the shared flags would keep claiming a warm mic: the keyboard skips
+  /// Activate, and a backgrounded app keeps its Live Activity until it suspends and
+  /// dies. Rebuild on the current session, or release so the flags tell the truth.
+  private func handleAudioEngineConfigurationChange(_ notification: Notification) {
+    audioPipelineLock.lock()
+    defer { audioPipelineLock.unlock() }
+    guard let engine = notification.object as? AVAudioEngine, engine === audioEngine else { return }
+    audioStateLock.lock()
+    let recording = isClipRecording
+    audioStateLock.unlock()
+    logMarker("audioEngine.configurationChange", extra: "recording=\(recording)")
+    // stopRecording reads the dead engine and clears the warm flag itself.
+    guard !recording else { return }
+    if !ensureAudioEngineRunning(reason: "configurationChange") {
+      releaseWarmMic(reason: "configurationChange")
+    }
   }
 
   private func handleAppDidBecomeActive() {
@@ -1854,6 +2408,10 @@ public class AppGroupStorageModule: Module {
       logMarker("armWarmMic.skippedDisabled", extra: "reason=\(reason)")
       return
     }
+    guard !isCaptureLeaseHeld() else {
+      logMarker("armWarmMic.skippedCaptureLease", extra: "reason=\(reason)")
+      return
+    }
     // Without permission there is nothing to warm, and attempting it would
     // raise the system prompt from wherever we happen to be (launch, resume).
     // The keyboard stays un-ready, which is the truthful state: it cannot
@@ -1901,7 +2459,7 @@ public class AppGroupStorageModule: Module {
 
   /// Release the warm mic: stop engine, deactivate session, drop the amber indicator,
   /// let the app suspend. No-op if a clip is actively recording.
-  private func releaseWarmMic(reason: String) {
+  private func releaseWarmMic(reason: String, notifyOthers: Bool = true) {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
     stopWarmMicIdleTimer()
@@ -1912,23 +2470,142 @@ public class AppGroupStorageModule: Module {
       logMarker("releaseWarmMic.skippedRecording", extra: "reason=\(reason)")
       return
     }
-    shutdownAudioPipeline(reason: "releaseWarmMic.\(reason)")
+    shutdownAudioPipelineLocked(reason: "releaseWarmMic.\(reason)", notifyOthers: notifyOthers)
     logMarker("releaseWarmMic.released", extra: "reason=\(reason)")
   }
 
-  private func resetWarmMicIdleTimer() {
+  // MARK: - Capture Lease
+
+  private func isCaptureLeaseHeld() -> Bool {
+    captureLeaseLock.lock()
+    defer { captureLeaseLock.unlock() }
+    return captureLease.isHeld
+  }
+
+  /// Parks the warm mic for a meeting recording. Runs on main; only the first
+  /// holder parks, later holders find it already parked.
+  private func acquireCaptureLease(owner: String) {
+    captureLeaseLock.lock()
+    let isFirstHolder = captureLease.acquire(owner)
+    captureLeaseLock.unlock()
+    logMarker("captureLease.acquired", extra: "owner=\(owner) parks=\(isFirstHolder)")
+    guard isFirstHolder else { return }
+    // Before the promise resolves, so the keyboard sees the lease at once.
+    startCaptureLeaseHeartbeat()
+
+    audioPipelineLock.lock()
+    defer { audioPipelineLock.unlock() }
     stopWarmMicIdleTimer()
-    let timer = Timer(timeInterval: warmMicIdleTimeoutSeconds, repeats: false) { [weak self] _ in
-      self?.onWarmMicIdleTimeout()
+    audioStateLock.lock()
+    let recording = isClipRecording
+    audioStateLock.unlock()
+    if recording {
+      stopRecording(reason: "captureLease")
+    }
+    // The lease is already held, so this stops the engine (and idle timer) while
+    // leaving the session active for the meeting.
+    shutdownAudioPipelineLocked(reason: "captureLease")
+    setSharedRecordingState(active: false, ready: false, clearStopRequested: false, clearAudioLevel: true)
+  }
+
+  private func releaseCaptureLease(owner: String) {
+    captureLeaseLock.lock()
+    let wasLastHolder = captureLease.release(owner)
+    captureLeaseLock.unlock()
+    logMarker("captureLease.released", extra: "owner=\(owner) rearms=\(wasLastHolder)")
+    if wasLastHolder {
+      stopCaptureLeaseHeartbeat()
+    }
+    // Warming activates the session, which only succeeds in the foreground;
+    // otherwise the next foreground re-arms.
+    guard wasLastHolder, UIApplication.shared.applicationState == .active else { return }
+    armWarmMic(reason: "captureLeaseReleased")
+  }
+
+  private func startCaptureLeaseHeartbeat() {
+    updateCaptureLeaseHeartbeat()
+    guard captureLeaseHeartbeatTimer == nil else { return }
+    // Common modes on the main run loop: background audio keeps the app
+    // running during a meeting, so this keeps firing in the background.
+    let timer = Timer(timeInterval: captureLeaseHeartbeatIntervalSeconds, repeats: true) { [weak self] _ in
+      self?.updateCaptureLeaseHeartbeat()
     }
     RunLoop.main.add(timer, forMode: .common)
-    warmMicIdleTimer = timer
-    logMarker("warmMicIdleTimer.reset", extra: "seconds=\(Int(warmMicIdleTimeoutSeconds))")
+    captureLeaseHeartbeatTimer = timer
+    logMarker("captureLease.heartbeatStarted")
+  }
+
+  private func updateCaptureLeaseHeartbeat() {
+    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.set(
+      String(Int64(Date().timeIntervalSince1970 * 1000)),
+      forKey: captureLeaseHeartbeatKey
+    )
+    defaults.synchronize()
+  }
+
+  private func stopCaptureLeaseHeartbeat() {
+    let wasRunning = captureLeaseHeartbeatTimer != nil
+    captureLeaseHeartbeatTimer?.invalidate()
+    captureLeaseHeartbeatTimer = nil
+    removeCaptureLeaseHeartbeat()
+    if wasRunning {
+      logMarker("captureLease.heartbeatStopped")
+    }
+  }
+
+  private func removeCaptureLeaseHeartbeat() {
+    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    defaults.removeObject(forKey: captureLeaseHeartbeatKey)
+    defaults.synchronize()
+  }
+
+  private func nextWarmMicIdleTimerGeneration() -> UInt64 {
+    audioStateLock.lock()
+    warmMicIdleTimerGeneration &+= 1
+    let generation = warmMicIdleTimerGeneration
+    audioStateLock.unlock()
+    return generation
+  }
+
+  private func isCurrentWarmMicIdleTimerGeneration(_ generation: UInt64) -> Bool {
+    audioStateLock.lock()
+    let current = warmMicIdleTimerGeneration == generation
+    audioStateLock.unlock()
+    return current
+  }
+
+  private func resetWarmMicIdleTimer() {
+    let generation = nextWarmMicIdleTimerGeneration()
+    let reset = { [weak self] in
+      guard let self, self.isCurrentWarmMicIdleTimerGeneration(generation) else { return }
+      self.warmMicIdleTimer?.invalidate()
+      let timer = Timer(timeInterval: self.warmMicIdleTimeoutSeconds, repeats: false) { [weak self] _ in
+        self?.onWarmMicIdleTimeout()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.warmMicIdleTimer = timer
+      self.logMarker("warmMicIdleTimer.reset", extra: "seconds=\(Int(self.warmMicIdleTimeoutSeconds))")
+    }
+    if Thread.isMainThread {
+      reset()
+    } else {
+      DispatchQueue.main.async(execute: reset)
+    }
   }
 
   private func stopWarmMicIdleTimer() {
-    warmMicIdleTimer?.invalidate()
-    warmMicIdleTimer = nil
+    let generation = nextWarmMicIdleTimerGeneration()
+    if Thread.isMainThread {
+      warmMicIdleTimer?.invalidate()
+      warmMicIdleTimer = nil
+    } else {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.isCurrentWarmMicIdleTimerGeneration(generation) else { return }
+        self.warmMicIdleTimer?.invalidate()
+        self.warmMicIdleTimer = nil
+      }
+    }
   }
 
   private func onWarmMicIdleTimeout() {
@@ -1947,30 +2624,70 @@ public class AppGroupStorageModule: Module {
   // MARK: - Keep Alive Heartbeat
 
   private func startKeepAliveHeartbeat() {
-    if keepAliveHeartbeatTimer != nil { return }
+    // Write an immediate fresh timestamp before returning to JS (startNativeRecording runs on the
+    // JS thread), then schedule the repeating timer strictly on RunLoop.main: Timer.scheduledTimer
+    // from a background thread never fires even after RunLoop.main.add, letting the heartbeat go
+    // stale after 5s and forcing every subsequent dictation tap to reopen the app.
+    keepAliveHeartbeatLock.lock()
+    keepAliveHeartbeatActive = true
+    updateKeepAliveHeartbeatLocked()
+    keepAliveHeartbeatLock.unlock()
 
-    keepAliveHeartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-      self?.updateKeepAliveHeartbeat()
+    let start = { [weak self] in
+      guard let self else { return }
+      self.keepAliveHeartbeatLock.lock()
+      let active = self.keepAliveHeartbeatActive
+      self.keepAliveHeartbeatLock.unlock()
+      guard active, self.keepAliveHeartbeatTimer == nil else { return }
+      let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+        self?.onKeepAliveHeartbeatTick()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.keepAliveHeartbeatTimer = timer
+      self.logMarker("keepAliveHeartbeat.started")
     }
-    if let keepAliveHeartbeatTimer {
-      RunLoop.main.add(keepAliveHeartbeatTimer, forMode: .common)
+    if Thread.isMainThread {
+      start()
+    } else {
+      DispatchQueue.main.async(execute: start)
     }
-    updateKeepAliveHeartbeat()
-    logMarker("keepAliveHeartbeat.started")
+  }
+
+  private func onKeepAliveHeartbeatTick() {
+    keepAliveHeartbeatLock.lock()
+    defer { keepAliveHeartbeatLock.unlock() }
+    guard keepAliveHeartbeatActive else { return }
+    updateKeepAliveHeartbeatLocked()
   }
 
   private func stopKeepAliveHeartbeat() {
-    keepAliveHeartbeatTimer?.invalidate()
-    keepAliveHeartbeatTimer = nil
-
+    keepAliveHeartbeatLock.lock()
+    keepAliveHeartbeatActive = false
     if let defaults = UserDefaults(suiteName: appGroupId) {
       defaults.removeObject(forKey: "background_session_heartbeat")
       defaults.synchronize()
     }
-    logMarker("keepAliveHeartbeat.stopped")
+    keepAliveHeartbeatLock.unlock()
+
+    let stop = { [weak self] in
+      guard let self else { return }
+      self.keepAliveHeartbeatLock.lock()
+      let active = self.keepAliveHeartbeatActive
+      self.keepAliveHeartbeatLock.unlock()
+      guard !active else { return }
+      self.keepAliveHeartbeatTimer?.invalidate()
+      self.keepAliveHeartbeatTimer = nil
+      self.logMarker("keepAliveHeartbeat.stopped")
+    }
+    if Thread.isMainThread {
+      stop()
+    } else {
+      DispatchQueue.main.async(execute: stop)
+    }
   }
 
-  private func updateKeepAliveHeartbeat() {
+  /// Caller must hold `keepAliveHeartbeatLock`.
+  private func updateKeepAliveHeartbeatLocked() {
     if let defaults = UserDefaults(suiteName: appGroupId) {
       defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: "background_session_heartbeat")
       defaults.synchronize()
@@ -2116,5 +2833,76 @@ public class AppGroupStorageModule: Module {
       UIApplication.shared.endBackgroundTask(backgroundTaskId)
       backgroundTaskId = .invalid
     }
+  }
+}
+
+// MARK: - Keyboard session credential
+
+extension AppGroupStorageModule {
+  // Must match KeyboardCredentialStore in plugins/keyboard-extension/ios (a Jest test compares them).
+  static let keyboardSessionService = "com.openwhispr.keyboard-session"
+  static let keyboardSessionAccount = "cookie"
+
+  /// Streams the raw take into a WAV file with a 44-byte header, never loading it whole.
+  static func wrapPcmAsWav(pcmPath: String, wavPath: String) -> Bool {
+    let fileManager = FileManager.default
+    guard let size = (try? fileManager.attributesOfItem(atPath: pcmPath)[.size] as? NSNumber)?.intValue,
+      size > 0, let input = FileHandle(forReadingAtPath: pcmPath)
+    else { return false }
+    defer { try? input.close() }
+    fileManager.createFile(atPath: wavPath, contents: nil)
+    guard let output = FileHandle(forWritingAtPath: wavPath) else { return false }
+    defer { try? output.close() }
+    let rate: UInt32 = 16_000
+    var header = Data()
+    func append<T: FixedWidthInteger>(_ value: T) {
+      withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
+    }
+    header.append(contentsOf: Array("RIFF".utf8))
+    append(UInt32(36 + size))
+    header.append(contentsOf: Array("WAVEfmt ".utf8))
+    append(UInt32(16))
+    append(UInt16(1))
+    append(UInt16(1))
+    append(rate)
+    append(rate * 2)
+    append(UInt16(2))
+    append(UInt16(16))
+    header.append(contentsOf: Array("data".utf8))
+    append(UInt32(size))
+    do {
+      try output.write(contentsOf: header)
+      while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
+        try output.write(contentsOf: chunk)
+      }
+      return true
+    } catch {
+      try? fileManager.removeItem(atPath: wavPath)
+      return false
+    }
+  }
+
+  /// One Keychain item in the App Group's access group, so the keyboard can read the session
+  /// without a new entitlement and the app's other items stay out of its reach. A nil or empty
+  /// cookie deletes it.
+  func writeKeyboardSessionCredential(_ cookie: String?) -> Bool {
+    let item: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.keyboardSessionService,
+      kSecAttrAccount as String: Self.keyboardSessionAccount,
+      kSecAttrAccessGroup as String: appGroupId,
+    ]
+    guard let cookie, !cookie.isEmpty else {
+      let status = SecItemDelete(item as CFDictionary)
+      return status == errSecSuccess || status == errSecItemNotFound
+    }
+    let value: [String: Any] = [
+      kSecValueData as String: Data(cookie.utf8),
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    let updated = SecItemUpdate(item as CFDictionary, value as CFDictionary)
+    if updated == errSecSuccess { return true }
+    guard updated == errSecItemNotFound else { return false }
+    return SecItemAdd(item.merging(value) { _, new in new } as CFDictionary, nil) == errSecSuccess
   }
 }

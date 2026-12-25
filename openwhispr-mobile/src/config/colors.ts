@@ -1,49 +1,51 @@
-import { PlatformColor } from 'react-native';
+import { Appearance } from 'react-native';
+import {
+  BRAND_GLASS_GRADIENT,
+  DARK_TOKENS,
+  LIGHT_TOKENS,
+  THEME_TOKENS,
+  type ThemeTokens,
+} from './themeTokens.generated';
+import {
+  LIGHT_CANVAS,
+  getChatColorsForScheme,
+  resolveTokenColor,
+  useThemePalette,
+  type ColorScheme,
+} from '@/hooks/useThemePalette';
 
-export const BRAND = '#007AFF';
-
-// OpenWhispr brand gradient for primary surfaces (buttons, avatar). Mirrors
-// the logo gradient: #5B81E4 → #154BD4 → #163992. Mirrors the keyboard extension's dictation
-// button (Swift `Palette.brandGradientStart` / `brandGradientMiddle` / `brandGradientEnd` in
-// KeyboardViewController.swift) so the app and keyboard stay visually identical.
-// Rendered diagonally (top-left → bottom-right) to match that button. Single
-// source of truth for every gradient-glass surface.
-export const BRAND_GRADIENT = ['#5B81E4', '#154BD4', '#163992'] as const;
-
-// App-wide page background. Overrides iOS `systemBackground` so the warm tone
-// appears uniformly across screens and components that read this token.
-export const APP_BACKGROUND = '#F8F6F5';
-
-const ANDROID_FALLBACKS: Record<string, string> = {
-  label: '#000000',
-  secondaryLabel: '#3C3C434D',
-  tertiaryLabel: '#3C3C434D',
-  quaternaryLabel: '#3C3C432E',
-  systemBackground: APP_BACKGROUND,
-  secondarySystemBackground: '#F2F2F7',
-  secondarySystemGroupedBackground: '#FFFFFF',
-  tertiarySystemFill: '#76768014',
-  quaternarySystemFill: '#7676800F',
-  separator: '#3C3C4349',
-  link: BRAND,
-  systemRed: '#FF3B30',
-  systemGreen: '#34C759',
-  systemBlue: BRAND,
-  systemPurple: '#AF52DE',
-  systemOrange: '#FF9500',
-  systemIndigo: '#5856D6',
-  systemPink: '#FF2D55',
-  systemGray2: '#AEAEB2',
+export {
+  BRAND_GLASS_GRADIENT,
+  DARK_TOKENS,
+  LIGHT_CANVAS,
+  LIGHT_TOKENS,
+  THEME_TOKENS,
+  resolveTokenColor,
+  useThemePalette,
+  type ColorScheme,
+  type ThemeTokens,
 };
 
-const IOS_LITERAL_OVERRIDES: Record<string, string> = {
-  systemBackground: APP_BACKGROUND,
-  secondarySystemGroupedBackground: '#FFFFFF',
-};
+export const BRAND = LIGHT_TOKENS.brandSolid;
 
-export function iosColor(name: string): string {
-  if (process.env.EXPO_OS === 'ios') {
-    return IOS_LITERAL_OVERRIDES[name] ?? (PlatformColor(name) as unknown as string);
-  }
-  return ANDROID_FALLBACKS[name] ?? '#000000';
+// Desktop Brand Glass vertical gradient (#5588F0 → #3466E2), shared across
+// buttons, FABs, avatars, and the Swift keyboard/activity extensions.
+export const BRAND_GRADIENT = BRAND_GLASS_GRADIENT;
+
+export const APP_BACKGROUND = LIGHT_CANVAS;
+
+export function getActiveColorScheme(): ColorScheme {
+  return Appearance.getColorScheme() === 'dark' ? 'dark' : 'light';
 }
+
+export function iosColor(name: string, scheme?: ColorScheme): string {
+  const resolvedScheme = scheme ?? getActiveColorScheme();
+  return resolveTokenColor(name, resolvedScheme) ?? THEME_TOKENS[resolvedScheme].textPrimary;
+}
+
+export function getChatColors(scheme: ColorScheme = getActiveColorScheme()) {
+  return getChatColorsForScheme(scheme);
+}
+
+// Default light snapshot for legacy static imports; prefer useThemePalette() + getChatColorsForScheme(scheme).
+export const CHAT_COLORS = getChatColors('light');

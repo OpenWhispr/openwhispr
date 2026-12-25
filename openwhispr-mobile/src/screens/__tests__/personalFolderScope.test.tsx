@@ -19,10 +19,15 @@ jest.mock('@/data/remote/notesApi', () => ({
 jest.mock('@/lib/uuid', () => ({
   randomUUID: () => 'test-uuid',
 }));
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   notesRepository: {
     getFolders: jest.fn(() => []),
     getPrivateFolders: jest.fn(() => []),
+    // No Private placement recorded: only the default's Private exists.
+    getSyncState: jest.fn(() => null),
     getFolderCounts: jest.fn(() => ({})),
     getNotesByFolder: jest.fn(() => []),
     getNotesBySpace: jest.fn(() => []),
@@ -38,7 +43,11 @@ jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
 }));
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: null }) },
+  useAuthStore: Object.assign(
+    (selector: (state: { user: null; isGuest: boolean }) => unknown) =>
+      selector({ user: null, isGuest: false }),
+    { getState: () => ({ user: null, isGuest: false }) },
+  ),
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: { autoGenerateNoteTitle: false } }) },
@@ -72,8 +81,22 @@ jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
 }));
-jest.mock('@/components/notes/NotesTopBar', () => ({ NotesTopBar: () => null }));
+jest.mock('@react-native-menu/menu', () =>
+  require('../../components/notes/__tests__/menuViewMock'),
+);
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
+jest.mock('@/hooks/useCalendarConnectCard', () => ({
+  useCalendarConnectCard: () => ({ visible: false }),
+}));
+jest.mock('@/hooks/useTodaysMeetings', () => ({
+  useTodaysMeetings: () => ({ connected: false, meetings: [], now: new Date() }),
+}));
+jest.mock('@/hooks/useOpenMeetingNote', () => ({
+  useOpenMeetingNote: () => jest.fn(),
+}));
+jest.mock('@/components/notes/GoogleCalendarConnectSheet', () => ({
+  GoogleCalendarConnectSheet: () => null,
+}));
 jest.mock('@/components/ui/Fab', () => ({
   Fab: () => null,
   FAB_BOTTOM_PADDING: 0,
@@ -84,11 +107,13 @@ jest.mock('@/hooks/useManualSyncRefresh', () => ({
 }));
 jest.mock('@/components/notes/NoteRow', () => ({ NoteRow: () => null }));
 jest.mock('@/components/notes/NewFolderSheet', () => ({ NewFolderSheet: () => null }));
+jest.mock('@/components/notes/ImportCallSheet', () => ({ ImportCallSheet: () => null }));
 jest.mock('@/components/notes/SectionHeader', () => ({
   SectionHeader: ({ label }: { label: string }) =>
     require('react').createElement(require('react-native').Text, null, label),
 }));
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));

@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.7.x   | :white_check_mark: |
-| < 1.7   | :x:                |
+| 1.12.x  | :white_check_mark: |
+| < 1.12  | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -36,21 +36,29 @@ Out of scope:
 
 ## Security Model
 
-- **Local-first audio processing** — Audio is transcribed on-device using
-  whisper.cpp or nvidia parakeet. Recordings are not sent to external servers unless explicitly
-  configured by the user.
-- **Credential storage** — API keys provided by users (BYOK) and enterprise
-  cloud credentials (AWS, Azure, Vertex) are encrypted at rest using
-  Electron's `safeStorage` API, which delegates to the OS keychain (Keychain
-  on macOS, DPAPI on Windows, libsecret on Linux). Encrypted blobs are stored
-  under `userData/secure-keys/`. Non-secret preferences (regions, endpoints,
-  hotkeys, flags) continue to live in `.env`. On Linux systems without a
-  keyring, secrets fall back to plaintext to match Electron's default
-  behavior.
+- **Local-first audio processing** — When Local mode is selected, audio is
+  transcribed and cleaned up on-device using Ribbon 1, Whisper, NVIDIA Parakeet,
+  Cohere Transcribe, Orukeet, and local GGUF language models (`whisper.cpp`,
+  `sherpa-onnx`, Core ML, and `llama.cpp`). Recordings are not sent to external
+  servers unless cloud, BYOK, self-hosted, or enterprise routing is configured.
+- **Credential storage & sign-in** — Personal BYOK API keys and connector tokens
+  are encrypted at rest using Electron's `safeStorage` API, which delegates to
+  the OS keychain (Keychain on macOS, DPAPI on Windows, libsecret on Linux) and
+  writes encrypted blobs under `userData/secure-keys/`. Managed enterprise cloud
+  providers (Direct Anthropic, AWS Bedrock, and Azure OpenAI) use short-lived
+  OIDC workload identity assertions rather than static keys on user devices.
+  Desktop browser sign-in callbacks use one-time PKCE code exchange bound to the
+  initiating app session.
 - **Native binaries** — Platform-specific helpers (key listeners, paste
   utilities) are compiled from source during the build process.
 - **Context isolation** — The Electron renderer runs with context isolation
   enabled and a restricted preload bridge.
+
+## Automated Scanning
+
+[`.oss-scanner/`](.oss-scanner/) holds the build image and threat model for Anthropic's
+[OSS Scanner](https://github.com/anthropics/oss-scanner), which sends its model-generated
+vulnerability reports for both the desktop and mobile apps to security@openwhispr.com.
 
 ## Disclosure Policy
 

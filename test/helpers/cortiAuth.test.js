@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getCortiToken } = require("../../src/helpers/cortiAuth");
+const { describeCortiTokenFailure } = require("../../src/helpers/providerConnectionTest");
 
 function makeFetch(tokenByCall) {
   const calls = [];
@@ -62,4 +63,45 @@ test("the token request carries an abort signal and surfaces AbortError", async 
     (error) => error.name === "AbortError"
   );
   assert.ok(seenSignal instanceof AbortSignal);
+});
+
+test("a stalled Corti token request times out with a retryable ETIMEDOUT error", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fetchImpl = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal.addEventListener(
+        "abort",
+        () => reject(new DOMException("aborted", "AbortError")),
+        {
+          once: true,
+        }
+      );
+    });
+  const pending = getCortiToken(
+    { environment: "eu", tenant: "acme", clientId: "timeout-client", clientSecret: "s" },
+    fetchImpl
+  );
+  t.mock.timers.tick(12_000);
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.networkCode, "ETIMEDOUT");
+    assert.equal(describeCortiTokenFailure(error).errorCode, "timeout");
+    return true;
+  });
+});
+
+test("a caller signal aborts an in-flight Corti token request", async () => {
+  const controller = new AbortController();
+  const fetchImpl = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+      setImmediate(() => controller.abort(new DOMException("cancelled", "AbortError")));
+    });
+  await assert.rejects(
+    getCortiToken(
+      { environment: "eu", tenant: "acme", clientId: "caller-abort", clientSecret: "s" },
+      fetchImpl,
+      controller.signal
+    ),
+    (error) => error.name === "AbortError"
+  );
 });
