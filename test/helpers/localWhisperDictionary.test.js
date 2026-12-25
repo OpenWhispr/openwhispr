@@ -47,12 +47,48 @@ test("places personal words at the tail and caps shared tiers to the decoder win
   assert.equal(prompt.includes("WorkspaceOverflow"), false);
 });
 
-test("keeps personal words whole when they exceed the shared window so newest words survive at the tail", async () => {
-  const personal = Array.from({ length: 120 }, (_, i) => `PersonalWord${i}`);
-  const prompt = await buildLocalWhisperDictionaryPrompt([personal, ["SharedDropped"]]);
+test("keeps personal words past the shared window while capping total prompt to 900 UTF-8 bytes", async () => {
+  // Exceeds the 550-byte shared window while fitting under the 900-byte whisper.cpp cap.
+  const mediumPersonal = Array.from({ length: 42 }, (_, i) => `PersonalWord${i}`);
+  assert.ok(Buffer.byteLength(mediumPersonal.join(", "), "utf8") > 550);
+  assert.ok(Buffer.byteLength(mediumPersonal.join(", "), "utf8") <= 900);
+  const mediumPrompt = await buildLocalWhisperDictionaryPrompt([mediumPersonal, ["SharedDropped"]]);
+  assert.equal(mediumPrompt, mediumPersonal.join(", "));
+  assert.equal(mediumPrompt.includes("SharedDropped"), false);
 
-  assert.ok(prompt.endsWith("PersonalWord119"));
-  assert.equal(prompt.includes("SharedDropped"), false);
+  // Huge personal lists (ASCII and multi-byte German) stay <= 900 UTF-8 bytes on term boundaries.
+  for (const terms of [
+    Array.from({ length: 150 }, (_, i) => `PersonalWord${String(i).padStart(3, "0")}`),
+    Array.from({ length: 120 }, (_, i) => `ÜberweisungStraßeÄpfel${String(i).padStart(3, "0")}`),
+  ]) {
+    const full = terms.join(", ");
+    assert.ok(Buffer.byteLength(full, "utf8") > 1800);
+    const capped = await buildLocalWhisperDictionaryPrompt([terms, ["SharedDropped"]]);
+    assert.ok(capped && Buffer.byteLength(capped, "utf8") <= 900);
+    assert.ok(full.startsWith(capped), "truncation keeps whole terms from the head");
+    assert.equal(full[capped.length], ",", "truncation ends cleanly on a term boundary");
+    assert.equal(capped.includes("SharedDropped"), false);
+  }
+});
+
+test("echo recovery stays aligned with the capped prompt when a huge dictionary is truncated", async () => {
+  const german = Array.from(
+    { length: 120 },
+    (_, i) => `GeschäftsführerÜbersicht${String(i).padStart(3, "0")}`
+  );
+  const cappedPrompt = await buildLocalWhisperDictionaryPrompt(german);
+  assert.ok(Buffer.byteLength(cappedPrompt, "utf8") <= 900);
+
+  const m = fakeManager([
+    { success: true, text: cappedPrompt },
+    { success: true, text: "Das ist die echte Aufnahme." },
+  ]);
+  const r = await transcribeWithDictionary(m, "buf", { model: "turbo", vadEnabled: true }, german);
+
+  assert.equal(m.calls.length, 2, "an echo of the capped prompt must trigger retry");
+  assert.equal(m.calls[0].options.initialPrompt, cappedPrompt);
+  assert.equal("initialPrompt" in m.calls[1].options, false);
+  assert.equal(r.text, "Das ist die echte Aufnahme.");
 });
 
 test("passes the dictionary as initialPrompt, keeps other options, and never mutates caller options", async () => {

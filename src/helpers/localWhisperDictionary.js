@@ -46,12 +46,15 @@ async function buildPromptSpec(dictionary) {
   const {
     selectDictionaryPromptTiers,
     joinDictionaryPromptTiers,
+    WHISPER_PROMPT_CHARS,
     WHISPER_DECODER_PROMPT_CHARS,
     PROMPT_HEAD_TERMS,
+    utf8ByteLength,
   } = await loadCap();
-  const kept = selectDictionaryPromptTiers(tiers, Infinity, {
+  const kept = selectDictionaryPromptTiers(tiers, WHISPER_PROMPT_CHARS, {
     sharedChars: WHISPER_DECODER_PROMPT_CHARS,
     totalTerms: PROMPT_HEAD_TERMS,
+    measure: utf8ByteLength,
   });
   const prompt = joinDictionaryPromptTiers(kept);
   if (!prompt) return null;

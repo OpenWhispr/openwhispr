@@ -2531,11 +2531,18 @@ class IPCHandlers {
     });
     // Persist the discrete-GPU pin so later launches spawn pinned directly
     // instead of paying a second Vulkan cold start. See #1606.
-    serverManager.on("vulkan-device-pinned", ({ index }) => {
-      this._syncStartupEnv({ WHISPER_VULKAN_DEVICE: String(index) });
+    serverManager.on("vulkan-device-pinned", ({ index, name }) => {
+      const updates = { WHISPER_VULKAN_DEVICE: String(index) };
+      const removals = [];
+      if (typeof name === "string" && name.trim()) {
+        updates.WHISPER_VULKAN_DEVICE_NAME = name.trim();
+      } else {
+        removals.push("WHISPER_VULKAN_DEVICE_NAME");
+      }
+      this._syncStartupEnv(updates, removals);
     });
     serverManager.on("vulkan-device-pin-cleared", () => {
-      this._syncStartupEnv({}, ["WHISPER_VULKAN_DEVICE"]);
+      this._syncStartupEnv({}, ["WHISPER_VULKAN_DEVICE", "WHISPER_VULKAN_DEVICE_NAME"]);
     });
     // The GPU card and banner stop offering a pack (see _whisperBundledGpu)
     serverManager.on("bundled-gpu", () => broadcastToWindows("whisper-gpu-status-changed"));
@@ -7047,9 +7054,16 @@ class IPCHandlers {
       const { deletedCount, error } = await this.whisperVulkanManager.delete();
       if (error) {
         // Same as the CUDA pack: files that stay are switched off (#3511)
-        this._syncStartupEnv({ WHISPER_VULKAN_ENABLED: "false" }, ["WHISPER_VULKAN_DEVICE"]);
+        this._syncStartupEnv({ WHISPER_VULKAN_ENABLED: "false" }, [
+          "WHISPER_VULKAN_DEVICE",
+          "WHISPER_VULKAN_DEVICE_NAME",
+        ]);
       } else {
-        this._syncStartupEnv({}, ["WHISPER_VULKAN_ENABLED", "WHISPER_VULKAN_DEVICE"]);
+        this._syncStartupEnv({}, [
+          "WHISPER_VULKAN_ENABLED",
+          "WHISPER_VULKAN_DEVICE",
+          "WHISPER_VULKAN_DEVICE_NAME",
+        ]);
       }
       this._clearWhisperGpuFailure("vulkan");
       this._applyWhisperGpuPreference(reloadModel);

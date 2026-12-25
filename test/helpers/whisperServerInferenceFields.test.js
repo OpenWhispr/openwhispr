@@ -4,7 +4,8 @@ const http = require("node:http");
 
 const WhisperServerManager = require("../../src/helpers/whisperServer");
 const WhisperManager = require("../../src/helpers/whisper");
-const { INFERENCE_DECODER_FIELDS } = WhisperServerManager;
+const { INFERENCE_DECODER_FIELDS, WHISPER_MAX_PROMPT_BYTES, capWhisperPrompt } =
+  WhisperServerManager;
 
 function startCapturingServer() {
   let captured = null;
@@ -190,4 +191,66 @@ test("sends max_context=0 per request only on long recordings (>120s) or explici
   });
   body = getBody();
   assert.equal(fieldValue(body, "max_context"), "0");
+});
+
+test("capWhisperPrompt caps oversized prompts by UTF-8 bytes on clean term/whitespace boundaries", () => {
+  assert.equal(WHISPER_MAX_PROMPT_BYTES, 900);
+  assert.equal(capWhisperPrompt("OpenWhispr"), "OpenWhispr");
+  assert.equal(capWhisperPrompt("   "), "");
+  assert.equal(capWhisperPrompt(null), "");
+
+  // Comma-separated terms: never cut mid-word.
+  const germanTerms = Array.from(
+    { length: 120 },
+    (_, i) => `ÜberweisungStraßeÄpfel${String(i).padStart(3, "0")}`
+  );
+  const fullGerman = germanTerms.join(", ");
+  assert.ok(Buffer.byteLength(fullGerman, "utf8") > 2000);
+  const cappedGerman = capWhisperPrompt(fullGerman);
+  assert.ok(Buffer.byteLength(cappedGerman, "utf8") <= WHISPER_MAX_PROMPT_BYTES);
+  assert.ok(fullGerman.startsWith(cappedGerman));
+  assert.equal(fullGerman[cappedGerman.length], ",", "must cut cleanly between terms");
+  assert.equal(Buffer.from(cappedGerman, "utf8").toString("utf8"), cappedGerman);
+
+  // Prose without commas: cuts on whitespace instead of mid-word.
+  const prose = Array.from({ length: 200 }, (_, i) => `Wort${String(i).padStart(3, "0")}`).join(
+    " "
+  );
+  const cappedProse = capWhisperPrompt(prose);
+  assert.ok(Buffer.byteLength(cappedProse, "utf8") <= WHISPER_MAX_PROMPT_BYTES);
+  assert.ok(prose.startsWith(cappedProse));
+  assert.equal(prose[cappedProse.length], " ", "must cut cleanly on whitespace");
+
+  // Multi-byte single token (no commas/spaces): cuts on code-point boundary without invalid UTF-8.
+  const emoji = "😀".repeat(300);
+  const cappedEmoji = capWhisperPrompt(emoji);
+  assert.equal(Buffer.byteLength(cappedEmoji, "utf8"), 900);
+  assert.equal(cappedEmoji, "😀".repeat(225));
+});
+
+test("whisper-server defensively caps oversized initialPrompt in multipart requests", async (t) => {
+  const { server, port, getBody } = await startCapturingServer();
+  t.after(() => server.close());
+
+  const manager = createManager(port);
+  const germanTerms = Array.from(
+    { length: 150 },
+    (_, i) => `GeschäftsführerÜbersicht${String(i).padStart(3, "0")}`
+  );
+  const hugePrompt = germanTerms.join(", ");
+  assert.ok(Buffer.byteLength(hugePrompt, "utf8") > 3000);
+
+  await manager.transcribe(Buffer.from("audio"), {
+    language: "de",
+    initialPrompt: hugePrompt,
+  });
+
+  const sentPrompt = Buffer.from(fieldValue(getBody(), "prompt"), "latin1").toString("utf8");
+  assert.ok(sentPrompt.length > 0);
+  assert.ok(
+    Buffer.byteLength(sentPrompt, "utf8") <= WHISPER_MAX_PROMPT_BYTES,
+    `sent prompt must stay <= ${WHISPER_MAX_PROMPT_BYTES} UTF-8 bytes`
+  );
+  assert.ok(hugePrompt.startsWith(sentPrompt));
+  assert.equal(hugePrompt[sentPrompt.length], ",", "defensive cap must cut on a term boundary");
 });

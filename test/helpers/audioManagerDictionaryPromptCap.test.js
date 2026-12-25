@@ -269,28 +269,160 @@ test("custom dictionary prompt caps follow the provider's real limit", async (t)
   });
 });
 
-test("local whisper receives the dictionary whole, and echo checks see what it sent", async (t) => {
+test("local whisper caps custom dictionary prompts to 900 UTF-8 bytes and aligns echo checks", async (t) => {
   const { window, setSettings, createManager } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-dictionary-prompt-cap-local-test-",
     settingsKey: "__dictionaryPromptCapLocalSettings",
   });
-  setSettings({ useLocalWhisper: true, localTranscriptionProvider: "whisper" });
-
   const audioBlob = new Blob([new ArrayBuffer(8)], { type: "audio/webm" });
-  const longPrompt = buildLongDictionaryPrompt();
-  const seen = [];
-  window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
-    seen.push(options.initialPrompt);
-    return { success: true, text: "transcribed text" };
-  };
-  const manager = createManager({ getWhisperPrompt: () => longPrompt });
 
-  const result = await manager.processWithLocalWhisper(audioBlob, "base", {});
-  assert.equal(result.success, true);
-  assert.equal(seen.length, 1);
-  // A client-side character cut cannot give the head priority here: whisper.cpp
-  // reads ~223 prompt tokens and keeps the TAIL of anything longer, so trimming
-  // to 900 chars would only pick a different middle slice — and would leave the
-  // echo recovery classifying against a string the decoder never saw.
-  assert.equal(seen[0], longPrompt, "local whisper must receive the dictionary uncut");
+  await t.test("caps huge ASCII dictionaries on term boundaries", async () => {
+    const personal = buildLongDictionary(150);
+    const fullPrompt = personal.join(", ");
+    assert.ok(Buffer.byteLength(fullPrompt, "utf8") > 2000);
+    setSettings({
+      useLocalWhisper: true,
+      localTranscriptionProvider: "whisper",
+      customDictionary: personal,
+    });
+
+    const seen = [];
+    window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
+      seen.push(options.initialPrompt);
+      return { success: true, text: "transcribed text" };
+    };
+    const manager = createManager();
+
+    const result = await manager.processWithLocalWhisper(audioBlob, "base", {});
+    assert.equal(result.success, true);
+    assert.equal(seen.length, 1);
+    assert.ok(Buffer.byteLength(seen[0], "utf8") <= 900);
+    assert.ok(fullPrompt.startsWith(seen[0]));
+    assert.equal(fullPrompt[seen[0].length], ",", "must cut cleanly between terms");
+  });
+
+  await t.test("caps huge German/multi-byte dictionaries by UTF-8 bytes", async () => {
+    const germanTerms = Array.from(
+      { length: 120 },
+      (_, i) => `ÜberweisungStraßeÄpfel${String(i).padStart(3, "0")}`
+    );
+    const fullPrompt = germanTerms.join(", ");
+    assert.ok(Buffer.byteLength(fullPrompt, "utf8") > 2500);
+    setSettings({
+      useLocalWhisper: true,
+      localTranscriptionProvider: "whisper",
+      customDictionary: germanTerms,
+    });
+
+    const seen = [];
+    window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
+      seen.push(options.initialPrompt);
+      return { success: true, text: "transcribed text" };
+    };
+    const manager = createManager({ getEffectiveSttLanguage: () => "de" });
+
+    await manager.processWithLocalWhisper(audioBlob, "base", {});
+    assert.equal(seen.length, 1);
+    assert.ok(Buffer.byteLength(seen[0], "utf8") <= 900);
+    assert.ok(fullPrompt.startsWith(seen[0]));
+    assert.equal(fullPrompt[seen[0].length], ",");
+  });
+
+  await t.test(
+    "accounts for Chinese script bias overhead within the 900 UTF-8 byte cap",
+    async () => {
+      const { getChineseScriptPromptBias } = await import("../../src/utils/chineseScript.js");
+      const bias = getChineseScriptPromptBias("simplified");
+      const personal = Array.from(
+        { length: 100 },
+        (_, i) => `中文专业术语${String(i).padStart(3, "0")}`
+      );
+      setSettings({
+        useLocalWhisper: true,
+        localTranscriptionProvider: "whisper",
+        customDictionary: personal,
+      });
+
+      const seen = [];
+      window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
+        seen.push(options.initialPrompt);
+        return { success: true, text: "正常语音内容" };
+      };
+      const manager = createManager({ getEffectiveSttLanguage: () => "zh-CN" });
+
+      await manager.processWithLocalWhisper(audioBlob, "base", {});
+      assert.equal(seen.length, 1);
+      assert.ok(seen[0].startsWith(`${bias} `), "script bias leads the prompt");
+      assert.ok(
+        Buffer.byteLength(seen[0], "utf8") <= 900,
+        `bias plus dictionary must stay <= 900 UTF-8 bytes, got ${Buffer.byteLength(seen[0], "utf8")}`
+      );
+    }
+  );
+
+  await t.test("echo recovery aligns with the capped prompt sent to whisper-server", async () => {
+    const personal = buildLongDictionary(150);
+    setSettings({
+      useLocalWhisper: true,
+      localTranscriptionProvider: "whisper",
+      customDictionary: personal,
+    });
+
+    const calls = [];
+    window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
+      calls.push(options);
+      if (calls.length === 1) {
+        return { success: true, text: options.initialPrompt };
+      }
+      return { success: true, text: "recovered real speech" };
+    };
+    const manager = createManager();
+
+    const result = await manager.processWithLocalWhisper(audioBlob, "base", {});
+    assert.equal(calls.length, 2, "echo of the capped prompt must trigger retry");
+    assert.ok(Buffer.byteLength(calls[0].initialPrompt, "utf8") <= 900);
+    assert.equal(calls[1].initialPrompt, undefined);
+    assert.equal(result.rawText, "recovered real speech");
+  });
+
+  await t.test(
+    "cloud->local Whisper fallback caps prompts and keeps echo checks aligned",
+    async () => {
+      const germanTerms = Array.from(
+        { length: 120 },
+        (_, i) => `GeschäftsführerÜbersicht${String(i).padStart(3, "0")}`
+      );
+      setSettings({
+        useLocalWhisper: false,
+        allowLocalFallback: true,
+        fallbackWhisperModel: "base",
+        cloudTranscriptionProvider: "openai",
+        customDictionary: germanTerms,
+      });
+
+      const calls = [];
+      window.electronAPI.transcribeLocalWhisper = async (_buf, options) => {
+        calls.push(options);
+        if (calls.length === 1) {
+          return { success: true, text: options.initialPrompt };
+        }
+        return { success: true, text: "recovered fallback speech" };
+      };
+      // Use real isDictionaryEcho (not the stub in createManager) so echo alignment is exercised.
+      const manager = createManager({
+        isDictionaryEcho: Object.getPrototypeOf(createManager()).isDictionaryEcho,
+        getAPIKey: async () => {
+          throw new Error("cloud unavailable");
+        },
+      });
+
+      const result = await manager.processWithOpenAIAPI(audioBlob, {});
+      assert.equal(result.success, true);
+      assert.equal(result.source, "local-fallback");
+      assert.equal(result.text, "recovered fallback speech");
+      assert.equal(calls.length, 2);
+      assert.ok(Buffer.byteLength(calls[0].initialPrompt, "utf8") <= 900);
+      assert.equal(calls[1].initialPrompt, undefined);
+    }
+  );
 });

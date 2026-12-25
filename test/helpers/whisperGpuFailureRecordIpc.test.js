@@ -94,6 +94,7 @@ const ENV_KEYS = [
   "WHISPER_CUDA_ENABLED",
   "WHISPER_VULKAN_ENABLED",
   "WHISPER_VULKAN_DEVICE",
+  "WHISPER_VULKAN_DEVICE_NAME",
 ];
 let target;
 const savedEnv = {};
@@ -342,6 +343,7 @@ test("#3511: a Remove that leaves the Vulkan files switches the pack off too", a
   });
   process.env.WHISPER_VULKAN_ENABLED = "true";
   process.env.WHISPER_VULKAN_DEVICE = "1";
+  process.env.WHISPER_VULKAN_DEVICE_NAME = "AMD Radeon RX 7900 XTX";
 
   const result = await invoke("delete-vulkan-whisper-binary");
 
@@ -353,9 +355,22 @@ test("#3511: a Remove that leaves the Vulkan files switches the pack off too", a
   });
   assert.equal(process.env.WHISPER_VULKAN_ENABLED, "false");
   assert.equal(process.env.WHISPER_VULKAN_DEVICE, undefined);
+  assert.equal(process.env.WHISPER_VULKAN_DEVICE_NAME, undefined);
   const status = await invoke("get-vulkan-whisper-status");
   assert.equal(status.downloaded, false);
   assert.equal(status.needsUpdate, false);
+});
+
+test("vulkan-device-pinned persists index and device name and vulkan-device-pin-cleared removes both", () => {
+  const { serverManager } = createHandlers();
+
+  serverManager.emit("vulkan-device-pinned", { index: 2, name: "AMD Radeon RX 7900 XTX" });
+  assert.equal(process.env.WHISPER_VULKAN_DEVICE, "2");
+  assert.equal(process.env.WHISPER_VULKAN_DEVICE_NAME, "AMD Radeon RX 7900 XTX");
+
+  serverManager.emit("vulkan-device-pin-cleared");
+  assert.equal(process.env.WHISPER_VULKAN_DEVICE, undefined);
+  assert.equal(process.env.WHISPER_VULKAN_DEVICE_NAME, undefined);
 });
 
 test("opting out via WHISPER_*_ENABLED=false keeps a failed pack out of inUse", async () => {

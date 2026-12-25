@@ -421,6 +421,87 @@ test("a Vulkan pin to a device that is gone is cleared, not saved as a GPU failu
   assert.equal(spawns.at(-1).args.includes("--device"), false);
 });
 
+test("a swapped Vulkan device order clears a pin that now points to an iGPU and restarts once", async (t) => {
+  const manager = createManager(t);
+  answerAfterOutput(manager);
+  const swappedBanner = [
+    "ggml_vulkan: Found 2 Vulkan devices:",
+    "ggml_vulkan: 0 = AMD Radeon RX 7900 XTX (AMD) | uma: 0 | fp16: 1 |",
+    "ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel) | uma: 1 | fp16: 1 |",
+    "",
+  ].join("\n");
+  const spawnsBefore = spawns.length;
+  behaviours.set(BINARY.vulkan, (args) => ({
+    stderr:
+      swappedBanner +
+      (args.includes("--device")
+        ? "whisper_backend_init_gpu: using Vulkan1 backend\n"
+        : "whisper_backend_init_gpu: using Vulkan0 backend\n"),
+    healthy: true,
+  }));
+  const events = [];
+  manager.on("vulkan-device-pinned", (payload) => events.push(["pinned", payload]));
+  manager.on("vulkan-device-pin-cleared", () => events.push(["pin-cleared"]));
+
+  await manager.start(modelPath, { useVulkan: true, vulkanDeviceIndex: 1 });
+
+  assert.deepEqual(events, [["pin-cleared"]]);
+  assert.equal(spawns.length - spawnsBefore, 2, "initial start plus one unpinned restart");
+  assert.equal(spawns.at(-1).args.includes("--device"), false);
+  assert.equal(manager.getStatus().gpuBackend, "vulkan");
+});
+
+test("a Vulkan pin pointing to an iGPU re-pins to the discrete device at another index without looping", async (t) => {
+  const manager = createManager(t);
+  answerAfterOutput(manager);
+  const shiftedBanner = [
+    "ggml_vulkan: Found 3 Vulkan devices:",
+    "ggml_vulkan: 0 = Intel(R) UHD Graphics 770 (Intel) | uma: 1 | fp16: 1 |",
+    "ggml_vulkan: 1 = AMD Radeon Graphics (AMD) | uma: 1 | fp16: 1 |",
+    "ggml_vulkan: 2 = AMD Radeon RX 7900 XTX (AMD) | uma: 0 | fp16: 1 |",
+    "",
+  ].join("\n");
+  const spawnsBefore = spawns.length;
+  behaviours.set(BINARY.vulkan, () => ({
+    stderr: shiftedBanner + "whisper_backend_init_gpu: using Vulkan2 backend\n",
+    healthy: true,
+  }));
+  const events = [];
+  manager.on("vulkan-device-pinned", (payload) => events.push(["pinned", payload]));
+  manager.on("vulkan-device-pin-cleared", () => events.push(["pin-cleared"]));
+
+  await manager.start(modelPath, { useVulkan: true, vulkanDeviceIndex: 1 });
+
+  assert.deepEqual(events, [["pinned", { index: 2, name: "AMD Radeon RX 7900 XTX" }]]);
+  assert.equal(spawns.length - spawnsBefore, 2, "initial start plus one re-pinned restart");
+  const deviceFlagIdx = spawns.at(-1).args.indexOf("--device");
+  assert.equal(spawns.at(-1).args[deviceFlagIdx + 1], "2");
+  assert.equal(manager.getStatus().gpuBackend, "vulkan");
+});
+
+test("an all-iGPU Vulkan system never restart-loops when a pin is set", async (t) => {
+  const manager = createManager(t);
+  answerAfterOutput(manager);
+  const allIgpuBanner = [
+    "ggml_vulkan: Found 2 Vulkan devices:",
+    "ggml_vulkan: 0 = Intel(R) UHD Graphics 770 (Intel) | uma: 1 | fp16: 1 |",
+    "ggml_vulkan: 1 = AMD Radeon 780M (AMD) | uma: 1 | fp16: 1 |",
+    "whisper_backend_init_gpu: using Vulkan1 backend",
+    "",
+  ].join("\n");
+  const spawnsBefore = spawns.length;
+  behaviours.set(BINARY.vulkan, { stderr: allIgpuBanner, healthy: true });
+  const events = [];
+  manager.on("vulkan-device-pinned", (payload) => events.push(["pinned", payload]));
+  manager.on("vulkan-device-pin-cleared", () => events.push(["pin-cleared"]));
+
+  await manager.start(modelPath, { useVulkan: true, vulkanDeviceIndex: 1 });
+
+  assert.deepEqual(events, []);
+  assert.equal(spawns.length - spawnsBefore, 1);
+  assert.equal(manager.getStatus().gpuBackend, "vulkan");
+});
+
 test("a Linux CUDA start puts the pack's own folder first on the library path", async (t) => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: "linux" });

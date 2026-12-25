@@ -76,6 +76,51 @@ const WAV_HEADER_BYTES = 44;
 // Multi-window recordings over 2 minutes pass max_context=0 per /inference request so
 // whisper.cpp's carried text context cannot lock into a multi-minute repetition loop (#2336),
 // while short dictations keep full initial_prompt dictionary and zh-CN/zh-TW script biasing.
+// whisper.cpp's whisper_tokenize enforces a 1024-token ceiling on initial_prompt
+// and fails the request if exceeded. Capping at 900 UTF-8 bytes (matching
+// WHISPER_PROMPT_CHARS in dictionaryPromptCap) keeps every language safely under
+// 1024 tokens even under worst-case byte-fallback tokenization.
+const WHISPER_MAX_PROMPT_BYTES = 900;
+
+function sliceUtf8CodePoints(str, maxBytes) {
+  let used = 0;
+  let end = 0;
+  for (const ch of str) {
+    const size = Buffer.byteLength(ch, "utf8");
+    if (used + size > maxBytes) break;
+    used += size;
+    end += ch.length;
+  }
+  return str.slice(0, end);
+}
+
+function capWhisperPrompt(prompt, maxBytes = WHISPER_MAX_PROMPT_BYTES) {
+  if (typeof prompt !== "string") return "";
+  const trimmed = prompt.trim();
+  if (!trimmed || maxBytes <= 0) return "";
+  if (Buffer.byteLength(trimmed, "utf8") <= maxBytes) return trimmed;
+
+  const head = sliceUtf8CodePoints(trimmed, maxBytes);
+  if (!head) return "";
+
+  const nextChar = trimmed[head.length];
+  const atBoundary = !nextChar || nextChar === "," || /\s/.test(nextChar) || /[,\s]$/.test(head);
+  let cut = head;
+  if (!atBoundary) {
+    const lastComma = head.lastIndexOf(",");
+    if (lastComma > 0 && head.slice(0, lastComma).replace(/[,\s]+$/, "")) {
+      cut = head.slice(0, lastComma);
+    } else {
+      const wsMatch = head.match(/^(.*)\s+\S+$/s);
+      if (wsMatch && wsMatch[1].replace(/[,\s]+$/, "")) {
+        cut = wsMatch[1];
+      }
+    }
+  }
+
+  return cut.replace(/[,\s]+$/, "");
+}
+
 const LONG_AUDIO_CONTEXT_CUTOFF_SECONDS = 120;
 
 function clamp(value, min, max) {
@@ -169,6 +214,12 @@ function resolveVulkanDeviceIndex(options = {}) {
   if (Number.isInteger(options.vulkanDeviceIndex)) return options.vulkanDeviceIndex;
   const persisted = parseInt(process.env.WHISPER_VULKAN_DEVICE, 10);
   return Number.isInteger(persisted) && persisted >= 0 ? persisted : null;
+}
+
+function resolveVulkanDeviceName(options = {}) {
+  if (typeof options.vulkanDeviceName === "string") return options.vulkanDeviceName.trim() || null;
+  const persisted = String(process.env.WHISPER_VULKAN_DEVICE_NAME || "").trim();
+  return persisted || null;
 }
 
 function getGpuSignature(options = {}) {
@@ -315,19 +366,49 @@ function parseVulkanDevices(stderr) {
   return devices;
 }
 
-function resolveVulkanPinAction({ devices, appliedPin }) {
-  if (appliedPin != null) {
+function resolveVulkanPinAction({ devices, appliedPin, preferredDeviceName } = {}) {
+  const list = Array.isArray(devices) ? devices : [];
+  const findDiscrete = () =>
+    (preferredDeviceName && list.find((d) => d.uma === 0 && d.name === preferredDeviceName)) ||
+    list.find((d) => d.uma === 0);
+  const pinResult = (device) => ({
+    action: "pin",
+    index: device.index,
+    ...(device.name ? { name: device.name } : {}),
+  });
+
+  if (appliedPin != null && appliedPin >= 0) {
+    // Format drift -> no devices parsed -> never clear a working pin blindly.
+    if (list.length === 0) return { action: "none" };
     // A persisted pin that no longer resolves to a device (hardware change)
     // must be dropped, or ggml silently runs on CPU forever.
-    if (devices.length > 0 && appliedPin >= devices.length) return { action: "clear" };
+    const pinned = list.find((d) => d.index === appliedPin);
+    if (!pinned) return { action: "clear" };
+
+    if (pinned.uma === 1) {
+      // Vulkan device order can swap after sleep/resume or driver resets; a
+      // persisted pin that now points to an iGPU must move to a discrete GPU
+      // (or clear when the discrete GPU is already default device 0).
+      const discrete = findDiscrete();
+      if (!discrete) return { action: "none" };
+      return discrete.index === 0 ? { action: "clear" } : pinResult(discrete);
+    }
+
+    if (preferredDeviceName && pinned.name !== preferredDeviceName) {
+      const preferred = list.find((d) => d.uma === 0 && d.name === preferredDeviceName);
+      if (preferred) {
+        return preferred.index === 0 ? { action: "clear" } : pinResult(preferred);
+      }
+    }
     return { action: "none" };
   }
 
   // ggml defaults to device 0; only intervene when that default is an iGPU
   // and a discrete device is available. See #1606.
-  if (devices.length >= 2 && devices[0].uma === 1) {
-    const discrete = devices.find((d) => d.uma === 0);
-    if (discrete) return { action: "pin", index: discrete.index };
+  const defaultDevice = list.find((d) => d.index === 0);
+  if (list.length >= 2 && defaultDevice?.uma === 1) {
+    const discrete = findDiscrete();
+    if (discrete) return pinResult(discrete);
   }
   return { action: "none" };
 }
@@ -925,6 +1006,7 @@ class WhisperServerManager extends EventEmitter {
         pinAction = resolveVulkanPinAction({
           devices: parseVulkanDevices(stderrBuffer),
           appliedPin: vulkanDeviceIndex,
+          preferredDeviceName: resolveVulkanDeviceName(options),
         });
       }
       const expectedBackend = usingCuda ? "cuda" : usingVulkan ? "vulkan" : null;
@@ -1030,19 +1112,25 @@ class WhisperServerManager extends EventEmitter {
     // bounds this to a single extra start; if the pinned restart fails, the
     // catch above falls back to CPU as usual. See #1606.
     if (pinAction.action === "pin") {
-      debugLogger.info("Vulkan device 0 is integrated; restarting pinned to discrete GPU", {
+      debugLogger.info("Restarting Vulkan server pinned to discrete GPU", {
         index: pinAction.index,
+        ...(pinAction.name ? { name: pinAction.name } : {}),
+        previousPin: vulkanDeviceIndex,
       });
-      this.emit("vulkan-device-pinned", { index: pinAction.index });
+      this.emit("vulkan-device-pinned", {
+        index: pinAction.index,
+        ...(pinAction.name ? { name: pinAction.name } : {}),
+      });
       await this._stopForRestart(stopGen);
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: pinAction.index,
+        vulkanDeviceName: pinAction.name || "",
         vulkanPinChecked: true,
       });
     }
     if (pinAction.action === "clear") {
-      debugLogger.warn("Persisted Vulkan device pin is out of range; clearing it", {
+      debugLogger.warn("Persisted Vulkan device pin is stale; clearing it", {
         appliedPin: vulkanDeviceIndex,
       });
       this.emit("vulkan-device-pin-cleared");
@@ -1050,6 +1138,7 @@ class WhisperServerManager extends EventEmitter {
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: -1,
+        vulkanDeviceName: "",
         vulkanPinChecked: true,
       });
     }
@@ -1318,19 +1407,29 @@ class WhisperServerManager extends EventEmitter {
       );
     }
 
-    // Add initial prompt for custom dictionary words
-    if (initialPrompt) {
+    // Add initial prompt for custom dictionary words, defensively capped to stay
+    // safely under whisper.cpp's 1024-token whisper_tokenize ceiling.
+    const prompt = capWhisperPrompt(initialPrompt);
+    if (prompt) {
+      if (prompt !== initialPrompt.trim()) {
+        debugLogger.warn("Truncated oversized local Whisper prompt to stay under token limit", {
+          originalBytes: Buffer.byteLength(initialPrompt, "utf8"),
+          cappedBytes: Buffer.byteLength(prompt, "utf8"),
+          maxBytes: WHISPER_MAX_PROMPT_BYTES,
+        });
+      }
       parts.push(
         `--${boundary}\r\n` +
           `Content-Disposition: form-data; name="prompt"\r\n\r\n` +
-          `${initialPrompt}\r\n`
+          `${prompt}\r\n`
       );
       // The prompt carries teammates' words, so only its size is logged at info.
       debugLogger.info("Using custom dictionary prompt", {
-        promptLength: initialPrompt.length,
-        promptTerms: initialPrompt.split(",").filter((term) => term.trim()).length,
+        promptLength: prompt.length,
+        promptBytes: Buffer.byteLength(prompt, "utf8"),
+        promptTerms: prompt.split(",").filter((term) => term.trim()).length,
       });
-      debugLogger.debug("Custom dictionary prompt", { prompt: initialPrompt });
+      debugLogger.debug("Custom dictionary prompt", { prompt });
     }
 
     parts.push(
@@ -1701,6 +1800,8 @@ module.exports.buildWhisperServerArgs = buildWhisperServerArgs;
 module.exports.buildWhisperSpawnEnv = buildWhisperSpawnEnv;
 module.exports.INFERENCE_DECODER_FIELDS = INFERENCE_DECODER_FIELDS;
 module.exports.LONG_AUDIO_CONTEXT_CUTOFF_SECONDS = LONG_AUDIO_CONTEXT_CUTOFF_SECONDS;
+module.exports.WHISPER_MAX_PROMPT_BYTES = WHISPER_MAX_PROMPT_BYTES;
+module.exports.capWhisperPrompt = capWhisperPrompt;
 module.exports.parseVulkanDevices = parseVulkanDevices;
 module.exports.resolveVulkanPinAction = resolveVulkanPinAction;
 module.exports.getVadSignature = getVadSignature;

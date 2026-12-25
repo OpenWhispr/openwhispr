@@ -34,6 +34,7 @@ import { analyserRms } from "../utils/audioLevel";
 import {
   applyChineseScript,
   applyChineseScriptAfterCleanup,
+  getChineseScriptPromptBias,
   mergeWhisperPrompt,
   resolveChineseScriptTarget,
   getCleanupLanguageContext,
@@ -222,7 +223,9 @@ import {
   PROMPT_HEAD_TERMS,
   selectDictionaryPromptTiers,
   sharedDictionaryPromptChars,
+  utf8ByteLength,
   WHISPER_DECODER_PROMPT_CHARS,
+  WHISPER_PROMPT_CHARS,
 } from "../utils/dictionaryPromptCap.js";
 import {
   dictionaryKeywordOverflow,
@@ -1232,6 +1235,43 @@ class AudioManager {
         settings.chineseScriptPreference
       )
     );
+  }
+
+  // whisper.cpp's whisper_tokenize enforces a 1024-token ceiling on initial_prompt;
+  // cap local Whisper prompts to WHISPER_PROMPT_CHARS (900) UTF-8 bytes (accounting
+  // for any Chinese script bias) and keep echo checks aligned with the exact sent prompt.
+  buildLocalWhisperPrompt(settings = getSettings()) {
+    const scriptBias = getChineseScriptPromptBias(
+      resolveChineseScriptTarget(
+        this.getEffectiveSttLanguage(settings),
+        settings.chineseScriptPreference
+      )
+    );
+    const scriptBiasOverhead = scriptBias ? utf8ByteLength(scriptBias) + 1 : 0;
+    const dictionaryBudget = Math.max(0, WHISPER_PROMPT_CHARS - scriptBiasOverhead);
+    const sharedBudget = Math.max(
+      0,
+      sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS) - scriptBiasOverhead
+    );
+    const promptOptions = {
+      sharedChars: sharedBudget,
+      sharedWords: MAX_SHARED_KEYTERMS,
+      totalTerms: PROMPT_HEAD_TERMS,
+      measure: utf8ByteLength,
+    };
+    const keptTiers = this.getCustomDictionaryPromptTiers(dictionaryBudget, promptOptions);
+    const customDictionaryPrompt =
+      this.getCustomDictionaryPrompt === AudioManager.prototype.getCustomDictionaryPrompt
+        ? joinDictionaryPromptTiers(keptTiers) || null
+        : this.getCustomDictionaryPrompt(dictionaryBudget, promptOptions);
+    const dictionaryPrompt = this.getWhisperPrompt(settings, customDictionaryPrompt);
+    const personalDictionaryPrompt = keptTiers[0]?.length ? keptTiers[0].join(", ") : null;
+    return {
+      customDictionaryPrompt,
+      dictionaryPrompt,
+      personalDictionaryPrompt,
+      dictionaryWords: keptTiers.flat(),
+    };
   }
 
   // Cleanup runs before the translate step, so it still works in the STT language.
@@ -3168,11 +3208,10 @@ class AudioManager {
       }
 
       // Add custom dictionary as initial prompt to help Whisper recognize specific words
-      const customDictionaryPrompt = this.getCustomDictionaryPrompt();
-      const dictionaryPrompt = this.getWhisperPrompt();
+      const { customDictionaryPrompt, dictionaryPrompt, personalDictionaryPrompt } =
+        this.buildLocalWhisperPrompt();
       // Shared words dilute the echo filter's word share, so an echo of the
       // user's own words is checked on its own too (see isDictionaryEcho).
-      const personalDictionaryPrompt = this.getPersonalDictionaryPrompt();
       const echoPrompts = [dictionaryPrompt, customDictionaryPrompt];
       if (personalDictionaryPrompt && personalDictionaryPrompt !== customDictionaryPrompt) {
         echoPrompts.push(personalDictionaryPrompt);
@@ -5872,9 +5911,12 @@ class AudioManager {
           const options = { model: fallbackModel };
           const whisperLanguage = getWhisperLanguageHint(inputLanguage);
           if (whisperLanguage) options.language = getBaseLanguageCode(whisperLanguage);
-          const customDictionaryPrompt = this.getCustomDictionaryPrompt();
-          const dictionaryPrompt = this.getWhisperPrompt();
-          const personalDictionaryPrompt = this.getPersonalDictionaryPrompt();
+          const {
+            customDictionaryPrompt,
+            dictionaryPrompt,
+            personalDictionaryPrompt,
+            dictionaryWords,
+          } = this.buildLocalWhisperPrompt();
           if (dictionaryPrompt) options.initialPrompt = dictionaryPrompt;
 
           throwIfRecordingCancelled(wasCancelled);
@@ -5898,7 +5940,6 @@ class AudioManager {
               const retryText = retry?.success && typeof retry.text === "string" ? retry.text : "";
               const hasRetryText = Boolean(retryText.trim());
               const isSilenceResult = !retry?.success && retry?.message === "No audio detected";
-              const dictionaryWords = this.getCustomDictionaryPromptTiers().flat();
               const singleTerm = isSingleKeytermUtterance(result.text, dictionaryWords);
 
               if (singleTerm) {
