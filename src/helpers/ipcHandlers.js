@@ -425,6 +425,7 @@ const {
   silenceEchoWindows,
   takeReadyLocalChunk,
   deduplicateChunkSeam,
+  segmentsToSentenceTimings,
   MAX_FRESH_CHUNK_MS,
 } = require("./meetingLocalChunk");
 const {
@@ -455,10 +456,12 @@ const {
 } = require("./transcriptText");
 const {
   applyConfirmedSpeaker,
+  applySpeakerName,
   applySuggestedSpeaker,
   canAutoRelabelSpeaker,
   isSpeakerLocked,
 } = require("./speakerAssignmentPolicy");
+const { assignSpeakersBySentence } = require("./sentenceSpeakers");
 const { normalizeStoredSpeakerCount } = require("./speakerCount");
 const {
   buildSpeakerRenumber,
@@ -15920,6 +15923,8 @@ class IPCHandlers {
           // re-decodes, and meeting chunks already have RMS-gate, VAD, and
           // holdback/dedup hallucination protection.
           skipDecoderThresholds: true,
+          // One timed row per whisper segment, as Parakeet gives per sentence
+          segments: true,
           ...this._resolveWhisperVadOptions("meeting"),
         };
         if (
@@ -15970,13 +15975,18 @@ class IPCHandlers {
 
         if (result?.success && result.text?.trim()) {
           const lastTextBySource = (meetingLocalBuffers.lastText ??= { mic: "", system: "" });
+          const resultTimings =
+            result.sentenceTimings ??
+            (typeof segmentsToSentenceTimings === "function"
+              ? segmentsToSentenceTimings(result.segments)
+              : undefined);
           const deduped =
             chunk.overlapMs > 0 && typeof deduplicateChunkSeam === "function"
               ? deduplicateChunkSeam(lastTextBySource[source], result.text, {
                   overlapMs: chunk.overlapMs,
-                  sentenceTimings: result.sentenceTimings,
+                  sentenceTimings: resultTimings,
                 })
-              : { text: result.text.trim(), sentenceTimings: result.sentenceTimings };
+              : { text: result.text.trim(), sentenceTimings: resultTimings };
           if (!deduped.text) {
             lastTextBySource[source] = "";
             return true;
@@ -23776,7 +23786,7 @@ class IPCHandlers {
                   for (const seg of segments) {
                     if (seg.speaker === speakerId && !seg.speakerName) {
                       if (canAutoRelabelSpeaker(seg)) {
-                        applyConfirmedSpeaker(seg, {
+                        applySpeakerName(seg, {
                           speakerName: profile.display_name,
                           speakerIsPlaceholder: false,
                         });
@@ -23957,7 +23967,7 @@ class IPCHandlers {
           if (seg.speaker !== speakerId) continue;
           if (seg.speakerName && !seg.speakerIsPlaceholder) continue;
           if (canAutoRelabelSpeaker(seg)) {
-            applyConfirmedSpeaker(seg, { speakerName: displayName, speakerIsPlaceholder: false });
+            applySpeakerName(seg, { speakerName: displayName, speakerIsPlaceholder: false });
           } else {
             seg.speakerName = displayName;
             seg.speakerIsPlaceholder = false;
@@ -23997,7 +24007,7 @@ class IPCHandlers {
         continue;
       }
 
-      applyConfirmedSpeaker(segment, {
+      applySpeakerName(segment, {
         speakerName: displayName,
         speakerIsPlaceholder: false,
         suggestedName: null,
@@ -24151,7 +24161,7 @@ class IPCHandlers {
       for (const seg of enrichedSegments) {
         if (seg.speaker !== mappedId) continue;
         if (match.confirmed) {
-          applyConfirmedSpeaker(seg, {
+          applySpeakerName(seg, {
             speakerName: match.profile.display_name,
             speakerIsPlaceholder: false,
             suggestedName: null,
@@ -24582,6 +24592,8 @@ class IPCHandlers {
           sessionId,
           noteId,
           ...payload,
+          // Matching metadata stays in the main process; endTimestamp is in seconds
+          // here, while the renderer and exports read it as epoch ms.
           segments: payload.segments.map(
             ({
               timestampIsSpeechStart: _timestampIsSpeechStart,
@@ -24979,10 +24991,33 @@ class IPCHandlers {
               end: captureClock.elapsedMs(segment.end * 1000, true) / 1000,
             }))
           : diarizationSegments;
-        const enrichedSegments = this.diarizationManager.mergeWithTranscript(kept, callTurns, {
+        let enrichedSegments = this.diarizationManager.mergeWithTranscript(kept, callTurns, {
           diarizedSource,
           speakerIndexBase,
         });
+
+        // Each line gets its own voice: a short reply no longer inherits the turn
+        // around it. Lines whose voice is a close call stay provisional. Not with
+        // a capture clock: line times then aren't positions in the recording.
+        let sentenceVoices = null;
+        if (!captureClock && speakerEmb.isAvailable() && tmpWav) {
+          let reader = null;
+          try {
+            reader = speakerEmb.openWindowReader(tmpWav);
+            const result = await assignSpeakersBySentence(enrichedSegments, {
+              diarizedSource,
+              embedWindow: reader.embed,
+            });
+            if (result.refined) {
+              enrichedSegments = result.segments;
+              sentenceVoices = result.voices;
+            }
+          } catch (err) {
+            debugLogger.warn("Per-line speaker assignment skipped", { error: err.message });
+          } finally {
+            reader?.close();
+          }
+        }
 
         const speakerSet = new Set(diarizationSegments.map((d) => d.speaker));
         const speakerRenumber = buildSpeakerRenumber(speakerSet, speakerIndexBase);
@@ -25001,15 +25036,25 @@ class IPCHandlers {
         // cluster id that owns no segments would leave the note inconsistent.
         const micSingleClusterSoftened = diarizedSource === "mic" && speakerSet.size === 1;
 
-        // Reuse Pass-1 CAM++ centroids remapped to surviving post-merge/cap speaker ids
-        // instead of running a redundant second ONNX extraction pass over the whole WAV.
         const { voices, speechSeconds } = describeSpeakers(
           diarizationSegments,
           centroids,
           speakerRenumber
         );
-        const speakerEmbeddingsMap =
-          !micSingleClusterSoftened && Object.keys(voices).length > 0 ? voices : null;
+        // Per-line voices are already keyed by the renumbered ids and taken from
+        // sure lines only; otherwise reuse the Pass-1 CAM++ centroids remapped to
+        // the surviving speaker ids instead of a second ONNX pass over the WAV.
+        let speakerEmbeddingsMap = null;
+        if (!micSingleClusterSoftened) {
+          if (sentenceVoices?.size) {
+            speakerEmbeddingsMap = {};
+            for (const [spk, voice] of sentenceVoices) {
+              speakerEmbeddingsMap[spk] = Array.from(voice);
+            }
+          } else if (Object.keys(voices).length > 0) {
+            speakerEmbeddingsMap = voices;
+          }
+        }
         if (speakerEmbeddingsMap) this._recordDiarizationClusterDurations(noteId, speechSeconds);
 
         // Clear live names/suggestions when offline voices split live speakers or any
@@ -25059,7 +25104,7 @@ class IPCHandlers {
             if (segment.source !== diarizedSource || segment.speaker == null) continue;
             if (segment.splitGroupId) hasSplitParts = true;
             if (liveSpeakersSplit || segment.splitGroupId) {
-              applyConfirmedSpeaker(segment, {
+              applySpeakerName(segment, {
                 speakerName: null,
                 suggestedName: null,
                 suggestedProfileId: null,
@@ -25095,7 +25140,7 @@ class IPCHandlers {
             }
             const names = namesBySpeaker.get(seg.speaker);
             if (names?.size === 1) {
-              applyConfirmedSpeaker(seg, {
+              applySpeakerName(seg, {
                 speakerName: [...names][0],
                 speakerIsPlaceholder: false,
                 suggestedName: null,

@@ -73,6 +73,40 @@ const INFERENCE_DECODER_FIELDS = Object.freeze({
   logprob_thold: "-1.25",
 });
 const WAV_HEADER_BYTES = 44;
+
+// whisper-server's srt reply (the only one that carries segment times that
+// work on a cold server, see transcribe()) back into the shape of its JSON one:
+// the joined text plus one { start, end, text } per segment, in seconds from the
+// start of the audio. A JSON body (an error, or a server that ignored the
+// format) is kept as it is.
+const SRT_TIME = /(\d+):(\d{2}):(\d{2})[,.](\d{1,3})/;
+function srtSeconds(stamp) {
+  const match = SRT_TIME.exec(stamp);
+  if (!match) return NaN;
+  return (
+    Number(match[1]) * 3600 +
+    Number(match[2]) * 60 +
+    Number(match[3]) +
+    Number(match[4].padEnd(3, "0")) / 1000
+  );
+}
+
+function parseSrtResponse(data) {
+  if (data.trimStart().startsWith("{")) return JSON.parse(data);
+  const segments = [];
+  for (const block of data.replace(/\r/g, "").split(/\n{2,}/)) {
+    const lines = block.split("\n");
+    const timeIndex = lines.findIndex((line) => line.includes("-->"));
+    if (timeIndex === -1) continue;
+    const [from, to] = lines[timeIndex].split("-->");
+    const start = srtSeconds(from);
+    const end = srtSeconds(to);
+    const text = lines.slice(timeIndex + 1).join("\n");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || !text.trim()) continue;
+    segments.push({ start, end, text });
+  }
+  return { text: segments.map((segment) => segment.text).join(""), segments };
+}
 // Multi-window recordings over 2 minutes pass max_context=0 per /inference request so
 // whisper.cpp's carried text context cannot lock into a multi-minute repetition loop (#2336),
 // while short dictations keep full initial_prompt dictionary and zh-CN/zh-TW script biasing.
@@ -1268,8 +1302,14 @@ class WhisperServerManager extends EventEmitter {
     });
 
     // signal is optional; only cancellable uploads pass one.
-    const { language, initialPrompt, signal, skipDecoderThresholds, disableContextCarryover } =
-      options;
+    const {
+      language,
+      initialPrompt,
+      signal,
+      skipDecoderThresholds,
+      disableContextCarryover,
+      segments,
+    } = options;
     if (signal?.aborted) throw createAbortError("whisper-server transcription cancelled");
 
     // whisper.cpp wants 16 kHz mono PCM16; a renderer PCM tap delivers exactly that.
@@ -1336,13 +1376,17 @@ class WhisperServerManager extends EventEmitter {
     parts.push(
       `--${boundary}\r\n` +
         `Content-Disposition: form-data; name="response_format"\r\n\r\n` +
-        `json\r\n`
+        // Per-segment times come as srt, never verbose_json: a fresh server whose
+        // first request has language auto and holds no speech crashes building
+        // verbose_json's language field (SIGSEGV on CUDA, HTTP 500 on CPU).
+        `${segments ? "srt" : "json"}\r\n`
     );
     parts.push(`--${boundary}--\r\n`);
 
     const bodyParts = parts.map((part) => (typeof part === "string" ? Buffer.from(part) : part));
     const body = Buffer.concat(bodyParts);
 
+    const parseResponse = segments ? parseSrtResponse : null;
     const generation = this.startGeneration;
     const modelPath = this.modelPath;
     const gpuProofKey = this.useCuda || this.useVulkan ? this.gpuProofKey : null;
@@ -1354,7 +1398,7 @@ class WhisperServerManager extends EventEmitter {
     };
 
     try {
-      const result = await this._postInference(body, boundary, signal);
+      const result = await this._postInference(body, boundary, signal, parseResponse);
       if (gpuProofKey) this.transcribedGpuKeys.add(gpuProofKey);
       return result;
     } catch (err) {
@@ -1368,12 +1412,13 @@ class WhisperServerManager extends EventEmitter {
         generation,
         modelPath,
         stderrMark,
-        signal
+        signal,
+        parseResponse
       );
     }
   }
 
-  _postInference(body, boundary, signal) {
+  _postInference(body, boundary, signal, parseResponse = null) {
     if (!this.isRemote) signal = localModelOperationSignal(this, signal);
     // Multipart boilerplate adds under a kilobyte, so body length tracks audio length.
     const timeoutMs = computeTranscriptionTimeoutMs(body.length / PCM16_MONO_16K_BYTES_PER_SECOND);
@@ -1418,7 +1463,7 @@ class WhisperServerManager extends EventEmitter {
             }
 
             try {
-              resolve(JSON.parse(data));
+              resolve(parseResponse ? parseResponse(data) : JSON.parse(data));
             } catch (e) {
               reject(new Error(`Failed to parse whisper-server response: ${e.message}`));
             }
@@ -1454,7 +1499,16 @@ class WhisperServerManager extends EventEmitter {
     });
   }
 
-  async _retryAfterRequestFailure(err, body, boundary, generation, modelPath, stderrMark, signal) {
+  async _retryAfterRequestFailure(
+    err,
+    body,
+    boundary,
+    generation,
+    modelPath,
+    stderrMark,
+    signal,
+    parseResponse = null
+  ) {
     if (!err?.isConnectionError || this.isRemote || this._stopRequested) throw err;
 
     if (this.startGeneration === generation) {
@@ -1474,7 +1528,14 @@ class WhisperServerManager extends EventEmitter {
           processExited,
         })
       ) {
-        return await this._fallbackAndRetry(body, boundary, modelPath, stderrMark, signal);
+        return await this._fallbackAndRetry(
+          body,
+          boundary,
+          modelPath,
+          stderrMark,
+          signal,
+          parseResponse
+        );
       }
       if (this.startGeneration === generation) throw err;
     }
@@ -1495,7 +1556,7 @@ class WhisperServerManager extends EventEmitter {
       throw err;
     }
     try {
-      return await this._postInference(body, boundary, signal);
+      return await this._postInference(body, boundary, signal, parseResponse);
     } catch (retryErr) {
       // The replacement can be another doomed GPU server (a peer restarted with the
       // GPU flags still set): give it the same one-shot crash check before giving up.
@@ -1508,11 +1569,18 @@ class WhisperServerManager extends EventEmitter {
       }
       const exited = await this._waitForProcessExit(PROCESS_EXIT_WAIT_MS);
       if (!exited || this._stopRequested) throw retryErr;
-      return await this._fallbackAndRetry(body, boundary, modelPath, stderrMark, signal);
+      return await this._fallbackAndRetry(
+        body,
+        boundary,
+        modelPath,
+        stderrMark,
+        signal,
+        parseResponse
+      );
     }
   }
 
-  async _fallbackAndRetry(body, boundary, modelPath, stderrMark, signal) {
+  async _fallbackAndRetry(body, boundary, modelPath, stderrMark, signal, parseResponse = null) {
     signal?.throwIfAborted();
     assertLocalModelOperation(this);
     const backend = this.useCuda ? "cuda" : "vulkan";
@@ -1559,7 +1627,7 @@ class WhisperServerManager extends EventEmitter {
         proven,
       });
     }
-    return await this._postInference(body, boundary, signal);
+    return await this._postInference(body, boundary, signal, parseResponse);
   }
 
   async _waitForProcessExit(timeoutMs) {
@@ -1686,6 +1754,7 @@ module.exports.buildWhisperSpawnEnv = buildWhisperSpawnEnv;
 module.exports.INFERENCE_DECODER_FIELDS = INFERENCE_DECODER_FIELDS;
 module.exports.LONG_AUDIO_CONTEXT_CUTOFF_SECONDS = LONG_AUDIO_CONTEXT_CUTOFF_SECONDS;
 module.exports.parseVulkanDevices = parseVulkanDevices;
+module.exports.parseSrtResponse = parseSrtResponse;
 module.exports.resolveVulkanPinAction = resolveVulkanPinAction;
 module.exports.getVadSignature = getVadSignature;
 module.exports.getGpuSignature = getGpuSignature;

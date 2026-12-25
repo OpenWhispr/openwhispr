@@ -740,6 +740,7 @@ class WhisperManager extends EventEmitter {
       signal: options.signal,
       skipDecoderThresholds: options.skipDecoderThresholds === true,
       disableContextCarryover: options.disableContextCarryover === true,
+      segments: options.segments === true,
     });
   }
 
@@ -837,6 +838,7 @@ class WhisperManager extends EventEmitter {
       signal: options.signal,
       skipDecoderThresholds: options.skipDecoderThresholds,
       disableContextCarryover: options.disableContextCarryover === true,
+      segments: options.segments === true,
     });
     const elapsed = Date.now() - startTime;
 
@@ -936,6 +938,16 @@ class WhisperManager extends EventEmitter {
       const text = typeof result.text === "string" ? this.normalizeWhitespace(result.text) : "";
       if (!text || this.isBlankAudioMarker(text)) {
         return { success: false, message: "No audio detected" };
+      }
+      if (Array.isArray(result.segments)) {
+        const segments = result.segments
+          .map((segment) => ({
+            start: Number(segment?.start),
+            end: Number(segment?.end),
+            text: this.normalizeWhitespace(String(segment?.text ?? "")),
+          }))
+          .filter((segment) => segment.text && !this.isBlankAudioMarker(segment.text));
+        return { success: true, text, segments };
       }
       return { success: true, text };
     }
