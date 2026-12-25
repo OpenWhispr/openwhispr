@@ -10,7 +10,7 @@ const {
   providerContentType,
   prepareProviderUpload,
 } = require("../../src/helpers/providerUploadAudio");
-const { convertToWav, getFFmpegPath } = require("../../src/helpers/ffmpegUtils");
+const { convertToWav, getFFmpegPath, isPcm16Mono16kWav } = require("../../src/helpers/ffmpegUtils");
 const { UPLOAD_AUDIO_EXTENSIONS } = require("../../src/constants/uploadAudioFormats.json");
 
 // CI installs with --ignore-scripts, so ffmpeg-static's binary may be absent;
@@ -366,6 +366,16 @@ test("prepareProviderUpload with convertToWav keeps WAV/MP3/FLAC, enforces size 
     { name: "AbortError" }
   );
   assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed on abort");
+
+  // Even a non-AbortError thrown after cancellation must not fail open.
+  failureMode = "error";
+  const abortedController = new AbortController();
+  abortedController.abort();
+  await assert.rejects(
+    isolatedPrepare(brokenWebm, { convertToWav: true, signal: abortedController.signal }),
+    { message: "FFmpeg exited with code 1" }
+  );
+  assert.equal(fs.existsSync(wavCalls.at(-1).outputPath), false, "partial WAV removed");
 });
 
 test(
@@ -385,7 +395,6 @@ test(
     assert.equal(path.extname(upload.path), ".wav");
     assert.equal(providerContentType(upload.path), "audio/wav");
     const wavBytes = fs.readFileSync(upload.path);
-    assert.equal(wavBytes.subarray(0, 4).toString("ascii"), "RIFF");
-    assert.equal(wavBytes.subarray(8, 12).toString("ascii"), "WAVE");
+    assert.equal(isPcm16Mono16kWav(wavBytes), true, "output is 16 kHz mono 16-bit PCM WAV");
   }
 );

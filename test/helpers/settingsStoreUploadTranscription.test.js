@@ -218,4 +218,28 @@ test("WAV conversion toggles stay scoped per surface and sync booleans across wi
   resolvedUpload = selectResolvedUploadTranscription(state);
   assert.equal(shouldConvertRouteToWav("self-hosted", resolvedUpload), false);
   assert.equal(shouldConvertRouteToWav("custom", resolvedUpload), true);
+
+  // Onboarding fan-out mirrors WAV toggles for both Self-Hosted and keyed Custom.
+  state.setRemoteTranscriptionUrl(DICTATION_URL);
+  state.setRemoteTranscriptionModel(DICTATION_MODEL);
+  state.setRemoteTranscriptionConvertToWav(true);
+  state.setUploadRemoteTranscriptionConvertToWav(false);
+  state.setCloudTranscriptionForAllScopes({
+    useLocalWhisper: false,
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "custom",
+  });
+  assert.equal(useSettingsStore.getState().uploadRemoteTranscriptionConvertToWav, true);
+
+  state = useSettingsStore.getState();
+  state.setRemoteTranscriptionUrl("");
+  state.setCustomTranscriptionConvertToWav(false);
+  state.setUploadCustomTranscriptionConvertToWav(true);
+  state.setCloudTranscriptionForAllScopes({
+    useLocalWhisper: false,
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "custom",
+    cloudTranscriptionModel: "whisper-1",
+  });
+  assert.equal(useSettingsStore.getState().uploadCustomTranscriptionConvertToWav, false);
 });

@@ -99,7 +99,7 @@ async function prepareProviderUpload(
       // Fail open on already-uploadable containers (matching live dictation and
       // retry) unless the caller cancelled, while still failing loudly for
       // non-native media like .mov that providers cannot ingest raw.
-      if (nativeContainer && error?.name !== "AbortError") {
+      if (nativeContainer && !signal?.aborted && error?.name !== "AbortError") {
         debugLogger.warn("WAV re-encode failed on upload; uploading original container", {
           ext,
           error: error?.message,

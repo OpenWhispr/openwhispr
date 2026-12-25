@@ -3521,7 +3521,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
       s.setUploadRemoteTranscriptionConvertToWav(remoteTranscriptionConvertToWav);
-    } else if (mode === "providers" && cloudTranscriptionProvider === "custom") {
+    } else if (mode === "self-hosted" && cloudTranscriptionProvider === "custom") {
       s.setUploadCustomTranscriptionConvertToWav(customTranscriptionConvertToWav);
     }
     // Seed the per-provider model memory so a later provider switch-and-return
