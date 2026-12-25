@@ -991,7 +991,7 @@ struct ParakeetCoreMLMain {
 
         let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
         signal(SIGTERM, SIG_IGN)
-        sigTerm.setEventHandler {
+        sigTerm.setEventHandler { @Sendable in
             close(listenFd)
             exit(0)
         }
@@ -999,7 +999,7 @@ struct ParakeetCoreMLMain {
 
         let sigInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
         signal(SIGINT, SIG_IGN)
-        sigInt.setEventHandler {
+        sigInt.setEventHandler { @Sendable in
             close(listenFd)
             exit(0)
         }
