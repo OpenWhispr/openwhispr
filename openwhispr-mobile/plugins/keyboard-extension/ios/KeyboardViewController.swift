@@ -966,6 +966,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     /// Return beside it: 1.75w + 0.75g in portrait (63.33pt on the 17 Pro, 70pt on the Pro Max).
     var narrowReturnKeys: CGFloat = 1.75
     var narrowReturnGaps: CGFloat = 0.75
+    var isLandscape = false
+    /// Portrait phone keyboards grow slightly while browsing emoji to fit four rows; landscape
+    /// and wide/tablet layouts already have room or shouldn't take more of the screen.
+    var addsEmojiPortraitExtraHeight = true
     var keycaps = Keycaps.portrait
 
     var keyboardHeight: CGFloat {
@@ -1007,7 +1011,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       topPadding: 5, stripGapBelow: 5, stripSideInset: 4,
       sideMargin: 4, keyGap: 6, keyHeight: 27.33, rowGap: 8, bottomPadding: 4,
       keyCornerRadius: 8, functionKeys: 1.33, bottomKeys: 2, bottomGaps: 1,
-      searchShortcutKeys: 0.785, narrowReturnKeys: 1.435, narrowReturnGaps: 0, keycaps: .landscape
+      searchShortcutKeys: 0.785, narrowReturnKeys: 1.435, narrowReturnGaps: 0,
+      isLandscape: true, addsEmojiPortraitExtraHeight: false, keycaps: .landscape
     )
 
     // iPad, docked across the screen: Apple's iPad keyboard isn't modelled, so the phone
@@ -1015,15 +1020,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     static let tablet = KeyboardMetrics(
       topPadding: 7, stripGapBelow: 11, stripSideInset: 4,
       sideMargin: 6.5, keyGap: 6, keyHeight: 53, rowGap: 11, bottomPadding: 6,
-      keyCornerRadius: 8
+      keyCornerRadius: 8, addsEmojiPortraitExtraHeight: false
     )
 
     // iPhone Duo, both screens: Apple's keyboard measured on the iOS 27.3 simulator at 3x
     // (outer screen 466 × 678pt, inner 669 × 951pt). iOS insets the keyboard view from the
     // screen's sides (7pt in portrait, 75pt in landscape) and bottom (32pt and 16pt), so
-    // the keys start 18.67pt and 82pt from the screen's edge and end 39pt and 20pt above its
-    // bottom, as Apple's do. Gaps are 6 × 11pt in portrait and 7 × 9pt in landscape. There is no
-    // system bar under the keys: 123, the globe and emoji are a letter key each, under Q, W and E.
+    // the keys start 18.5pt (within 0.5px of Apple's 18.67pt at 3x) and 82pt from the screen's
+    // edge and end 39pt and 20pt above its bottom. Gaps are 6 × 11pt in portrait and 7 × 9pt in
+    // landscape. There is no system bar under the keys: 123, the globe and emoji are a letter
+    // key each, under Q, W and E.
     static func duo(_ posture: DuoPosture) -> KeyboardMetrics {
       let keyHeight: CGFloat
       switch posture {
@@ -1038,7 +1044,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         sideMargin: landscape ? 7 : 11.5, keyGap: landscape ? 7 : 6, keyHeight: keyHeight,
         rowGap: landscape ? 9 : 11, bottomPadding: landscape ? 4 : 7,
         keyCornerRadius: 8, functionKeys: 1.3, functionGaps: 0.3, bottomKeys: 2, bottomGaps: 1,
-        returnKeys: 1.5, returnGaps: 0.5, micKey: true, narrowReturnKeys: 1.5, narrowReturnGaps: 0.5
+        returnKeys: 1.5, returnGaps: 0.5, micKey: true, narrowReturnKeys: 1.5, narrowReturnGaps: 0.5,
+        isLandscape: landscape, addsEmojiPortraitExtraHeight: posture == .closedPortrait
       )
     }
 
@@ -1244,6 +1251,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var suggestionToolbarWithoutAgentConstraint: NSLayoutConstraint?
   private var suggestionStripConstraints: [NSLayoutConstraint] = []
   private var suggestionRowConstraints: [NSLayoutConstraint] = []
+  private var globeButton: KeyButton?
   private var emojiButton: KeyButton?
   /// Apple's mic key, where the metrics have one: it does what the dictation pill does.
   private var micButton: KeyButton?
@@ -1342,6 +1350,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var typedDocument: UUID?
   private var reportingDocument: UUID?
   private var dictationLinkHosting: UIHostingController<DictationLinkView>?
+  private var dictationWakeURL: URL?
   // Detected once at setup (the host is fixed for the extension's lifetime).
   // Avoids calling the heavy private-API host detection on every button refresh.
   private var hostIsOwnApp = false
@@ -1519,7 +1528,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// iPad docked, or iPhone Duo's inner display (a phone idiom with iPad's regular × regular
   /// size classes). Landscape on a Pro Max is regular wide but compact high, so it stays a phone.
   private var isTabletLayout: Bool {
-    if UIDevice.current.userInterfaceIdiom == .pad { return true }
+    if traitCollection.userInterfaceIdiom == .pad { return true }
     return traitCollection.horizontalSizeClass == .regular
       && traitCollection.verticalSizeClass == .regular
   }
@@ -1530,12 +1539,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func duoPosture(width: CGFloat) -> DuoPosture? {
     guard traitCollection.userInterfaceIdiom == .phone, needsInputModeSwitchKey else { return nil }
     if traitCollection.horizontalSizeClass == .regular, traitCollection.verticalSizeClass == .regular {
+      guard width >= 600 else { return nil }
       return width >= 760 ? .openLandscape : .openPortrait
     }
-    if isLandscapeLayout {
-      return min(screenBounds.width, screenBounds.height) > 440 ? .closedLandscape : nil
-    }
-    return width > 440 ? .closedPortrait : nil
+    guard min(screenBounds.width, screenBounds.height) > 440 else { return nil }
+    if isLandscapeLayout { return .closedLandscape }
+    return width >= 400 ? .closedPortrait : nil
   }
 
   /// The screen the keyboard is on; its own window is only as large as the keyboard. On
@@ -4077,6 +4086,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     guard let url = makeKeyboardWakeURL(intent: "dictation") else { return }
+    dictationWakeURL = url
 
     let hosting = UIHostingController(rootView: DictationLinkView(url: url) { [weak self] openURL in
       self?.openURLAction = openURL
@@ -4649,7 +4659,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if isEmojiSearching {
       return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
     }
-    if isEmojiPanelShown, metrics != .landscape, metrics != .tablet {
+    if isEmojiPanelShown, metrics.addsEmojiPortraitExtraHeight {
       return max(0, EmojiPanelView.portraitExtraHeight - (showsSuggestionRow ? Metrics.suggestionRowHeight : 0))
     }
     return 0
@@ -4685,6 +4695,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keyboardRowsStack.alpha = hidesKeys ? 0 : 1
     keyboardRowsStack.isUserInteractionEnabled = !hidesKeys
     keyboardRowsStack.accessibilityElementsHidden = hidesKeys
+    refreshMicKey()
   }
 
   private func showEmojiPanel() {
@@ -4913,6 +4924,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hitTargets = nil
     swipeDecoder = nil
     geometrySize = .zero
+    globeButton = nil
     emojiButton = nil
     micButton = nil
     shortcutButtons.removeAll()
@@ -5010,6 +5022,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       stripLeadingConstraint?.constant = stripEdgeOffset
       stripTrailingConstraint?.constant = -stripEdgeOffset
     }
+
+    fullAccessPanelGlobeButton?.isHidden = !inputs.homeButton
 
     guard didBuildKeyboard else { return }
     if metricsChanged || keysBuiltWithGlobe != inputs.homeButton {
@@ -5343,6 +5357,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // After 123, as Apple's; with it showing, 123 and the globe share one 123 width.
     let globeButton = makeNextKeyboardButton()
+    self.globeButton = globeButton
 
     let emojiButton = makeEmojiButton()
     self.emojiButton = emojiButton
@@ -5424,35 +5439,88 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       ]
     )
     halfBottomKey(globeButton).isActive = true
-    if let micButton { widthOfKeys(micButton, keys: 1, priority: hideable).isActive = true }
+    if let micButton {
+      widthOfKeys(micButton, keys: 1, priority: hideable).isActive = true
+      refreshMicKey()
+    }
+  }
+
+  private var isMicKeyDisabled: Bool {
+    if isEmojiSearching { return true }
+    if dictationLinkHosting?.view.isUserInteractionEnabled == true { return false }
+    return (recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? []).isEmpty
+  }
+
+  private func refreshMicKey() {
+    guard let micButton else { return }
+    let isDisabled = isMicKeyDisabled
+    // Keep isEnabled/isUserInteractionEnabled true so KeyboardRowsStack never leaks taps on
+    // a greyed mic key to Space or Return, matching refreshReturnKey().
+    micButton.accessibilityTraits = isDisabled ? [.button, .notEnabled] : .button
+    if isDisabled {
+      micButton.normalBackground = Palette.keyDisabledBackground
+      micButton.pressedBackground = nil
+      micButton.tintColor = Palette.keyDisabledText
+      micButton.accessibilityLabel = "Dictate"
+      micButton.accessibilityHint = nil
+    } else {
+      micButton.normalBackground = Palette.keyBackground
+      micButton.pressedBackground = Palette.keyPressedBackground
+      micButton.tintColor = Palette.keyText
+      switch pillTitle {
+      case "Insert dictation", "Turn on Full Access":
+        micButton.accessibilityLabel = pillTitle
+      default:
+        micButton.accessibilityLabel = "Dictate"
+      }
+      micButton.accessibilityHint = recordButton.accessibilityHint
+    }
+  }
+
+  private func refreshRecordButtonIfMeetingChanged() {
+    if hasFullAccess, isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
+      refreshRecordButton()
+    }
   }
 
   private func makeMicButton() -> KeyButton {
     let button = makeKeyButton(display: nil, imageSystemName: "mic", role: .utility)
     button.accessibilityLabel = "Dictate"
     button.addTarget(self, action: #selector(handleMicKeyDown(_:)), for: .touchDown)
-    button.addTarget(self, action: #selector(handleMicKeyCancelled(_:)), for: Self.directPrewarmCancelEvents)
-    button.addTarget(self, action: #selector(handleMicKeyTapped(_:)), for: .touchUpInside)
+    button.addTarget(self, action: #selector(handleMicKeyDragExit(_:)), for: .touchDragExit)
+    button.addTarget(self, action: #selector(handleMicKeyCancelled(_:)), for: [.touchUpOutside, .touchCancel])
+    button.addTarget(self, action: #selector(handleMicKeyTapped(_:forEvent:)), for: .touchUpInside)
     return button
   }
 
   /// The mic key is the dictation pill under another finger: each touch goes to whatever the
-  /// pill would do with it now (start, stop, insert a held dictation, ask for Full Access).
+  /// pill would do with it now (start, insert a held dictation, ask for Full Access).
   @objc private func handleMicKeyDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    refreshRecordButtonIfMeetingChanged()
+    guard !isMicKeyDisabled else { return }
     handleOtherKeyDown(sender)
-    // As the pill's own touch-down does: a meeting that started since the pill was drawn
-    // must not be opened over.
-    if hasFullAccess, isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
-      refreshRecordButton()
-    }
     performPillActions(for: .touchDown)
   }
 
-  /// What the pill has registered for `event` right now, called as the pill would call it.
+  /// What the pill has registered for `event` right now, dispatched directly without reflection.
   private func performPillActions(for event: UIControl.Event) {
     for action in recordButton.actions(forTarget: self, forControlEvent: event) ?? [] {
-      perform(Selector(action), with: recordButton)
+      switch action {
+      case "handleFullAccessPillTapped": handleFullAccessPillTapped()
+      case "handleInsertHeldTapped": handleInsertHeldTapped()
+      case "handleMeetingRecordingTapped": handleMeetingRecordingTap(playsFeedback: false)
+      case "handleDarwinRecordTapped": handleDarwinRecordTap(playsFeedback: false)
+      case "handleDirectRecordTapped": handleDirectRecordTap(playsFeedback: false)
+      case "handleDirectRecordTouchDown": handleDirectRecordTouchDown()
+      case "handleDirectRecordTouchCancel": handleDirectRecordTouchCancel()
+      default: assertionFailure("Unhandled recordButton action: \(action)")
+      }
     }
+  }
+
+  @objc private func handleMicKeyDragExit(_ sender: KeyButton) {
+    performPillActions(for: .touchCancel)
   }
 
   @objc private func handleMicKeyCancelled(_ sender: KeyButton) {
@@ -5460,16 +5528,35 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     performPillActions(for: .touchCancel)
   }
 
-  @objc private func handleMicKeyTapped(_ sender: KeyButton) {
-    handleOtherKeyReleased(sender)
+  private func showMicOpenAppFallback() {
+    if isRecordButtonAtRest || pillOpensApp {
+      showIssueState(title: "Open OpenWhispr")
+    }
+  }
+
+  @objc private func handleMicKeyTapped(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    let playedOnDown = keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil
+    guard !trackpadGesture.isTracking else { return }
+    if !playedOnDown {
+      // Allow touch-free (VoiceOver/Switch Control) activation; drop physical touches whose
+      // down was suppressed by trackpad mode or a disabled mic key.
+      guard event?.allTouches?.isEmpty != false else { return }
+      refreshRecordButtonIfMeetingChanged()
+      guard !isMicKeyDisabled else { return }
+      commitPendingRollover()
+      playKeyClick()
+    } else {
+      guard !isMicKeyDisabled else { return }
+    }
     // The pill opens the app through the link laid over it, which a key can't press.
     guard dictationLinkHosting?.view.isUserInteractionEnabled == true else {
       performPillActions(for: .touchUpInside)
       return
     }
-    guard let openURLAction, let url = makeKeyboardWakeURL(intent: "dictation") else {
+    if micBlockedByMeeting(playsFeedback: false) { return }
+    guard let openURLAction, let url = dictationWakeURL ?? makeKeyboardWakeURL(intent: "dictation") else {
       logRecordMarker("handleMicKeyTapped.noOpener")
-      showIssueState(title: "Open OpenWhispr")
+      showMicOpenAppFallback()
       return
     }
     isAgentRecordingActive = false
@@ -5477,7 +5564,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     openURLAction(url) { [weak self] accepted in
       guard !accepted, let self else { return }
       self.logRecordMarker("handleMicKeyTapped.refused")
-      if self.isRecordButtonAtRest { self.showIssueState(title: "Open OpenWhispr") }
+      self.showMicOpenAppFallback()
     }
   }
 
@@ -5992,6 +6079,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(
       self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
     )
+    refreshMicKey()
   }
 
   private func refreshRecordButton() {
@@ -6027,14 +6115,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       micDrawnHadDocumentID = false
       loadedDirectDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
+      recordButton.addTarget(
+        self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
+      )
       applyRecordButtonStyle(
         title: "Turn on Full Access",
         systemImage: "exclamationmark.triangle.fill",
         solidBackground: Palette.issue,
         foreground: Palette.issueInk
-      )
-      recordButton.addTarget(
-        self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
       )
       // Unanimated before the window exists (viewDidLoad path): the panel should
       // be the first frame, not a flash of keys that then fade.
@@ -6144,22 +6232,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The resting pill's tap while the app records a meeting. The meeting may have ended since
   /// the pill was drawn; then the pill is redrawn for the route that is open again.
   @objc private func handleMeetingRecordingTapped() {
+    handleMeetingRecordingTap(playsFeedback: true)
+  }
+
+  private func handleMeetingRecordingTap(playsFeedback: Bool) {
     guard !isDirectTakeActive, !isAgentGenerating else { return }
     logRecordMarker("handleMeetingRecordingTapped")
     guard KeyboardHandoffProvider.shared.isMeetingRecording() else {
       refreshRecordButton()
       return
     }
-    playKeyClick()
+    if playsFeedback { playKeyClick() }
     showMeetingRecordingHint()
   }
 
   /// True, after showing the hint, when a meeting the app is recording holds the microphone.
   /// Every tap that would start audio asks this first, so none posts the start notification,
   /// starts a take of its own or leaves a pending start behind.
-  private func micBlockedByMeeting() -> Bool {
+  private func micBlockedByMeeting(playsFeedback: Bool = true) -> Bool {
     guard KeyboardHandoffProvider.shared.isMeetingRecording() else { return false }
-    playKeyClick()
+    if playsFeedback { playKeyClick() }
     showMeetingRecordingHint()
     return true
   }
@@ -6348,6 +6440,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     default:
       recordButton.accessibilityHint = "Starts dictation"
     }
+    refreshMicKey()
   }
 
   @objc private func handleRecordButtonPress(_ gesture: UILongPressGestureRecognizer) {
@@ -6356,9 +6449,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       setRecordButtonPressed(true)
       // At touch-down, before the link over the pill can open the app on touch-up: a meeting
       // that started since the pill was drawn turns the link off now rather than at the next poll.
-      if hasFullAccess, isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
-        refreshRecordButton()
-      }
+      refreshRecordButtonIfMeetingChanged()
     case .ended:
       setRecordButtonPressed(false)
       // When the pill opens the app, the tap itself is handled by the SwiftUI link
@@ -7239,13 +7330,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleDirectRecordTapped() {
+    handleDirectRecordTap(playsFeedback: true)
+  }
+
+  private func handleDirectRecordTap(playsFeedback: Bool) {
     guard !isDirectTakeActive, !isAgentGenerating else {
       loadedDirectDictation?.cancelPreparedCapture()
       return
     }
     logRecordMarker("handleDirectRecordTapped")
     // A meeting may have started since the pill was drawn.
-    if micBlockedByMeeting() {
+    if micBlockedByMeeting(playsFeedback: playsFeedback) {
       loadedDirectDictation?.cancelPreparedCapture()
       return
     }
@@ -7258,9 +7353,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleDarwinRecordTapped() {
+    handleDarwinRecordTap(playsFeedback: true)
+  }
+
+  private func handleDarwinRecordTap(playsFeedback: Bool) {
     guard !isDarwinStartPending, !isRemoteRecordingActive, !isDirectTakeActive, !isAgentGenerating else { return }
     // A meeting may have started since the pill was drawn: no start notification, no pending start.
-    if micBlockedByMeeting() {
+    if micBlockedByMeeting(playsFeedback: playsFeedback) {
       logRecordMarker("handleDarwinRecordTapped.meetingRecording")
       return
     }

@@ -373,6 +373,8 @@ private enum SimHarness {
       var checks = TouchChecks()
       KeyboardTouchTests.checkHostLayout(&checks)
       checkTypingHelp(&checks)
+      // Restore the simulator's real screen before live activation and screenshot checks.
+      TestEnvironment.screen = nil
       checkEmojiButtonActivation(&checks)
       log("Typing UI checks on iOS \(UIDevice.current.systemVersion): \(checks.count - checks.failures.count)/\(checks.count) passed")
       checks.failures.forEach { log("FAIL: \($0)") }
