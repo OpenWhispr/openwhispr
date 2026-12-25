@@ -1143,7 +1143,9 @@ export default function PersonalNotesView({
   const discardNoteEdits = useCallback(
     (noteId: number) => {
       cancelPendingSaves(noteId);
-      dropUnsavedNoteWrites(noteId);
+      // Only what the editor shows: edits kept apart from it still go to their copy.
+      dropUnsavedNoteWrites(noteId, TEXT_FIELDS);
+      clearLastSavedNote(noteId);
     },
     [cancelPendingSaves]
   );

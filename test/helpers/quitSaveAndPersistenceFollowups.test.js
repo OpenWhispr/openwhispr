@@ -76,9 +76,8 @@ test("quitSave.finish uses retryDetail copy instead of keep-open copy and tolera
 });
 
 test("holdsTranscript matches live epoch-ms against diarized relative seconds and respects multiplicity", async () => {
-  const { holdsTranscript, labelledTranscriptHolds } = await import(
-    "../../src/helpers/meetingTranscriptPersistence.ts"
-  );
+  const { holdsTranscript, labelledTranscriptHolds } =
+    await import("../../src/helpers/meetingTranscriptPersistence.ts");
 
   const live = JSON.stringify([
     { text: "Hello there", source: "mic", timestamp: 1735000001000 },
@@ -107,10 +106,7 @@ test("holdsTranscript matches live epoch-ms against diarized relative seconds an
     labelledTranscriptHolds([{ text: "another book was opened" }], shortRecorded),
     false
   );
-  assert.equal(
-    labelledTranscriptHolds([{ text: "no" }, { text: "ok" }], shortRecorded),
-    true
-  );
+  assert.equal(labelledTranscriptHolds([{ text: "no" }, { text: "ok" }], shortRecorded), true);
 });
 
 test("subscribeAccountLeft seeds baseline synchronously and prepareAuthRequest fences locked get-session", async (t) => {
@@ -246,4 +242,43 @@ test("unsavedNoteWrites resets cleanly, normalizes clear_fields in lastSaved, an
   assert.equal(resetFired, 2);
   assert.equal(mod.hasFailedNoteWrite(1), false);
   assert.equal(await mod.saveNoteEdits(), true);
+});
+
+test("an edit kept apart outlives Refresh, and its copy is tried again once notes can be stored", async (t) => {
+  const changed = { id: 1, title: "One", content: "newer", enhanced_content: null };
+  installBrowserGlobals(t, {
+    window: { electronAPI: { getNote: async () => ({ ...changed, deleted_at: null }) } },
+  });
+  const mod = await import("../../src/lib/unsavedNoteWrites.ts");
+  mod.resetUnsavedNoteWrites();
+  t.after(() => mod.resetUnsavedNoteWrites());
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  let canStore = false;
+  const copied = [];
+  const send = async () => ({ result: null, kept: canStore });
+  const copy = async ({ updates }) => {
+    if (canStore) copied.push(updates.content);
+    return canStore;
+  };
+  await mod.sendNoteWrite(
+    { noteId: 1, updates: { content: "typed" } },
+    { title: "One", content: "old", enhanced_content: null },
+    send,
+    copy
+  );
+  // The editor takes the newer text; the copy fails too.
+  assert.equal(mod.withUnsavedEdits(changed).content, "newer");
+  await settle();
+
+  // What the conflict banner's Refresh discards.
+  mod.dropUnsavedNoteWrites(1, mod.TEXT_FIELDS);
+  assert.deepEqual(copied, []);
+
+  canStore = true;
+  await mod.sendNoteWrite({ noteId: 2, updates: { content: "other" } }, null, send, copy);
+  await settle();
+  assert.deepEqual(copied, ["typed"]);
+  assert.equal(await mod.saveNoteEdits(), true);
+  assert.deepEqual(copied, ["typed"], "copied once");
 });

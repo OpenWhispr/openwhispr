@@ -78,12 +78,15 @@ export function clearLastSavedNote(noteId: number): void {
   lastSaved.delete(noteId);
 }
 
-/** A newer save, or a discard of the note's edits (no fields named), takes these over. */
+/**
+ * A newer save, a discard of what the editor shows, or the note's deletion (no fields named) takes
+ * these over.
+ */
 export function dropUnsavedNoteWrites(noteId: number, savedFields?: readonly string[]): void {
   if (!savedFields) lastSaved.delete(noteId);
   const fields: readonly string[] = savedFields ?? TEXT_FIELDS;
   for (const entry of unsaved) {
-    // A newer save holds only what its editor showed.
+    // A newer save or a discard covers only what the editor showed.
     if (entry.noteId !== noteId || (savedFields && entry.apart)) continue;
     const { clear_fields: clears, ...updates } = entry.updates;
     const left = Object.entries(updates).filter(([field]) => !fields.includes(field));
@@ -131,8 +134,9 @@ export function sendNoteWrite<T>(
     opened,
     send: async (current) => {
       const sent = await send(current);
-      if ((sent.storedOnNote ?? sent.kept) && unsaved.has(entry)) {
-        recordNoteSaved(current.noteId, current.updates);
+      if (sent.storedOnNote ?? sent.kept) {
+        if (unsaved.has(entry)) recordNoteSaved(current.noteId, current.updates);
+        retryFailedCopies();
       }
       return sent;
     },
@@ -179,6 +183,14 @@ function retry(entry: UnsavedWrite): void {
   void run(entry, send).catch(() => {});
 }
 
+// No editor shows edits kept apart, so nothing else would try their copy again before quit. A save
+// that went through means notes can be stored again.
+function retryFailedCopies(): void {
+  for (const entry of unsaved) {
+    if (entry.apart && entry.state === "failed") retry(entry);
+  }
+}
+
 /**
  * The note as its editor shows it: with the edits not stored yet, so that typing goes on from them
  * rather than replacing them. Edits to a note changed elsewhere since go to a copy now.
@@ -186,9 +198,9 @@ function retry(entry: UnsavedWrite): void {
 export function withUnsavedEdits(note: NoteItem): NoteItem {
   let shown = note;
   for (const entry of unsaved) {
-    if (entry.noteId !== note.id || entry.apart) continue;
+    if (entry.noteId !== note.id) continue;
     // A first attempt still under way may yet be stored.
-    if (entry.state !== "saving" && changedSince(entry, note)) {
+    if (entry.apart || (entry.state !== "saving" && changedSince(entry, note))) {
       entry.apart = true;
       if (entry.state === "failed") retry(entry);
       continue;
