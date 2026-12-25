@@ -318,7 +318,7 @@ async function setupMac(t, { settings, devices = MAC_DEVICES, dead = new Set() }
   const realMediaStream = globalThis.MediaStream;
   let now = 100_000;
   Date.now = () => now;
-  globalThis.MediaStream = class {
+  class FakeMediaStream {
     constructor(tracks) {
       this.tracks = tracks;
     }
@@ -328,7 +328,8 @@ async function setupMac(t, { settings, devices = MAC_DEVICES, dead = new Set() }
     getAudioTracks() {
       return this.tracks;
     }
-  };
+  }
+  globalThis.MediaStream = FakeMediaStream;
   t.after(() => {
     Date.now = realNow;
     globalThis.MediaStream = realMediaStream;
@@ -354,7 +355,7 @@ async function setupMac(t, { settings, devices = MAC_DEVICES, dead = new Set() }
         constraint: "deviceId",
       });
     }
-    return new MediaStream([makeTrack(!id || id === "default" ? "macbook-id" : id)]);
+    return new FakeMediaStream([makeTrack(!id || id === "default" ? "macbook-id" : id)]);
   };
 
   const manager = new AudioManager();
