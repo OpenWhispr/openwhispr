@@ -417,6 +417,8 @@ export type ProxyTranscriptionResult<SuccessFields = unknown> =
 export interface AuthTokenState {
   token: string | null;
   generation: number;
+  /** True when an encrypted token exists on disk but cannot be decrypted until the keychain unlocks. */
+  locked?: boolean;
 }
 
 export interface AuthTokenMutationResult extends AuthTokenState {
@@ -962,7 +964,7 @@ export interface NoteMutationResult {
   success: boolean;
   note?: NoteItem;
   error?: string;
-  code?: MoveRefusalCode;
+  code?: MoveRefusalCode | "AUTH_CONTEXT_CHANGED";
 }
 
 export interface WorkspaceScope {
@@ -1552,6 +1554,7 @@ export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  elementSummary?: string;
   activeWindow?: ScreenContextActiveWindow;
 }
 
@@ -1590,6 +1593,8 @@ export interface UpdateInfoResult {
 
 export interface UpdateResult {
   code?: string;
+  /** The user kept the app open to save changes. */
+  cancelled?: boolean;
   success: boolean;
   message: string;
 }
@@ -1733,6 +1738,16 @@ export interface PasteToolsResult {
 }
 
 export type GpuBackend = "vulkan" | "cpu" | "metal" | null;
+
+export interface ControlWarmupPrompt {
+  messages: { role: "system" | "user"; content: string }[];
+  tools: {
+    type: "function";
+    function: { name: string; description?: string; parameters: unknown };
+  }[];
+  chat_template_kwargs?: { enable_thinking: false } | { reasoning_effort: string };
+  think?: false;
+}
 
 export interface LlamaServerStatus {
   available: boolean;
@@ -2098,6 +2113,7 @@ export interface AgentWindowCommand {
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: {
+    screenRoute?: string;
     image: string;
     mediaType: string;
     captureId?: string;
@@ -2125,6 +2141,11 @@ export interface ReferralItem {
 declare global {
   interface Window {
     commitHeldSpaceDeletes?: () => Promise<void>;
+    /** False when something isn't stored. */
+    savePendingNoteEdits?: () => Promise<boolean>;
+    /** Flushes pending saves for a note (or all notes) and reports whether failed writes remain. */
+    settleNoteSaves?: (noteId?: number) => Promise<boolean>;
+    saveLiveTranscript?: () => Promise<boolean>;
     electronAPI: {
       // Basic window operations
       setOnboardingWindowMode?: (
@@ -2284,8 +2305,9 @@ declare global {
       }>;
       pasteAtCapturedTarget?: (
         sessionId: string,
-        text: string
-      ) => Promise<{ success: boolean; code?: string }>;
+        text: string,
+        options?: { manual?: boolean }
+      ) => Promise<{ success: boolean; code?: string; unconfirmed?: boolean }>;
       hideWindow: (options?: { onlyIfIdle?: boolean }) => Promise<void>;
       showDictationPanel: () => Promise<void>;
       openSettingsSection?: (
@@ -2571,7 +2593,12 @@ declare global {
         spaceId?: number | null,
         transcript?: string | null,
         writeGuard?: NoteWriteGuard
-      ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
+      ) => Promise<{
+        success: boolean;
+        note?: NoteItem;
+        error?: string;
+        code?: "AUTH_CONTEXT_CHANGED";
+      }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
         noteType?: string | null,
@@ -2638,7 +2665,8 @@ declare global {
         limit?: number,
         spaceId?: number | null,
         folderId?: number | null,
-        spaceIds?: number[] | null
+        spaceIds?: number[] | null,
+        titleOnly?: boolean
       ) => Promise<NoteItem[]>;
       // spaceIds: the spaces the assistant may read; an empty list reads nothing.
       semanticSearchNotes: (
@@ -3053,19 +3081,23 @@ declare global {
       // Note event listeners
       onNoteAdded?: (callback: (note: NoteItem) => void) => () => void;
       onNoteUpdated?: (callback: (note: NoteItem) => void) => () => void;
-      onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
+      /** `deletedHere`: deleted by the user on this device, not by a sync. */
+      onNoteDeleted?: (
+        callback: (payload: { id: number; deletedHere?: boolean }) => void
+      ) => () => void;
       onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
       onFolderCreated?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderRenamed?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (
-        callback: (payload: { id: number; noteIds?: number[] }) => void
+        callback: (payload: { id: number; noteIds?: number[]; deletedHere?: boolean }) => void
       ) => () => void;
 
       // Cross-window sync events
       emitSyncEvent?: (name: string, payload?: unknown) => Promise<{ success: boolean }>;
       onSyncEvent?: (callback: (event: { name: string; payload?: unknown }) => void) => () => void;
+      settleNoteSaves?: (noteId?: number) => Promise<{ hasFailed: boolean }>;
 
       // Database event listeners
       onTranscriptionAdded?: (callback: (item: TranscriptionItem) => void) => () => void;
@@ -3280,11 +3312,20 @@ declare global {
       };
 
       takeLocalDataWipeNotice: () => Promise<"workspace-removal" | null>;
+      desktopAgent?: import("./desktopAgent").DesktopAgentBridge;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
         audioBlob: ArrayBuffer,
-        options?: { model?: string; language?: string }
+        options?: {
+          model?: string;
+          language?: string;
+          session?: string;
+          closeSession?: boolean;
+          cacheOnly?: boolean;
+          includeTimings?: boolean;
+          speechGate?: boolean;
+        }
       ) => Promise<ParakeetTranscriptionResult>;
       checkParakeetInstallation: (
         verifyRuntime?: "offline" | "online"
@@ -3449,7 +3490,12 @@ declare global {
         modelId: string,
         requestId?: string
       ) => Promise<{ success: boolean; port?: number; error?: string; code?: string }>;
-      /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
+      llamaServerPrewarmControl: (
+        modelId: string,
+        requestId: string,
+        prompt?: ControlWarmupPrompt
+      ) => Promise<boolean>;
+      /** Cancel a pending server start or control warmup. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
       llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;
@@ -3934,6 +3980,7 @@ declare global {
         atCursor?: boolean;
         preuploadCloud?: boolean;
       }) => Promise<ScreenContextImage | null>;
+      invalidateScreenContext?: () => void;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
       pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;

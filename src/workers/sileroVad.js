@@ -7,6 +7,10 @@ const LONG_TURN_MIN_SILENCE_SECONDS = 0.1;
 const LONG_TURN_THRESHOLD = 0.9;
 const NEGATIVE_THRESHOLD_MARGIN = 0.15;
 const INITIAL_BUFFER_SAMPLES = SAMPLE_RATE * 60;
+// Relative to the caller's recent sustained RMS so low-gain mics work too.
+const ONSET_LEVEL_RATIO = 0.1;
+const PEAK_LEVEL_RATIO = 2.5; // About 8 dB above typical voiced frames.
+const LEVEL_HALF_LIFE_SECONDS = 30;
 
 /** Samples addressed by their position in the stream, dropped from the front once used. */
 function createSampleBuffer(capacity = INITIAL_BUFFER_SAMPLES) {
@@ -68,59 +72,84 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
   const { windowSize } = config;
   const toSamples = (seconds) => Math.round(SAMPLE_RATE * seconds);
   const minSpeechSamples = toSamples(config.minSpeechDuration);
+  const minSilenceSamples = toSamples(config.minSilenceDuration);
   const maxUtteranceSamples = toSamples(config.maxSpeechDuration);
+  const threshold = Math.fround(config.threshold);
+  const levelDecay = 0.5 ** (windowSize / (SAMPLE_RATE * LEVEL_HALF_LIFE_SECONDS));
+  const lookBack = windowSize + minSpeechSamples;
   const buffer = createSampleBuffer();
   const segments = [];
+  const voicedLevels = [];
 
-  let minSilenceSamples = toSamples(config.minSilenceDuration);
-  let threshold = Math.fround(config.threshold);
   let pending = new Float32Array(0);
   let start = -1;
-  let triggered = false;
-  let currentSample = 0;
-  let tempStart = 0;
-  let tempEnd = 0;
+  let onsetSamples = 0;
+  let silenceSamples = 0;
+  let speechLevel = 0;
+  let foregroundSamples = 0;
+  let foregroundOnset = false;
   // A reset while a window is being read drops whatever that read finds.
   let generation = 0;
 
-  function isSpeechWindow(probability) {
-    currentSample += windowSize;
-    const aboveThreshold = probability > threshold;
-    if (aboveThreshold && tempEnd !== 0) tempEnd = 0;
-    if (aboveThreshold && tempStart === 0) {
-      tempStart = currentSample;
-      return false;
+  function processWindow(probability, window, continuing) {
+    let energy = 0;
+    for (const sample of window) energy += sample * sample;
+    const level = Math.sqrt(energy / windowSize);
+    speechLevel *= levelDecay;
+
+    // Count the first window too: five 32 ms windows meet a 150 ms minimum.
+    if (start === -1) {
+      onsetSamples = probability > threshold ? onsetSamples + windowSize : 0;
+      // A brief impact over distant speech shouldn't inherit its onset time.
+      // Require a full speech minimum for peaks, two windows at ordinary levels.
+      foregroundSamples =
+        onsetSamples && level >= speechLevel * ONSET_LEVEL_RATIO
+          ? foregroundSamples + windowSize
+          : 0;
+      const required = level > speechLevel * PEAK_LEVEL_RATIO ? minSpeechSamples : 2 * windowSize;
+      if (!onsetSamples) foregroundOnset = false;
+      else if (continuing || !speechLevel || foregroundSamples >= required) foregroundOnset = true;
+      buffer.pop(Math.max(0, buffer.size - lookBack));
+      if (onsetSamples >= minSpeechSamples && foregroundOnset) {
+        start = buffer.head;
+        onsetSamples = 0;
+        foregroundSamples = 0;
+        foregroundOnset = false;
+      }
+      return;
     }
-    if (aboveThreshold && !triggered) {
-      if (currentSample - tempStart < minSpeechSamples) return false;
-      triggered = true;
-      return true;
+
+    const longTurn = buffer.size > maxUtteranceSamples;
+    const releaseThreshold =
+      (longTurn ? LONG_TURN_THRESHOLD : threshold) - NEGATIVE_THRESHOLD_MARGIN;
+    if (probability > Math.max(releaseThreshold, 0.01)) {
+      voicedLevels.push(level);
+      silenceSamples = 0;
+      return;
     }
-    if (probability < threshold && !triggered) {
-      tempStart = 0;
-      tempEnd = 0;
-      return false;
+    silenceSamples += windowSize;
+    // Keep the first quiet window with the word. Measuring the pause from
+    // its start instead can send Smart Turn a clipped clause too early.
+    const required = longTurn ? toSamples(LONG_TURN_MIN_SILENCE_SECONDS) : minSilenceSamples;
+    if (silenceSamples - windowSize < required) return;
+
+    // A burst can fill the upper fifth of a short utterance. Limit its effect
+    // on the next reply relative to the median of the voiced frames.
+    if (voicedLevels.length >= 5) {
+      voicedLevels.sort((a, b) => a - b);
+      const median = voicedLevels[Math.floor((voicedLevels.length - 1) * 0.5)];
+      const upper = voicedLevels[Math.floor((voicedLevels.length - 1) * 0.8)];
+      speechLevel = Math.max(speechLevel, Math.min(upper, median * PEAK_LEVEL_RATIO));
     }
-    if (triggered && probability > Math.max(threshold - NEGATIVE_THRESHOLD_MARGIN, 0.01)) {
-      return true;
-    }
-    if (probability < threshold && triggered) {
-      if (tempEnd === 0) tempEnd = currentSample;
-      if (currentSample - tempEnd < minSilenceSamples) return true;
-      tempStart = 0;
-      tempEnd = 0;
-      triggered = false;
-    }
-    return false;
+    voicedLevels.length = 0;
+    const end = buffer.tail - required;
+    segments.push({ start, samples: buffer.get(start, end - start) });
+    buffer.pop(end - buffer.head);
+    start = -1;
+    silenceSamples = 0;
   }
 
-  async function acceptWaveform(samples) {
-    const longTurn = buffer.size > maxUtteranceSamples;
-    minSilenceSamples = toSamples(
-      longTurn ? LONG_TURN_MIN_SILENCE_SECONDS : config.minSilenceDuration
-    );
-    threshold = Math.fround(longTurn ? LONG_TURN_THRESHOLD : config.threshold);
-
+  async function acceptWaveform(samples, continuing = false) {
     const joined = new Float32Array(pending.length + samples.length);
     joined.set(pending);
     joined.set(samples, pending.length);
@@ -129,32 +158,19 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
     if (windows === 0) return;
 
     const startedIn = generation;
-    let speech = false;
     for (let index = 0; index < windows; index += 1) {
       const window = joined.slice(index * windowSize, (index + 1) * windowSize);
       buffer.push(window);
       const probability = await readProbability(window);
       if (startedIn !== generation) return;
-      speech = isSpeechWindow(probability) || speech;
+      processWindow(probability, window, continuing);
     }
-
-    const lookBack = 2 * windowSize + minSpeechSamples;
-    if (speech) {
-      if (start === -1) start = Math.max(buffer.tail - lookBack, buffer.head);
-      return;
-    }
-    if (start !== -1 && buffer.size > 0) {
-      const end = Math.max(buffer.tail - minSilenceSamples, start);
-      segments.push({ start, samples: buffer.get(start, end - start) });
-      buffer.pop(end - buffer.head);
-    }
-    if (start === -1) buffer.pop(Math.max(0, buffer.tail - lookBack - buffer.head));
-    start = -1;
   }
 
   return {
     acceptWaveform,
     isDetected: () => start !== -1,
+    hasPendingSpeech: () => foregroundOnset,
     isEmpty: () => segments.length === 0,
     front: () => segments[0],
     pop: () => void segments.shift(),
@@ -165,10 +181,12 @@ function createVoiceActivityDetector({ config, readProbability, resetModel = () 
       resetModel();
       pending = new Float32Array(0);
       start = -1;
-      triggered = false;
-      currentSample = 0;
-      tempStart = 0;
-      tempEnd = 0;
+      onsetSamples = 0;
+      silenceSamples = 0;
+      speechLevel = 0;
+      voicedLevels.length = 0;
+      foregroundSamples = 0;
+      foregroundOnset = false;
     },
   };
 }

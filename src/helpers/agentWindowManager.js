@@ -157,6 +157,9 @@ class AgentWindowManager {
         ? {
             image: command.attachment.image,
             mediaType: command.attachment.mediaType,
+            ...(typeof command.attachment.screenRoute === "string"
+              ? { screenRoute: command.attachment.screenRoute }
+              : {}),
             ...(typeof command.attachment.captureId === "string"
               ? { captureId: command.attachment.captureId }
               : {}),
@@ -197,7 +200,8 @@ class AgentWindowManager {
   // The window goes away without the renderer asking (onboarding took the
   // screen, Alt+F4, Cmd+W): it drops its take and turn, starts a new chat, and hides.
   dismiss() {
-    if (!this.window) return;
+    // The control panel also closes on quit, after desktop IPC has been disposed.
+    if (!this.window || this.windowManager.isQuitting) return;
     this._send("agent-window-dismiss");
     this._hide();
   }
@@ -623,7 +627,7 @@ class AgentWindowManager {
   // Keyboard mode asks for focus; voice mode hands it back to the app the user
   // was in. macOS never focuses: focus() activates the app (and can slide to
   // another Space), while a click makes the non-activating panel key.
-  _setKeyboardFocus(requested) {
+  _setKeyboardFocus(requested, { force = false } = {}) {
     const win = this.window;
     if (!win || this.platform === "darwin") {
       this.keyboardFocus = requested;
@@ -651,7 +655,7 @@ class AgentWindowManager {
       }
       return;
     }
-    if (!this.keyboardFocus) return;
+    if (!this.keyboardFocus && !force) return;
     this.keyboardFocus = false;
     clearTimeout(this.linuxFocusRetry);
     if (this.platform === "win32") {

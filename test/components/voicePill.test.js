@@ -188,3 +188,15 @@ test("the status cap exposes its full label as a title when visible and swaps se
     "distinct button keys remount the control so its swap animation retriggers"
   );
 });
+
+test("Gemini Live identifies sharing and always offers End, even during speech", async (t) => {
+  const view = await mountPill(t, {
+    status: "speaking",
+    sessionControl: "stopReply",
+    geminiLive: true,
+  });
+  assert.equal(view.host.querySelector("[role=status]").textContent, "Gemini Live");
+  assert.ok(view.host.querySelector('button[aria-label="End call"]'));
+  assert.ok(view.host.querySelector('button[aria-label="Stop speaking"]'));
+  assert.equal(view.host.querySelector("[data-voice-settings-trigger]"), null);
+});

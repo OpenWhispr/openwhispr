@@ -59,6 +59,7 @@ import {
 } from "./preparedMicCapture";
 import { MicStreamHold } from "./micStreamHold";
 import { PcmTap } from "./pcmTap";
+import { getPlatform } from "../utils/platform";
 import {
   STREAMING_PCM_FRAME_SAMPLES,
   getPcmStreamingWorkletUrl,
@@ -173,6 +174,12 @@ import {
   resolveDictationAgentInference,
   resolveDictationAgentVisionInference,
 } from "./dictationAgentInference";
+import { agentScreenRoute, subscribeScreenRouteChange } from "./agentScreenContext";
+import {
+  cancelRequest,
+  isRequestCancelled,
+  trackRequest,
+} from "../services/ai/requestCancellation";
 import { providerSupportsImages } from "../services/ai/inferenceProviders";
 import { resolveDictationTranslationInference } from "./dictationTranslationInference";
 import {
@@ -980,6 +987,11 @@ class AudioManager {
     // Every window owns an AudioManager (dictation and the agent overlay), so
     // the hold has to follow the setting here rather than in one window's hook.
     this._unsubscribeSettings = useSettingsStore.subscribe((state) => {
+      if (this.screenCaptureRoute && !this.isScreenRouteCurrent(this.screenCaptureRoute)) {
+        this.screenContextPromise = null;
+        this.screenCaptureRoute = null;
+        window.electronAPI?.invalidateScreenContext?.();
+      }
       const holdSeconds = Number(state.micWarmHoldSeconds) || 0;
       if (holdSeconds !== this._micHoldSeconds) {
         this._micHoldSeconds = holdSeconds;
@@ -1078,6 +1090,7 @@ class AudioManager {
     this._processingCancellationGeneration = 0;
     this._activeProcessingPipeline = null;
     this.screenContextPromise = null;
+    this.screenCaptureRoute = null;
     this._clearDictationTargetState();
     this.lastToneAppCategory = null;
     this.toneStyleStartDeadline = 0;
@@ -1401,6 +1414,7 @@ class AudioManager {
     // cancelled voice-agent recording, even after the setting was turned
     // off). A live voice-agent start re-captures right after this call.
     this.screenContextPromise = null;
+    this.screenCaptureRoute = null;
     this._clearDictationTargetState();
     // Same for a prefetched selection: bounded to one recording, so a read taken
     // in an earlier app can never be edited in place by this command.
@@ -1439,7 +1453,15 @@ class AudioManager {
   // Kicked off at voice-agent recording start (so the screenshot reflects the
   // invocation moment) and consumed after transcription by the reasoning route.
   beginScreenContextCapture() {
+    const route = agentScreenRoute();
+    if (!route.automatic) return;
+    this.screenCaptureRoute = route.key;
     this.screenContextPromise = window.electronAPI?.captureScreenContext?.() ?? null;
+  }
+
+  isScreenRouteCurrent(key) {
+    const route = agentScreenRoute();
+    return route.automatic && key === this.screenCaptureRoute && key === route.key;
   }
 
   // Kicked off at voice-agent recording start, alongside the screenshot, so the
@@ -1460,6 +1482,7 @@ class AudioManager {
 
   async consumeScreenContext() {
     const pending = this.screenContextPromise;
+    const route = this.screenCaptureRoute;
     this.screenContextPromise = null;
     if (!pending) return null;
     try {
@@ -1470,7 +1493,8 @@ class AudioManager {
         new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
       ]);
       if (!image) logger.logReasoning("SCREEN_CONTEXT_UNAVAILABLE", {});
-      return image;
+      if (!image || !route || !this.isScreenRouteCurrent(route)) return null;
+      return { ...image, screenRoute: route };
     } catch {
       return null;
     }
@@ -1943,14 +1967,37 @@ class AudioManager {
   // batch recorder gets a PCM shadow (PcmTap). Online models commit their own
   // stream and every cloud lane wants the smaller WebM, so those get none.
   _startPcmTap() {
-    const { useLocalWhisper, localTranscriptionProvider, parakeetModel } = getSettings();
+    const settings = getSettings();
+    const { useLocalWhisper, localTranscriptionProvider, parakeetModel } = settings;
     const offlineLocal =
       useLocalWhisper &&
       !getManagedTranscriptionResolution() &&
       !(localTranscriptionProvider === "nvidia" && isOnlineParakeetModel(parakeetModel));
     if (!offlineLocal) return null;
+    const enableMacWindowCache =
+      localTranscriptionProvider === "nvidia" &&
+      Boolean(parakeetModel) &&
+      getPlatform() === "darwin" &&
+      typeof window !== "undefined" &&
+      typeof window.electronAPI?.transcribeLocalParakeet === "function";
     try {
-      return new PcmTap(this.getWorkletBlobUrl());
+      return new PcmTap(
+        this.getWorkletBlobUrl(),
+        enableMacWindowCache
+          ? {
+              onCheckpoint: (wavBuffer, session) => {
+                if (!this.isRecording) return { skipped: true };
+                const current = getSettings();
+                return window.electronAPI.transcribeLocalParakeet(wavBuffer, {
+                  model: current.parakeetModel || parakeetModel,
+                  language: getBaseLanguageCode(this.getEffectiveSttLanguage(current)),
+                  session,
+                  cacheOnly: true,
+                });
+              },
+            }
+          : undefined
+      );
     } catch (e) {
       logger.debug("PCM tap unavailable", { error: e.message }, "audio");
       return null;
@@ -3349,9 +3396,12 @@ class AudioManager {
         );
 
         const transcriptionStart = performance.now();
+        const session = source === metadata.rawWav ? metadata.rawWav?.sessionId : undefined;
         result = await window.electronAPI.transcribeLocalParakeet(arrayBuffer, {
           model,
           language: getBaseLanguageCode(this.getEffectiveSttLanguage(getSettings())),
+          speechGate: true,
+          ...(session ? { session, closeSession: true } : {}),
         });
         if (isTranscriptionPolicyRefusal(result)) throw errorFromIpcResult(result);
         timings.transcriptionProcessingDurationMs = Math.round(
@@ -3678,6 +3728,26 @@ class AudioManager {
   ) {
     throwIfRecordingCancelled(wasCancelled);
     if (config?.requiresAgent) this.assertAgentAllowedByPolicy();
+    const image = config?.screenContext;
+    let releaseScreenRequest;
+    if (image?.screenRoute) {
+      if (this.isScreenRouteCurrent(image.screenRoute)) {
+        const requestId = crypto.randomUUID();
+        const release = trackRequest(requestId);
+        const unsubscribe = subscribeScreenRouteChange(() => cancelRequest(requestId));
+        releaseScreenRequest = () => {
+          unsubscribe();
+          release();
+        };
+        config = {
+          ...config,
+          requestId,
+          screenContext: { data: image.data, mediaType: image.mediaType },
+        };
+      } else {
+        config = { ...config, screenContext: undefined, systemPrompt: config.textOnlySystemPrompt };
+      }
+    }
     logger.logReasoning("CALLING_REASONING_SERVICE", {
       model,
       agentName,
@@ -3727,7 +3797,8 @@ class AudioManager {
       // processAgentCommand) — keep the retry config clean of them too.
       if (config?.screenContext) {
         throwIfRecordingCancelled(wasCancelled);
-        if (!shouldRetryWithoutScreenContext(error)) throw error;
+        if (isRequestCancelled(config.requestId) || !shouldRetryWithoutScreenContext(error))
+          throw error;
         const {
           screenContext,
           rawScreenContext,
@@ -3745,6 +3816,8 @@ class AudioManager {
       }
 
       throw error;
+    } finally {
+      releaseScreenRequest?.();
     }
   }
 
@@ -3760,7 +3833,11 @@ class AudioManager {
       // rawScreenContext (same object), so the raw carry is the single source
       // to read — it also survives when this attach gate dropped the image
       // (the assistant re-decides for its own request).
-      screenContext: config?.rawScreenContext ?? null,
+      screenContext:
+        config?.rawScreenContext?.screenRoute &&
+        !this.isScreenRouteCurrent(config.rawScreenContext.screenRoute)
+          ? null
+          : (config?.rawScreenContext ?? null),
       ...(selectedContext ? { selectedContext } : {}),
     };
   }
@@ -7623,6 +7700,7 @@ class AudioManager {
     this.pendingAssistantConversation = null;
     this.pendingCleanupFailure = null;
     this.screenContextPromise = null;
+    this.screenCaptureRoute = null;
     this._clearDictationTargetState();
     this.selectionCapturePromise = null;
   }

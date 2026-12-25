@@ -64,6 +64,7 @@ import { KeyboardFullAccessBanner } from '@/components/features/KeyboardFullAcce
 import { KeyboardHandoffReturnView } from '@/components/features/KeyboardHandoffReturnView';
 import { returnToHost, selectHandoffView } from '@/lib/handoffReturn';
 import { HardwareKeyboardNudgeBanner } from '@/components/features/HardwareKeyboardNudgeBanner';
+import { GitHubStarNudgeBanner } from '@/components/features/GitHubStarNudgeBanner';
 import { WrappedBanner } from '@/components/features/wrapped/WrappedBanner';
 import { WrappedModal } from '@/components/features/wrapped/WrappedModal';
 import { isWrapped2026Active } from '@/components/features/wrapped/wrappedSlides';
@@ -601,6 +602,10 @@ export default function HomeScreen() {
             paused={wrappedModalVisible}
           />
         ) : null}
+        <GitHubStarNudgeBanner
+          transcripts={transcripts}
+          hidden={showWrappedBanner || transcriptsPending}
+        />
         <DictationAnalyticsCarousel
           transcripts={transcripts}
           dictatesInApp={dictatesInApp}

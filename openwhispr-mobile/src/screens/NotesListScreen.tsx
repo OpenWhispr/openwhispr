@@ -12,6 +12,7 @@ import { Text } from '@/components/ui/Text';
 
 const SCROLL_PADDING = 16;
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useNoteRowExtras } from '@/hooks/useNoteRowExtras';
 import { useNotesStore } from '@/store/useNotesStore';
 import { NotesTopBar } from '@/components/notes/NotesTopBar';
 import { GroupedList } from '@/components/notes/GroupedList';
@@ -119,6 +120,7 @@ export default function NotesListScreen() {
   });
 
   const buckets = useMemo(() => groupNotesByDate(notes), [notes]);
+  const rowExtras = useNoteRowExtras(notes);
   const totalCount = useMemo(() => {
     if (spaceId == null) return notes.length;
     return (
@@ -395,6 +397,9 @@ export default function NotesListScreen() {
                     onLongPress={() => move.open(note.id)}
                     onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
                     onMove={() => move.open(note.id)}
+                    pushRejected={rowExtras.pushRejectedIds.has(note.id)}
+                    awaitingConnection={rowExtras.awaitingConnectionIds.has(note.id)}
+                    transcriptPreview={rowExtras.transcriptPreviews.get(note.id)}
                   />
                 ))}
               </GroupedList>

@@ -1213,9 +1213,15 @@ export const useAudioRecording = (toast, options = {}) => {
                 getSettings().snippets,
                 getSettings().uiLanguage
               ),
-              attachment: screenContext
-                ? { image: screenContext.data, mediaType: screenContext.mediaType }
-                : null,
+              attachment:
+                screenContext &&
+                audioManagerRef.current?.isScreenRouteCurrent(screenContext.screenRoute)
+                  ? {
+                      image: screenContext.data,
+                      mediaType: screenContext.mediaType,
+                      screenRoute: screenContext.screenRoute,
+                    }
+                  : null,
             };
             if (localStorage.getItem("onboardingCompleted") !== "true") {
               // The agent window would cover the onboarding flow, so a headless

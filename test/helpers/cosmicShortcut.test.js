@@ -110,6 +110,7 @@ test("parseCosmicShortcutsRon parses pretty multi-line RON, comments, raw string
 });
 
 test("registerKeybinding preserves user entries, checks system defaults unless Disabled, and unregisters cleanly", async (t) => {
+  if (process.platform === "win32") return t.skip("a drive colon splits XDG_DATA_DIRS");
   const { dataDir, env } = makeTempCosmicEnv(t);
   const defaultsPath = path.join(
     dataDir,
@@ -194,6 +195,7 @@ test("registerKeybinding preserves user entries, checks system defaults unless D
 });
 
 test("registerKeybinding reports read_only when COSMIC config directory is not writable", async (t) => {
+  if (process.platform === "win32") return t.skip("Windows has no POSIX file modes");
   const { configHome, env } = makeTempCosmicEnv(t);
   const customDir = path.dirname(getCosmicCustomShortcutsPath(env));
   fs.mkdirSync(customDir, { recursive: true });

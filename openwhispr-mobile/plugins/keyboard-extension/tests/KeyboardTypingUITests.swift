@@ -164,8 +164,8 @@ private extension KeyboardViewController {
 @MainActor
 private func makeTypingKeyboard(
   language: TypingLanguage = .english, layout: KeyLayoutKind? = nil, barStyle: SuggestionBarStyle = .strip,
-  haptics: Bool = true, suggestions: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
-  region: String? = nil, configure: (TestTextProxy) -> Void = { _ in }
+  haptics: Bool = true, suggestions: Bool = true, leftHanded: Bool = false, width: CGFloat = 402,
+  swissFrench: Bool = false, region: String? = nil, configure: (TestTextProxy) -> Void = { _ in }
 ) -> (KeyboardViewController, TestTextProxy, CountingKeyFeedback) {
   let defaults = KeyboardTypingTestDefaults()
   if swissFrench {
@@ -177,6 +177,7 @@ private func makeTypingKeyboard(
   defaults.set(barStyle.rawValue, forKey: TypingSettings.barStyleKey)
   defaults.set(haptics ? "1" : "0", forKey: TypingSettings.hapticsKey)
   defaults.set(suggestions ? "1" : "0", forKey: TypingSettings.suggestionsKey)
+  defaults.set(leftHanded ? "1" : "0", forKey: TypingSettings.leftHandedModeKey)
   KeyboardViewController.typingResourcesOverride = typingResources
   let proxy = TestTextProxy()
   proxy.tracksText = true
@@ -824,10 +825,10 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
 
         sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
         keyboard.touchTestRefreshAgentButton()
-        keyboard.touchTestApplyPillTitle("Tap to speak · Formal Business Writing Rule")
+        keyboard.touchTestApplyPillTitle(MeetingCaptureLease.unavailableHint)
         let cappedWithAgent = keyboard.uiTestPillFrame
         checks.check(
-          "375pt long rule title: clears options+agent and keeps trailing edge (pill=\(cappedWithAgent), agent=\(agent), rest=\(restPill))",
+          "375pt long pill title: clears options+agent and keeps trailing edge (pill=\(cappedWithAgent), agent=\(agent), rest=\(restPill))",
           cappedWithAgent.minX >= agent.maxX + 8 - eps
             && abs(cappedWithAgent.maxX - restPill.maxX) <= eps
             && keyboard.touchTestPillTitleLineBreakMode == .byTruncatingTail
@@ -836,7 +837,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
         keyboard.touchTestRefreshAgentButton()
         let cappedWithoutAgent = keyboard.uiTestPillFrame
         checks.check(
-          "375pt long rule title without agent: reclaims room while clearing options (with=\(cappedWithAgent), without=\(cappedWithoutAgent), options=\(options))",
+          "375pt long pill title without agent: reclaims room while clearing options (with=\(cappedWithAgent), without=\(cappedWithoutAgent), options=\(options))",
           cappedWithoutAgent.minX >= options.maxX + 8 - eps
             && cappedWithoutAgent.minX < cappedWithAgent.minX - 30
             && abs(cappedWithoutAgent.maxX - restPill.maxX) <= eps
@@ -975,6 +976,287 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
             && noAccessBoard.touchTestPillTitle == "Turn on Full Access"
             && pill.minX >= options.maxX + 8 - eps
             && abs(strip.maxX - pill.maxX - 8) <= eps
+        )
+      }
+
+      // 6. Left-handed mode: dictation pill pinned leading, agent + options on trailing side,
+      //    trailing cancel X, mirrored suggestion strip, and live preference toggling.
+      do {
+        checks.check(
+          "a missing left-handed key keeps left-handed mode off",
+          !TypingSettings(defaults: KeyboardTypingTestDefaults()).leftHandedMode
+        )
+
+        func checkTrailingCancel(
+          _ label: String,
+          keyboard: KeyboardViewController,
+          strip: CGRect,
+          rightClearanceEdge: CGFloat,
+          expectedPillMinX: CGFloat
+        ) {
+          let eps = rounding(for: keyboard)
+          let pill = keyboard.uiTestPillFrame
+          let cancel = keyboard.touchTestProcessingCancelFrame
+          let hit = keyboard.view.hitTest(CGPoint(x: cancel.midX, y: cancel.midY), with: nil)
+          checks.check(
+            "\(label): cancel X sits trailing of pill, inside stripGuide, clears right buttons, and takes taps (shown=\(keyboard.touchTestProcessingCancelShown), cancel=\(cancel), pill=\(pill), strip=\(strip), right=\(rightClearanceEdge))",
+            keyboard.touchTestProcessingCancelShown
+              && cancel.minX >= pill.maxX + 8 - eps
+              && cancel.minX >= strip.minX - eps
+              && cancel.maxX <= strip.maxX + eps
+              && cancel.maxX <= rightClearanceEdge - 8 + eps
+              && abs(pill.minX - expectedPillMinX) <= eps
+              && hit === keyboard.touchTestProcessingCancelButton
+          )
+        }
+
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        let (leftBoard, _, _) = makeTypingKeyboard(leftHanded: true, width: 375)
+        defer { leftBoard.viewWillDisappear(false) }
+        let eps = rounding(for: leftBoard)
+        let strip = leftBoard.touchTestStripGuideFrame
+        let options = leftBoard.uiTestOptionsFrame
+        let agent = leftBoard.touchTestAgentFrame
+        let restPill = leftBoard.uiTestPillFrame
+        checks.check(
+          "375pt left-handed toolbar: pill pinned leading, options pinned trailing, agent leading of options (hidden=\(leftBoard.touchTestAgentButton.isHidden), pill=\(restPill), agent=\(agent), options=\(options), strip=\(strip))",
+          !leftBoard.touchTestAgentButton.isHidden
+            && abs(restPill.minX - strip.minX - 8) <= eps
+            && abs(strip.maxX - options.maxX - 8) <= eps
+            && agent.maxX <= options.minX - 8 + eps
+            && restPill.maxX <= agent.minX - 8 + eps
+            && leftBoard.touchTestPillTitleLineBreakMode == .byTruncatingTail
+        )
+
+        leftBoard.uiTestType("Hel")
+        let compactPill = leftBoard.uiTestPillFrame
+        let barWithAgent = leftBoard.uiTestBarFrame
+        let excludedInRoot = leftBoard.touchTestExcludedRegion.map {
+          leftBoard.touchTestRows.convert($0, to: leftBoard.view)
+        }
+        let belowHit = leftBoard.view.hitTest(CGPoint(x: compactPill.midX, y: compactPill.maxY + 3), with: nil)
+        checks.check(
+          "375pt left-handed toolbar with agent: pill leading edge stays stationary, suggestions sit between pill and agent, outset tracks leading pill (rest=\(restPill), compact=\(compactPill), bar=\(barWithAgent), agent=\(agent))",
+          abs(compactPill.minX - restPill.minX) <= eps
+            && abs(compactPill.width - 44) <= eps
+            && barWithAgent.minX >= compactPill.maxX + 6 - eps
+            && barWithAgent.maxX <= agent.minX - 6 + eps
+            && excludedInRoot != nil
+            && abs(excludedInRoot!.minX - compactPill.minX) <= eps
+            && abs(excludedInRoot!.maxX - compactPill.maxX) <= eps
+            && belowHit != nil && !(belowHit is KeyButton) && belowHit !== leftBoard.view
+        )
+
+        sharedDefaults.removeObject(forKey: "keyboard_agent_enabled")
+        leftBoard.touchTestRefreshAgentButton()
+        let barWithoutAgent = leftBoard.uiTestBarFrame
+        let compactPillNoAgent = leftBoard.uiTestPillFrame
+        checks.check(
+          "375pt left-handed toolbar without agent: suggestions reclaim agent space while pill stays stationary (hidden=\(leftBoard.touchTestAgentButton.isHidden), barWith=\(barWithAgent), barWithout=\(barWithoutAgent), options=\(options), pill=\(compactPillNoAgent))",
+          leftBoard.touchTestAgentButton.isHidden
+            && barWithoutAgent.maxX <= options.minX - 6 + eps
+            && barWithoutAgent.maxX > barWithAgent.maxX + 30
+            && abs(barWithoutAgent.minX - barWithAgent.minX) <= eps
+            && abs(compactPillNoAgent.minX - restPill.minX) <= eps
+        )
+
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        leftBoard.touchTestRefreshAgentButton()
+        leftBoard.touchTestApplyPillTitle(MeetingCaptureLease.unavailableHint)
+        let cappedWithAgent = leftBoard.uiTestPillFrame
+        checks.check(
+          "375pt left-handed long pill title: clears agent+options and keeps leading edge (pill=\(cappedWithAgent), agent=\(agent), rest=\(restPill))",
+          cappedWithAgent.maxX <= agent.minX - 8 + eps
+            && abs(cappedWithAgent.minX - restPill.minX) <= eps
+            && leftBoard.touchTestPillTitleLineBreakMode == .byTruncatingTail
+        )
+        sharedDefaults.removeObject(forKey: "keyboard_agent_enabled")
+        leftBoard.touchTestRefreshAgentButton()
+        let cappedWithoutAgent = leftBoard.uiTestPillFrame
+        checks.check(
+          "375pt left-handed long pill title without agent: reclaims room while clearing options (with=\(cappedWithAgent), without=\(cappedWithoutAgent), options=\(options))",
+          cappedWithoutAgent.maxX <= options.minX - 8 + eps
+            && cappedWithoutAgent.maxX > cappedWithAgent.maxX + 30
+            && abs(cappedWithoutAgent.minX - restPill.minX) <= eps
+        )
+
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        leftBoard.touchTestRefreshAgentButton()
+        for stateTitle in ["Transcribing", "Cleaning up"] {
+          leftBoard.touchTestShowLongRunning(title: stateTitle)
+          checkTrailingCancel(
+            "375pt left-handed \(stateTitle)",
+            keyboard: leftBoard,
+            strip: strip,
+            rightClearanceEdge: agent.minX,
+            expectedPillMinX: restPill.minX
+          )
+        }
+        leftBoard.touchTestShowAgentWriting()
+        checkTrailingCancel(
+          "375pt left-handed Writing",
+          keyboard: leftBoard,
+          strip: strip,
+          rightClearanceEdge: agent.minX,
+          expectedPillMinX: restPill.minX
+        )
+
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        let (narrowLeft, _, _) = makeTypingKeyboard(leftHanded: true, width: 320)
+        defer { narrowLeft.viewWillDisappear(false) }
+        let narrowEps = rounding(for: narrowLeft)
+        let narrowStrip = narrowLeft.touchTestStripGuideFrame
+        let narrowAgent = narrowLeft.touchTestAgentFrame
+        let narrowRestPill = narrowLeft.uiTestPillFrame
+        narrowLeft.uiTestType("Hel")
+        let narrowCompactPill = narrowLeft.uiTestPillFrame
+        let narrowBar = narrowLeft.uiTestBarFrame
+        checks.check(
+          "320pt narrow left-handed toolbar: compact suggestions fit with positive width and stationary leading pill (bar=\(narrowBar), pill=\(narrowCompactPill), agent=\(narrowAgent))",
+          abs(narrowCompactPill.minX - narrowRestPill.minX) <= narrowEps
+            && narrowBar.minX >= narrowCompactPill.maxX + 6 - narrowEps
+            && narrowBar.maxX <= narrowAgent.minX - 6 + narrowEps
+            && narrowBar.width >= 150
+        )
+        let direct = FakeDirectDictation()
+        narrowLeft.touchTestUseDirect(direct)
+        direct.hasHeldDictation = true
+        narrowLeft.uiTestType(" ")
+        narrowLeft.uiTestBackdateLastKeystroke(by: 4)
+        narrowLeft.touchTestRefreshPill()
+        narrowLeft.touchTestUpdateSuggestionBarVisibility()
+        checkTrailingCancel(
+          "320pt left-handed Insert dictation clamp",
+          keyboard: narrowLeft,
+          strip: narrowStrip,
+          rightClearanceEdge: narrowAgent.minX,
+          expectedPillMinX: narrowRestPill.minX
+        )
+        direct.hasHeldDictation = false
+
+        // Portrait -> landscape rotation while compact in left-handed mode: excludedRegion
+        // defeats the Q key's enlarged target and outset below the left-pinned pill hits the pill.
+        do {
+          sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+          let (rotLeft, _, _) = makeTypingKeyboard(leftHanded: true, width: 402)
+          defer {
+            TestEnvironment.landscape = false
+            rotLeft.viewWillDisappear(false)
+          }
+          rotLeft.uiTestType("Hel")
+          TestEnvironment.landscape = true
+          let landscapeHeight = rotLeft.touchTestKeyboardHeight
+          rotLeft.view.frame = CGRect(x: 0, y: 0, width: 852, height: landscapeHeight)
+          rotLeft.view.setNeedsLayout()
+          rotLeft.view.layoutIfNeeded()
+          let rotEps = rounding(for: rotLeft)
+          let rotStrip = rotLeft.touchTestStripGuideFrame
+          let rotPill = rotLeft.uiTestPillFrame
+          let rotAgent = rotLeft.touchTestAgentFrame
+          let rotExcluded = rotLeft.touchTestExcludedRegion.map {
+            rotLeft.touchTestRows.convert($0, to: rotLeft.view)
+          }
+          let rotBelowHit = rotLeft.view.hitTest(CGPoint(x: rotPill.midX, y: rotPill.maxY + 3), with: nil)
+          checks.check(
+            "left-handed portrait -> landscape while compact: excludedRegion tracks left pill and outset hits pill (pill=\(rotPill), excluded=\(String(describing: rotExcluded)))",
+            abs(rotPill.minX - rotStrip.minX - 8) <= rotEps
+              && rotExcluded != nil
+              && abs(rotExcluded!.minX - rotPill.minX) <= rotEps
+              && abs(rotExcluded!.maxX - rotPill.maxX) <= rotEps
+              && rotBelowHit != nil && !(rotBelowHit is KeyButton) && rotBelowHit !== rotLeft.view
+          )
+          rotLeft.touchTestShowLongRunning(title: "Transcribing")
+          checkTrailingCancel(
+            "852pt landscape left-handed Transcribing",
+            keyboard: rotLeft,
+            strip: rotStrip,
+            rightClearanceEdge: rotAgent.minX,
+            expectedPillMinX: rotPill.minX
+          )
+        }
+
+        // Left-handed with suggestions off and with row bar style.
+        do {
+          sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+          let (noSugLeft, _, _) = makeTypingKeyboard(suggestions: false, leftHanded: true, width: 375)
+          defer { noSugLeft.viewWillDisappear(false) }
+          let noSugEps = rounding(for: noSugLeft)
+          let noSugRest = noSugLeft.uiTestPillFrame
+          noSugLeft.uiTestType("Hel")
+          noSugLeft.view.layoutIfNeeded()
+          checks.check(
+            "left-handed with suggestions off: full pill stays pinned left while typing",
+            !noSugLeft.uiTestStripShowsSuggestions
+              && abs(noSugLeft.uiTestPillFrame.minX - noSugRest.minX) <= noSugEps
+              && abs(noSugLeft.uiTestPillFrame.width - noSugRest.width) <= noSugEps
+          )
+
+          let (rowLeft, _, _) = makeTypingKeyboard(barStyle: .row, leftHanded: true, width: 375)
+          defer { rowLeft.viewWillDisappear(false) }
+          let rowEps = rounding(for: rowLeft)
+          let rowStrip = rowLeft.touchTestStripGuideFrame
+          let rowPill = rowLeft.uiTestPillFrame
+          let rowOptions = rowLeft.uiTestOptionsFrame
+          let rowAgent = rowLeft.touchTestAgentFrame
+          checks.check(
+            "left-handed row bar style: pill pinned left and agent+options pinned right beneath suggestion row",
+            abs(rowPill.minX - rowStrip.minX - 8) <= rowEps
+              && abs(rowStrip.maxX - rowOptions.maxX - 8) <= rowEps
+              && rowAgent.maxX <= rowOptions.minX - 8 + rowEps
+          )
+        }
+
+        // Live toggle mid-word: switching left-handed mode on and off updates toolbar, strip, and excludedRegion.
+        sharedDefaults.set("1", forKey: "keyboard_agent_enabled")
+        let (live, _, _) = makeTypingKeyboard(width: 375)
+        defer { live.viewWillDisappear(false) }
+        let liveEps = rounding(for: live)
+        let liveStrip = live.touchTestStripGuideFrame
+        live.uiTestType("Hel")
+        live.view.layoutIfNeeded()
+        live.typingPreferencesOverride?.defaults.set("1", forKey: TypingSettings.leftHandedModeKey)
+        live.viewWillAppear(false)
+        live.view.layoutIfNeeded()
+        let liveLeftPill = live.uiTestPillFrame
+        let liveLeftOptions = live.uiTestOptionsFrame
+        let liveLeftAgent = live.touchTestAgentFrame
+        let liveLeftBar = live.uiTestBarFrame
+        let liveLeftExcluded = live.touchTestExcludedRegion.map {
+          live.touchTestRows.convert($0, to: live.view)
+        }
+        checks.check(
+          "live toggle to left-handed mid-word: moves pill leading, options+agent trailing, strip between them, and excludedRegion to pill",
+          live.uiTestStripShowsSuggestions
+            && abs(liveLeftPill.minX - liveStrip.minX - 8) <= liveEps
+            && abs(liveStrip.maxX - liveLeftOptions.maxX - 8) <= liveEps
+            && liveLeftAgent.maxX <= liveLeftOptions.minX - 8 + liveEps
+            && liveLeftBar.minX >= liveLeftPill.maxX + 6 - liveEps
+            && liveLeftBar.maxX <= liveLeftAgent.minX - 6 + liveEps
+            && liveLeftExcluded != nil
+            && abs(liveLeftExcluded!.minX - liveLeftPill.minX) <= liveEps
+            && abs(liveLeftExcluded!.maxX - liveLeftPill.maxX) <= liveEps
+        )
+        live.typingPreferencesOverride?.defaults.set("0", forKey: TypingSettings.leftHandedModeKey)
+        live.viewWillAppear(false)
+        live.view.layoutIfNeeded()
+        let liveRightPill = live.uiTestPillFrame
+        let liveRightOptions = live.uiTestOptionsFrame
+        let liveRightAgent = live.touchTestAgentFrame
+        let liveRightBar = live.uiTestBarFrame
+        let liveRightExcluded = live.touchTestExcludedRegion.map {
+          live.touchTestRows.convert($0, to: live.view)
+        }
+        checks.check(
+          "live toggle back to right-handed mid-word: restores options+agent leading, pill trailing, and excludedRegion to pill",
+          live.uiTestStripShowsSuggestions
+            && abs(liveRightOptions.minX - liveStrip.minX - 8) <= liveEps
+            && liveRightAgent.minX >= liveRightOptions.maxX + 8 - liveEps
+            && abs(liveStrip.maxX - liveRightPill.maxX - 8) <= liveEps
+            && liveRightBar.minX >= liveRightAgent.maxX + 6 - liveEps
+            && liveRightBar.maxX <= liveRightPill.minX - 6 + liveEps
+            && liveRightExcluded != nil
+            && abs(liveRightExcluded!.minX - liveRightPill.minX) <= liveEps
+            && abs(liveRightExcluded!.maxX - liveRightPill.maxX) <= liveEps
         )
       }
     } else {

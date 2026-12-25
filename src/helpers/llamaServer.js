@@ -56,6 +56,8 @@ const HANDOFF_GRACE_MS = 1000;
 const SLOTS_UNANSWERED = Symbol("slots-unanswered");
 const DEFAULT_CONTEXT_SIZE = 4096;
 const PREFLIGHT_TIMEOUT_MS = 10000;
+// A cold tool prefix on a four-thread Windows CPU can take over 40 seconds.
+const CONTROL_PREFILL_TIMEOUT_MS = 60000;
 const SLOT_POLL_INTERVAL_MS = 1000;
 
 // Self-speculative prompt-lookup decoding for copy-heavy workloads (dictation
@@ -350,6 +352,7 @@ class LlamaServerManager {
     const draftSpecType = resolveDraftSpecType(options);
     const request = {
       modelPath,
+      foreground: !options.prewarm,
       // A change in drafter or prompt-lookup mode for the same model must still
       // restart the server so the new speculative-decoding flags take effect.
       draftModelPath: options.draftModelPath || null,
@@ -358,7 +361,7 @@ class LlamaServerManager {
       contextSize: options.contextSize || DEFAULT_CONTEXT_SIZE,
     };
 
-    const dictationPrewarm = options.prewarm === "dictation";
+    const speculative = options.prewarm === "dictation" || options.prewarm === "control";
     const busyWaitMs = options.busyWaitMs ?? DEFAULT_BUSY_WAIT_MS;
     let busyDeadline = Date.now() + busyWaitMs;
     // A caller that gives up during the wait must not still swap the model in.
@@ -366,6 +369,8 @@ class LlamaServerManager {
 
     for (;;) {
       if (signal?.aborted) throw cancelledError();
+      if (options.prewarm === "control" && (this.deferredStop || this.dictationModelPath))
+        throw modelBusyError();
       // Serialize with any in-flight startup; join it only when it will serve
       // this request. Callers record the model they asked for as loaded once
       // this resolves, so it must never resolve on a startup for another one.
@@ -373,7 +378,10 @@ class LlamaServerManager {
         const starting = this.startingRequest;
         if (servesRequest(starting, request) && !starting.preemption?.signal.aborted) {
           // A foreground caller now owns the startup and its handoff to inference.
-          if (!options.prewarm) starting.preemption = null;
+          if (request.foreground) {
+            starting.foreground = true;
+            starting.preemption = null;
+          }
           this.cancelDeferredStop();
           return this.startupPromise;
         }
@@ -399,13 +407,13 @@ class LlamaServerManager {
         // inference(), so asking for the running server is its only activity.
         this.cancelDeferredStop();
         this.resetIdleTimer();
-        if (!dictationPrewarm) this._handOff();
+        if (request.foreground) this._handOff();
         return;
       }
 
-      // Never swap away another scope's model for speculative cleanup, even
+      // Never swap away another scope's model for speculative work, even
       // if that model loaded while the cleanup file was being validated.
-      if (dictationPrewarm && this.ready) throw modelBusyError();
+      if (speculative && this.ready) throw modelBusyError();
 
       // A server that failed its health check has no answer left to protect.
       if (!this.process || !this.ready) break;
@@ -423,7 +431,7 @@ class LlamaServerManager {
       await this._waitFor(sleep(Math.min(remaining, BUSY_WAIT_POLL_MS)), { signal });
     }
 
-    request.preemption = dictationPrewarm ? new AbortController() : null;
+    request.preemption = speculative ? new AbortController() : null;
     const startupSignal = request.preemption?.signal;
     // A route change or cancelled take releases only an unclaimed startup.
     // A matching foreground request clears preemption when it joins above.
@@ -447,7 +455,9 @@ class LlamaServerManager {
         this.draftModelPath = request.draftModelPath;
         this.draftSpecType = request.draftSpecType;
         this.speculativePromptLookup = request.speculativePromptLookup;
-        if (!request.preemption) this._handOff();
+        // An app-start warmup is non-preemptible but has no pending inference.
+        // Reserve the port only if a foreground caller started or joined it.
+        if (request.foreground) this._handOff();
       } catch (error) {
         if (startupSignal?.aborted) await this.stop();
         throw error;
@@ -1122,6 +1132,7 @@ class LlamaServerManager {
 
   holdForDictation(modelPath, signal) {
     if (signal.aborted || this.modelPath !== modelPath) return;
+    this.cancelPrewarmPrompt();
     this.dictationModelPath = modelPath;
     this.clearIdleTimer();
     signal.addEventListener(
@@ -1475,6 +1486,55 @@ class LlamaServerManager {
     }
   }
 
+  // The renderer supplies the same static prefix and tool schemas as a scoped
+  // control turn. No result is dispatched and the model never receives a user task.
+  async prewarmControl(prompt, signal) {
+    if (!this.ready || !this.process || signal?.aborted) return false;
+    return runLocalModelOperation(
+      this,
+      "llm",
+      this.localModelIdForPath?.(this.modelPath),
+      () => this._policyAllowedPrewarmControl(prompt, localModelOperationSignal(this, signal)),
+      { memoryOnly: true }
+    );
+  }
+
+  async _policyAllowedPrewarmControl(prompt, signal) {
+    const { messages, tools, chat_template_kwargs, think } = prompt;
+    if (
+      !Array.isArray(messages) ||
+      messages.length !== 2 ||
+      messages[0]?.role !== "system" ||
+      messages[1]?.role !== "user" ||
+      typeof messages[0].content !== "string" ||
+      messages[1].content !== "." ||
+      !Array.isArray(tools) ||
+      !tools.length
+    )
+      return false;
+    const body = { messages, tools, chat_template_kwargs, think };
+    const encoded = JSON.stringify(body);
+    if (encoded.length > 16_384) return false;
+    const server = this.process;
+    const key = `control\0${this.modelPath}\0${encoded}`;
+    if (this.warmedPromptKey === key) return true;
+    // Streaming requests go straight to the port. A foreground handoff, a
+    // dictation hold or a new process during the slot check wins the race.
+    if (
+      this.prewarmRequest ||
+      (await this._isBusy(MIN_SLOTS_READ_MS)) ||
+      signal?.aborted ||
+      this.process !== server ||
+      !this.ready ||
+      this.prewarmRequest ||
+      this.dictationModelPath ||
+      this.inferenceReservations.size ||
+      this.deferredStop
+    )
+      return false;
+    return this._sendPrewarmPrompt(body, key, signal, CONTROL_PREFILL_TIMEOUT_MS);
+  }
+
   // Evaluate the cleanup system prompt + opening <transcript> tag into llama-server's
   // KV cache while the user is still speaking, so post-STT cleanup skips prefix prefill.
   async prewarmPrompt(systemPrompt, signal) {
@@ -1507,20 +1567,33 @@ class LlamaServerManager {
 
     this.cancelPrewarmPrompt();
 
-    const response = await this._requestJson(
-      "/v1/chat/completions",
+    return this._sendPrewarmPrompt(
       {
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: "<transcript>\n" },
         ],
+        chat_template_kwargs: { enable_thinking: false },
+      },
+      promptKey,
+      signal,
+      PREFLIGHT_TIMEOUT_MS
+    );
+  }
+
+  async _sendPrewarmPrompt(body, promptKey, signal, timeout) {
+    const server = this.process;
+    this.warmedPromptKey = null;
+    const response = await this._requestJson(
+      "/v1/chat/completions",
+      {
+        ...body,
         temperature: 0,
         max_tokens: 1,
         stream: false,
         cache_prompt: true,
-        chat_template_kwargs: { enable_thinking: false },
       },
-      PREFLIGHT_TIMEOUT_MS,
+      timeout,
       null,
       {
         signal,
@@ -1531,11 +1604,9 @@ class LlamaServerManager {
       }
     );
 
-    const ok = Boolean(response);
-    if (ok && this.ready && `${this.modelPath}\0${systemPrompt}` === promptKey) {
-      this.warmedPromptKey = promptKey;
-    }
-    return ok;
+    if (!response || signal?.aborted || !this.ready || server !== this.process) return false;
+    this.warmedPromptKey = promptKey;
+    return true;
   }
 
   async stop() {
@@ -1606,14 +1677,16 @@ class LlamaServerManager {
   }
 
   getStatus() {
+    const running = this.ready && isLiveChild(this.process);
+    const backend = running ? this.activeBackend : null;
     return {
       available: this.isAvailable(),
-      running: this.ready && this.process !== null,
+      running,
       port: this.port,
       modelPath: this.modelPath,
       modelName: this.modelPath ? path.basename(this.modelPath, ".gguf") : null,
-      backend: this.activeBackend,
-      gpuAccelerated: this.activeBackend === "vulkan" || this.activeBackend === "metal",
+      backend,
+      gpuAccelerated: backend === "vulkan" || backend === "metal",
       gpuFailed: this.gpuFallbackFailed,
       gpuFailReason: this.gpuFallbackReason,
     };

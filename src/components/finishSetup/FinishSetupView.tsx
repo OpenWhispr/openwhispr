@@ -32,6 +32,7 @@ import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../../utils/hotke
 import { buildTransformConflictSlots } from "../../helpers/transforms";
 import registry from "../../config/languageRegistry.json";
 import ConnectCalendarCard from "../ConnectCalendarCard";
+import { ScreenContextControlWarning } from "../WindowsControlWarning";
 import FinishSetupPrerequisiteCard from "./FinishSetupPrerequisiteCard";
 import {
   getNextPendingStep,
@@ -873,6 +874,10 @@ export default function FinishSetupView({
       return (
         <div className="space-y-5">
           {renderStepHeader("screenContext")}
+
+          {!assistantScreenReady && !prerequisite && managedAgent.kind === "manual" && (
+            <ScreenContextControlWarning />
+          )}
 
           {prerequisite && (
             <FinishSetupPrerequisiteCard

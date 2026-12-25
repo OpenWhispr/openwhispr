@@ -44,6 +44,7 @@ import {
   validateEmbedding,
 } from '@/lib/diarization/embeddingCodec';
 import type { TranscriptionStatus } from '@/lib/diarization/diarizer';
+import type { SummaryStatus } from '@/lib/notes/summaryStatus';
 import type {
   CreateFolderOptions,
   NotesRepository,
@@ -148,7 +149,10 @@ const NOTE_PUSH_ACK_FIELDS: ReadonlyArray<keyof Note> = [
   'deletedAt',
 ];
 
-const pushRejectedKey = (localId: number): string => `note.pushRejected.${localId}`;
+const PUSH_REJECTED_PREFIX = 'note.pushRejected.';
+const pushRejectedKey = (localId: number): string => `${PUSH_REJECTED_PREFIX}${localId}`;
+// Under SQLite's bound-variable limit on every build the app runs on.
+const ID_LIST_CHUNK = 500;
 
 // A row that stops waiting on a failed push (accepted, or given up on) starts its next wait over.
 const NO_PUSH_RETRY = { pushAttempts: 0, pushRetryAt: null } as const;
@@ -685,10 +689,19 @@ export class LocalNotesRepository implements NotesRepository {
   }
 
   updateNote(id: number, updates: NoteUpdate): void {
+    // Writing generated notes or a nothing-to-summarize hash settles any prior summary failure.
+    const clearsSummaryStatus =
+      updates.enhancedContent !== undefined || updates.enhancedAtContentHash !== undefined;
     this.database
       .update(notes)
       // An edit is sent with the next sync, not held back by the wait an earlier failure set.
-      .set({ ...updates, pendingSync: 1, pushRetryAt: null, updatedAt: sql`datetime('now')` })
+      .set({
+        ...updates,
+        ...(clearsSummaryStatus ? { summaryStatus: null } : {}),
+        pendingSync: 1,
+        pushRetryAt: null,
+        updatedAt: sql`datetime('now')`,
+      })
       .where(eq(notes.id, id))
       .run();
   }
@@ -1139,6 +1152,7 @@ export class LocalNotesRepository implements NotesRepository {
       })
       .where(eq(notes.id, noteId))
       .run();
+    this.clearSyncState(pushRejectedKey(noteId));
   }
 
   resetRejectedNotePrivateWorkspace(pushed: Note): void {
@@ -1340,6 +1354,7 @@ export class LocalNotesRepository implements NotesRepository {
         participants: remote.participants ?? null,
         enhancedContent: remote.enhanced_content,
         enhancementPrompt: remote.enhancement_prompt,
+        ...(remote.enhanced_content?.trim() ? { summaryStatus: null } : {}),
         clientNoteId: remote.client_note_id ?? local.clientNoteId,
         remoteId: remote.id,
         deletedAt: null,
@@ -1586,6 +1601,61 @@ export class LocalNotesRepository implements NotesRepository {
       .run();
   }
 
+  parkDraftConflict(noteId: number, draft: { title?: string; content?: string }): boolean {
+    const row = this.database.select().from(notes).where(eq(notes.id, noteId)).get();
+    // Only a clean synced row is the server's copy. One with a local change waiting holds an edit
+    // made on this device, which the draft may save over as it always has.
+    if (
+      !row ||
+      !row.remoteId ||
+      !row.cloudUpdatedAt ||
+      row.deletedAt ||
+      row.isPrivate === 1 ||
+      row.pendingSync === 1 ||
+      row.conflictServerNote != null
+    ) {
+      return false;
+    }
+    const folderRemoteId =
+      row.folderId == null
+        ? null
+        : (this.database
+            .select({ remoteId: folders.remoteId })
+            .from(folders)
+            .where(eq(folders.id, row.folderId))
+            .get()?.remoteId ?? null);
+    const serverCopy: RemoteNote = {
+      id: row.remoteId,
+      client_note_id: row.clientNoteId,
+      title: row.title,
+      content: row.content,
+      enhanced_content: row.enhancedContent,
+      enhancement_prompt: row.enhancementPrompt,
+      note_type: row.noteType ?? 'personal',
+      source_file: row.sourceFile,
+      audio_duration_seconds: row.audioDurationSeconds,
+      folder_id: folderRemoteId,
+      participants: row.participants,
+      calendar_event_id: row.calendarEventId,
+      transcript: row.transcript,
+      deleted_at: null,
+      ...(row.createdAt ? { created_at: row.createdAt } : {}),
+      updated_at: row.cloudUpdatedAt,
+    };
+    this.database
+      .update(notes)
+      .set({
+        ...(draft.title !== undefined ? { title: draft.title } : {}),
+        ...(draft.content !== undefined ? { content: draft.content } : {}),
+        conflictServerNote: JSON.stringify(serverCopy),
+        pendingSync: 1,
+        updatedAt: sql`datetime('now')`,
+      })
+      .where(eq(notes.id, noteId))
+      .run();
+    return true;
+  }
+
   listConflictedNotes(): ConflictedNote[] {
     const rows = this.database
       .select({ id: notes.id, title: notes.title, conflictServerNote: notes.conflictServerNote })
@@ -1662,12 +1732,134 @@ export class LocalNotesRepository implements NotesRepository {
     this.applyRemoteNoteToExisting(local, remote, localFolderId, { forceTranscript: true });
   }
 
+  resolveConflictKeepBoth(noteId: number): number | null {
+    const local = this.database.select().from(notes).where(eq(notes.id, noteId)).get();
+    // Refused exactly where resolveConflictUseServer would do nothing, so the note never gets a
+    // copy while it stays parked.
+    if (!local?.conflictServerNote || isTranscriptionInProgress(local.transcriptionStatus)) {
+      return null;
+    }
+    if (!this.parseStoredConflictNote(local.conflictServerNote)) return null;
+
+    const copyId = this.database.transaction((tx) => {
+      // A new note to the server: its own client id and no cloud identity, so the push creates
+      // it instead of writing to the row the original keeps. The recording stays with the
+      // original, which owns the file.
+      const copy = tx
+        .insert(notes)
+        .values({
+          title: local.title,
+          content: local.content,
+          folderId: local.folderId,
+          spaceId: local.spaceId,
+          privateWorkspaceId: local.privateWorkspaceId,
+          noteType: local.noteType,
+          audioDurationSeconds: local.audioDurationSeconds,
+          enhancedContent: local.enhancedContent,
+          enhancementPrompt: local.enhancementPrompt,
+          enhancedAtContentHash: local.enhancedAtContentHash,
+          diarizationEnabled: local.diarizationEnabled,
+          expectedSpeakerCount: local.expectedSpeakerCount,
+          participants: local.participants,
+          calendarEventId: local.calendarEventId,
+          transcript: local.transcript,
+          recordingStartedAt: local.recordingStartedAt,
+          isPrivate: local.isPrivate,
+          transcriptionStatus: local.transcriptionStatus === 'done' ? 'done' : 'idle',
+          clientNoteId: randomUUID(),
+          pendingSync: 1,
+          updatedAt: sql`datetime('now')`,
+        })
+        .returning({ id: notes.id })
+        .get();
+      const segmentRows = tx
+        .select()
+        .from(transcriptSegments)
+        .where(and(eq(transcriptSegments.noteId, noteId), isNull(transcriptSegments.deletedAt)))
+        .all()
+        .map((segment) => ({
+          noteId: copy.id,
+          startMs: segment.startMs,
+          endMs: segment.endMs,
+          text: segment.text,
+          speakerLabel: segment.speakerLabel,
+          untimed: segment.untimed,
+          sortOrder: segment.sortOrder,
+          pendingSync: 1,
+        }));
+      for (const batch of inBatches(segmentRows, SEGMENT_INSERT_BATCH)) {
+        tx.insert(transcriptSegments).values(batch).run();
+      }
+      const speakerRows = tx
+        .select()
+        .from(speakers)
+        .where(and(eq(speakers.noteId, noteId), isNull(speakers.deletedAt)))
+        .all()
+        .map((speaker) => ({
+          noteId: copy.id,
+          speakerLabel: speaker.speakerLabel,
+          displayName: speaker.displayName,
+          profileId: speaker.profileId,
+          color: speaker.color,
+          sortOrder: speaker.sortOrder,
+          speakerStatus: speaker.speakerStatus,
+          speakerLocked: speaker.speakerLocked,
+          speakerLockSource: speaker.speakerLockSource,
+          pendingSync: 1,
+        }));
+      if (speakerRows.length > 0) tx.insert(speakers).values(speakerRows).run();
+      this.indexTranscript(tx, copy.id);
+      return copy.id;
+    });
+    // The copy is saved before the original changes, so a failure here leaves both versions.
+    this.resolveConflictUseServer(noteId);
+    return copyId;
+  }
+
   hardDeleteFolder(localId: number): void {
     this.database.delete(folders).where(eq(folders.id, localId)).run();
   }
 
   isNotePushRejected(localId: number): boolean {
     return this.getSyncState(pushRejectedKey(localId)) !== null;
+  }
+
+  listPushRejectedNoteIds(): number[] {
+    return this.database
+      .select({ key: syncState.key })
+      .from(syncState)
+      .where(
+        sql`substr(${syncState.key}, 1, ${PUSH_REJECTED_PREFIX.length}) = ${PUSH_REJECTED_PREFIX}`,
+      )
+      .all()
+      .map((row) => Number(row.key.slice(PUSH_REJECTED_PREFIX.length)))
+      .filter(Number.isInteger);
+  }
+
+  getTranscriptPreviews(noteIds: number[], maxLength: number): Map<number, string> {
+    const previews = new Map<number, string>();
+    for (let start = 0; start < noteIds.length; start += ID_LIST_CHUNK) {
+      // SQLite fills a bare column from the row that holds the group's MIN, so `text` is the
+      // first line that has any.
+      const rows = this.database
+        .select({
+          noteId: transcriptSegments.noteId,
+          text: sql<string>`substr(${transcriptSegments.text}, 1, ${maxLength})`,
+          first: sql<number>`min(${transcriptSegments.sortOrder})`,
+        })
+        .from(transcriptSegments)
+        .where(
+          and(
+            inArray(transcriptSegments.noteId, noteIds.slice(start, start + ID_LIST_CHUNK)),
+            isNull(transcriptSegments.deletedAt),
+            sql`trim(${transcriptSegments.text}) != ''`,
+          ),
+        )
+        .groupBy(transcriptSegments.noteId)
+        .all();
+      for (const row of rows) previews.set(row.noteId, row.text);
+    }
+    return previews;
   }
 
   hardDeleteNote(localId: number): void {
@@ -1740,6 +1932,7 @@ export class LocalNotesRepository implements NotesRepository {
       })
       .where(eq(notes.id, localId))
       .run();
+    this.clearSyncState(pushRejectedKey(localId));
   }
 
   clearNoteRemoteId(localId: number): void {
@@ -2269,6 +2462,10 @@ export class LocalNotesRepository implements NotesRepository {
       .set({ transcriptionStatus: status, updatedAt: sql`datetime('now')` })
       .where(eq(notes.id, noteId))
       .run();
+  }
+
+  setSummaryStatus(noteId: number, status: SummaryStatus | null): void {
+    this.database.update(notes).set({ summaryStatus: status }).where(eq(notes.id, noteId)).run();
   }
 
   updateNoteMeta(noteId: number, updates: MeetingNoteUpdate): void {

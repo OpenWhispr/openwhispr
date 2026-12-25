@@ -228,3 +228,36 @@ test("a stale SWAYSOCK does not change Hyprland window types", () => {
     }
   );
 });
+
+test("macOS setupAlwaysOnTop applies visibleOnFullScreen once even when visibleOnAllWorkspaces started true", () => {
+  const windowConfig = loadWindowConfig({ platform: "darwin", environment: {} });
+  const workspaceCalls = [];
+  let visibleOnAll = true;
+  const fakeWin = {
+    setAlwaysOnTop() {},
+    isVisibleOnAllWorkspaces: () => visibleOnAll,
+    setVisibleOnAllWorkspaces: (flag, opts) => {
+      workspaceCalls.push({ flag, opts });
+      visibleOnAll = flag;
+    },
+    isFullScreenable: () => false,
+    isVisible: () => true,
+  };
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  try {
+    windowConfig.WindowPositionUtil.setupAlwaysOnTop(fakeWin);
+    assert.equal(workspaceCalls.length, 1);
+    assert.deepEqual(workspaceCalls[0], {
+      flag: true,
+      opts: { visibleOnFullScreen: true, skipTransformProcessType: true },
+    });
+
+    // Hot-path repeat while still on all workspaces does not blink/re-apply
+    windowConfig.WindowPositionUtil.setupAlwaysOnTop(fakeWin);
+    assert.equal(workspaceCalls.length, 1);
+  } finally {
+    Object.defineProperty(process, "platform", origPlatform);
+  }
+});

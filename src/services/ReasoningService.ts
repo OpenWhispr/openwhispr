@@ -30,8 +30,16 @@ import {
 } from "../helpers/llmRequestTimeout.js";
 import { streamText, stepCountIs, type LanguageModel } from "ai";
 import { compactTranscriptHistory } from "./ai/transcriptHistory";
+import {
+  isNoteLookupTool,
+  isDirectNoteTool,
+  isVoiceNoteRead,
+  noteReadKey,
+  singleMatchingTitle,
+  VoiceNoteLookups,
+} from "./voice/voiceNotes";
 import { getAIModel } from "./ai/providers";
-import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
+import { localServerFetch, startLocalServer, type LocalPromptOptions } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
 import {
   DICTATION_INFERENCE_SCOPES,
@@ -151,6 +159,60 @@ export type AgentStreamChunk =
       isError?: boolean;
     }
   | { type: "done"; finishReason?: string };
+
+// A local turn can finish an exact request from a live tool observation.
+// Each next call depends on the previous result, just like a model step.
+export type LocalToolPlan = Generator<
+  { toolName: string; input: Record<string, unknown> },
+  string,
+  unknown
+>;
+
+function toolResultChunk(callId: string, toolName: string, output: unknown): AgentStreamChunk {
+  // Only the registry's bare error wrapper is a failure. Connectors can
+  // carry an error alongside a status that the history needs to preserve.
+  const data = output && typeof output === "object" ? output : undefined;
+  const failed = data && "error" in data && !("status" in data);
+  return {
+    type: "tool_result",
+    callId,
+    toolName,
+    displayText:
+      typeof output === "string"
+        ? output
+        : data && "error" in data && data.error
+          ? String(data.error)
+          : "Done",
+    ...(failed ? { isError: true } : data ? { metadata: data as ToolMetadata } : {}),
+  };
+}
+
+async function* runLocalToolPlan(
+  plan: LocalToolPlan,
+  tools: Record<string, import("ai").Tool> | undefined,
+  messages: import("ai").ModelMessage[],
+  signal: AbortSignal,
+  assertAllowed: () => void,
+  remaining: number
+): AsyncGenerator<AgentStreamChunk, string | undefined> {
+  let next = plan.next();
+  while (next.done === false) {
+    const { toolName, input } = next.value;
+    const execute = tools?.[toolName]?.execute;
+    if (!execute || remaining-- <= 0) throw new Error("Invalid local tool plan");
+    if (signal.aborted) return;
+    const id = crypto.randomUUID();
+    yield { type: "tool_calls", calls: [{ id, name: toolName, arguments: JSON.stringify(input) }] };
+    assertAllowed();
+    if (signal.aborted) return;
+    const output = await execute(input, { toolCallId: id, messages, abortSignal: signal });
+    assertAllowed();
+    if (signal.aborted) return;
+    yield toolResultChunk(id, toolName, output);
+    next = plan.next(output);
+  }
+  return next.value;
+}
 
 // Some providers stream a failure as a plain object ({ message, code }), not an Error.
 function streamErrorMessage(cause: unknown): string {
@@ -280,7 +342,7 @@ function logParamFallback(logEvent: string) {
 class ReasoningService extends BaseReasoningService {
   private static readonly MAX_TOOL_STEPS = 20;
   private activeStreamControllers = new Set<AbortController>();
-  private activeRequestControllers = new Set<AbortController>();
+  private activeRequestCancels = new Set<() => void>();
   private requestCancellationGeneration = 0;
 
   private readonly providerContext: ProviderContext;
@@ -505,7 +567,8 @@ class ReasoningService extends BaseReasoningService {
         throw httpError("Request cancelled", 499);
       }
       const controller = new AbortController();
-      this.activeRequestControllers.add(controller);
+      const cancel = () => controller.abort();
+      this.activeRequestCancels.add(cancel);
       const timeoutSeconds = getLlmRequestTimeoutSeconds({ scope: config.inferenceScope });
       const timeoutId = setTimeout(() => controller.abort(), timeoutSeconds * 1000);
       const unlinkCancel = abortOnCancel(config.requestId, controller);
@@ -582,7 +645,7 @@ class ReasoningService extends BaseReasoningService {
       } finally {
         clearTimeout(timeoutId);
         unlinkCancel();
-        this.activeRequestControllers.delete(controller);
+        this.activeRequestCancels.delete(cancel);
       }
     }, createApiRetryStrategy()).catch((error) => {
       // Classified only once it has left withRetry, so the deadline is still
@@ -734,7 +797,10 @@ class ReasoningService extends BaseReasoningService {
     const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
     const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
     const assertStillAllowed = runningPolicyCheck(assertAllowed);
-    const unsubscribe = onPolicyRestriction(assertStillAllowed, () => cancelRequest(requestId));
+    // Keep cancellation live between IPC attempts, including sign-in retry delays.
+    const cancel = () => cancelRequest(requestId);
+    const unsubscribe = onPolicyRestriction(assertStillAllowed, cancel);
+    this.activeRequestCancels.add(cancel);
     try {
       let cleanupApplied = providerId !== "openwhispr";
       const result = await handler.call({
@@ -776,6 +842,7 @@ class ReasoningService extends BaseReasoningService {
       throw error;
     } finally {
       unsubscribe();
+      this.activeRequestCancels.delete(cancel);
       release();
     }
   }
@@ -1173,12 +1240,16 @@ class ReasoningService extends BaseReasoningService {
     provider: string,
     config: ReasoningConfig & {
       systemPrompt: string;
+      localPrompt?: LocalPromptOptions;
       /** Images tools attach mid-turn; read before every step. */
       stepImages?: readonly ChatImageAttachment[];
       /** Rechecked before each step so mid-turn opt-out or policy revocation stops resending images. */
       allowStepImages?: () => boolean;
       /** Whether a final answer claims an action no tool call in its turn did. */
       isUnbackedClaim?: (text: string) => boolean;
+      localToolReceipt?: (
+        steps: import("ai").StepResult<import("ai").ToolSet>[]
+      ) => string | LocalToolPlan | undefined;
     },
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
@@ -1312,7 +1383,11 @@ class ReasoningService extends BaseReasoningService {
                 requiresAgent: true,
                 disableThinking: openrouterDisableThinking,
                 reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
-                ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
+                ...(isLocalProvider
+                  ? {
+                      fetch: localServerFetch(model, config.disableThinking, config.localPrompt),
+                    }
+                  : {}),
               }),
               assertStreamAllowed
             );
@@ -1406,13 +1481,21 @@ class ReasoningService extends BaseReasoningService {
         provider === "anthropic" ||
         (provider === "bedrock" && !NON_ANTHROPIC_BEDROCK_MODEL.test(model));
       const imagesShownAt: number[] = [];
+      let receipt: string | LocalToolPlan | undefined;
       const run = (prompt: import("ai").ModelMessage[], maxSteps: number, answer: boolean) =>
         streamText({
           model: aiModel,
           messages: prompt,
           tools: (answer ? definitionsOnly : tools) || undefined,
           ...(answer && tools ? { toolChoice: "none" as const } : {}),
-          stopWhen: stepCountIs(maxSteps),
+          stopWhen: [
+            stepCountIs(maxSteps),
+            ({ steps }) => {
+              if (!isLocalProvider || answer || claimRetried) return false;
+              receipt = config.localToolReceipt?.(steps);
+              return Boolean(receipt);
+            },
+          ],
           prepareStep: ({ messages }) => ({
             messages: withStepImages(
               keepTranscriptHistory ? messages : compactTranscriptHistory(messages),
@@ -1487,28 +1570,7 @@ class ReasoningService extends BaseReasoningService {
                 ],
               };
             } else if (chunk.type === "tool-result") {
-              const output = chunk.output;
-              const displayText =
-                typeof output === "string" ? output : output?.error ? String(output.error) : "Done";
-              // Mirror the cloud path: successful object outputs become metadata so
-              // tool-result cards (note cards) render on BYOK/local too. Only the
-              // registry's bare { error } wrapper is a failure: a connector's own
-              // "failed" result carries `error` beside its status, and the history
-              // reads that status.
-              const isToolFailure =
-                output && typeof output === "object" && "error" in output && !("status" in output);
-              const metadata =
-                output && typeof output === "object" && !isToolFailure
-                  ? (output as ToolMetadata)
-                  : undefined;
-              yield {
-                type: "tool_result",
-                callId: chunk.toolCallId,
-                toolName: chunk.toolName,
-                displayText,
-                ...(metadata ? { metadata } : {}),
-                ...(isToolFailure ? { isError: true } : {}),
-              };
+              yield toolResultChunk(chunk.toolCallId, chunk.toolName, chunk.output);
             } else if (chunk.type === "tool-error") {
               // The answer at the cap shows no call, so no result for one either.
               if (answeringAtCap) continue;
@@ -1542,6 +1604,32 @@ class ReasoningService extends BaseReasoningService {
                 yield { type: "content", text: trailing };
               }
               assertStreamAllowed();
+              // Compatible servers can end an executed tool call with either
+              // finish reason. Never retry a turn that already has a receipt.
+              if (
+                receipt &&
+                (chunk.finishReason === "tool-calls" || chunk.finishReason === "stop")
+              ) {
+                const text =
+                  typeof receipt === "string"
+                    ? receipt
+                    : yield* runLocalToolPlan(
+                        receipt,
+                        tools,
+                        prompt,
+                        abortController.signal,
+                        assertStreamAllowed,
+                        stepsLeft - stepsTaken
+                      );
+                if (text === undefined || abortController.signal.aborted) {
+                  yield { type: "done", finishReason: "abort" };
+                  return;
+                }
+                transportComplete = true;
+                yield { type: "content", text };
+                yield { type: "done", finishReason: "stop" };
+                continue;
+              }
               if (chunk.finishReason === "stop" && config.isUnbackedClaim?.(stepText)) {
                 retry = !claimRetried && stepsTaken < stepsLeft;
                 yield { type: "unbacked_claim", retry };
@@ -1633,8 +1721,8 @@ class ReasoningService extends BaseReasoningService {
    */
   cancelAllRequests(): void {
     this.requestCancellationGeneration += 1;
-    for (const controller of this.activeRequestControllers) controller.abort();
-    this.activeRequestControllers.clear();
+    for (const cancel of this.activeRequestCancels) cancel();
+    this.activeRequestCancels.clear();
     if (typeof window !== "undefined") {
       window.electronAPI?.cancelCloudReason?.();
       window.electronAPI?.cancelEnterpriseReasoning?.();
@@ -1825,6 +1913,10 @@ class ReasoningService extends BaseReasoningService {
     messages: Array<{ role: string; content: string | Array<unknown> }>,
     config: {
       systemPrompt: string;
+      voice?: boolean;
+      initialNoteQuery?: string;
+      initialTitleReadId?: number;
+      titleReplyMode?: "match" | "missing";
       tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
       executeToolCall?: (
         name: string,
@@ -1855,11 +1947,31 @@ class ReasoningService extends BaseReasoningService {
       let claimRetried = false;
       let screenContext = config.screenContext;
       let systemPrompt = config.systemPrompt;
+      let lookups = config.voice ? new VoiceNoteLookups() : undefined;
+      const canRead = (name: string) =>
+        lookups &&
+        !screenContext &&
+        config.executeToolCall &&
+        config.tools?.some((tool) => tool.name === name);
+      const directQuery = canRead("search_notes") ? config.initialNoteQuery : undefined;
+      const lookupTools = directQuery
+        ? config.tools?.filter(isDirectNoteTool)
+        : canRead("get_snippet") && config.tools?.length === 1
+          ? config.tools
+          : undefined;
+      const titleId = canRead("get_note") ? config.initialTitleReadId : undefined;
+      const currentPrompt = () =>
+        directQuery
+          ? systemPrompt +
+            "\n\nThis is a quick note lookup. Report only clear matches. If none match, say so and ask for a distinguishing detail in your spoken reply. Do not open a question card."
+          : (lookups?.prompt(systemPrompt) ?? systemPrompt);
 
       for (let step = 0; step < maxSteps; step++) {
         if (operationWasCancelled()) return;
         currentMessages = compactTranscriptHistory(currentMessages, latestStepStart);
         const pendingToolCalls: Array<{ id: string; name: string; arguments: string }> = [];
+        const pendingReads = lookups ? new Set<string>() : undefined;
+        let refusedLookup = false;
         let stepText = "";
         let finishReason = "unknown";
         let emittedOutput = false;
@@ -1867,12 +1979,35 @@ class ReasoningService extends BaseReasoningService {
         // of what is shown, saved and synced.
         let channelFilter = createStreamingChannelFilter();
 
-        // A rejected optional image must not lose the command. Retry only before
-        // the first visible output or tool call; later retries could replay an action.
-        while (true) {
+        // A simple find request needs at most one refinement or a closer read.
+        // A question card would leave a hands-free caller waiting in silence.
+        const tools = lookupTools
+          ? step < 2
+            ? lookupTools
+            : undefined
+          : lookups?.closed
+            ? config.tools?.filter((tool) => !isNoteLookupTool(tool.name))
+            : config.tools;
+        // A direct lookup or verified title edit already has a target. Use the
+        // same scoped tool, history and cancellation path as a model-requested read.
+        if (step === 0 && (directQuery || titleId)) {
+          const call = {
+            id: crypto.randomUUID(),
+            name: directQuery ? "search_notes" : "get_note",
+            arguments: JSON.stringify(
+              directQuery ? { query: directQuery } : { id: titleId, title_only: true }
+            ),
+          };
+          pendingToolCalls.push(call);
+          yield { type: "tool_calls", calls: [call] };
+          finishReason = "tool-calls";
+        }
+        // Retry a rejected optional image only before the first visible output
+        // or tool call. A later retry could replay an action.
+        while (!pendingToolCalls.length) {
           const ipcStream = this.streamFromIPC(
             currentMessages,
-            { systemPrompt, tools: config.tools, screenContext },
+            { systemPrompt: currentPrompt(), tools, screenContext },
             controller.signal
           );
           try {
@@ -1885,6 +2020,26 @@ class ReasoningService extends BaseReasoningService {
                 stepText += text;
                 yield { type: "content", text };
               } else if (ev.type === "tool_call") {
+                const call = {
+                  id: ev.id as string,
+                  name: ev.name as string,
+                  arguments: ev.arguments as string,
+                };
+                if (
+                  lookupTools
+                    ? !tools?.some((tool) => tool.name === call.name)
+                    : lookups?.closed && isNoteLookupTool(call.name)
+                ) {
+                  refusedLookup = true;
+                  continue;
+                }
+                // Collapse duplicates before creating cards or persisting calls.
+                // A write or clarification between reads can change the result.
+                if (pendingReads && isVoiceNoteRead(call.name)) {
+                  const key = noteReadKey(call.name, call.arguments);
+                  if (pendingReads.has(key)) continue;
+                  pendingReads.add(key);
+                } else pendingReads?.clear();
                 // Flush any buffered prefix before the tool card anchors its textOffset.
                 const trailing = channelFilter.finish();
                 if (trailing) {
@@ -1892,11 +2047,6 @@ class ReasoningService extends BaseReasoningService {
                   yield { type: "content", text: trailing };
                 }
                 emittedOutput = true;
-                const call = {
-                  id: ev.id as string,
-                  name: ev.name as string,
-                  arguments: ev.arguments as string,
-                };
                 pendingToolCalls.push(call);
                 yield { type: "tool_calls", calls: [call] };
               } else if (ev.type === "done") {
@@ -1941,7 +2091,11 @@ class ReasoningService extends BaseReasoningService {
           yield { type: "content", text: trailing };
         }
 
-        if (pendingToolCalls.length === 0 || !config.executeToolCall) {
+        // A provider can repeat a call even after we stop offering it. Finish
+        // with the same tool-free answer used when the turn hits its step cap.
+        if (refusedLookup && !pendingToolCalls.length) break;
+        const executeToolCall = config.executeToolCall;
+        if (pendingToolCalls.length === 0 || !executeToolCall) {
           if (config.isUnbackedClaim?.(stepText)) {
             const retry = !claimRetried && step < maxSteps - 1;
             yield { type: "unbacked_claim", retry };
@@ -1965,15 +2119,33 @@ class ReasoningService extends BaseReasoningService {
         if (stepText.trim()) {
           currentMessages = [...currentMessages, { role: "assistant", content: stepText }];
         }
-        for (const call of pendingToolCalls) {
-          if (operationWasCancelled()) return;
-          let toolResult: ToolExecutionResult;
+        const execute = async (
+          call: (typeof pendingToolCalls)[number]
+        ): Promise<ToolExecutionResult> => {
           try {
-            toolResult = await config.executeToolCall(call.name, call.arguments, call.id);
+            return await executeToolCall(call.name, call.arguments, call.id);
           } catch (error) {
             const errMsg = `Error: ${(error as Error).message}`;
-            toolResult = { data: errMsg, displayText: errMsg, isError: true };
+            return { data: errMsg, displayText: errMsg, isError: true };
           }
+        };
+        const lookupResults: string[] = [];
+        let nextRead: Promise<ToolExecutionResult> | undefined;
+        for (const [index, call] of pendingToolCalls.entries()) {
+          if (operationWasCancelled()) return;
+          // Overlap at most two consecutive voice reads. Keep model and card
+          // order, and never start an action or read across one prematurely.
+          const result = nextRead ?? execute(call);
+          const next = pendingToolCalls[index + 1];
+          nextRead =
+            lookups &&
+            next &&
+            isVoiceNoteRead(call.name) &&
+            isVoiceNoteRead(next.name) &&
+            !operationWasCancelled()
+              ? execute(next)
+              : undefined;
+          const toolResult = await result;
           if (operationWasCancelled()) {
             yield { type: "done", finishReason: "abort" };
             return;
@@ -1986,6 +2158,33 @@ class ReasoningService extends BaseReasoningService {
             ...(toolResult.metadata ? { metadata: toolResult.metadata } : {}),
             ...(toolResult.isError ? { isError: true } : {}),
           };
+          if (lookups && isNoteLookupTool(call.name)) {
+            if (step === 0 && directQuery && config.titleReplyMode && !toolResult.isError) {
+              if (operationWasCancelled()) return;
+              const { metadata } = toolResult;
+              const reply =
+                config.titleReplyMode === "match"
+                  ? singleMatchingTitle(directQuery, metadata)
+                  : Array.isArray(metadata) && metadata.length === 0
+                    ? "I couldn't find a matching title."
+                    : undefined;
+              if (reply && !config.isUnbackedClaim?.(reply)) {
+                yield { type: "content", text: reply };
+                yield { type: "done", finishReason: "stop" };
+                return;
+              }
+            }
+            lookupResults.push(toolResult.data);
+          } else if (
+            lookups &&
+            call.name === "ask_user" &&
+            !Array.isArray(toolResult.metadata) &&
+            toolResult.metadata?.status === "answered"
+          ) {
+            // A real clarification can supply the missing title or disambiguate an earlier hit.
+            lookups = new VoiceNoteLookups();
+            lookupResults.length = 0;
+          }
 
           currentMessages = [
             ...currentMessages,
@@ -2013,6 +2212,7 @@ class ReasoningService extends BaseReasoningService {
             },
           ];
         }
+        lookups?.finishStep(lookupResults);
       }
 
       if (operationWasCancelled()) return;
@@ -2020,7 +2220,7 @@ class ReasoningService extends BaseReasoningService {
       // One more step, with no tools, answers with what it has.
       const answer = this.streamFromIPC(
         [...currentMessages, { role: "user", content: STEP_LIMIT_NOTE }],
-        { systemPrompt, screenContext },
+        { systemPrompt: currentPrompt(), screenContext },
         controller.signal
       );
       let answerText = "";

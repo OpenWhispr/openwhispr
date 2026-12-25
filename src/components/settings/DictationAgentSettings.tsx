@@ -15,6 +15,7 @@ import { Toggle } from "../ui/toggle";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
 import PermissionCard from "../ui/PermissionCard";
 import PromptStudio from "../ui/PromptStudio";
+import { ScreenContextControlWarning } from "../WindowsControlWarning";
 import InferenceConfigEditor from "./InferenceConfigEditor";
 
 interface DictationAgentSettingsProps {
@@ -105,6 +106,9 @@ export default function DictationAgentSettings({ onOpenHotkeys }: DictationAgent
             title={t("dictationAgent.screenContext.title")}
             description={t("dictationAgent.screenContext.description")}
           />
+          {screenSupported && !screenContextActive && managedAgent.kind === "manual" && (
+            <ScreenContextControlWarning />
+          )}
           <SettingsPanel>
             <SettingsPanelRow>
               <SettingsRow

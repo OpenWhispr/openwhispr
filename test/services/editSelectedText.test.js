@@ -10,6 +10,7 @@ async function editor(t, settings = {}) {
   usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
     useDictationAgent: true,
+    voiceAgentScreenContext: true,
     dictationAgentMode: "providers",
     dictationAgentProvider: "openai",
     dictationAgentModel: "gpt-4.1-mini",

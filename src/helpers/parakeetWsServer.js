@@ -651,7 +651,7 @@ class ParakeetWsServer {
       const ws = new WebSocket(`ws://127.0.0.1:${this.port}`);
 
       // Closing the socket drops this request; the server finishes its
-      // in-flight decode of the segment on its own (bounded by the 15s cap).
+      // in-flight decode of the segment on its own (bounded by the segment cap).
       const onAbort = () => {
         clearTimeout(timeout);
         try {

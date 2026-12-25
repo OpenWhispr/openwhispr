@@ -9,12 +9,15 @@ function loadIndex() {
   let searchResults = [];
   const calls = [];
   const client = {
-    async search(_name, request) {
-      calls.push(["search", request]);
+    async query(name, request) {
+      calls.push(["query", name, request]);
       const allowed = request.filter?.must?.[0]?.match?.any;
-      return searchResults
-        .filter((hit) => !allowed || allowed.includes(hit.payload.conversation_id))
-        .slice(0, request.limit);
+      return {
+        points: searchResults
+          .filter((hit) => !allowed || allowed.includes(hit.payload.conversation_id))
+          .slice(0, request.limit)
+          .map((hit) => (request.with_payload ? hit : { id: hit.id, score: hit.score })),
+      };
     },
     async getCollection() {
       if (collectionError) throw collectionError;
@@ -94,6 +97,15 @@ test("reset invalidates readiness and prevents acknowledging writes", async () =
   h.index.reset();
   assert.equal(await h.index.upsertNote(1, "test"), false);
   assert.equal(await h.index.deleteNote(1), false);
+});
+
+test("note queries preserve filters and map the returned points without fetching payloads", async () => {
+  const h = loadIndex();
+  h.index.init(6333);
+  h.setSearchResults([{ id: 42, score: 0.7 }]);
+  const filter = { must: [{ key: "space_id", match: { value: 1 } }] };
+  assert.deepEqual(await h.index.search("query", 4, filter), [{ noteId: 42, score: 0.7 }]);
+  assert.deepEqual(h.calls, [["query", "notes", { query: [1], limit: 4, filter }]]);
 });
 
 test("conversation vectors apply allowed IDs before ranking and preserve unscoped searches", async () => {

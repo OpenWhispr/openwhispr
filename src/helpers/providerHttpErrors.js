@@ -30,6 +30,8 @@ const PROVIDER_SETTINGS_TARGETS = Object.freeze([
   "speechToText",
   "llms",
   "dictationCleanup",
+  "dictationAgent",
+  "agentMode",
   "noteFormatting",
   "noteRecording",
 ]);

@@ -46,6 +46,7 @@ import {
 } from "../lib/teamSpacesCapability";
 import { readIsSubscribed, subscribeIsSubscribed } from "../lib/subscriptionFlag";
 import { readNoteConflictIds, readNoteConflicts } from "../lib/noteConflictRegistry";
+import { settleNoteSaves } from "../lib/noteSaveSettling";
 import { serverClockOffsetMs, serverTimeIso } from "../lib/serverClock";
 import { pendingLeaderboardLeaveDeservesPriority } from "../lib/pendingLeaderboardLeave";
 import { hasSharedDictionaryPlan } from "../lib/workspaceBilling";
@@ -196,6 +197,22 @@ function isNoteVersionConflictError(err: unknown): boolean {
 // conflict with; any local edit turns it plain 'pending'.
 function hasUnpushedNoteEdits(note: NoteItem): boolean {
   return note.sync_status !== "synced" && note.sync_status !== "folder_link_pending";
+}
+
+// Text still being typed is an unpushed edit too. It is stored first: saved after a pull applied
+// the cloud's copy, it would replace that copy here and, on its revision, in the cloud.
+async function hasUnpushedNoteText(local: NoteItem): Promise<boolean> {
+  if (hasUnpushedNoteEdits(local)) return true;
+  let hasFailed = false;
+  if (window.electronAPI?.settleNoteSaves) {
+    const settled = await window.electronAPI.settleNoteSaves(local.id).catch(() => null);
+    hasFailed = Boolean(settled?.hasFailed);
+  } else {
+    hasFailed = await settleNoteSaves(local.id);
+  }
+  if (hasFailed) return true;
+  const current = await window.electronAPI.getNote?.(local.id);
+  return !!current && hasUnpushedNoteEdits(current);
 }
 
 // The copy a pulled delete decided from; main deletes the row only while it
@@ -4777,7 +4794,7 @@ export class SyncService {
                   await this.settleNoteConflict(local.client_note_id);
                 } else if (isCloudNoteNewer(cloudNote, local)) {
                   // 'error' rows carry unpushed work just like 'pending' ones.
-                  if (hasUnpushedNoteEdits(local)) {
+                  if (await hasUnpushedNoteText(local)) {
                     await this.surfacePulledNoteConflict(local, cloudNote);
                   } else {
                     const privateSpace = await this.personalSpaceForCloudRow(
@@ -4920,7 +4937,7 @@ export class SyncService {
               isCloudNoteNewer(cloudNote, local) ||
               misplacedPrivateRow(cloudNote, local, space)
             ) {
-              if (local && hasUnpushedNoteEdits(local)) {
+              if (local && (await hasUnpushedNoteText(local))) {
                 // A newer cloud copy over unpushed local edits ('pending' or
                 // 'error'): surface the conflict to the editor banner instead
                 // of silently dropping the local edit (plan §7.3).

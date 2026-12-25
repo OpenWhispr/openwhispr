@@ -151,3 +151,78 @@ test("that error reaches the chat through the AI SDK with its translation key", 
   assert.equal(failure?.code, "LOCAL_MODEL_BUSY");
   assert.equal(failure?.messageKey, "models.errors.localModelBusy");
 });
+
+test("local tool steps honor the model's thinking toggle without changing LAN requests", async (t) => {
+  installBrowserGlobals(t, {
+    window: { electronAPI: { llamaServerStart: async () => ({ success: true, port: 8221 }) } },
+  });
+  const vite = await createRendererServer(t);
+  const { default: service } = await vite.ssrLoadModule("/services/ReasoningService.ts");
+  t.after(() => service.destroy());
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  const { jsonSchema } = await vite.ssrLoadModule("ai");
+  const tools = {
+    observe: { inputSchema: jsonSchema({ type: "object" }), execute: async () => "ready" },
+  };
+  const qwen = "qwen3.5-4b-q4_k_m";
+  const oss = "gpt-oss-20b-mxfp4";
+  const originalFetch = globalThis.fetch;
+  t.after(() => (globalThis.fetch = originalFetch));
+  for (const [model, disableThinking, suppressed, lanUrl] of [
+    [qwen, true, true],
+    [qwen, false, false],
+    [qwen, undefined, false],
+    [oss, true, true],
+    [oss, false, false],
+    ["ministral-3-8b-instruct-2512-q4_k_m", true, false],
+    [qwen, true, false, "http://127.0.0.1:11434/v1"],
+  ]) {
+    const bodies = [];
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), (lanUrl ?? "http://127.0.0.1:8221/v1") + "/chat/completions");
+      bodies.push(JSON.parse(init.body));
+      const call = {
+        index: 0,
+        id: "call_1",
+        type: "function",
+        function: { name: "observe", arguments: "{}" },
+      };
+      const first = bodies.length === 1;
+      const chunk = {
+        choices: [
+          {
+            index: 0,
+            delta: first ? { tool_calls: [call] } : { content: "ready" },
+            finish_reason: first ? "tool_calls" : "stop",
+          },
+        ],
+      };
+      return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+    const stream = service.processTextStreamingAI(
+      [{ role: "user", content: "Check status" }],
+      model,
+      lanUrl ? "lan" : "local",
+      { systemPrompt: "Answer", disableThinking, lanUrl },
+      tools
+    );
+    for await (const _chunk of stream);
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1].messages.at(-1).role, "tool");
+    for (const body of bodies) {
+      assert.equal(body.tools[0].function.name, "observe");
+      assert.equal(body.think, suppressed ? false : undefined);
+      assert.deepEqual(
+        body.chat_template_kwargs,
+        suppressed
+          ? model === oss
+            ? { reasoning_effort: "low" }
+            : { enable_thinking: false }
+          : undefined
+      );
+    }
+  }
+});

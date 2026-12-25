@@ -161,7 +161,12 @@ test("a failed attempt's read-only leftovers are removed before the retry", asyn
 
 test(
   "a leftover that can't be removed fails the extraction instead of unpacking over it",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  {
+    skip:
+      process.platform === "win32"
+        ? "a read-only directory doesn't stop deletes on Windows"
+        : process.getuid?.() === 0 && "root ignores file modes",
+  },
   async (t) => {
     const { manager, modelsDir, outside, archivePath } = setup(t);
     plantLeftover(modelsDir, outside);
