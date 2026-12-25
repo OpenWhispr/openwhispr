@@ -205,3 +205,21 @@ export function resolveMobileInferenceRoute(input: {
     },
   };
 }
+
+/** How a chat model takes requests; one missing from the catalog takes the common parameters. */
+export function catalogModelConfig(
+  providerId: string,
+  modelId: string,
+): { supportsTemperature: boolean; tokenParam: string } {
+  const providers = catalog.cloudProviders as Array<{
+    id: string;
+    models: Array<{ id: string; supportsTemperature?: boolean; tokenParam?: string }>;
+  }>;
+  const model = providers
+    .find((provider) => provider.id === providerId)
+    ?.models.find((candidate) => candidate.id === modelId);
+  return {
+    supportsTemperature: model?.supportsTemperature ?? true,
+    tokenParam: model?.tokenParam ?? 'max_tokens',
+  };
+}

@@ -27,6 +27,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     removeItem: jest.fn(),
     supportsKeyboardDirectDictation: true,
     supportsKeyboardDirectPauseAudio: true,
+    supportsKeyboardDirectOpenAI: false,
   },
 }));
 jest.mock('../../../modules/live-activity/src', () => ({
@@ -50,6 +51,7 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     Platform.OS = originalOS;
     AppGroupStorage.supportsKeyboardDirectDictation = true;
     AppGroupStorage.supportsKeyboardDirectPauseAudio = true;
+    AppGroupStorage.supportsKeyboardDirectOpenAI = false;
     mockConfig = null;
     Object.values(mockToggles).forEach((toggle) => toggle.mockClear());
     jest.restoreAllMocks();
@@ -109,6 +111,23 @@ describe('KeyboardSettingsScreen — dictate without opening the app', () => {
     );
     expect(alert.mock.calls[0][1]).toContain('unless Pause audio to dictate is on');
     expect(alert.mock.calls[0][1]).toContain('records a meeting');
+  });
+
+  it('says an OpenAI key works in the keyboard on a build that runs it', () => {
+    AppGroupStorage.supportsKeyboardDirectOpenAI = true;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    render(<KeyboardSettingsScreen />);
+    fireEvent.press(screen.getByLabelText('When OpenWhispr still opens'));
+    expect(alert.mock.calls[0][1]).toContain(
+      'when cleanup also uses that key, uses Apple Intelligence or is off',
+    );
+    expect(alert.mock.calls[0][1]).toContain(
+      'The assistant, translation, custom styles and style language overrides use the app.',
+    );
+    expect(alert.mock.calls[0][1]).toContain(
+      'still opens for other providers, Local Mode Whisper, a custom cleanup prompt with OpenWhispr Cloud cleanup',
+    );
+    expect(alert.mock.calls[0][1]).not.toContain('Bring Your Own Key');
   });
 
   it('hides pause audio and omits it from the help alert on an older native build', () => {

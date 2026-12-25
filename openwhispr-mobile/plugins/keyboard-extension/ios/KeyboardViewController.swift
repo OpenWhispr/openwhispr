@@ -5971,7 +5971,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let containingAppForeground = KeyboardHandoffProvider.shared.isContainingAppForeground()
     let selfHosted = hostIsOwnApp || containingAppForeground
     let recordsInPlace = backgroundReady || selfHosted
-    // With the app gone, the keyboard can still record and transcribe itself for Cloud users.
+    // With the app gone, the keyboard can still record and transcribe itself.
     // An alive app keeps its own path, which runs the full pipeline.
     let recordsDirect = !recordsInPlace && (directDictation?.canRecordHere ?? false)
     // A meeting the app is recording holds the microphone: every route below would take it (the
@@ -7069,7 +7069,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
     logRecordMarker("handleInsertHeldTapped")
     directDictation?.insertHeld()
-    // Finished text is typed at once; a Cloud take not yet sent shows Transcribing first.
+    // Finished text is typed at once; a take not yet sent shows Transcribing first.
     if !isDirectTakeActive { refreshRecordButton() }
   }
 

@@ -9,6 +9,7 @@ const mockList = jest.fn();
 const mockRead = jest.fn();
 const mockSave = jest.fn();
 let mockActiveUserId = 'u1';
+let mockInitialized = true;
 let mockOnAuth: (() => void) | undefined;
 
 jest.mock('expo-file-system/legacy', () => ({
@@ -23,7 +24,7 @@ jest.mock('react-native', () => ({
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: {
-    getState: () => ({ user: { id: mockActiveUserId }, isInitialized: true }),
+    getState: () => ({ user: { id: mockActiveUserId }, isInitialized: mockInitialized }),
     subscribe: (listener: () => void) => {
       mockOnAuth = listener;
       return () => {
@@ -105,6 +106,168 @@ function harness(
   };
   return { disk, added, failed, events, deps };
 }
+
+it('imports a guest OpenAI take without touching another account and pins the retry route', async () => {
+  const owner = 'device:keyboard-openai';
+  const h = harness(
+    {
+      'job-1.json': JSON.stringify(
+        record({
+          userId: owner,
+          engine: 'openai',
+          openAIModel: 'gpt-4o-transcribe',
+          openAICleanupModel: 'gpt-5-mini',
+          status: 'failed',
+        }),
+      ),
+      'job-1.m4a': 'fake audio',
+      'job-2.json': JSON.stringify(record({ jobId: 'job-2', userId: 'u2' })),
+    },
+    { userId: owner },
+  );
+  expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({ completed: 0, failed: 1, dropped: 0 });
+  expect(h.failed[0]).toMatchObject({
+    provider: 'byok',
+    inferenceRoute: {
+      mode: 'providers',
+      scope: 'dictation',
+      providerId: 'openai',
+      modelId: 'gpt-4o-transcribe',
+      endpoint: 'https://api.openai.com/v1',
+      credentialRef: 'provider.openai',
+    },
+    cleanupRoute: { modelId: 'gpt-5-mini', scope: 'cleanup' },
+  });
+  expect(h.disk['job-2.json']).toBeDefined();
+});
+
+it('brings a guest’s OpenAI takes into the account that signs in', async () => {
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({
+        userId: 'device:keyboard-openai',
+        engine: 'openai',
+        openAIModel: 'gpt-4o-transcribe',
+      }),
+    ),
+  });
+  expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({ completed: 1, failed: 0, dropped: 0 });
+  expect(h.added[0]).toMatchObject({
+    provider: 'byok',
+    cleanupUnavailable: 'Cleanup is off for this recording.',
+    cleanupWarning: undefined,
+  });
+  expect(h.events).toEqual([]);
+  expect(h.disk).toEqual({});
+});
+
+it('waits for an in-flight account-switch transcript wipe before importing guest takes', async () => {
+  const order: string[] = [];
+  let finishWipe!: () => void;
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({
+        userId: 'device:keyboard-openai',
+        engine: 'openai',
+        openAIModel: 'gpt-4o-transcribe',
+      }),
+    ),
+  });
+  const baseAdd = h.deps.addTranscript;
+  h.deps.addTranscript = async (input, mayWrite) => {
+    order.push('add');
+    await baseAdd(input, mayWrite);
+  };
+  h.deps.waitForAccountReconcile = () =>
+    new Promise<void>((resolve) => {
+      finishWipe = () => {
+        order.push('wipe');
+        resolve();
+      };
+    });
+
+  const draining = drainKeyboardDirectOutbox(h.deps);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(h.added).toEqual([]);
+  finishWipe();
+  await draining;
+  expect(order).toEqual(['wipe', 'add']);
+  expect(h.added).toHaveLength(1);
+});
+
+it.each([
+  ['OpenAI cleanup failed', { openAICleanupModel: 'gpt-5-mini', cleanupApplied: false }, true],
+  ['on-device cleanup failed', { openAIAppleCleanup: true, cleanupApplied: false }, true],
+  ['cleanup worked', { openAICleanupModel: 'gpt-5-mini', cleanupApplied: true }, false],
+  [
+    'a raw style asked for none',
+    {
+      openAICleanupModel: 'gpt-5-mini',
+      cleanupApplied: false,
+      styleRule: { id: 'r1', name: 'Raw', mode: 'raw' },
+    },
+    false,
+  ],
+])('warns in History only when cleanup failed: %s', async (_label, fields, warns) => {
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({ engine: 'openai', openAIModel: 'gpt-4o-transcribe', ...fields }),
+    ),
+  });
+  await drainKeyboardDirectOutbox(h.deps);
+  expect((h.added[0] as { cleanupWarning?: string }).cleanupWarning).toBe(
+    warns ? 'Cleanup failed. Your raw transcript is saved.' : undefined,
+  );
+});
+
+it('pins apple-fm cleanup route for failed OpenAI takes that used Apple Intelligence cleanup', async () => {
+  const h = harness({
+    'job-1.json': JSON.stringify(
+      record({
+        status: 'failed',
+        engine: 'openai',
+        openAIModel: 'gpt-4o-transcribe',
+        openAIAppleCleanup: true,
+        text: undefined,
+        originalText: undefined,
+      }),
+    ),
+    'job-1.m4a': 'audio-bytes',
+  });
+  await drainKeyboardDirectOutbox(h.deps);
+  expect(h.failed[0]).toMatchObject({
+    provider: 'byok',
+    inferenceRoute: {
+      mode: 'providers',
+      providerId: 'openai',
+      modelId: 'gpt-4o-transcribe',
+      scope: 'dictation',
+    },
+    cleanupRoute: {
+      mode: 'local',
+      scope: 'cleanup',
+      modelId: 'apple-fm',
+    },
+  });
+});
+
+it('waits for sign-in to be restored before reading anything', async () => {
+  mockList.mockReset().mockResolvedValue([]);
+  mockInitialized = false;
+  const stop = startKeyboardDirectOutbox();
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mockList).not.toHaveBeenCalled();
+    mockInitialized = true;
+    mockOnAuth?.();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mockList).toHaveBeenCalledTimes(1);
+  } finally {
+    mockInitialized = true;
+    stop();
+    mockList.mockReset();
+  }
+});
 
 it('drains the new account after a switch interrupts an in-flight pass', async () => {
   let finishListing!: (names: string[]) => void;

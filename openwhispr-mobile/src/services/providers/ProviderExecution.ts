@@ -13,9 +13,9 @@ import {
   isSecureHttpEndpoint,
   normalizeBaseUrl,
 } from '@/lib/providerEndpoints';
-import modelCatalog from '@/config/providerCatalog.json';
 import {
   MOBILE_PROVIDER_IDS,
+  catalogModelConfig,
   isTranscriptionScope,
   providerDisplayName,
   type InferenceRoute,
@@ -351,23 +351,6 @@ function requireText(text: string | null, providerId: string): string {
     'PROVIDER_RESPONSE_INVALID',
     `${providerDisplayName(providerId)} returned an empty or malformed response.`,
   );
-}
-
-function catalogModelConfig(
-  providerId: string,
-  modelId: string,
-): { supportsTemperature: boolean; tokenParam: string } {
-  const providers = modelCatalog.cloudProviders as Array<{
-    id: string;
-    models: Array<{ id: string; supportsTemperature?: boolean; tokenParam?: string }>;
-  }>;
-  const model = providers
-    .find((provider) => provider.id === providerId)
-    ?.models.find((candidate) => candidate.id === modelId);
-  return {
-    supportsTemperature: model?.supportsTemperature ?? true,
-    tokenParam: model?.tokenParam ?? 'max_tokens',
-  };
 }
 
 function responseTextFromChat(payload: unknown, providerId: string): string | null {

@@ -7,6 +7,7 @@ import {
   snapshotTranscriptionJob,
   type TranscriptionJobRoute,
 } from '../lib/inferenceRouting';
+import { CLEANUP_OFF } from '../config/constants';
 import { transcribeAndCleanup } from '../lib/transcribeAndCleanup';
 import { prewarmLocalCleanup } from '../lib/prewarmLocalCleanup';
 import { isLocalModelMissingError } from '../services/transcription/TranscriptionService';
@@ -95,10 +96,6 @@ type RetainedRecordingAudio = {
   audioMimeType?: string;
   spokenDurationMs?: number;
 };
-
-// Marks cleanup unavailable for a recording without cleanup: the job then skips the fused cloud
-// cleanup and the separate pass alike, even with the cleanup route it fills in for itself.
-const CLEANUP_OFF = 'Cleanup is off for this recording.';
 
 const fileNameFromUri = (uri: string): string | undefined => uri.split('/').pop() || undefined;
 
