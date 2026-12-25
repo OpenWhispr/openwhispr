@@ -16,6 +16,8 @@ import DictationTranslationSettings from "./DictationTranslationSettings";
 import DictationCleanupSettings from "./DictationCleanupSettings";
 import GpuDeviceSelector from "./GpuDeviceSelector";
 import InferenceConfigEditor from "./InferenceConfigEditor";
+import LanguageSelector from "../ui/LanguageSelector";
+import languageRegistry from "../../config/languageRegistry.json";
 import { TabPanel } from "../ui/TabPanel";
 import { KeepAlive } from "./KeepAlive";
 import { LocalOffInstalledModels } from "./LocalOffInstalledModels";
@@ -79,6 +81,17 @@ function NoteFormattingSettings() {
   const setAutoGenerateNoteTitle = useSettingsStore(
     (settings) => settings.setAutoGenerateNoteTitle
   );
+  const noteSummaryLanguage = useSettingsStore((settings) => settings.noteSummaryLanguage);
+  const setNoteSummaryLanguage = useSettingsStore((settings) => settings.setNoteSummaryLanguage);
+  const summaryLanguageOptions = useMemo(
+    () =>
+      languageRegistry.languages.map(({ code, label, flag }) => ({
+        value: code,
+        label: code === "auto" ? t("settingsPage.noteFormatting.summaryLanguageAuto") : label,
+        flag,
+      })),
+    [t]
+  );
 
   return (
     <div className="space-y-4">
@@ -92,6 +105,20 @@ function NoteFormattingSettings() {
               ariaLabel={t("settingsPage.noteFormatting.autoGenerateTitle")}
               checked={autoGenerateNoteTitle}
               onChange={setAutoGenerateNoteTitle}
+            />
+          </SettingsRow>
+        </SettingsPanelRow>
+        <SettingsPanelRow>
+          <SettingsRow
+            label={t("settingsPage.noteFormatting.summaryLanguage")}
+            description={t("settingsPage.noteFormatting.summaryLanguageDescription")}
+          >
+            <LanguageSelector
+              ariaLabel={t("settingsPage.noteFormatting.summaryLanguage")}
+              value={noteSummaryLanguage}
+              onChange={setNoteSummaryLanguage}
+              options={summaryLanguageOptions}
+              className="min-w-32"
             />
           </SettingsRow>
         </SettingsPanelRow>
