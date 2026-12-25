@@ -40,6 +40,22 @@ describe('cleanGeneratedTitle', () => {
     expect(cleanGeneratedTitle('"**Hiring Plan**"')).toBe('Hiring Plan');
   });
 
+  it('removes matching quotes in any language convention', () => {
+    expect(cleanGeneratedTitle('„Wochenmeeting“')).toBe('Wochenmeeting');
+    expect(cleanGeneratedTitle('”Veckomöte”')).toBe('Veckomöte');
+    expect(cleanGeneratedTitle('«Réunion»')).toBe('Réunion');
+    expect(cleanGeneratedTitle('「週次ミーティング」')).toBe('週次ミーティング');
+    expect(cleanGeneratedTitle('"Weekly standup')).toBe('Weekly standup');
+    expect(cleanGeneratedTitle('"Don’t stop meeting')).toBe('Don’t stop meeting');
+  });
+
+  it('keeps quoted phrases and apostrophes that belong to the title', () => {
+    expect(cleanGeneratedTitle('Feedback on “Project X”')).toBe('Feedback on “Project X”');
+    expect(cleanGeneratedTitle('"**Feedback on “Project X”**"')).toBe('Feedback on “Project X”');
+    expect(cleanGeneratedTitle('“Alpha” vs “Beta”')).toBe('“Alpha” vs “Beta”');
+    expect(cleanGeneratedTitle('’Tis the Season')).toBe('’Tis the Season');
+  });
+
   it('removes bold inside the title', () => {
     expect(cleanGeneratedTitle('Q3 **Budget** Review')).toBe('Q3 Budget Review');
   });
