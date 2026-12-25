@@ -41,26 +41,28 @@ function getMelFilterbank() {
     binMel[k] = hzToMel((k * FBANK_SAMPLE_RATE) / FBANK_FFT_SIZE);
   }
 
+  const filter = new Float32Array(numBins);
   _melFilterbank = new Array(FBANK_NUM_MELS);
   for (let m = 0; m < FBANK_NUM_MELS; m++) {
     const leftMel = melLow + m * melDelta;
     const centerMel = melLow + (m + 1) * melDelta;
     const rightMel = melLow + (m + 2) * melDelta;
-    const filter = new Float32Array(numBins);
+    // Each triangle covers a contiguous span of bins; store only the nonzero slice.
+    let start = -1;
+    let end = 0;
     for (let k = 0; k < numBins; k++) {
       const mel = binMel[k];
       if (mel <= leftMel || mel >= rightMel) continue;
+      if (start === -1) start = k;
+      end = k + 1;
       filter[k] =
         mel <= centerMel
           ? (mel - leftMel) / (centerMel - leftMel)
           : (rightMel - mel) / (rightMel - centerMel);
     }
-    // Each triangle covers a few bins; the rest of its row is zeros.
-    const start = filter.findIndex((weight) => weight !== 0);
-    const end = filter.findLastIndex((weight) => weight !== 0) + 1;
     _melFilterbank[m] = {
-      start: Math.max(0, start),
-      weights: filter.slice(Math.max(0, start), end),
+      start: start === -1 ? 0 : start,
+      weights: start === -1 ? new Float32Array(0) : filter.slice(start, end),
     };
   }
 
@@ -79,7 +81,7 @@ function getPoveyWindow() {
 }
 
 let _fftTables = null;
-function getFftTables() {
+function getFFTTables() {
   if (_fftTables) return _fftTables;
   const n = FBANK_FFT_SIZE;
 
@@ -114,24 +116,16 @@ function getFftTables() {
     }
   }
 
-  _fftTables = {
-    bitReversed,
-    twiddleRe,
-    twiddleIm,
-    re: new Float64Array(n),
-    im: new Float64Array(n),
-    powerSpectrum: new Float32Array(n / 2 + 1),
-  };
+  _fftTables = { bitReversed, twiddleRe, twiddleIm };
   return _fftTables;
 }
 
-// The returned spectrum is reused by the next call.
-function realFFT(frame) {
+function realFFT(frame, re, im, powerSpectrum) {
   const n = FBANK_FFT_SIZE;
-  const { bitReversed, twiddleRe, twiddleIm, re, im, powerSpectrum } = getFftTables();
+  const { bitReversed, twiddleRe, twiddleIm } = getFFTTables();
   re.fill(0);
   im.fill(0);
-  for (let i = 0; i < frame.length; i++) re[bitReversed[i]] = frame[i];
+  for (let i = 0; i < frame.length && i < n; i++) re[bitReversed[i]] = frame[i];
 
   for (let half = 1; half < n; half <<= 1) {
     for (let i = 0; i < n; i += half * 2) {
@@ -154,7 +148,6 @@ function realFFT(frame) {
   for (let i = 0; i < numBins; i++) {
     powerSpectrum[i] = re[i] * re[i] + im[i] * im[i];
   }
-  return powerSpectrum;
 }
 
 function computeFbank(samples) {
@@ -168,11 +161,14 @@ function computeFbank(samples) {
   const melBank = getMelFilterbank();
   const features = new Float32Array(numFrames * FBANK_NUM_MELS);
   const frame = new Float32Array(FBANK_FRAME_LENGTH);
+  const re = new Float64Array(FBANK_FFT_SIZE);
+  const im = new Float64Array(FBANK_FFT_SIZE);
+  const power = new Float32Array(FBANK_FFT_SIZE / 2 + 1);
 
   for (let f = 0; f < numFrames; f++) {
-    const start = f * FBANK_FRAME_SHIFT;
+    const frameStart = f * FBANK_FRAME_SHIFT;
     for (let i = 0; i < FBANK_FRAME_LENGTH; i++) {
-      frame[i] = samples[start + i] || 0;
+      frame[i] = samples[frameStart + i] || 0;
     }
 
     // Kaldi window processing order: remove DC offset, pre-emphasize, then window.
@@ -188,12 +184,12 @@ function computeFbank(samples) {
 
     for (let i = 0; i < FBANK_FRAME_LENGTH; i++) frame[i] *= window[i];
 
-    const power = realFFT(frame);
+    realFFT(frame, re, im, power);
     for (let m = 0; m < FBANK_NUM_MELS; m++) {
       let energy = 0;
-      const { start, weights } = melBank[m];
+      const { start: binStart, weights } = melBank[m];
       for (let k = 0; k < weights.length; k++) {
-        energy += weights[k] * power[start + k];
+        energy += weights[k] * power[binStart + k];
       }
       features[f * FBANK_NUM_MELS + m] = Math.log(Math.max(energy, FBANK_ENERGY_FLOOR));
     }

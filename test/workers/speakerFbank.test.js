@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
+const { createHash } = require("node:crypto");
 const {
   computeFbank,
   FBANK_NUM_MELS,
@@ -82,4 +83,16 @@ test("an utterance leaves nothing behind for the next one", () => {
   const first = computeFbank(quiet).features;
   computeFbank(makeSignal(1, 0.9));
   assert.deepStrictEqual(computeFbank(quiet).features, first);
+});
+
+test("matches the baseline feature bits (EMBEDDING_VERSION compatibility)", () => {
+  const { features } = computeFbank(makeSignal(0.5));
+  const digest = createHash("sha256")
+    .update(Buffer.from(features.buffer, features.byteOffset, features.byteLength))
+    .digest("hex");
+  assert.strictEqual(
+    digest,
+    "c0be61a944a544f6c7af0ed31435421d230da161f09e373d4ea6e09b66b202ff",
+    "feature bits drifted from baseline; if intentional, bump EMBEDDING_VERSION in src/constants/speakerDetection.json"
+  );
 });
