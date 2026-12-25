@@ -5,6 +5,20 @@ import { ZOOM_SCRIBE_SINGLE_LANGUAGE_MODELS } from "../helpers/zoomScribeProtoco
 // model-registry/ lists one, remove it below.
 const APP_TRANSCRIPTION_PROVIDERS = [
   {
+    id: "fonadalabs",
+    name: "FonadaLabs",
+    baseUrl: "https://api.fonada.ai",
+    defaultModel: "kapture_v3_1",
+    models: [
+      {
+        id: "kapture_v3_1",
+        name: "Kapture 3.1",
+        description: "ASR for Indian languages with automatic language detection",
+        streaming: false,
+      },
+    ],
+  },
+  {
     id: "zoom",
     name: "Zoom Scribe",
     baseUrl: "https://api.zoom.us/v2/aiservices/scribe",
@@ -165,6 +179,9 @@ export function transcriptionModelsForContext(providerId, models, context) {
       : models;
 
   if (context === "meeting") {
+    // FonadaLabs has no provider-side streaming model. Note Recording adapts
+    // its V3 batch endpoint into longer completed-audio windows locally.
+    if (providerId === "fonadalabs") return normalized;
     const streaming = normalized.filter((model) => model.streaming);
     if (providerId !== "openai") return streaming;
     // Keep the existing fallback for users who have not selected GPT-Live-Transcribe.

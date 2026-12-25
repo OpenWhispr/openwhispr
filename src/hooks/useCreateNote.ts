@@ -47,31 +47,45 @@ export function useCreateNote(canAutoStart: () => boolean) {
 
   const createNoteIn = useCallback(
     async (spaceId: number | null, folderId: number | null) => {
-      const willAutoRecord = recordingAllowed && !isRecording && canAutoStart();
+      let willAutoRecord = recordingAllowed && !isRecording && canAutoStart();
       if (willAutoRecord) {
-        void prepareTranscription();
+        // An invalid or non-streaming Note Recording provider can throw while
+        // resolving its route. That must not prevent saving/opening the note;
+        // skip only the optional automatic recording in that case.
+        try {
+          void prepareTranscription();
+        } catch {
+          willAutoRecord = false;
+        }
       }
-      const result = await window.electronAPI.saveNote(
-        t("notes.list.untitledNote"),
-        "",
-        "personal",
-        null,
-        null,
-        folderId,
-        spaceId
-      );
+      let result;
+      try {
+        result = await window.electronAPI.saveNote(
+          t("notes.list.untitledNote"),
+          "",
+          "personal",
+          null,
+          null,
+          folderId,
+          spaceId
+        );
+      } catch (error) {
+        if (willAutoRecord) cancelPreparedTranscription();
+        throw error;
+      }
       if (!result.success || !result.note) {
         if (willAutoRecord) cancelPreparedTranscription();
-        return;
+        return false;
       }
       setActiveContext(result.note.space_id, result.note.folder_id);
       revealContainer(result.note.space_id, result.note.folder_id);
       setActiveNoteId(result.note.id);
-      if (recordingAllowed && !isRecording && canAutoStart()) {
+      if (willAutoRecord && !isRecording && canAutoStart()) {
         void startRecordingForNote(result.note, undefined, "new-note", canAutoStart);
       } else if (willAutoRecord) {
         cancelPreparedTranscription();
       }
+      return true;
     },
     [t, recordingAllowed, isRecording, canAutoStart]
   );

@@ -103,6 +103,7 @@ export function useVoiceDraft({
       groqApiKey: state.groqApiKey,
       xaiApiKey: state.xaiApiKey,
       mistralApiKey: state.mistralApiKey,
+      fonadalabsApiKey: state.fonadalabsApiKey,
       sarvamApiKey: state.sarvamApiKey,
       geminiApiKey: state.geminiApiKey,
       tinfoilApiKey: state.tinfoilApiKey,

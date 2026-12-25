@@ -31,6 +31,7 @@ const ENDPOINTS = {
   // Cohere's transcription route authenticates the Bearer key before validating the body,
   // so a request without audio confirms the key without transcribing anything.
   cohere: "https://api.cohere.com/v2/audio/transcriptions",
+  fonadalabs: "https://api.fonada.ai/v3/asr/transcribe",
 };
 // Listing the key's projects proves the key too: used only if Deepgram retires the route above.
 const DEEPGRAM_PROJECTS_ENDPOINT = "https://api.deepgram.com/v1/projects";
@@ -560,6 +561,21 @@ async function testProviderConnection(
           };
         }
         return describeStatusFailure(response.status, provider);
+      },
+      { method: "POST", body }
+    );
+    return failure ? { success: false, ...failure } : { success: true };
+  }
+  if (provider === "fonadalabs") {
+    const body = new FormData();
+    body.set("language_id", "auto");
+    const failure = await probe(
+      request.endpoint,
+      request,
+      fetchImpl,
+      async (response) => {
+        if (response.status === 400 || response.status === 422) return null;
+        return describeResponseFailure(response, provider);
       },
       { method: "POST", body }
     );

@@ -92,6 +92,7 @@ export interface TranscriptionApiKeys {
   openrouterApiKey: string;
   zoomScribeApiKey?: string;
   customTranscriptionApiKey?: string;
+  fonadalabsApiKey?: string;
 }
 
 export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiKeys): string {
@@ -124,6 +125,8 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
       return keys.zoomScribeApiKey || "";
     case "custom":
       return keys.customTranscriptionApiKey || "";
+    case "fonadalabs":
+      return keys.fonadalabsApiKey || "";
     default:
       return "";
   }

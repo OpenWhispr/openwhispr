@@ -114,6 +114,7 @@ export interface ApiKeySettings {
   groqApiKey: string;
   xaiApiKey: string;
   mistralApiKey: string;
+  fonadalabsApiKey: string;
   sarvamApiKey: string;
   openrouterApiKey: string;
   cortiClientId: string;

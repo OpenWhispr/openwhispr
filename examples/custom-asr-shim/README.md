@@ -83,6 +83,23 @@ The StepAudio shim reads `STEP_API_KEY` from the environment, not from OpenWhisp
 
 Copy `shim_template.py` and replace the single `transcribe()` function with your vendor's call. Everything else (the HTTP server, the multipart parser, the ffmpeg transcode, the size guard, temp-file cleanup, the response shape) already matches what OpenWhispr expects, so you only touch the one function that talks to your backend. `stepaudio_shim.py` is a worked example of exactly that.
 
+### FonadaLabs Kapture 3.1
+
+`fonadalabs_shim.py` translates OpenWhispr's Self-Hosted ASR protocol to the
+FonadaLabs v3 endpoint (`https://api.fonada.ai/v3/asr/transcribe`). It converts
+microphone recordings and imported media to 16 kHz mono PCM WAV, sends safe
+19,000,000-byte chunks sequentially, and retries 429/502/503/504 responses.
+
+```sh
+export FONADALABS_API_KEY='your-key'
+python3 examples/custom-asr-shim/fonadalabs_shim.py
+```
+
+Then choose **Settings → Transcription → Self-Hosted** and set the server URL
+to `http://localhost:8765`. Set the language to an ISO code or `auto`. This is
+ASR-only; the FonadaLabs key remains in the shim environment and is never
+stored by OpenWhispr.
+
 ## Tests
 
 `test_shim.py` covers the multipart parser, the StepAudio SSE parser, and the HTTP endpoints (with ffmpeg and the vendor call stubbed out). Standard library only:

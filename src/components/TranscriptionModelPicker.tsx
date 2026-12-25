@@ -421,6 +421,7 @@ const CLOUD_PROVIDER_TABS = [
   { id: "groq", name: "Groq" },
   { id: "xai", name: "xAI" },
   { id: "mistral", name: "Mistral" },
+  { id: "fonadalabs", name: "FonadaLabs" },
   { id: "sarvam", name: "Sarvam AI" },
   { id: "gemini", name: "Gemini" },
   { id: "corti", name: "Corti" },
@@ -457,6 +458,7 @@ interface ProviderCredentialField {
     | "groqApiKey"
     | "xaiApiKey"
     | "mistralApiKey"
+    | "fonadalabsApiKey"
     | "sarvamApiKey"
     | "geminiApiKey"
     | "cortiClientId"
@@ -499,6 +501,10 @@ const PROVIDER_CREDENTIALS: Record<
   mistral: {
     consoleUrl: "https://console.mistral.ai/api-keys",
     fields: [{ key: "mistralApiKey", input: "secret" }],
+  },
+  fonadalabs: {
+    consoleUrl: "https://fonadalabs.ai/console",
+    fields: [{ key: "fonadalabsApiKey", input: "secret" }],
   },
   gemini: {
     consoleUrl: "https://aistudio.google.com/apikey",
@@ -697,6 +703,8 @@ export default function TranscriptionModelPicker({
   const xaiApiKey = useSettingsStore((s) => s.xaiApiKey);
   const setXaiApiKey = useSettingsStore((s) => s.setXaiApiKey);
   const mistralApiKey = useSettingsStore((s) => s.mistralApiKey);
+  const fonadalabsApiKey = useSettingsStore((s) => s.fonadalabsApiKey);
+  const setFonadalabsApiKey = useSettingsStore((s) => s.setFonadalabsApiKey);
   const sarvamApiKey = useSettingsStore((s) => s.sarvamApiKey);
   const setMistralApiKey = useSettingsStore((s) => s.setMistralApiKey);
   const sarvamModeId = useId();
@@ -1576,9 +1584,26 @@ export default function TranscriptionModelPicker({
   const handleCloudProviderChange = useCallback(
     (providerId: string) => {
       if (!providerAllowed(providerId)) return;
+      // Note Recording provider tabs are choices, not just model-browser tabs.
+      // Persist the provider and its context-specific default immediately so
+      // closing settings after picking a provider cannot leave the route on a
+      // stale provider (for example OpenWhispr Cloud).
+      if (streamingOnly) {
+        if (providerId !== selectedCloudProvider) {
+          switchCloudTranscriptionProvider(transcriptionContext, providerId);
+        }
+        setBrowsedCloudProvider(null);
+        return;
+      }
       setBrowsedCloudProvider(providerId);
     },
-    [providerAllowed]
+    [
+      providerAllowed,
+      selectedCloudProvider,
+      streamingOnly,
+      switchCloudTranscriptionProvider,
+      transcriptionContext,
+    ]
   );
 
   const handleLocalProviderChange = useCallback(
@@ -1698,6 +1723,7 @@ export default function TranscriptionModelPicker({
     groqApiKey: keyDraft.value("groqApiKey", groqApiKey),
     xaiApiKey: keyDraft.value("xaiApiKey", xaiApiKey),
     mistralApiKey: keyDraft.value("mistralApiKey", mistralApiKey),
+    fonadalabsApiKey: keyDraft.value("fonadalabsApiKey", fonadalabsApiKey),
     sarvamApiKey: keyDraft.value("sarvamApiKey", sarvamApiKey),
     geminiApiKey: keyDraft.value("geminiApiKey", geminiApiKey),
     cortiClientId: keyDraft.value("cortiClientId", cortiClientId),
@@ -1718,6 +1744,7 @@ export default function TranscriptionModelPicker({
     groqApiKey: setGroqApiKey,
     xaiApiKey: setXaiApiKey,
     mistralApiKey: setMistralApiKey,
+    fonadalabsApiKey: setFonadalabsApiKey,
     sarvamApiKey: setSarvamApiKey,
     geminiApiKey: setGeminiApiKey,
     cortiClientId: setCortiClientId,

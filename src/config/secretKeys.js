@@ -8,6 +8,13 @@
 // (guarded by test/helpers/secretKeys.test.js).
 const BYOK_API_KEYS = [
   {
+    base: "fonadalabs",
+    env: "FONADALABS_API_KEY",
+    get: "getFonadalabsKey",
+    save: "saveFonadalabsKey",
+    storeKey: "fonadalabsApiKey",
+  },
+  {
     base: "openai",
     env: "OPENAI_API_KEY",
     get: "getOpenAIKey",

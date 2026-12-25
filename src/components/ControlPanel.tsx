@@ -616,9 +616,26 @@ export default function ControlPanel({
   const { createNote } = useCreateNote(canAutoStartMeeting);
   // The note is created before the view switches so Notes mounts with it already open.
   const handleNewNote = useCallback(async () => {
-    await createNote();
-    setActiveView("personal-notes");
-  }, [createNote]);
+    try {
+      const created = await createNote();
+      if (!created) {
+        toast({
+          title: t("notes.createMenu.createFailed"),
+          description: t("notes.createMenu.createFailedDescription"),
+          variant: "destructive",
+        });
+        return;
+      }
+      setActiveView("personal-notes");
+    } catch (error) {
+      toast({
+        title: t("notes.createMenu.createFailed"),
+        description:
+          error instanceof Error ? error.message : t("notes.createMenu.createFailedDescription"),
+        variant: "destructive",
+      });
+    }
+  }, [createNote, setActiveView, t, toast]);
   const showDictionary = useCallback(() => {
     settingsNavigation.getState().setSettingsOpen(false);
     setShowSearch(false);
