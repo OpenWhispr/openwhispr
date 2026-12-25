@@ -1188,6 +1188,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Lets each test keyboard use its own preferences and device languages.
   var typingPreferencesOverride: (defaults: UserDefaults, preferredLanguages: [String], region: String?)?
   private let suggestionBar = SuggestionBarView()
+  // Chinese: the pinyin lexicon, decoder and session, in place of the typing engine, and the
+  // candidates they offer, shown over the suggestion bar.
+  private var pinyinEngine: PinyinEngine?
+  private var didLoadPinyinEngine = false
+  private var pinyinDocument: UUID?
+  private let candidateBar = PinyinCandidateBarView()
+  private var shownPinyinCandidates: [PinyinCandidate] = []
   private var isSuggestionBarShown = false
   private var suggestionRefreshScheduled = false
   private var lastKeystrokeAt: CFTimeInterval = 0
@@ -1582,6 +1589,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.textDidChange(textInput)
     noteFieldReport()
     syncTypingSessionWithField()
+    syncPinyinSessionWithField()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
     if isKeyboardOnScreen, Self.directOwner === self { loadedDirectDictation?.fieldChanged() }
@@ -1606,6 +1614,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     reloadTypingSettings()
     noteFieldReport()
     syncTypingSessionWithField()
+    syncPinyinSessionWithField()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
     if hasFullAccess, !isDirectTakeActive {
@@ -1690,6 +1699,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     directKeyboardWillDisappear()
     // The process owns direct drafts. Never show a controller's cached text on reappearance.
     if isDirectReview { hideAgentReviewCard() }
+    // The letters of a reading left unfinished stay in the field as they are.
+    cancelPinyinComposition()
     suggestionRestTimer?.invalidate()
     suggestionRestTimer = nil
     fieldSyncTimer?.invalidate()
@@ -1748,7 +1759,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if playsFeedback { playKeyClick() }
 
     let insertion = layoutMode == .letters && isShiftEnabled ? output.uppercased() : output
-    let text = smartQuoteSubstitution(for: insertion) ?? insertion
+    // Chinese quotation marks come from the pinyin path, which knows which side is open.
+    let text = typingSettings.language.composesReadings
+      ? insertion : smartQuoteSubstitution(for: insertion) ?? insertion
     typeText(text, at: layoutMode == .letters ? tapPoint : nil)
     if layoutMode != .letters {
       // Apple's apostrophe returns to letters at once ("rock 'n' roll", "'90s").
@@ -2084,6 +2097,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func applyDoubleSpacePeriod() -> Bool {
     guard !isEmojiSearching else { return false }
+    // Chinese ends a sentence with its own full stop, from the punctuation keys.
+    guard !typingSettings.language.composesReadings else { return false }
     // Space over a selection replaces it with a space, never ". ".
     guard (textDocumentProxy.selectedText ?? "").isEmpty else { return false }
     let context = currentContextBeforeCursor ?? ""
@@ -3016,6 +3031,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     lastKeystrokeAt = CACurrentMediaTime()
+    if let session = pinyin {
+      typePinyin(text, at: tapPoint, session: session)
+      return
+    }
     guard let session = typing else {
       insertUntracked(text)
       return
@@ -3045,6 +3064,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// Text the session doesn't decide on.
   private func insertUntracked(_ text: String) {
+    commitPinyinComposition()
     textDocumentProxy.insertText(text)
     typedDocument = currentDocumentID
   }
@@ -3064,6 +3084,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     lastKeystrokeAt = CACurrentMediaTime()
+    if let session = pinyin, session.isComposing {
+      session.backspace()
+      showPinyinComposition(session)
+      return
+    }
     let session = typing
     if let session, replaceSelection(with: "", session: session) {
       if session.tail.isEmpty { lastDeletedToEmptyAt = lastKeystrokeAt }
@@ -3073,6 +3098,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       performEdit(edit)
     } else {
       textDocumentProxy.deleteBackward()
+      resyncPinyinAfterDelete()
     }
     if session?.tail.isEmpty == true { lastDeletedToEmptyAt = lastKeystrokeAt }
   }
@@ -3117,6 +3143,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       || handednessChanged
     typingSettings = next
     if keysChanged {
+      cancelPinyinComposition()
+      pinyinEngine = nil
+      didLoadPinyinEngine = false
       typingEngine = nil
       didLoadTypingEngine = false
       emojiPanel?.language = typingSettings.language
@@ -3139,11 +3168,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Loads the typing engine as the keyboard appears rather than on the first key, and has
   /// the word list read ahead in the background, so the first words don't wait on the disk.
   private func preloadTypingEngine() {
-    guard let lexicon = loadedTypingEngine()?.lexicon else { return }
+    guard let lexicon = loadedTypingEngine()?.lexicon ?? loadedPinyinEngine()?.lexicon else { return }
     DispatchQueue.global(qos: .utility).async { lexicon.prefetch() }
   }
 
   private func loadedTypingEngine() -> TypingEngine? {
+    // Chinese is typed through the pinyin engine.
+    guard !typingSettings.language.composesReadings else { return nil }
     if didLoadTypingEngine {
       if let session = typingEngine?.session, currentDocumentID != typingDocument {
         attachTypingSession(session)
@@ -3341,6 +3372,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func refreshSuggestions() {
+    if let session = pinyin {
+      suggestionBar.show([])
+      let candidates = textDocumentProxy.selectedText?.isEmpty != false
+        ? (session.isComposing ? session.candidates() : session.predictions()) : []
+      shownPinyinCandidates = candidates
+      candidateBar.isHidden = false
+      candidateBar.show(candidates.map(\.text), highlightsFirst: session.isComposing)
+      updateSuggestionBarVisibility()
+      return
+    }
+    candidateBar.isHidden = true
     let canSuggest = (didLoadTypingEngine || lastKeystrokeAt > 0) && textDocumentProxy.selectedText?.isEmpty != false
     let suggestions = canSuggest ? typing?.suggestions() ?? [] : []
     suggestionBar.show(suggestions)
@@ -3361,8 +3403,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     var shows = false
     // Whether there are suggestions right now doesn't count: the pill moving aside and back
     // with every word that has none looked jumpy. It stays aside for the typing session.
-    if isPillIdle, lastKeystrokeAt > 0, let session = typing, session.policy.suggests {
-      if !session.composing.isEmpty {
+    // Asked only after a key: either engine loads on first use.
+    func composing() -> Bool? {
+      if let session = pinyin { return session.isComposing }
+      guard let session = typing, session.policy.suggests else { return nil }
+      return !session.composing.isEmpty
+    }
+    if isPillIdle, lastKeystrokeAt > 0, let isComposing = composing() {
+      if isComposing {
         shows = true
       } else {
         let remaining = Metrics.suggestionRestDelay - (CACurrentMediaTime() - lastKeystrokeAt)
@@ -3564,6 +3612,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func setupSuggestionBar() {
     suggestionBar.translatesAutoresizingMaskIntoConstraints = false
     suggestionBar.onPick = { [weak self] suggestion in self?.handleSuggestionPicked(suggestion) }
+    candidateBar.frame = suggestionBar.bounds
+    candidateBar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    candidateBar.isHidden = true
+    candidateBar.onPick = { [weak self] index in self?.handlePinyinCandidatePicked(index) }
+    suggestionBar.addSubview(candidateBar)
     applySuggestionBarStyle()
   }
 
@@ -3656,6 +3709,175 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     performEdit(session.accept(suggestion))
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
+  }
+
+  // MARK: - Chinese (pinyin)
+
+  /// The pinyin session, when the typing language is Chinese and the field takes typing help.
+  /// Nil in a password, address or number field, which gets the Latin letters as typed.
+  private var pinyin: PinyinSession? {
+    guard typingSettings.language.composesReadings, !isEmojiSearching, let engine = loadedPinyinEngine()
+    else { return nil }
+    if !engine.session.isComposing, !fieldPolicy.suggests { return nil }
+    return engine.session
+  }
+
+  private func loadedPinyinEngine() -> PinyinEngine? {
+    guard typingSettings.language.composesReadings else { return nil }
+    if !didLoadPinyinEngine {
+      guard hasFullAccess, typingSettings.typingHelpEnabled else { return nil }
+      didLoadPinyinEngine = true
+      guard let resources = Self.typingResourcesOverride ?? Bundle.main.resourceURL else { return nil }
+      pinyinEngine = PinyinEngine(layout: typingSettings.layout, resources: resources)
+      pinyinDocument = currentDocumentID
+      pinyinEngine?.session.resync(before: textDocumentProxy.documentContextBeforeInput ?? "")
+    }
+    guard let engine = pinyinEngine else { return nil }
+    // As `engineForCurrentLayout`: the keys as laid out, for slips, swipes and hit targets.
+    let size = keyboardRowsStack.bounds.size
+    if size != geometrySize, let geometry = laidOutKeyGeometry() {
+      geometrySize = size
+      engine.decoder.geometry = geometry
+      for index in heldLetters.indices { heldLetters[index].point = nil }
+      hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
+      swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
+    }
+    return engine
+  }
+
+  /// A key's text in Chinese: a letter joins the reading, the space bar takes the best
+  /// candidate, return takes the letters as they are, and anything else takes the best
+  /// candidate and then goes in itself, punctuation in its Chinese form.
+  private func typePinyin(_ text: String, at tapPoint: CGPoint?, session: PinyinSession) {
+    let proxy = textDocumentProxy
+    if PinyinSession.isReadingLetter(text), let letter = text.utf16.first {
+      if !session.isComposing, proxy.selectedText?.isEmpty == false { proxy.deleteBackward() }
+      if !session.insert(letter, at: tapPoint) {
+        // The reading is as long as one may be: what it stands for goes in first.
+        commitPinyinComposition()
+        session.insert(letter, at: tapPoint)
+      }
+      showPinyinComposition(session)
+      return
+    }
+    if session.isComposing {
+      if text == "\n" {
+        proxy.insertText(session.commitRaw())
+        typedDocument = currentDocumentID
+        return
+      }
+      commitPinyinComposition()
+      if text == " " { return }
+    }
+    let context = proxy.documentContextBeforeInput ?? ""
+    let insertion = PinyinEngine.punctuation(for: text, before: context)
+    proxy.insertText(insertion)
+    typedDocument = currentDocumentID
+    session.resync(before: context + insertion)
+  }
+
+  /// Shows the reading being typed as marked text, which the field replaces when a
+  /// candidate is taken.
+  private func showPinyinComposition(_ session: PinyinSession) {
+    let marked = session.markedText
+    textDocumentProxy.setMarkedText(marked, selectedRange: NSRange(location: marked.utf16.count, length: 0))
+    if marked.isEmpty { textDocumentProxy.unmarkText() }
+    typedDocument = currentDocumentID
+  }
+
+  /// Puts a taken candidate into the field, and marks the letters it left over.
+  private func insertPinyin(_ text: String, session: PinyinSession) {
+    textDocumentProxy.insertText(text)
+    typedDocument = currentDocumentID
+    if session.isComposing { showPinyinComposition(session) }
+  }
+
+  /// Takes the best reading of everything typed. Before anything else goes into the field
+  /// or the cursor moves.
+  private func commitPinyinComposition() {
+    guard let session = pinyinEngine?.session, session.isComposing else { return }
+    while session.isComposing {
+      guard let text = session.commitBest() else {
+        textDocumentProxy.insertText(session.commitRaw())
+        break
+      }
+      textDocumentProxy.insertText(text)
+    }
+    typedDocument = currentDocumentID
+  }
+
+  /// A character went from before the cursor: what comes next follows what is left.
+  private func resyncPinyinAfterDelete() {
+    guard let session = pinyinEngine?.session, !session.isComposing,
+      let before = textDocumentProxy.documentContextBeforeInput
+    else { return }
+    session.resync(before: before)
+  }
+
+  /// Forgets the reading and leaves its letters in the field.
+  private func cancelPinyinComposition() {
+    guard let session = pinyinEngine?.session, session.isComposing else { return }
+    session.cancel()
+    textDocumentProxy.unmarkText()
+  }
+
+  private func handlePinyinCandidatePicked(_ index: Int) {
+    guard !trackpadGesture.isTracking, shownPinyinCandidates.indices.contains(index),
+      let session = pinyin, textDocumentProxy.selectedText?.isEmpty != false
+    else { return }
+    if trackpadGesture.commitPendingSpace() != .none { stopTrackpadHoldTimer() }
+    commitHeldLetters()
+    playKeyClick()
+    lastKeystrokeAt = CACurrentMediaTime()
+    let candidate = shownPinyinCandidates[index]
+    insertPinyin(session.pick(candidate), session: session)
+    refreshAfterEdit()
+  }
+
+  /// A swipe in Chinese spells one word's pinyin: the likeliest word with that reading goes
+  /// in. A reading being typed is taken first.
+  private func commitPinyinSwipe(path: [CGPoint], session: PinyinSession) {
+    guard let engine = pinyinEngine, let decoder = swipeDecoder else { return }
+    var length: CGFloat = 0
+    for (from, to) in zip(path, path.dropFirst()) { length += hypot(to.x - from.x, to.y - from.y) }
+    let isShort = length < 1.5 * engine.decoder.geometry.pitch
+    if !isShort {
+      commitPinyinComposition()
+      session.resync(before: textDocumentProxy.documentContextBeforeInput ?? "")
+    }
+    let words = isShort ? [] : decoder.decode(path: path, previousID: session.previousID, limit: 1)
+    guard let best = words.first else {
+      if let start = path.first, let key = keyboardRowsStack.hitTest(start, with: nil) as? KeyButton,
+        let code = key.output?.utf16.first, letterButtonsByCode[code] === key
+      {
+        typeCharacterKey(key, playsFeedback: false, tapPoint: start)
+      }
+      return
+    }
+    playKeyClick()
+    lastKeystrokeAt = CACurrentMediaTime()
+    textDocumentProxy.insertText(best)
+    typedDocument = currentDocumentID
+    session.noteSwiped(best)
+    refreshAfterEdit()
+  }
+
+  /// The field's text or cursor may have changed under the keyboard. A reading being typed
+  /// keeps the context it started with, unless the field itself changed.
+  private func syncPinyinSessionWithField() {
+    guard didLoadPinyinEngine, let session = pinyinEngine?.session else { return }
+    if currentDocumentID != pinyinDocument {
+      pinyinDocument = currentDocumentID
+      session.cancel()
+    }
+    // Hosts report the keyboard's own typing back late; while keys come in, the session's
+    // own record is the right one.
+    guard !session.isComposing,
+      CACurrentMediaTime() - lastKeystrokeAt >= Metrics.fieldReportSettleDelay,
+      let before = textDocumentProxy.documentContextBeforeInput
+    else { return }
+    session.resync(before: before)
+    scheduleSuggestionRefresh()
   }
 
   /// The field's identifier, or nil while iOS has none to give. Swift declares it
@@ -4091,6 +4313,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The key pitch when a touch here may start a swipe: on a letter key, on the letters
   /// page, in a field that gets typing help. Nil otherwise.
   private func swipePitch(forTouchAt point: CGPoint) -> CGFloat? {
+    if let engine = loadedPinyinEngine() {
+      guard !trackpadGesture.isTracking, typingSettings.swipeEnabled, pinyin != nil,
+        layoutMode == .letters, !isNumberPadShown, swipeDecoder != nil, !isEmojiSearching,
+        let key = keyboardRowsStack.hitTest(point, with: nil) as? KeyButton,
+        let code = key.output?.utf16.first, letterButtonsByCode[code] === key
+      else { return nil }
+      return engine.decoder.geometry.pitch
+    }
     guard !trackpadGesture.isTracking, typingSettings.swipeEnabled,
       layoutMode == .letters, !isNumberPadShown, let engine = loadedTypingEngine(),
       engine.session.policy.suggests, swipeDecoder != nil,
@@ -4120,6 +4350,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func commitSwipe(path: [CGPoint]) {
     guard !trackpadGesture.isTracking else { return }
+    if let session = pinyin {
+      commitPinyinSwipe(path: path, session: session)
+      return
+    }
     guard let engine = loadedTypingEngine(), let decoder = swipeDecoder else { return }
     let session = engine.session
     let context = isEmojiSearching ? nil : session.nextLetterContext()
@@ -4166,6 +4400,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Dynamic hit targets, for touches whose nearest key is a letter, in fields that get
   /// typing help. Nil keeps the nearest key.
   private func resolveLetterKey(at point: CGPoint, nearest: KeyButton) -> KeyButton? {
+    if typingSettings.language.composesReadings {
+      guard typingSettings.smartTargetsEnabled, layoutMode == .letters, !isEmojiSearching, !isShiftEnabled,
+        let session = pinyin, let model = hitTargets,
+        let code = nearest.output?.utf16.first, letterButtonsByCode[code] === nearest
+      else { return nil }
+      let context = session.nextLetterContext()
+      guard let letter = model.letter(at: point, prefix: context.prefix, previousID: context.previousID)
+      else { return nil }
+      return letterButtonsByCode[letter]
+    }
     guard typingSettings.smartTargetsEnabled,
       layoutMode == .letters, let engine = engineForCurrentLayout(), let model = hitTargets,
       let code = nearest.output?.utf16.first, letterButtonsByCode[code] === nearest,
@@ -4369,7 +4613,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           trackpadLeftKnownTextAt = now
         }
       }
-      if offset != 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: offset) }
+      if offset != 0 {
+        commitPinyinComposition()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+      }
     case .ended:
       keyboardRowsStack.suppressesNewTouches = false
       setKeyLabelsFaded(false)
@@ -4438,6 +4685,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .german: return "Deutsch"
     case .spanish: return "Español"
     case .french: return "Français"
+    case .chinese: return "简体拼音"
     }
   }
 
@@ -4453,6 +4701,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func makeTypingLanguageActions() -> [UIAction] {
     let languages: [(TypingLanguage, String)] = [
       (.english, "English"), (.german, "Deutsch"), (.spanish, "Español"), (.french, "Français"),
+      (.chinese, "简体拼音"),
     ]
     let hasHelp = typingSettings.typingHelpEnabled
     var languageActions = languages.map { language, title in
@@ -5454,7 +5703,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Follows the field's autocapitalization type, as Apple's keyboard does (URL and email
   /// fields start lowercase).
   private func shouldAutoCapitalize() -> Bool {
-    fieldCapitalization.capitalizesNext(after: currentContextBeforeCursor)
+    // Pinyin is typed in lower case; shift is for a Latin capital.
+    if typingSettings.language.composesReadings, pinyin != nil { return false }
+    return fieldCapitalization.capitalizesNext(after: currentContextBeforeCursor)
   }
 
   private var fieldCapitalization: AutoCapitalization {
@@ -5522,7 +5773,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // Keep the settle window active during repeat so lagging host `textDidChange` reports
       // do not rewind `session.tail` while deleting.
       lastKeystrokeAt = CACurrentMediaTime()
-      if deleteRepeatCount >= 18 {
+      if let session = pinyinEngine?.session, session.isComposing {
+        session.backspace()
+        showPinyinComposition(session)
+        refreshSuggestions()
+      } else if deleteRepeatCount >= 18 {
         didDeleteWordChunk = deletePreviousWordChunk()
       } else {
         if let before = currentContextBeforeCursor,
@@ -5533,6 +5788,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         textDocumentProxy.deleteBackward()
         typing?.noteDeletedBackward()
+        resyncPinyinAfterDelete()
       }
       if typingEngine?.session.tail.isEmpty == true { lastDeletedToEmptyAt = lastKeystrokeAt }
     }

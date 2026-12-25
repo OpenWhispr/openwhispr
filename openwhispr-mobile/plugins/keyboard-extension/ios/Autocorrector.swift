@@ -136,7 +136,7 @@ struct AutocorrectParameters {
 
   init(language: TypingLanguage = .english) {
     switch language {
-    case .english: return
+    case .english, .chinese: return
     case .german: break
     case .spanish, .french:
       missedLetter = 2.1
@@ -868,7 +868,7 @@ final class Autocorrector {
   private static func soundAlikePairs(_ language: TypingLanguage) -> Set<UInt32> {
     let pairs: [String]
     switch language {
-    case .english: pairs = ["cs", "sz", "ck", "iy"]
+    case .english, .chinese: pairs = ["cs", "sz", "ck", "iy"]
     case .german: pairs = ["bp", "dt", "gk", "fv", "äe", "sz", "sß", "ck", "iy"]
     case .spanish: pairs = ["bv", "cs", "sz", "cz", "gj", "sx", "iy", "ck", "kq", "mn"]
     case .french: pairs = ["sx", "cs", "sz", "gj", "dt", "ck", "kq", "mn", "iy"]
@@ -1216,7 +1216,7 @@ final class Autocorrector {
   /// The keys of the words a language writes with one letter.
   private static func singleLetterWords(_ language: TypingLanguage) -> Set<UInt16> {
     switch language {
-    case .english, .german: return Set("ai".utf16)
+    case .english, .german, .chinese: return Set("ai".utf16)
     case .spanish: return Set("aeouy".utf16)
     case .french: return Set("ay".utf16)
     }

@@ -143,6 +143,13 @@ private extension KeyboardViewController {
   func uiTestSyncGeometry() {
     view.layoutIfNeeded()
     _ = loadedTypingEngine()
+    _ = loadedPinyinEngine()
+  }
+  var uiTestPinyinCandidates: [String] { candidateBar.titles }
+  func uiTestPickPinyinCandidate(_ text: String) -> Bool {
+    guard let index = candidateBar.titles.firstIndex(of: text) else { return false }
+    handlePinyinCandidatePicked(index)
+    return true
   }
   func uiTestTrackpad(_ step: (inout TrackpadGesture) -> TrackpadOutput) {
     applyTrackpad(step(&trackpadGesture))
@@ -244,6 +251,41 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let restoredY = homeKey.convert(homeKey.bounds, to: keyboard.touchTestRows).midY
     checks.check("typing after the host restores the height uses the restored key centres",
                  keyboard.uiTestTypingGeometry?.centres["a"]?.y == restoredY)
+  }
+
+  // Chinese: pinyin is shown as marked text, candidates fill the bar, the space bar takes
+  // the best one.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese)
+    checks.check("Chinese doesn't start with shift on", !keyboard.touchTestShift)
+    keyboard.uiTestType("nihao")
+    checks.check("pinyin shows as marked text (got \(proxy.markedText))", proxy.markedText.replacingOccurrences(of: " ", with: "") == "nihao" && proxy.inserted.isEmpty)
+    checks.check("the bar offers what it may stand for", keyboard.uiTestPinyinCandidates.first == "你好" && keyboard.uiTestPinyinCandidates.contains("你"))
+    keyboard.uiTestType(" ")
+    checks.check("space takes the best candidate (got \(proxy.documentContextBeforeInput ?? "nil"))", proxy.documentContextBeforeInput == "你好" && proxy.markedText.isEmpty)
+    checks.check("then the bar predicts what comes next", !keyboard.uiTestPinyinCandidates.isEmpty)
+    keyboard.uiTestType("wo")
+    keyboard.touchTestTapDelete()
+    checks.check("backspace takes a letter of the reading", proxy.markedText == "w" && proxy.documentContextBeforeInput == "你好w")
+    keyboard.touchTestTapDelete()
+    checks.check("and the last one leaves the text alone", proxy.markedText.isEmpty && proxy.documentContextBeforeInput == "你好")
+    keyboard.touchTestTapDelete()
+    checks.check("with nothing typed, backspace deletes a character", proxy.documentContextBeforeInput == "你")
+    keyboard.uiTestType("haoma")
+    checks.check("picking a part keeps the rest", keyboard.uiTestPickPinyinCandidate("好") && proxy.markedText == "ma" && proxy.documentContextBeforeInput == "你好ma")
+    keyboard.uiTestType("?")
+    checks.check("punctuation takes the reading and comes out Chinese (got \(proxy.documentContextBeforeInput ?? "nil"))", proxy.documentContextBeforeInput == "你好吗？")
+    keyboard.uiTestType("ok")
+    keyboard.uiTestTapReturn()
+    checks.check("return keeps the letters as typed", proxy.documentContextBeforeInput == "你好吗？ok" && proxy.markedText.isEmpty)
+    keyboard.uiTestType("  ")
+    checks.check("two spaces stay two spaces", proxy.documentContextBeforeInput == "你好吗？ok  ")
+  }
+  // A password field gets the letters, not Chinese.
+  do {
+    let (keyboard, proxy, _) = makeTypingKeyboard(language: .chinese) { $0.isSecureTextEntry = true; $0.autocapitalizationType = .none }
+    keyboard.uiTestType("ni ")
+    checks.check("no pinyin in a password field (got \(proxy.documentContextBeforeInput ?? "nil"))", proxy.documentContextBeforeInput == "ni " && proxy.markedText.isEmpty)
   }
 
   // Autocorrect at a word boundary, and backspace taking it back.
@@ -1320,7 +1362,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     ("password", { $0.textContentType = .password }),
     ("one-time code", { $0.textContentType = .oneTimeCode }),
     ("email content", { $0.textContentType = .emailAddress }),
-    ("secure entry", { $0.isSecureTextEntry = true }),
+    ("secure entry", { $0.isSecureTextEntry = true; $0.autocapitalizationType = .none }),
   ]
   for (name, configure) in plainFields {
     let (keyboard, proxy, _) = makeTypingKeyboard { proxy in
@@ -1976,6 +2018,7 @@ private enum KeyboardScreenshots {
     let layouts: [(String, TypingLanguage, KeyLayoutKind)] = [
       ("en", .english, .qwerty), ("de", .german, .qwertz),
       ("de-no-umlauts", .german, .qwertzWithoutUmlauts), ("en-qwertz", .english, .qwertz),
+      ("zh", .chinese, .qwerty),
     ]
     for device in devices where devicePrefix == nil || device.name == devicePrefix {
       for (layoutName, language, layout) in layouts {
@@ -2026,7 +2069,8 @@ private enum KeyboardScreenshots {
     keyboard.viewWillAppear(false)
     keyboard.uiTestSyncGeometry()
     switch state {
-    case "typing", "row-typing": keyboard.uiTestType(language == .german ? "Hal" : "Hel")
+    case "typing", "row-typing":
+      keyboard.uiTestType(language == .chinese ? "nihaoma" : (language == .german ? "Hal" : "Hel"))
     case "emoji": keyboard.uiTestTapEmojiKey()
     case "accents": keyboard.uiTestShowAccents(for: "e")
     default: break

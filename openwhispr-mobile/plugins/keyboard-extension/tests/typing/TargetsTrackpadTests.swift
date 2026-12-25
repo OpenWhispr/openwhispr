@@ -5,7 +5,7 @@ extension TypingTests {
   static func runHitTargetTests(plugin: URL) {
     let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "l", "n", "ñ", "qu", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
       .map { TypingLexicon.key(of: $0) }
-    for language in TypingLanguage.allCases {
+    for language in TypingLanguage.alphabetic {
       for layout in KeyLayoutKind.allCases {
         let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
         let lexicon = environment.lexicon()
@@ -18,6 +18,7 @@ extension TypingTests {
         case .german: sampleWord = "der"
         case .spanish: sampleWord = "el"
         case .french: sampleWord = "l'"
+        case .chinese: sampleWord = "的"
         }
         let previous: [Int?] = [nil, TypingLexicon.sentenceStart, lexicon.id(of: sampleWord)]
         let halfWidth = Double(geometry.keySize.width) * 0.3, halfHeight = Double(geometry.keySize.height) * 0.3

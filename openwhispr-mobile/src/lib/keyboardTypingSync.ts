@@ -26,6 +26,8 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
   { value: 'es', label: 'Español' },
   { value: 'fr', label: 'Français' },
   { value: 'fr_CH', label: 'Français (Suisse)' },
+  // Simplified Chinese, typed as pinyin.
+  { value: 'zh', label: '简体拼音' },
   { value: 'other', label: 'Other (no typing help)' },
 ];
 

@@ -878,8 +878,14 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     case .german: return german
     case .spanish: return spanish
     case .french: return french
+    case .chinese: return EmojiPanelView.chinese[english] ?? english
     }
   }
+
+  private static let chinese = [
+    "Frequently Used": "常用", "Search Emoji": "搜索表情符号", "Cancel": "取消", "Letters": "字母",
+    "Delete": "删除", "No Emoji Found": "未找到表情符号",
+  ]
 
   @objc private func lettersTapped() { delegate?.emojiPanelDidTapLetters(self) }
 

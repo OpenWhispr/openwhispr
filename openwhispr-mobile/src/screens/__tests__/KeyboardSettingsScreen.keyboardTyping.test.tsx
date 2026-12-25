@@ -106,6 +106,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     ['menu-de', 'de'],
     ['menu-es', 'es'],
     ['menu-fr', 'fr'],
+    ['menu-zh', 'zh'],
   ] as const)('writes the typing language picked with %s', (testID, language) => {
     render(<KeyboardSettingsScreen />);
     fireEvent.press(screen.getByTestId(testID));
