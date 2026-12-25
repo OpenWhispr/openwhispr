@@ -180,6 +180,43 @@ int main(void) {
     assert(!hotkey_active);
     handle_key_event(KEY_LEFTCTRL, 0);
 
+    assert(parse_hotkey("PrintScreen") == 0);
+    for (int i = 0; i < MODIFIER_COUNT; i++) {
+        handle_key_event(modifiers[i].right, 1);
+        handle_key_event(KEY_SYSRQ, 1);
+        assert(!hotkey_active);
+        handle_key_event(modifiers[i].right, 0);
+        assert(!hotkey_active);
+        handle_key_event(KEY_SYSRQ, 0);
+    }
+
+    handle_key_event(KEY_SYSRQ, 1);
+    assert(hotkey_active);
+    handle_key_event(KEY_LEFTCTRL, 1);
+    handle_key_event(KEY_LEFTCTRL, 0);
+    assert(hotkey_active);
+    handle_key_event(KEY_SYSRQ, 0);
+    assert(!hotkey_active);
+
+    assert(parse_hotkey("Control+PrintScreen") == 0);
+    handle_key_event(KEY_LEFTCTRL, 1);
+    handle_key_event(KEY_LEFTSHIFT, 1);
+    handle_key_event(KEY_SYSRQ, 1);
+    assert(!hotkey_active);
+    handle_key_event(KEY_SYSRQ, 0);
+    handle_key_event(KEY_LEFTSHIFT, 0);
+    handle_key_event(KEY_SYSRQ, 1);
+    assert(hotkey_active);
+    handle_key_event(KEY_LEFTCTRL, 0);
+    assert(!hotkey_active);
+    handle_key_event(KEY_SYSRQ, 0);
+
+    unsigned char print_device[KEY_BITS_SIZE] = {0};
+    print_device[KEY_SYSRQ / 8] |= 1 << (KEY_SYSRQ % 8);
+    print_device[KEY_LEFTCTRL / 8] |= 1 << (KEY_LEFTCTRL % 8);
+    print_device[KEY_LEFTSHIFT / 8] |= 1 << (KEY_LEFTSHIFT % 8);
+    assert(hotkey_satisfied(print_device));
+
     /* A readable media node alone can serve MediaPlayPause but needs a
      * second readable device that supplies Control for the modified chord. */
     unsigned char readable[KEY_BITS_SIZE] = {0};

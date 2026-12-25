@@ -210,6 +210,22 @@ test("hotkey inputs keep native listeners, validation, capture variants and roll
         await React.act(async () => native.get("up")());
         assert.equal(values.at(-1), "GLOBE");
       }
+      await render({ value: "F7" });
+      assert.equal(container.textContent.includes("hotkeyInput.linuxPrintScreenWarning"), false);
+      await focus();
+      await key("keydown", { key: "PrintScreen", code: "PrintScreen" });
+      assert.equal(values.at(-1), "PrintScreen");
+      assert.equal(errors.at(-1), null);
+      await render({ value: "PrintScreen" });
+      assert.equal(
+        container.textContent.includes("hotkeyInput.linuxPrintScreenWarning"),
+        platform === "linux"
+      );
+      await render({ value: "PrintScreen", variant: "hero" });
+      assert.equal(
+        container.textContent.includes("hotkeyInput.linuxPrintScreenWarning"),
+        platform === "linux"
+      );
       await React.act(async () => root.unmount());
       root = null;
       assert.equal(native.size, 0);

@@ -966,11 +966,11 @@ class HotkeyManager extends EventEmitter {
   // and onboarding, the slot rollback — hangs off a failed registration, so
   // reporting success leaves dictation silently dead. Returns null when the
   // hotkey can be served.
-  _nativeListenerUnavailable(hotkey) {
+  _nativeListenerUnavailable(hotkey, { requireProbe = false } = {}) {
     if (process.platform !== "linux" && process.platform !== "win32") return null;
-    if (!this.nativeListenerProbe) return null;
+    if (!this.nativeListenerProbe && !requireProbe) return null;
 
-    const { available, reason } = this.nativeListenerProbe(hotkey);
+    const { available, reason } = this.nativeListenerProbe?.(hotkey) ?? {};
     if (available) return null;
 
     debugLogger.warn(`[HotkeyManager] "${hotkey}" rejected - native key listener unavailable`, {
@@ -1032,6 +1032,13 @@ class HotkeyManager extends EventEmitter {
         debugLogger.log(
           `[HotkeyManager] Right-side modifier "${hotkey}" set - using native listener`
         );
+        return { success: true, hotkey, accelerator: null };
+      }
+
+      // On X11 Electron can bind PrintScreen to the digit 1. Only use the native listener.
+      if (process.platform === "linux" && /(?:^|\+)print(?:screen)?$/i.test(hotkey)) {
+        const unavailable = this._nativeListenerUnavailable(hotkey, { requireProbe: true });
+        if (unavailable) return unavailable;
         return { success: true, hotkey, accelerator: null };
       }
 

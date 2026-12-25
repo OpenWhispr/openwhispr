@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Globe, Loader2 } from "../icons";
 import { HotkeyInput } from "../ui/HotkeyInput";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
+import { getPlatform } from "../../utils/platform";
 import {
   formatHotkeyInstruction,
   formatRecommendedHotkey,
@@ -238,6 +239,14 @@ export default function ShortcutSetupStep({
           </>
         )}
       </div>
+      {candidate === "PrintScreen" && getPlatform() === "linux" && (
+        <p
+          role="note"
+          className="mt-2 max-w-sm text-xs leading-[1.4] text-[var(--onboarding-text-tertiary)]"
+        >
+          {t("hotkeyInput.linuxPrintScreenWarning")}
+        </p>
+      )}
     </div>
   );
 }

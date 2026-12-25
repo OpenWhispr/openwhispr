@@ -244,3 +244,17 @@ test("mixing left and right versions of the same modifier is rejected across pre
   assert.equal(crossMix.valid, false);
   assert.equal(crossMix.errorCode, "LEFT_RIGHT_MIX");
 });
+
+test("bare PrintScreen is allowed on Linux while Shift+PrintScreen and Windows PrintScreen remain reserved", async () => {
+  const { validateHotkey } = await load();
+
+  assert.equal(validateHotkey("PrintScreen", "linux").valid, true);
+
+  const linuxShift = validateHotkey("Shift+PrintScreen", "linux");
+  assert.equal(linuxShift.valid, false);
+  assert.equal(linuxShift.errorCode, "RESERVED");
+
+  const win = validateHotkey("PrintScreen", "win32");
+  assert.equal(win.valid, false);
+  assert.equal(win.errorCode, "RESERVED");
+});
