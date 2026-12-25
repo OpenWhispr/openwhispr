@@ -989,19 +989,29 @@ export default function TranscriptionModelPicker({
   const loadLocalModels = useCallback(() => {
     const owner = selectionOwnerRef.current;
     const request = ++localModelsRequestRef.current;
+    hasLoadedRef.current = true;
     const isCurrent = () =>
       owner !== null &&
       owner === selectionOwnerRef.current &&
       request === localModelsRequestRef.current;
+    // A list that was never applied, or has unreadable models, is read again on the next reveal.
+    const markForRetry = () => {
+      if (request === localModelsRequestRef.current) hasLoadedRef.current = false;
+    };
     const load = async () => {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return markForRetry();
       try {
         const result = await window.electronAPI?.listWhisperModels();
-        if (isCurrent() && result?.success && Array.isArray(result.models)) {
+        if (!isCurrent()) return markForRetry();
+        if (result?.success && Array.isArray(result.models)) {
           setLocalModels(result.models);
+          if (result.models.some((model) => model.success === false)) markForRetry();
           validateAndSelectModel(result.models);
+        } else {
+          markForRetry();
         }
       } catch (error) {
+        markForRetry();
         logger.error("Failed to load models", { error }, "models");
       }
     };
@@ -1014,19 +1024,28 @@ export default function TranscriptionModelPicker({
   const loadParakeetModels = useCallback(() => {
     const owner = selectionOwnerRef.current;
     const request = ++parakeetModelsRequestRef.current;
+    hasLoadedParakeetRef.current = true;
     const isCurrent = () =>
       owner !== null &&
       owner === selectionOwnerRef.current &&
       request === parakeetModelsRequestRef.current;
+    const markForRetry = () => {
+      if (request === parakeetModelsRequestRef.current) hasLoadedParakeetRef.current = false;
+    };
     const load = async () => {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return markForRetry();
       try {
         const result = await window.electronAPI?.listParakeetModels();
-        if (isCurrent() && result?.success && Array.isArray(result.models)) {
+        if (!isCurrent()) return markForRetry();
+        if (result?.success && Array.isArray(result.models)) {
           setParakeetModels(result.models);
+          if (result.models.some((model) => model.success === false)) markForRetry();
           validateAndSelectModel(result.models, true);
+        } else {
+          markForRetry();
         }
       } catch (error) {
+        markForRetry();
         logger.error("Failed to load Parakeet models", { error }, "models");
       }
     };
