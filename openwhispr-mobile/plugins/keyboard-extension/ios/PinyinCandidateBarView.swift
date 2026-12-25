@@ -12,12 +12,18 @@ final class PinyinCandidateBarView: UIView {
     static let pendingCornerRadius: CGFloat = 7
   }
 
+  /// Cancels button tracking on horizontal drags so users can scroll across candidates even
+  /// when every pixel of the bar is covered by UIButton subviews.
+  private final class CandidateScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool { true }
+  }
+
   /// The index of the candidate tapped, in what `show` was last given.
   var onPick: ((Int) -> Void)?
   private(set) var titles: [String] = []
   private var highlightsFirst = false
 
-  private let scrollView = UIScrollView()
+  private let scrollView = CandidateScrollView()
   private let highlight = UIView()
   private var buttons: [UIButton] = []
 
@@ -26,6 +32,7 @@ final class PinyinCandidateBarView: UIView {
     scrollView.showsHorizontalScrollIndicator = false
     scrollView.showsVerticalScrollIndicator = false
     scrollView.alwaysBounceHorizontal = true
+    scrollView.canCancelContentTouches = true
     scrollView.delaysContentTouches = false
     scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     scrollView.frame = bounds
@@ -48,7 +55,6 @@ final class PinyinCandidateBarView: UIView {
     guard titles != self.titles || highlightsFirst != self.highlightsFirst else { return }
     self.titles = titles
     self.highlightsFirst = highlightsFirst
-    while buttons.count > titles.count { buttons.removeLast().removeFromSuperview() }
     while buttons.count < titles.count {
       let button = UIButton(type: .custom)
       button.setTitleColor(.label, for: .normal)
@@ -59,25 +65,33 @@ final class PinyinCandidateBarView: UIView {
       scrollView.addSubview(button)
       buttons.append(button)
     }
-    for (button, title) in zip(buttons, titles) {
-      button.setTitle(title, for: .normal)
-      button.accessibilityLabel = title
+    for (index, button) in buttons.enumerated() {
+      if index < titles.count {
+        let title = titles[index]
+        button.isHidden = false
+        button.setTitle(title, for: .normal)
+        button.accessibilityLabel = title
+        button.accessibilityTraits = (highlightsFirst && index == 0) ? [.button, .selected] : .button
+      } else {
+        button.isHidden = true
+      }
     }
-    scrollView.contentOffset = .zero
+    scrollView.setContentOffset(.zero, animated: false)
     setNeedsLayout()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     var x: CGFloat = 0
-    for (button, title) in zip(buttons, titles) {
+    for (index, title) in titles.enumerated() {
+      let button = buttons[index]
       let text = (title as NSString).size(withAttributes: [.font: Look.font]).width
       let width = max(Look.minimumWidth, ceil(text) + 2 * Look.sidePadding)
       button.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
       x += width
     }
     scrollView.contentSize = CGSize(width: x, height: bounds.height)
-    if highlightsFirst, let first = buttons.first {
+    if highlightsFirst, !titles.isEmpty, let first = buttons.first {
       highlight.frame = first.frame.inset(by: Look.pendingInset)
       highlight.isHidden = false
     } else {

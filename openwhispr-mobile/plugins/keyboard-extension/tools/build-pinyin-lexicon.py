@@ -62,15 +62,64 @@ MAX_PAIRS = 2_600_000
 # A node counts the words that end at it in one byte.
 MAX_HOMOPHONES = 255
 # A second reading of a character needs this share of the character's uses to get an entry.
-MIN_READING_SHARE = 0.02
+MIN_READING_SHARE = 0.005
 HELD_OUT_WINDOW = 8
 # A word of several characters also counts, this much, as its characters one by one: "一个"
 # is then also "一" and "个", which is how they are typed and picked when taken one at a time.
 CHARACTER_WEIGHT = float(os.environ.get("PINYIN_CHARACTER_WEIGHT", "0.25"))
+# Standard IME readings that pypinyin's single-character default omits or mis-files (e.g. "谁"
+# as "shei", adverbial "地" as "de", "得" as "dei", "嗯" as "en" rather than single-letter "n").
+COLLOQUIAL_READINGS = {
+    "谁": [("shui", 0.55), ("shei", 0.45)],
+    "地": [("di", 0.65), ("de", 0.35)],
+    "得": [("de", 0.85), ("dei", 0.15)],
+    "嗯": [("en", 0.90), ("ng", 0.10)],
+    "熟": [("shu", 0.80), ("shou", 0.20)],
+    "血": [("xue", 0.80), ("xie", 0.20)],
+    "曾": [("ceng", 0.85), ("zeng", 0.15)],
+    "会": [("hui", 0.95), ("kuai", 0.05)],
+    "了": [("le", 0.95), ("liao", 0.05)],
+    "没": [("mei", 0.95), ("mo", 0.05)],
+    "参": [("can", 0.92), ("shen", 0.08)],
+    "系": [("xi", 0.90), ("ji", 0.10)],
+    "盛": [("sheng", 0.85), ("cheng", 0.15)],
+    "省": [("sheng", 0.95), ("xing", 0.05)],
+    "卡": [("ka", 0.95), ("qia", 0.05)],
+    "落": [("luo", 0.95), ("la", 0.05)],
+    "车": [("che", 0.97), ("ju", 0.03)],
+    "数": [("shu", 0.95), ("shuo", 0.05)],
+    "给": [("gei", 0.95), ("ji", 0.05)],
+    "着": [("zhe", 0.85), ("zhao", 0.10), ("zhuo", 0.05)],
+    "哪": [("na", 0.90), ("nei", 0.10)],
+    "这": [("zhe", 0.92), ("zhei", 0.08)],
+    "那": [("na", 0.92), ("nei", 0.08)],
+}
+# Only vowel syllables are valid single-letter pinyin readings.
+VALID_SINGLE_LETTER_KEYS = frozenset("aeo")
 
 HANZI = re.compile(r"[\u4e00-\u9fff]+")
 SENTENCE_END = "。！？；…!?;"
 SEGMENTED = CACHE / "zh-segmented.txt"
+SEGMENT_SCHEMA = "v2"
+
+
+def gb2312_level1_characters():
+    """All 3,755 GB2312 Level 1 Simplified Chinese characters."""
+    chars = []
+    for lead in range(0xB0, 0xD8):
+        for trail in range(0xA1, 0xFF):
+            if lead == 0xD7 and trail >= 0xFA:
+                continue
+            chars.append(bytes([lead, trail]).decode("gb2312"))
+    return chars
+
+
+def is_gb2312(word):
+    try:
+        word.encode("gb2312")
+        return True
+    except UnicodeEncodeError:
+        return False
 
 
 def is_held_out_tatoeba(sentence_id):
@@ -79,45 +128,54 @@ def is_held_out_tatoeba(sentence_id):
 
 
 def ud_sentences(split):
-    """(text, [(form, reading)]) per sentence; the reading is toneless pinyin, "" where the
-    token has none (punctuation, digits, Latin)."""
-    sentences, text, tokens = [], None, []
+    """(text, [form]) per sentence."""
+    sentences, text, forms = [], None, []
     for line in (CACHE / UD / f"{split}.conllu").read_text(encoding="utf-8").splitlines():
         if line.startswith("# text = "):
             text = line[len("# text = "):].strip()
         elif not line:
-            if text and tokens:
-                sentences.append((text, tokens))
-            text, tokens = None, []
+            if text and forms:
+                sentences.append((text, forms))
+            text, forms = None, []
         elif not line.startswith("#"):
             columns = line.split("\t")
-            if len(columns) > 9 and columns[0].isdigit():
-                translit = next((p[len("Translit="):] for p in columns[9].split("|") if p.startswith("Translit=")), "")
-                tokens.append((columns[1], plain_pinyin(translit) if HANZI.fullmatch(columns[1]) else ""))
+            if len(columns) > 1 and columns[0].isdigit():
+                forms.append(columns[1])
     return sentences
 
 
-TONES = {
-    **dict.fromkeys("āáǎà", "a"), **dict.fromkeys("ēéěè", "e"), **dict.fromkeys("īíǐì", "i"),
-    **dict.fromkeys("ōóǒò", "o"), **dict.fromkeys("ūúǔù", "u"), **dict.fromkeys("ǖǘǚǜü", "v"),
-    "ń": "n", "ň": "n", "ǹ": "n", "ḿ": "m",
-}
+def held_out_filters():
+    """(windows, exact_texts) for UD dev/test and held-out Tatoeba sentences (converted to
+    Simplified) so duplicate sentences under distinct IDs never leak into training."""
+    import opencc
 
-
-def plain_pinyin(text):
-    """Tone-marked pinyin as it is typed: no tones, no apostrophes, ü as v."""
-    letters = "".join(TONES.get(c, c) for c in text.lower())
-    return "".join(c for c in letters if "a" <= c <= "z")
-
-
-def held_out_windows():
+    converter = opencc.OpenCC("t2s")
     windows = set()
+    exact_texts = set()
+
+    def record(text):
+        normalized = converter.convert(text.strip())
+        if not normalized:
+            return
+        exact_texts.add(normalized)
+        for run in HANZI.findall(normalized):
+            for start in range(len(run) - HELD_OUT_WINDOW + 1):
+                windows.add(run[start:start + HELD_OUT_WINDOW])
+
     for split in ("dev", "test"):
         for text, _ in ud_sentences(split):
-            for run in HANZI.findall(text):
-                for start in range(len(run) - HELD_OUT_WINDOW + 1):
-                    windows.add(run[start:start + HELD_OUT_WINDOW])
-    return windows
+            record(text)
+    with bz2.open(CACHE / TATOEBA / "sentences.tsv.bz2", "rt", encoding="utf-8") as lines:
+        for line in lines:
+            sentence_id, _, text = line.rstrip("\n").split("\t", 2)
+            if is_held_out_tatoeba(sentence_id):
+                record(text)
+    return windows, exact_texts
+
+
+def segment_fingerprint(windows, exact_texts):
+    spec = f"{SEGMENT_SCHEMA}:{','.join(LEIPZIG)}:{TATOEBA}:{TATOEBA_WEIGHT}:{HELD_OUT_WINDOW}:{len(windows)}:{len(exact_texts)}"
+    return hashlib.sha256(spec.encode()).hexdigest()[:16]
 
 
 def raw_sentences():
@@ -141,10 +199,11 @@ def raw_sentences():
 
 _converter = None
 _windows = None
+_exact_texts = None
 
 
-def _start_worker(windows):
-    global _converter, _windows
+def _start_worker(windows, exact_texts):
+    global _converter, _windows, _exact_texts
     import jieba
     import opencc
 
@@ -152,6 +211,7 @@ def _start_worker(windows):
     jieba.initialize()
     _converter = opencc.OpenCC("t2s")
     _windows = windows
+    _exact_texts = exact_texts
 
 
 def _segment(batch):
@@ -161,7 +221,9 @@ def _segment(batch):
 
     lines = []
     for weight, text in batch:
-        text = _converter.convert(text)
+        text = _converter.convert(text).strip()
+        if not text or text in _exact_texts:
+            continue
         if any(
             run[start:start + HELD_OUT_WINDOW] in _windows
             for run in HANZI.findall(text)
@@ -183,9 +245,8 @@ def _segment(batch):
     return lines
 
 
-def segment_corpus():
+def segment_corpus(windows, exact_texts, fingerprint):
     """Segments every sentence once and keeps the result in the cache: it takes minutes."""
-    windows = held_out_windows()
     batches, batch = [], []
     for item in raw_sentences():
         batch.append(item)
@@ -195,7 +256,8 @@ def segment_corpus():
     if batch:
         batches.append(batch)
     count = 0
-    with multiprocessing.Pool(initializer=_start_worker, initargs=(windows,)) as pool, SEGMENTED.open("w", encoding="utf-8") as out:
+    with multiprocessing.Pool(initializer=_start_worker, initargs=(windows, exact_texts)) as pool, SEGMENTED.open("w", encoding="utf-8") as out:
+        out.write(f"# config {fingerprint}\n")
         for lines in pool.imap(_segment, batches, chunksize=4):
             count += len(lines)
             for line in lines:
@@ -206,13 +268,16 @@ def segment_corpus():
 def segmented():
     with SEGMENTED.open(encoding="utf-8") as lines:
         for line in lines:
+            if line.startswith("# "):
+                continue
             weight, _, tokens = line.rstrip("\n").partition("\t")
             yield int(weight), tokens.split(" ")
 
 
-def readings(words, counts):
+def readings(words, counts, standalone_counts):
     """word → [(key, share)], the first the commonest. Characters get every reading that the
-    corpus's words use often enough; longer words get the one pypinyin reads them with."""
+    corpus's words use often enough plus standard colloquial IME readings; longer words get
+    the one pypinyin reads them with."""
     from pypinyin import Style, lazy_pinyin
 
     valid = re.compile(r"[a-z]+")
@@ -223,46 +288,76 @@ def readings(words, counts):
         if len(syllables) != len(word) or not all(valid.fullmatch(s) for s in syllables):
             continue
         word_keys[word] = syllables
-        for character, syllable in zip(word, syllables):
-            by_character[character][syllable] += counts[word]
+        # For single characters, count only true standalone tokens (not the CHARACTER_WEIGHT
+        # multi-char boost) so secondary readings from compounds aren't swamped.
+        contribution = counts[word] if len(word) > 1 else standalone_counts[word]
+        if contribution > 0:
+            for character, syllable in zip(word, syllables):
+                by_character[character][syllable] += contribution
     result = {}
     for word, syllables in word_keys.items():
         if len(word) > 1:
             keys = [("".join(syllables), 1.0)]
+        elif word in COLLOQUIAL_READINGS:
+            keys = list(COLLOQUIAL_READINGS[word])
         else:
             seen = by_character[word]
-            total = sum(seen.values())
-            ranked = sorted(seen.items(), key=lambda item: (-item[1], item[0]))
-            keys = [(key, count / total) for key, count in ranked if count / total >= MIN_READING_SHARE]
+            if seen:
+                total = sum(seen.values())
+                ranked = sorted(seen.items(), key=lambda item: (-item[1], item[0]))
+                keys = [(key, count / total) for key, count in ranked if count / total >= MIN_READING_SHARE]
+            else:
+                keys = [(syllables[0], 1.0)]
+            keys = [(k, s) for k, s in keys if len(k) > 1 or k in VALID_SINGLE_LETTER_KEYS]
+            if not keys and (len(syllables[0]) > 1 or syllables[0] in VALID_SINGLE_LETTER_KEYS):
+                keys = [(syllables[0], 1.0)]
         # lüe and nüe as most people type them.
         for key, share in list(keys):
             typed = key.replace("lve", "lue").replace("nve", "nue")
-            if typed != key:
+            if typed != key and not any(existing == typed for existing, _ in keys):
                 keys.append((typed, share))
-        result[word] = keys
+        if keys:
+            result[word] = keys
     return result
 
 
-def build():
+def needs_resegment(fingerprint):
     if "--segment" in sys.argv or not SEGMENTED.exists():
+        return True
+    with SEGMENTED.open(encoding="utf-8") as lines:
+        return lines.readline().strip() != f"# config {fingerprint}"
+
+
+def build():
+    windows, exact_texts = held_out_filters()
+    fingerprint = segment_fingerprint(windows, exact_texts)
+    if needs_resegment(fingerprint):
         print("zh: segmenting")
-        segment_corpus()
+        segment_corpus(windows, exact_texts, fingerprint)
 
     counts = Counter()
+    standalone_counts = Counter()
     for weight, tokens in segmented():
         for token in tokens:
             if token not in "/|":
                 counts[token] += weight
-                if len(token) > 1 and CHARACTER_WEIGHT:
+                if len(token) == 1:
+                    standalone_counts[token] += weight
+                elif CHARACTER_WEIGHT:
                     for character in token:
                         counts[character] += weight * CHARACTER_WEIGHT
+    for character in gb2312_level1_characters():
+        if counts[character] < MIN_CHARACTER_COUNT:
+            counts[character] = MIN_CHARACTER_COUNT
     kept = [
         word for word, count in counts.items()
-        if count >= (MIN_CHARACTER_COUNT if len(word) == 1 else MIN_COUNT) and len(word) <= 8
+        if count >= (MIN_CHARACTER_COUNT if len(word) == 1 else MIN_COUNT)
+        and len(word) <= 8
+        and (len(word) == 1 or is_gb2312(word))
     ]
     kept.sort(key=lambda word: (-counts[word], word))
     kept = kept[:MAX_WORDS]
-    keys_of = readings(kept, counts)
+    keys_of = readings(kept, counts, standalone_counts)
     kept = [word for word in kept if keys_of.get(word)]
     print(f"zh: {len(kept)} words of {len(counts)} seen")
 

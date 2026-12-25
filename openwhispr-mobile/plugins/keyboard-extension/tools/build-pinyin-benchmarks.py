@@ -24,7 +24,7 @@ import bz2
 import hashlib
 import importlib.util
 import random
-import sys
+import re
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
@@ -51,16 +51,25 @@ def row(tokens):
 def ud_rows(split):
     from pypinyin import Style, lazy_pinyin
 
+    valid = re.compile(r"[a-z]+")
     rows = []
-    for _, tokens in lexicon.ud_sentences(split):
-        tokens = [
-            (form, "".join(lazy_pinyin(form, style=Style.NORMAL, errors="ignore")) if lexicon.HANZI.fullmatch(form) else "")
-            for form, _ in tokens
-        ]
-        # A word whose reading the treebank lacks can't be typed; nor can a form with a space.
-        if any(" " in form or (lexicon.HANZI.fullmatch(form) and not reading) for form, reading in tokens):
-            continue
-        if any(reading for _, reading in tokens):
+    for _, forms in lexicon.ud_sentences(split):
+        tokens = []
+        valid_sentence = True
+        for form in forms:
+            if " " in form:
+                valid_sentence = False
+                break
+            if lexicon.HANZI.fullmatch(form):
+                syllables = lazy_pinyin(form, style=Style.NORMAL, errors="ignore")
+                if len(syllables) != len(form) or not all(valid.fullmatch(s) for s in syllables):
+                    valid_sentence = False
+                    break
+                tokens.append((form, "".join(syllables)))
+            else:
+                tokens.append((form, ""))
+        # Skip sentences with a space inside a token or a Hanzi word pypinyin cannot read cleanly.
+        if valid_sentence and any(reading for _, reading in tokens):
             rows.append(tokens)
     return rows
 
@@ -71,6 +80,7 @@ def chat_rows():
     import opencc
     from pypinyin import Style, lazy_pinyin
 
+    valid = re.compile(r"[a-z]+")
     jieba.setLogLevel(60)
     converter = opencc.OpenCC("t2s")
     splits = {"dev": [], "test": []}
@@ -84,19 +94,22 @@ def chat_rows():
             if text in seen or " " in text or "\t" in text:
                 continue
             seen.add(text)
-            tokens, position = [], 0
+            tokens, position, valid_sentence = [], 0, True
             for match in lexicon.HANZI.finditer(text):
                 if match.start() > position:
                     tokens.append((text[position:match.start()], ""))
                 for word in jieba.cut(match.group(), HMM=False):
-                    reading = "".join(lazy_pinyin(word, style=Style.NORMAL, errors="ignore"))
-                    tokens.append((word, reading))
+                    syllables = lazy_pinyin(word, style=Style.NORMAL, errors="ignore")
+                    if len(syllables) != len(word) or not all(valid.fullmatch(s) for s in syllables):
+                        valid_sentence = False
+                        break
+                    tokens.append((word, "".join(syllables)))
+                if not valid_sentence:
+                    break
                 position = match.end()
             if position < len(text):
                 tokens.append((text[position:], ""))
-            if not any(reading for _, reading in tokens) or any(
-                lexicon.HANZI.fullmatch(form) and not reading.isalpha() for form, reading in tokens
-            ):
+            if not valid_sentence or not any(reading for _, reading in tokens):
                 continue
             digest = hashlib.sha1(f"zh-chat:{sentence_id}".encode()).digest()[0]
             splits["dev" if digest % 2 == 0 else "test"].append((int(sentence_id), tokens))

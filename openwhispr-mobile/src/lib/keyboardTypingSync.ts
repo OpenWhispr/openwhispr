@@ -31,6 +31,22 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
   { value: 'other', label: 'Other (no typing help)' },
 ];
 
+/**
+ * Simplified Chinese pinyin requires a native build that bundles `lexicon-zh.bin` and the
+ * pinyin engine (an OTA update can land on an older build that doesn't).
+ */
+export function keyboardChinesePinyinSupported(): boolean {
+  return Platform.OS === 'ios' && AppGroupStorage.supportsKeyboardChinesePinyin;
+}
+
+/** The typing languages to offer in Settings, hiding Simplified Chinese on older native builds. */
+export function offeredKeyboardTypingLanguages(
+  language?: KeyboardTypingLanguage | null,
+): typeof KEYBOARD_TYPING_LANGUAGES {
+  if (keyboardChinesePinyinSupported() || language === 'zh') return KEYBOARD_TYPING_LANGUAGES;
+  return KEYBOARD_TYPING_LANGUAGES.filter(({ value }) => value !== 'zh');
+}
+
 export const KEYBOARD_TYPING_LAYOUTS: { value: KeyboardTypingLayout; label: string }[] = [
   { value: 'qwerty', label: 'QWERTY' },
   { value: 'qwertz', label: 'QWERTZ' },

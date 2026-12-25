@@ -219,11 +219,17 @@ enum PinyinTapsBench {
         func type(with decoder: PinyinDecoder, passPoints: Bool, count: Bool) -> [Character] {
           let session = PinyinSession(lexicon: lexicon, decoder: decoder)
           session.resync(before: clause.previousID == TypingLexicon.sentenceStart ? "" : "，")
+          var committed = ""
           for (index, tap) in taps.enumerated() {
             let started = DispatchTime.now().uptimeNanoseconds
             let context = session.nextLetterContext()
             let letter = model.letter(at: tap, prefix: context.prefix, previousID: context.previousID) ?? intended[index]
-            session.insert(letter, at: passPoints ? tap : nil)
+            if !session.insert(letter, at: passPoints ? tap : nil) {
+              while session.isComposing {
+                committed += session.commitBest() ?? session.commitRaw()
+              }
+              session.insert(letter, at: passPoints ? tap : nil)
+            }
             if count {
               _ = session.candidates()
               times.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)
@@ -232,7 +238,10 @@ enum PinyinTapsBench {
               if letter != intended[index] { dynamicWrong += 1 }
             }
           }
-          return Array(session.candidates().first?.text ?? "")
+          while session.isComposing {
+            committed += session.commitBest() ?? session.commitRaw()
+          }
+          return Array(committed)
         }
         dynamicErrors += PinyinBenchData.distance(type(with: exact, passPoints: false, count: false), gold)
         let typed = type(with: full, passPoints: true, count: true)
@@ -368,7 +377,12 @@ enum PinyinTargetsBench {
             if fixed == code { broken += 1 }
           }
           // The letters before are the ones meant, as in `TargetsBench`.
-          session.insert(code)
+          if !session.insert(code) {
+            while session.isComposing {
+              _ = session.commitBest() ?? session.commitRaw()
+            }
+            session.insert(code)
+          }
         }
       }
     }

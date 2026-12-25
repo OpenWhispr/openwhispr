@@ -73,8 +73,8 @@ struct PinyinCandidate: Equatable {
   /// The lexicon id of its last word, the context for what is typed next; nil when it ends
   /// in letters no reading accounts for.
   let lastID: Int?
-  /// Whether it reads the letters as typed, without a slip.
-  let exact: Bool
+  /// Characters before the cursor to replace when picked (used by swipe homophone alternatives).
+  var replaces: Int = 0
 }
 
 /// What the decoder makes of the letters typed so far.
@@ -84,10 +84,8 @@ struct PinyinDecoding {
   var candidates: [PinyinCandidate] = []
   /// Where the best sentence's words end in the typed letters.
   var boundaries: [Int] = []
-  /// The best sentence's last word starts here, and `lastWordIsComplete` says whether the
-  /// letters after it spell a whole reading.
+  /// The best sentence's last word starts here.
   var lastWordStart = 0
-  var lastWordIsComplete = false
   /// The id of the word before the best sentence's last one (the context for its letters).
   var beforeLastID: Int?
 }
@@ -99,9 +97,6 @@ final class PinyinDecoder {
   let lexicon: TypingLexicon
   var geometry: KeyGeometry
   var parameters = PinyinParameters()
-
-  /// 10^(-q/25) for the lexicon's one-byte log probabilities.
-  private let power: [Double] = (0...255).map { pow(10, -Double($0) / 25) }
 
   init(lexicon: TypingLexicon, geometry: KeyGeometry) {
     self.lexicon = lexicon
@@ -122,7 +117,6 @@ final class PinyinDecoder {
     var id: Int
     var start: Int
     var previous: Int  // Index into the hypotheses at `start`, -1 at the very start.
-    var exact: Bool
   }
 
   /// log10 P(word | previous), as `TypingLexicon.log10Probability` mixes it.
@@ -149,25 +143,25 @@ final class PinyinDecoder {
     var lattice: [[Hypothesis]] = Array(repeating: [], count: count + 1)
     var arriving: [[Hypothesis]] = Array(repeating: [], count: count + 1)
     for start in 0..<count {
-      let sources: [(index: Int, score: Double, id: Int?, exact: Bool)]
+      let sources: [(index: Int, score: Double, id: Int?)]
       if start == 0 {
-        sources = [(-1, 0, previousID, true)]
+        sources = [(-1, 0, previousID)]
       } else {
         lattice[start] = best(of: arriving[start])
         arriving[start] = []
-        sources = lattice[start].enumerated().map { ($0.offset, $0.element.score, $0.element.id >= 0 ? $0.element.id : nil, $0.element.exact) }
+        sources = lattice[start].enumerated().map { ($0.offset, $0.element.score, $0.element.id >= 0 ? $0.element.id : nil) }
       }
       guard !sources.isEmpty else { continue }
       for source in sources {
         for edge in edges[start] {
           let score = source.score + log10Probability(edge.id, after: source.id) - edge.cost - parameters.wordPenalty
           arriving[edge.end].append(Hypothesis(
-            score: score, id: edge.id, start: start, previous: source.index, exact: source.exact && edge.exact
+            score: score, id: edge.id, start: start, previous: source.index
           ))
         }
         // A letter nothing reads stays a letter, so there is always a way through.
         arriving[start + 1].append(Hypothesis(
-          score: source.score - parameters.rawLetter, id: -1, start: start, previous: source.index, exact: false
+          score: source.score - parameters.rawLetter, id: -1, start: start, previous: source.index
         ))
       }
     }
@@ -203,28 +197,25 @@ final class PinyinDecoder {
       if index == 0 {
         decoding.boundaries = words.map(\.end)
         decoding.lastWordStart = words.last?.start ?? 0
-        if let last = words.last, last.id >= 0 {
-          decoding.lastWordIsComplete = lexicon.key(ofID: last.id).count <= last.end - last.start
-        }
         decoding.beforeLastID = words.count > 1 ? (words[words.count - 2].id >= 0 ? words[words.count - 2].id : nil) : previousID
       }
       // Only sentences close to the best are worth a place before the single words.
       if index > 0, hypothesis.score < lattice[count][0].score - 1.5 { break }
       offer(PinyinCandidate(
-        text: text(words), consumed: count, lastID: hypothesis.id >= 0 ? hypothesis.id : nil, exact: hypothesis.exact
+        text: text(words), consumed: count, lastID: hypothesis.id >= 0 ? hypothesis.id : nil
       ))
     }
 
     // Then what the letters start with: the best sentence's own first word, and every word
     // and character read without a slip, longest first.
     if let first = lattice[count].first.map({ _ in path(count, 0) })?.first, first.id >= 0 {
-      offer(PinyinCandidate(text: lexicon.word(first.id), consumed: first.end, lastID: first.id, exact: true))
+      offer(PinyinCandidate(text: lexicon.word(first.id), consumed: first.end, lastID: first.id))
     }
     let starting = edges[0].filter(\.exact).map { edge in
       (edge: edge, score: log10Probability(edge.id, after: previousID) - edge.cost)
     }.sorted { ($0.edge.end, $0.score) > ($1.edge.end, $1.score) }
     for item in starting {
-      offer(PinyinCandidate(text: lexicon.word(item.edge.id), consumed: item.edge.end, lastID: item.edge.id, exact: true))
+      offer(PinyinCandidate(text: lexicon.word(item.edge.id), consumed: item.edge.end, lastID: item.edge.id))
     }
     return decoding
   }
@@ -262,22 +253,25 @@ final class PinyinDecoder {
           exact.append(Edge(end: position, id: id, cost: cost, exact: true))
         }
       }
-      // The end of what is typed: the words these letters begin.
-      guard position == count else { return }
+      // The end of what is typed: the words these letters begin. Skip fuzzy completions on a
+      // single trailing letter (already penalized by firstLetterPenalty + substitution + completion
+      // and otherwise scanning 15k+ depth-1 neighbour entries on the main thread).
+      guard position == count, !(slipped && position - start == 1) else { return }
       let under = lexicon.terminals(of: node).upperBound..<lexicon.words(under: node).upperBound
       guard !under.isEmpty else { return }
       let depth = position - start
       var best: [(id: Int, frequency: Double)] = []
+      best.reserveCapacity(parameters.maxCompletions + 1)
       var lowest = -Double.infinity
       for id in under {
         let frequency = lexicon.log10Frequency(id)
         guard best.count < parameters.maxCompletions || frequency > lowest else { continue }
         best.append((id, frequency))
-        if best.count > parameters.maxCompletions {
+        if best.count >= parameters.maxCompletions {
           best.sort { $0.frequency > $1.frequency }
-          best.removeLast()
+          if best.count > parameters.maxCompletions { best.removeLast() }
+          lowest = best.last?.frequency ?? lowest
         }
-        lowest = best.count == parameters.maxCompletions ? best.map(\.frequency).min() ?? lowest : -Double.infinity
       }
       for item in best {
         let missing = max(1, lexicon.key(ofID: item.id).count - depth)
@@ -316,8 +310,9 @@ final class PinyinDecoder {
           walk(node, position + 1, cost + (doubled ? parameters.extraDoubleLetter : parameters.extraLetter), true)
         }
       }
-      guard !slipped, parameters.allowsSlips, position > start else { return }
-      // A letter missed. Not before the first: that reads as the word before ending early.
+      guard !slipped, parameters.allowsSlips, position > start, position < count else { return }
+      // A letter missed. Not before the first (that reads as the word before ending early) and
+      // not past the end of input (already covered by exact completions of `node`).
       lexicon.forEachChild(of: node) { child, _ in
         walkExactly(child, position, cost + parameters.missedLetter)
       }
@@ -339,10 +334,10 @@ final class PinyinDecoder {
     guard !fuzzy.isEmpty else { return exact }
     // A slip into a word that the letters also read exactly is no slip.
     var known = Set<Int>()
-    for edge in exact { known.insert(edge.id << 8 | edge.end) }
+    for edge in exact { known.insert(edge.id << 20 | edge.end) }
     var kept: [Int: Edge] = [:]
     for edge in fuzzy {
-      let key = edge.id << 8 | edge.end
+      let key = edge.id << 20 | edge.end
       guard !known.contains(key) else { continue }
       if let other = kept[key], other.cost <= edge.cost { continue }
       kept[key] = edge
@@ -356,12 +351,14 @@ final class PinyinDecoder {
   /// near the border between the two keys costs less and one in the middle of its own more.
   private func substitutionCost(_ typed: UInt16, _ meant: UInt16, at index: Int, _ points: [CGPoint?]) -> Double {
     let base = parameters.adjacentSubstitution
-    guard parameters.spatialWeight > 0, index < points.count, let point = points[index],
+    guard parameters.spatialWeight > 0, geometry.pitch > 0, geometry.rowPitch > 0,
+      index < points.count, let point = points[index],
       let own = geometry.centre(typed), let other = geometry.centre(meant)
     else { return base }
     let sigma = parameters.spatialSigma * Double(geometry.pitch)
+    let yScale = Double(geometry.pitch / geometry.rowPitch)
     func squared(_ centre: CGPoint) -> Double {
-      let dx = Double(point.x - centre.x), dy = Double(point.y - centre.y)
+      let dx = Double(point.x - centre.x), dy = Double(point.y - centre.y) * yScale
       return dx * dx + dy * dy
     }
     // log10 of how much likelier the tap is for its own key than for the other, against

@@ -15,10 +15,12 @@ enum TypingLanguage: String, CaseIterable {
       return nil
     }
     guard let language = TypingLanguage(rawValue: String(subtag)) else { return nil }
-    // The Chinese word list is Simplified only: Traditional scripts and regions keep English.
+    // The Chinese word list is Simplified only: Traditional scripts and regions keep English,
+    // while explicit Simplified locales in those regions (e.g. zh-Hans-HK) still get Chinese.
     if language == .chinese {
       let tags = identifier.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).dropFirst()
-      if tags.contains(where: { ["hant", "tw", "hk", "mo"].contains($0) }) { return nil }
+      if tags.contains("hant") { return nil }
+      if !tags.contains("hans"), tags.contains(where: { ["tw", "hk", "mo"].contains($0) }) { return nil }
     }
     return language
   }

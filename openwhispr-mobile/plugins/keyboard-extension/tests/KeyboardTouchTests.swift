@@ -247,6 +247,7 @@ private final class TestTextProxy: NSObject, UITextDocumentProxy {
   }
   func deleteBackward() {
     deletes += 1
+    if !markedText.isEmpty { markedText.removeLast() }
     guard tracksText, var before = documentContextBeforeInput, !before.isEmpty else { return }
     before.removeLast()
     documentContextBeforeInput = before

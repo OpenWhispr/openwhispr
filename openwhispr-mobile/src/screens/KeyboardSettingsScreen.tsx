@@ -24,7 +24,6 @@ import {
   keyboardDirectPauseAudioSupported,
 } from '@/lib/keyboardDirectSetting';
 import {
-  KEYBOARD_TYPING_LANGUAGES,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
   keyboardLeftHandedMode,
@@ -32,6 +31,7 @@ import {
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
+  offeredKeyboardTypingLanguages,
   offeredKeyboardTypingLayouts,
   reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
@@ -274,35 +274,37 @@ export default function KeyboardSettingsScreen() {
             icon="character.bubble"
             mdIcon="Languages"
             title="Typing language"
-            subtitle="Suggestions and autocorrect work in English, German, Spanish and French"
+            subtitle="Suggestions and autocorrect work in English, German, Spanish and French; pinyin in Simplified Chinese"
             rightElement={
               <TypingPicker
                 label="Typing language"
-                options={KEYBOARD_TYPING_LANGUAGES}
+                options={offeredKeyboardTypingLanguages(keyboardTypingLanguage(config))}
                 value={keyboardTypingLanguage(config)}
                 onChange={setKeyboardTypingLanguage}
               />
             }
             showChevron={false}
           />
-          <SettingsRow
-            iconStyle="line"
-            icon="keyboard"
-            mdIcon="Keyboard"
-            title="Layout"
-            rightElement={
-              <TypingPicker
-                label="Layout"
-                options={offeredKeyboardTypingLayouts(
-                  keyboardTypingLanguage(config),
-                  keyboardTypingLayout(config),
-                )}
-                value={keyboardTypingLayout(config)}
-                onChange={setKeyboardTypingLayout}
-              />
-            }
-            showChevron={false}
-          />
+          {keyboardTypingLanguage(config) !== 'zh' ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="keyboard"
+              mdIcon="Keyboard"
+              title="Layout"
+              rightElement={
+                <TypingPicker
+                  label="Layout"
+                  options={offeredKeyboardTypingLayouts(
+                    keyboardTypingLanguage(config),
+                    keyboardTypingLayout(config),
+                  )}
+                  value={keyboardTypingLayout(config)}
+                  onChange={setKeyboardTypingLayout}
+                />
+              }
+              showChevron={false}
+            />
+          ) : null}
           <SettingsRow
             iconStyle="line"
             icon="hand.tap"

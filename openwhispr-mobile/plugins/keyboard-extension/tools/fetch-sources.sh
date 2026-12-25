@@ -64,7 +64,7 @@ fetch wikipedia-corrector-es "https://es.wikipedia.org/wiki/Wikipedia:Corrector_
 fetch wikipedia-fautes-fr "https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Liste_de_fautes_d%27orthographe_courantes?action=raw" list.txt
 # Emoji (Unicode License v3)
 C=https://raw.githubusercontent.com/unicode-org/cldr/main/common
-for l in en de es fr zh; do
+for l in en de es fr; do
   fetch cldr "$C/annotations/$l.xml" "annotations-$l.xml"
   fetch cldr "$C/annotationsDerived/$l.xml" "annotationsDerived-$l.xml"
 done

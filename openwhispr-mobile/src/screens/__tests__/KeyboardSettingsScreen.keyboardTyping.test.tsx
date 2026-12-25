@@ -7,6 +7,7 @@ const mockAppGroup: Record<string, string> = {};
 const mockUpdateConfig = jest.fn(async (_updates: Partial<UserConfig>) => {});
 let mockConfig: UserConfig | null = null;
 let mockSupportsLeftHanded = true;
+let mockSupportsChinesePinyin = true;
 
 let mockFocusCallback: (() => void) | null = null;
 jest.mock('expo-router', () => ({
@@ -42,6 +43,9 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     get supportsKeyboardLeftHandedMode() {
       return mockSupportsLeftHanded;
     },
+    get supportsKeyboardChinesePinyin() {
+      return mockSupportsChinesePinyin;
+    },
     getItem: (key: string) => mockAppGroup[key] ?? null,
     setItem: (key: string, value: string) => {
       mockAppGroup[key] = value;
@@ -63,6 +67,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     Platform.OS = 'ios';
     mockConfig = null;
     mockSupportsLeftHanded = true;
+    mockSupportsChinesePinyin = true;
     mockFocusCallback = null;
     mockUpdateConfig.mockClear();
     for (const key of Object.keys(mockAppGroup)) delete mockAppGroup[key];
@@ -238,6 +243,20 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     render(<KeyboardSettingsScreen />);
     expect(screen.queryByText('Left-handed mode')).toBeNull();
     expect(screen.getByText('Word suggestions')).toBeTruthy();
+  });
+
+  it('hides Simplified Chinese on native builds without support', () => {
+    mockSupportsChinesePinyin = false;
+    render(<KeyboardSettingsScreen />);
+    expect(screen.queryByTestId('menu-zh')).toBeNull();
+    expect(screen.getByTestId('menu-en')).toBeTruthy();
+  });
+
+  it('hides the layout picker when Simplified Chinese is selected', () => {
+    mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage: 'zh' };
+    render(<KeyboardSettingsScreen />);
+    expect(screen.getByLabelText('Typing language: 简体拼音')).toBeTruthy();
+    expect(screen.queryByText('Layout')).toBeNull();
   });
 
   it('is not offered off iOS', () => {

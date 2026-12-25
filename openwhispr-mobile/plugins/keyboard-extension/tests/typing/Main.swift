@@ -25,7 +25,7 @@ enum TypingMain {
   static func main() {
     let arguments = Array(CommandLine.arguments.dropFirst())
     guard arguments.count >= 2 else {
-      print("usage: keyboard-typing <plugin dir> <test|autocorrect|tap-sentences|swipe|swipe-sentences|swipe-real|targets> …")
+      print("usage: keyboard-typing <plugin dir> <test|autocorrect|tap-sentences|swipe|swipe-sentences|swipe-real|targets|pinyin|pinyin-typos|pinyin-taps|pinyin-swipe|pinyin-swipe-sentences|pinyin-targets|pinyin-try> …")
       exit(2)
     }
     let plugin = URL(fileURLWithPath: arguments[0])
@@ -43,7 +43,7 @@ enum TypingMain {
     }
 
     func environment(layoutAt index: Int?) -> BenchEnvironment {
-      guard let language = positional.first.flatMap(TypingLanguage.init(rawValue:)) else {
+      guard let language = positional.first.flatMap(TypingLanguage.init(rawValue:)), !language.composesReadings else {
         fatalError("Expected a language: en, de, es or fr")
       }
       let layout = index.flatMap { positional.indices.contains($0) ? KeyLayoutKind(rawValue: positional[$0]) : nil }

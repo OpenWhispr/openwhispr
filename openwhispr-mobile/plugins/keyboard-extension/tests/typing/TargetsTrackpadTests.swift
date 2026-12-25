@@ -5,8 +5,9 @@ extension TypingTests {
   static func runHitTargetTests(plugin: URL) {
     let prefixes = ["", "q", "t", "th", "s", "sc", "a", "e", "i", "l", "n", "ñ", "qu", "un", "be", "wh", "ge", "ei", "zu", "x", "xqzj"]
       .map { TypingLexicon.key(of: $0) }
-    for language in TypingLanguage.alphabetic {
-      for layout in KeyLayoutKind.allCases {
+    for language in TypingLanguage.allCases {
+      let layouts: [KeyLayoutKind] = language.composesReadings ? [.qwerty] : KeyLayoutKind.allCases
+      for layout in layouts {
         let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
         let lexicon = environment.lexicon()
         let geometry = environment.geometry()
@@ -58,7 +59,14 @@ extension TypingTests {
         let corner: UInt16 = layout == .azerty ? 0x61 : 0x71
         let towardI = CGPoint(x: (u.x + i.x) / 2 + 2, y: u.y)
         check("\(name): fixed targets type the nearer key", model.fixedLetter(at: towardI) == 0x69)
-        check("\(name): after q the boundary leans toward u", model.letter(at: towardI, prefix: [0x71], previousID: nil) == 0x75)
+        if !language.composesReadings {
+          check("\(name): after q the boundary leans toward u", model.letter(at: towardI, prefix: [0x71], previousID: nil) == 0x75)
+        } else if let n = geometry.centresByCode[0x6E], let m = geometry.centresByCode[0x6D] {
+          // In pinyin, "zhon" almost always continues with "g" and "ni" has no "m" continuation,
+          // while "zhong" ends a word and "n" / "m" both start words.
+          let towardM = CGPoint(x: (n.x + m.x) / 2 + 2, y: n.y)
+          check("\(name): after zho the boundary leans toward n", model.letter(at: towardM, prefix: TypingLexicon.key(of: "zho"), previousID: nil) == 0x6E)
+        }
         check("\(name): no word context gives the fixed target", model.letter(at: towardI, prefix: nil, previousID: nil) == 0x69)
         check(
           "\(name): an unknown prefix gives the fixed target",
