@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { useBubbleResult } from '@/android/bubbleResult';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useScrollToTop } from '@react-navigation/native';
+import { useIsFocused, useScrollToTop } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -32,6 +32,7 @@ import {
   processAndroidAudio,
   type AndroidJob,
 } from '@/android/pipeline';
+import { useAppReviewPrompt } from '@/android/hooks/useAppReviewPrompt';
 import { useFileUpload } from '@/android/hooks/useFileUpload';
 import { useNotesStore } from '@/android/store/useNotesStore';
 import { defaultFolderFor } from '@/android/notes/library';
@@ -117,7 +118,8 @@ export default function AndroidHome() {
   const user = useAuthStore((s) => s.user);
   const usage = useUsageStore((s) => s.usage);
   const planT = usePlanT();
-  const { register } = useSuperwallGate();
+  const { register, state: paywall } = useSuperwallGate();
+  const focused = useIsFocused();
   const action = useRef(false);
   const scroll = useRef<ScrollView>(null);
   useScrollToTop(scroll);
@@ -409,6 +411,10 @@ export default function AndroidHome() {
   const statsRetry = accountStats && (status === 'offline' || status === 'blocked');
 
   const busy = trying || recorderOpen || working || notch !== null;
+  const skipReviewThisVisit = useAppReviewPrompt({
+    busy: !focused || archiveOpen,
+    interrupted: busy || rescued || paywall.status === 'presented',
+  });
   // The upload ring ticks while the file goes up; nothing else needs a clock.
   const uploadingNow = notch?.flow === 'upload' && !notch.doneText && stage !== 'cleaning';
   useEffect(() => {
@@ -548,9 +554,11 @@ export default function AndroidHome() {
             <BubbleCard
               busy={busy}
               onDictate={() => {
+                skipReviewThisVisit();
                 void openTryIt();
               }}
               onUpload={() => {
+                skipReviewThisVisit();
                 void upload();
               }}
             />

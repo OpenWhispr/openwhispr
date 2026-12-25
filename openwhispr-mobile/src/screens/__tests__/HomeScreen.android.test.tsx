@@ -19,8 +19,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router, useFocusEffect } from 'expo-router';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: jest.fn() }));
+let mockFocused = true;
 jest.mock('@react-navigation/native', () => ({
-  useIsFocused: () => true,
+  useIsFocused: () => mockFocused,
   useScrollToTop: () => undefined,
 }));
 const mockStatus = {
@@ -140,7 +141,16 @@ jest.mock('@/store/useConfigStore', () => ({
     select({ config: { insightsSyncEnabled: mockSync, androidHistoryDays: 30 } }),
 }));
 jest.mock('@/android/store/useConfigStore', () => jest.requireMock('@/store/useConfigStore'));
-jest.mock('@/android/bubbleResult', () => ({ useBubbleResult: () => ({}) }));
+let mockBubbleResult: { text?: string; error?: string } = {};
+jest.mock('@/android/bubbleResult', () => ({ useBubbleResult: () => mockBubbleResult }));
+const mockSkipReviewThisVisit = jest.fn();
+const mockUseAppReviewPrompt = jest.fn(
+  (_input: { busy: boolean; interrupted: boolean }) => mockSkipReviewThisVisit,
+);
+jest.mock('@/android/hooks/useAppReviewPrompt', () => ({
+  useAppReviewPrompt: (input: { busy: boolean; interrupted: boolean }) =>
+    mockUseAppReviewPrompt(input),
+}));
 jest.mock('@/android/Practice', () => ({ Practice: () => null }));
 jest.mock('@/android/pipeline', () => ({
   applyHistoryRetention: jest.fn(async () => {}),
@@ -231,8 +241,9 @@ jest.mock('@/lib/transcriptAudio', () => ({
   retainTranscriptAudio: jest.fn(async () => 'file://docs/upload.wav'),
   deleteManagedTranscriptAudio: jest.fn(async () => undefined),
 }));
+let mockPaywallStatus = 'idle';
 jest.mock('@/hooks/useSuperwallGate', () => ({
-  useSuperwallGate: () => ({ register: mockRegister }),
+  useSuperwallGate: () => ({ register: mockRegister, state: { status: mockPaywallStatus } }),
 }));
 jest.mock('@/android/shared/hooks/useSuperwallGate', () =>
   jest.requireMock('@/hooks/useSuperwallGate'),
@@ -374,6 +385,40 @@ beforeEach(() => {
     },
     status: 'idle',
   };
+});
+
+describe('rating prompt', () => {
+  afterEach(() => {
+    mockFocused = true;
+    mockBubbleResult = {};
+    mockPaywallStatus = 'idle';
+  });
+
+  it('may ask on a quiet Home, and waits while another screen is open', () => {
+    render(<AndroidHome />).unmount();
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: false });
+    mockFocused = false;
+    render(<AndroidHome />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: true, interrupted: false });
+  });
+
+  it("is ruled out by a paywall and by text the bubble couldn't type", () => {
+    mockPaywallStatus = 'presented';
+    render(<AndroidHome />).unmount();
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+    mockPaywallStatus = 'idle';
+    mockBubbleResult = { text: 'Kept words' };
+    render(<AndroidHome />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+  });
+
+  it('is ruled out from the tap on Upload, before the file picker opens', async () => {
+    mockPickFile.mockImplementationOnce(() => new Promise(() => undefined));
+    render(<AndroidHome />);
+    await act(async () => fireEvent.press(screen.getByText('uploadAudio')));
+    expect(mockSkipReviewThisVisit).toHaveBeenCalledTimes(1);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+  });
 });
 
 it('aborts an initial upload when Home loses focus, without saving a late result', async () => {
