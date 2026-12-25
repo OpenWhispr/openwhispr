@@ -97,8 +97,68 @@ function startChunkedServer(chunks, statusCode = 200) {
   });
 }
 
-function startServer(handler) {
-  const server = http.createServer(handler);
+function startMidBodyDropServer(partialBody, dropSocket) {
+  const timers = new Set();
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.socket?.setNoDelay(true);
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
+      res.flushHeaders();
+      let timer = null;
+      const clearTimer = () => {
+        if (!timer) return;
+        clearTimeout(timer);
+        timers.delete(timer);
+        timer = null;
+      };
+      res.on("close", clearTimer);
+      res.write(partialBody, () => {
+        if (res.destroyed || res.writableEnded) return;
+        timer = setTimeout(() => {
+          timers.delete(timer);
+          timer = null;
+          dropSocket(res.socket);
+        }, 10);
+        timer.unref();
+        timers.add(timer);
+      });
+    });
+  });
+
+  const clearAllTimers = () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  };
+  server.on("close", clearAllTimers);
+
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve({
+        port: server.address().port,
+        close: async () => {
+          clearAllTimers();
+          server.closeAllConnections();
+          await new Promise((done) => server.close(done));
+        },
+      });
+    });
+  });
+}
+
+function startHeldMidBodyServer(partialBody) {
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.socket?.setNoDelay(true);
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
+      res.flushHeaders();
+      res.write(partialBody);
+    });
+  });
+
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -112,6 +172,23 @@ function startServer(handler) {
       });
     });
   });
+}
+
+function observeClientResponse(t) {
+  let resolveResponse;
+  const responseReceived = new Promise((resolve) => {
+    resolveResponse = resolve;
+  });
+  const originalRequest = http.request;
+  http.request = function wrappedRequest(...args) {
+    const req = originalRequest.apply(this, args);
+    req.once("response", () => resolveResponse());
+    return req;
+  };
+  t.after(() => {
+    http.request = originalRequest;
+  });
+  return responseReceived;
 }
 
 function createManager(port) {
@@ -207,23 +284,64 @@ test("inference keeps split UTF-8 intact in non-200 error bodies", async (t) => 
   );
 });
 
-test("_requestJson resolves null on mid-body socket reset", async (t) => {
-  const { port, close } = await startServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
-      res.flushHeaders();
-      res.write('{"partial":');
-      setTimeout(() => res.socket?.resetAndDestroy(), 10);
-    });
-  });
+test("inference preserves typed CONTEXT_TOO_LARGE errors with split UTF-8 in 400 body", async (t) => {
+  const payload = Buffer.from(
+    JSON.stringify({
+      error: {
+        code: 400,
+        message: "request (20514 tokens) exceeds the available context size (16384 tokens) — 日本語",
+        type: "exceed_context_size_error",
+        n_prompt_tokens: 20514,
+        n_ctx: 16384,
+      },
+    }),
+    "utf8"
+  );
+  const { port, close } = await startChunkedServer(splitInsideChar(payload, "日", [1]), 400);
   t.after(close);
 
   const manager = createManager(port);
   t.after(() => manager.clearIdleTimer());
 
-  assert.equal(await manager._requestJson("/props"), null);
+  await assert.rejects(
+    () => manager.inference([{ role: "user", content: "hi" }], {}),
+    (err) => {
+      assert.equal(err.code, "CONTEXT_TOO_LARGE");
+      assert.equal(err.neededTokens, 20514);
+      assert.equal(err.maxContextTokens, 16384);
+      return true;
+    }
+  );
 });
+
+for (const [label, dropSocket] of [
+  ["clean mid-body EOF (TCP FIN)", (socket) => socket?.destroy()],
+  ["mid-body socket reset (TCP RST)", (socket) => socket?.resetAndDestroy()],
+]) {
+  test(`_requestJson resolves null on ${label}`, async (t) => {
+    const { port, close } = await startMidBodyDropServer('{"partial":', dropSocket);
+    t.after(close);
+
+    const manager = createManager(port);
+    t.after(() => manager.clearIdleTimer());
+
+    assert.equal(await manager._requestJson("/props"), null);
+  });
+
+  test(`inference rejects and clears activeRequest on ${label}`, async (t) => {
+    const { port, close } = await startMidBodyDropServer('{"choices":[', dropSocket);
+    t.after(close);
+
+    const manager = createManager(port);
+    t.after(() => manager.clearIdleTimer());
+
+    await assert.rejects(
+      () => manager.inference([{ role: "user", content: "hi" }], {}),
+      /llama-server request failed:/
+    );
+    assert.equal(manager.activeRequest, null);
+  });
+}
 
 test("_requestJson resolves null on premature res close without end or error", async (t) => {
   withMockedHttpRequest(t, (_options, cb) => {
@@ -270,26 +388,39 @@ test("_requestJson preserves timeout sentinel when destroy emits res error/close
   assert.equal(await manager._requestJson("/slots", null, 50, sentinel), sentinel);
 });
 
-test("inference rejects and clears activeRequest on mid-body socket reset", async (t) => {
-  const { port, close } = await startServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
-      res.flushHeaders();
-      res.write('{"choices":[');
-      setTimeout(() => res.socket?.resetAndDestroy(), 10);
-    });
-  });
+test("_requestJson aborts cleanly mid-body and clears prewarmRequest", async (t) => {
+  const { port, close } = await startHeldMidBodyServer('{"choices":[');
   t.after(close);
+  const responseReceived = observeClientResponse(t);
 
   const manager = createManager(port);
+  manager.modelPath = "/models/test.gguf";
   t.after(() => manager.clearIdleTimer());
 
-  await assert.rejects(
-    () => manager.inference([{ role: "user", content: "hi" }], {}),
-    /llama-server request failed:/
-  );
-  assert.equal(manager.activeRequest, null);
+  const controller = new AbortController();
+  const pending = manager.prewarmPrompt("system prompt", controller.signal);
+  await responseReceived;
+  controller.abort();
+
+  assert.equal(await pending, false);
+  assert.equal(manager.prewarmRequest, null);
+});
+
+test("cancelPrewarmPrompt mid-body settles cleanly without hanging", async (t) => {
+  const { port, close } = await startHeldMidBodyServer('{"choices":[');
+  t.after(close);
+  const responseReceived = observeClientResponse(t);
+
+  const manager = createManager(port);
+  manager.modelPath = "/models/test.gguf";
+  t.after(() => manager.clearIdleTimer());
+
+  const pending = manager.prewarmPrompt("system prompt");
+  await responseReceived;
+  manager.cancelPrewarmPrompt();
+
+  assert.equal(await pending, false);
+  assert.equal(manager.prewarmRequest, null);
 });
 
 test("inference rejects and clears activeRequest on premature res close without end or error", async (t) => {
@@ -318,28 +449,47 @@ test("inference rejects and clears activeRequest on premature res close without 
   assert.equal(manager.activeRequest, null);
 });
 
+test("inference preserves timeout error when destroy emits res error/close synchronously", async (t) => {
+  withMockedHttpRequest(t, (_options, cb) => {
+    let res;
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = () => {
+      res.emit("error", new Error("aborted"));
+      res.emit("close");
+    };
+    req.end = () => {
+      res = new EventEmitter();
+      res.statusCode = 200;
+      res.complete = false;
+      cb(res);
+      res.emit("data", Buffer.from('{"choices":['));
+      queueMicrotask(() => req.emit("timeout"));
+    };
+    return req;
+  });
+
+  const manager = createManager(8221);
+  t.after(() => manager.clearIdleTimer());
+
+  await assert.rejects(
+    () => manager.inference([{ role: "user", content: "hi" }], {}),
+    /^Error: llama-server request timed out$/
+  );
+  assert.equal(manager.activeRequest, null);
+});
+
 test("cancelInference mid-body rejects cleanly without hanging", async (t) => {
-  let headersSentResolve;
-  const headersSent = new Promise((resolve) => {
-    headersSentResolve = resolve;
-  });
-  const { port, close } = await startServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
-      res.flushHeaders();
-      res.write('{"choices":[');
-      headersSentResolve();
-    });
-  });
+  const { port, close } = await startHeldMidBodyServer('{"choices":[');
   t.after(close);
+  const responseReceived = observeClientResponse(t);
 
   const manager = createManager(port);
   t.after(() => manager.clearIdleTimer());
 
   const pending = manager.inference([{ role: "user", content: "hi" }], {});
-  await headersSent;
-  setTimeout(() => manager.cancelInference(), 10);
+  await responseReceived;
+  manager.cancelInference();
 
   await assert.rejects(() => pending, /llama-server request failed:/);
   assert.equal(manager.activeRequest, null);

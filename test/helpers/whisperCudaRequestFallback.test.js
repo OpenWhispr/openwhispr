@@ -1036,75 +1036,96 @@ test("a proven CUDA crash passes its proof to the Vulkan start that follows", as
   assert.equal(startOptions[0].cascadeProven, true);
 });
 
-test("rejects with isConnectionError on mid-body socket reset after 200 headers on CPU server", async (t) => {
-  const { server, port } = await startServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
-      res.flushHeaders();
-      res.write('{"text":"par');
-      setTimeout(() => res.socket?.resetAndDestroy(), 10);
-    });
-  });
-  t.after(() => {
-    server.closeAllConnections();
-    return new Promise((resolve) => server.close(resolve));
-  });
-
-  const manager = createManager(port, { useCuda: false });
-  await assert.rejects(
-    () => manager.transcribe(Buffer.from("audio")),
-    (err) => {
-      assert.equal(err.isConnectionError, true);
-      assert.match(err.message, /^whisper-server request failed:/);
-      return true;
-    }
-  );
-});
-
-test("falls back to CPU when a CUDA server resets the socket mid-response body", async (t) => {
-  let manager;
-  let requestCount = 0;
-
-  const { server, port } = await startServer((req, res) => {
-    requestCount += 1;
-    req.resume();
-    req.on("end", () => {
-      if (requestCount === 1) {
+for (const [label, dropSocket] of [
+  ["clean mid-body EOF (TCP FIN)", (socket) => socket?.destroy()],
+  ["mid-body socket reset (TCP RST)", (socket) => socket?.resetAndDestroy()],
+]) {
+  test(`rejects with isConnectionError on ${label} after 200 headers on CPU server`, async (t) => {
+    const timers = new Set();
+    const { server, port } = await startServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.socket?.setNoDelay(true);
         res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
         res.flushHeaders();
-        res.write('{"text":"par');
-        setTimeout(() => {
-          manager.process = null;
-          res.socket?.resetAndDestroy();
-        }, 10);
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ text: "recovered" }));
+        res.write('{"text":"par', () => {
+          const timer = setTimeout(() => {
+            timers.delete(timer);
+            dropSocket(res.socket);
+          }, 10);
+          timer.unref();
+          timers.add(timer);
+        });
+      });
     });
-  });
-  t.after(() => {
-    server.closeAllConnections();
-    return new Promise((resolve) => server.close(resolve));
+    t.after(() => {
+      for (const timer of timers) clearTimeout(timer);
+      server.closeAllConnections();
+      return new Promise((resolve) => server.close(resolve));
+    });
+
+    const manager = createManager(port, { useCuda: false });
+    await assert.rejects(
+      () => manager.transcribe(Buffer.from("audio")),
+      (err) => {
+        assert.equal(err.isConnectionError, true);
+        assert.match(err.message, /^whisper-server request failed:/);
+        return true;
+      }
+    );
   });
 
-  manager = createManager(port, { useCuda: true });
-  manager.start = async () => {
-    manager.useCuda = false;
-    manager.ready = true;
-  };
+  test(`falls back to CPU when a CUDA server hits ${label} mid-response body`, async (t) => {
+    let manager;
+    let requestCount = 0;
+    const timers = new Set();
 
-  let fallbackEvents = 0;
-  manager.on("cuda-fallback", () => {
-    fallbackEvents += 1;
+    const { server, port } = await startServer((req, res) => {
+      requestCount += 1;
+      req.resume();
+      req.on("end", () => {
+        if (requestCount === 1) {
+          res.socket?.setNoDelay(true);
+          res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
+          res.flushHeaders();
+          res.write('{"text":"par', () => {
+            const timer = setTimeout(() => {
+              timers.delete(timer);
+              manager.process = null;
+              dropSocket(res.socket);
+            }, 10);
+            timer.unref();
+            timers.add(timer);
+          });
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ text: "recovered" }));
+      });
+    });
+    t.after(() => {
+      for (const timer of timers) clearTimeout(timer);
+      server.closeAllConnections();
+      return new Promise((resolve) => server.close(resolve));
+    });
+
+    manager = createManager(port, { useCuda: true });
+    manager.start = async () => {
+      manager.useCuda = false;
+      manager.ready = true;
+    };
+
+    let fallbackEvents = 0;
+    manager.on("cuda-fallback", () => {
+      fallbackEvents += 1;
+    });
+
+    const result = await manager.transcribe(Buffer.from("audio"));
+    assert.equal(result.text, "recovered");
+    assert.equal(requestCount, 2);
+    assert.equal(fallbackEvents, 1);
   });
-
-  const result = await manager.transcribe(Buffer.from("audio"));
-  assert.equal(result.text, "recovered");
-  assert.equal(requestCount, 2);
-  assert.equal(fallbackEvents, 1);
-});
+}
 
 test("rejects with isConnectionError on premature res close without end or error and removes abort listener", async (t) => {
   const { EventEmitter } = require("node:events");
@@ -1149,19 +1170,28 @@ test("rejects with isConnectionError on premature res close without end or error
   assert.equal(removedCount, 1);
 });
 
-test("aborts cleanly after 200 headers arrive without triggering CPU fallback", async (t) => {
+test("aborts cleanly after 200 headers arrive on the client without triggering CPU fallback", async (t) => {
   let manager;
   const controller = new AbortController();
-  const headersSent = createDeferred();
+  const responseReceived = createDeferred();
+  const originalRequest = http.request;
+  http.request = function wrappedRequest(...args) {
+    const req = originalRequest.apply(this, args);
+    req.once("response", () => responseReceived.resolve());
+    return req;
+  };
+  t.after(() => {
+    http.request = originalRequest;
+  });
 
   const { server, port } = await startServer((req, res) => {
     req.resume();
     req.on("end", () => {
       manager.process = null;
+      res.socket?.setNoDelay(true);
       res.writeHead(200, { "Content-Type": "application/json", "Content-Length": 200 });
       res.flushHeaders();
       res.write('{"text":"par');
-      headersSent.resolve();
     });
   });
   t.after(() => {
@@ -1179,9 +1209,55 @@ test("aborts cleanly after 200 headers arrive without triggering CPU fallback", 
     () => manager.transcribe(Buffer.from("audio"), { signal: controller.signal }),
     (err) => err.name === "AbortError"
   );
-  await headersSent.promise;
+  await responseReceived.promise;
   controller.abort();
   await pending;
 
+  assert.equal(startCalled, false);
+});
+
+test("preserves timeout error mid-body when destroy synchronously emits res error and close", async (t) => {
+  const { EventEmitter } = require("node:events");
+  let manager;
+  const originalRequest = http.request;
+  http.request = (_options, cb) => {
+    let res;
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = () => {
+      res.emit("error", new Error("aborted"));
+      res.emit("close");
+    };
+    req.end = () => {
+      res = new EventEmitter();
+      res.statusCode = 200;
+      res.complete = false;
+      cb(res);
+      res.emit("data", Buffer.from('{"text":"par'));
+      queueMicrotask(() => {
+        manager.process = null;
+        req.emit("timeout");
+      });
+    };
+    return req;
+  };
+  t.after(() => {
+    http.request = originalRequest;
+  });
+
+  manager = createManager(8178, { useCuda: true });
+  let startCalled = false;
+  manager.start = async () => {
+    startCalled = true;
+  };
+
+  await assert.rejects(
+    () => manager.transcribe(Buffer.from("audio")),
+    (err) => {
+      assert.equal(err.message, "whisper-server request timed out");
+      assert.equal(err.isConnectionError, undefined);
+      return true;
+    }
+  );
   assert.equal(startCalled, false);
 });

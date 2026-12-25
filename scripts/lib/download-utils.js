@@ -46,25 +46,38 @@ function fetchJsonResponse(url, redirectCount = 0) {
       timeout: REQUEST_TIMEOUT,
     };
 
+    let settled = false;
+    let redirected = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(value);
+    };
+
     https
       .get(url, options, (res) => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+          redirected = true;
+          res.on("error", () => {});
           discardBody(res);
           const location = res.headers.location;
           if (!location) {
-            reject(new Error("Redirect without location header"));
+            finish(new Error("Redirect without location header"));
             return;
           }
           const redirectUrl = location.startsWith("/") ? new URL(location, url).href : location;
-          fetchJsonResponse(redirectUrl, redirectCount + 1)
-            .then(resolve)
-            .catch(reject);
+          fetchJsonResponse(redirectUrl, redirectCount + 1).then(
+            (value) => finish(null, value),
+            (err) => finish(err)
+          );
           return;
         }
 
         if (res.statusCode !== 200) {
+          res.on("error", () => {});
           discardBody(res);
-          reject(new Error(`HTTP ${res.statusCode}`));
+          finish(new Error(`HTTP ${res.statusCode}`));
           return;
         }
 
@@ -73,17 +86,24 @@ function fetchJsonResponse(url, redirectCount = 0) {
           chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
         );
         res.on("end", () => {
+          if (settled) return;
           const data = Buffer.concat(chunks).toString("utf8");
           try {
-            resolve({ json: JSON.parse(data), headers: res.headers });
+            finish(null, { json: JSON.parse(data), headers: res.headers });
           } catch (e) {
-            reject(new Error(`Failed to parse JSON: ${e.message}`));
+            finish(new Error(`Failed to parse JSON: ${e.message}`));
           }
         });
-        res.on("error", reject);
+        res.on("error", (err) => finish(err));
+        res.on("close", () => {
+          if (!res.complete) finish(new Error("Response closed prematurely"));
+        });
       })
-      .on("error", reject)
+      .on("error", (err) => {
+        if (!redirected) finish(err);
+      })
       .on("timeout", function onTimeout() {
+        if (redirected) return;
         // Destroying rejects through the "error" handler and frees the stalled socket.
         this.destroy(new Error("Request timeout"));
       });

@@ -1509,6 +1509,9 @@ function parseJsonBody(req) {
       }
     });
     req.on("error", (err) => finish(err));
+    req.on("close", () => {
+      if (!settled && !req.complete) finish(new Error("Request aborted"));
+    });
   });
 }
 

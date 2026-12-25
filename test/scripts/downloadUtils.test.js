@@ -261,8 +261,7 @@ test("fetchLatestRelease keeps multi-byte UTF-8 split across chunks intact", asy
   const splitCyrillic = payload.indexOf(Buffer.from("П", "utf8")) + 1;
   const splitEmoji = payload.indexOf(Buffer.from("🎙", "utf8")) + 2;
 
-  const originalGet = https.get;
-  https.get = (_url, _options, cb) => {
+  t.mock.method(https, "get", (_url, _options, cb) => {
     const req = new EventEmitter();
     queueMicrotask(() => {
       const res = new EventEmitter();
@@ -275,11 +274,30 @@ test("fetchLatestRelease keeps multi-byte UTF-8 split across chunks intact", asy
       res.emit("end");
     });
     return req;
-  };
-  t.after(() => {
-    https.get = originalGet;
   });
 
   const release = await fetchLatestRelease("owner/repo");
   assert.equal(release.assets[0].name, expectedName);
+});
+
+test("fetchLatestRelease settles null on premature res close without end or error", async (t) => {
+  const https = require("https");
+  const { EventEmitter } = require("events");
+  const { fetchLatestRelease } = require(DOWNLOAD_UTILS);
+
+  t.mock.method(https, "get", (_url, _options, cb) => {
+    const req = new EventEmitter();
+    queueMicrotask(() => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.complete = false;
+      res.headers = { "content-type": "application/json" };
+      cb(res);
+      res.emit("data", Buffer.from('{"tag_name":"v1'));
+      res.emit("close");
+    });
+    return req;
+  });
+
+  assert.equal(await fetchLatestRelease("owner/repo"), null);
 });

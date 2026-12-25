@@ -1248,6 +1248,7 @@ class LlamaServerManager {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
           });
           res.on("end", () => {
+            if (settled) return;
             if (res.statusCode !== 200) return finish(null);
             try {
               finish(JSON.parse(Buffer.concat(chunks).toString("utf8")));
@@ -1409,6 +1410,7 @@ class LlamaServerManager {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
           });
           res.on("end", () => {
+            if (settled) return;
             const data = Buffer.concat(chunks).toString("utf8");
             debugLogger.debug("llama-server inference completed", {
               statusCode: res.statusCode,

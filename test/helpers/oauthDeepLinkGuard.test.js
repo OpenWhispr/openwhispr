@@ -1010,17 +1010,24 @@ test("main.js parseJsonBody decodes split UTF-8, counts UTF-8 bytes, and prevent
     gate: createOAuthSignInGate(),
   });
 
-  const sendChunks = (chunks, { trailingError } = {}) => {
+  const sendChunks = (chunks, { trailingError, closePrematurely = false } = {}) => {
     const req = new EventEmitter();
     req.destroyed = false;
+    req.destroyCount = 0;
+    req.complete = !closePrematurely;
     req.destroy = () => {
       req.destroyed = true;
+      req.destroyCount += 1;
     };
     const promise = parseJsonBody(req);
     queueMicrotask(() => {
       for (const chunk of chunks) req.emit("data", chunk);
       if (trailingError) req.emit("error", trailingError);
-      req.emit("end");
+      if (closePrematurely) {
+        req.emit("close");
+      } else {
+        req.emit("end");
+      }
     });
     return { req, promise };
   };
@@ -1031,24 +1038,29 @@ test("main.js parseJsonBody decodes split UTF-8, counts UTF-8 bytes, and prevent
   // Split 3-byte Japanese and 4-byte emoji across chunks
   const expected = { note: "日本語のテスト 🎙️" };
   const payload = Buffer.from(JSON.stringify(expected), "utf8");
+  const japaneseStart = payload.indexOf(Buffer.from("日", "utf8"));
   const emojiStart = payload.indexOf(Buffer.from("🎙", "utf8"));
   assert.deepEqual(
     structuredClone(
-      await sendChunks([payload.subarray(0, emojiStart + 2), payload.subarray(emojiStart + 2)])
-        .promise
+      await sendChunks([
+        payload.subarray(0, japaneseStart + 1),
+        payload.subarray(japaneseStart + 1, emojiStart + 2),
+        payload.subarray(emojiStart + 2),
+      ]).promise
     ),
     expected
   );
 
-  // Exceeds 32 KB in UTF-8 bytes even though UTF-16 length is under 32 KB
+  // Exceeds 32 KB in UTF-8 bytes even though UTF-16 length is under 32 KB, and ignores subsequent chunks/errors
   const oversized = JSON.stringify({ text: "😀".repeat(10_000) });
   assert.ok(oversized.length < 32 * 1024);
   assert.ok(Buffer.byteLength(oversized, "utf8") > 32 * 1024);
-  const { req: oversizedReq, promise: oversizedPromise } = sendChunks([oversized], {
+  const { req: oversizedReq, promise: oversizedPromise } = sendChunks([oversized, "extra"], {
     trailingError: new Error("late socket error"),
   });
   await assert.rejects(() => oversizedPromise, /^Error: Request body too large$/);
   assert.equal(oversizedReq.destroyed, true);
+  assert.equal(oversizedReq.destroyCount, 1);
 
   // Exact 32 KB UTF-8 byte boundary succeeds
   const wrapperBytes = Buffer.byteLength('{"text":""}');
@@ -1058,4 +1070,14 @@ test("main.js parseJsonBody decodes split UTF-8, counts UTF-8 bytes, and prevent
 
   // Invalid JSON rejects
   await assert.rejects(() => sendChunks([Buffer.from("{bad")]).promise, /Invalid JSON payload/);
+
+  // Stream error and premature close without end/error both reject cleanly
+  await assert.rejects(
+    () => sendChunks([], { trailingError: new Error("socket reset") }).promise,
+    /socket reset/
+  );
+  await assert.rejects(
+    () => sendChunks([Buffer.from('{"partial":')], { closePrematurely: true }).promise,
+    /Request aborted/
+  );
 });
