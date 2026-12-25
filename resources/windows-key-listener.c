@@ -18,6 +18,7 @@
 static HHOOK g_hook = NULL;
 static DWORD g_targetVk = 0;
 static BOOL g_isKeyDown = FALSE;
+static BOOL g_isEscapeDown = FALSE;
 
 // Modifier key requirements
 static BOOL g_requireCtrl = FALSE;
@@ -38,7 +39,8 @@ typedef enum {
     EVENT_NONE = 0,
     EVENT_READY = 1,
     EVENT_KEY_DOWN = 2,
-    EVENT_KEY_UP = 3
+    EVENT_KEY_UP = 3,
+    EVENT_ESCAPE_DOWN = 4
 } OutputEventType;
 
 #define OUTPUT_QUEUE_CAPACITY 256
@@ -85,6 +87,9 @@ static DWORD WINAPI OutputThreadProc(LPVOID param) {
                 flushed = TRUE;
             } else if (event == EVENT_KEY_UP) {
                 printf("KEY_UP\n");
+                flushed = TRUE;
+            } else if (event == EVENT_ESCAPE_DOWN) {
+                printf("ESCAPE_DOWN\n");
                 flushed = TRUE;
             }
         }
@@ -307,6 +312,27 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         // allowing external remappers, pedals, Stream Decks, and mouse buttons.
         if ((kbd->flags & LLKHF_INJECTED) && kbd->dwExtraInfo == OPENWHISPR_INJECTED_EXTRA_INFO) {
             return CallNextHookEx(g_hook, nCode, wParam, lParam);
+        }
+
+        if (g_isEscapeDown && kbd->vkCode != VK_ESCAPE && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
+            g_isEscapeDown = FALSE;
+        }
+
+        if (kbd->vkCode == VK_ESCAPE) {
+            if (isKeyDown) {
+                BOOL hasEscapeModifiers =
+                    g_ctrlDown || g_altDown || g_leftWinDown || g_rightWinDown ||
+                    (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
+                    (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
+                    (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 ||
+                    (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+                if (!g_isEscapeDown && !hasEscapeModifiers) {
+                    g_isEscapeDown = TRUE;
+                    EnqueueOutputEvent(EVENT_ESCAPE_DOWN);
+                }
+            } else if (isKeyUp) {
+                g_isEscapeDown = FALSE;
+            }
         }
 
         // A real Left Ctrl event clears a synthetic press whose key-up was missed.

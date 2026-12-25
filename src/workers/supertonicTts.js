@@ -53,7 +53,7 @@ function joinWithSilence(parts, silenceSamples) {
   return joined;
 }
 
-async function createSupertonicTts({ ort, sessionOptions, paths, numThreads }) {
+async function createSupertonicTts({ ort, sessionOptions, paths, numThreads, drainMic }) {
   const options = sessionOptions(numThreads);
   const load = (file) => ort.InferenceSession.create(file, options);
   let durationPredictor = null;
@@ -91,6 +91,13 @@ async function createSupertonicTts({ ort, sessionOptions, paths, numThreads }) {
   }
   const float32 = (data, dims) => new ort.Tensor("float32", data, dims);
 
+  // Each queued mic frame needs its own ONNX run. Yielding just one tick
+  // between expensive speech steps can leave a spoken stop seconds behind.
+  async function yieldToMic() {
+    await letMessagesIn();
+    await drainMic();
+  }
+
   async function synthesizeChunk(text, { sid, speed, lang, numSteps, isCancelled }) {
     const ids = textToIds(text, lang, indexer);
     const textIds = new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]);
@@ -117,7 +124,7 @@ async function createSupertonicTts({ ort, sessionOptions, paths, numThreads }) {
     const totalStep = float32(new Float32Array([numSteps]), [1]);
     let latent = gaussianNoise(latentChannels * latentLength);
     for (let step = 0; step < numSteps; step += 1) {
-      await letMessagesIn();
+      await yieldToMic();
       if (isCancelled()) return null;
       const { denoised_latent: denoised } = await vectorEstimator.run({
         noisy_latent: float32(latent, latentDims),
@@ -130,7 +137,7 @@ async function createSupertonicTts({ ort, sessionOptions, paths, numThreads }) {
       });
       latent = Float32Array.from(denoised.data);
     }
-    await letMessagesIn();
+    await yieldToMic();
     if (isCancelled()) return null;
     const { wav_tts: wav } = await vocoder.run({ latent: float32(latent, latentDims) });
     return wav.data.slice(0, Math.min(wavLength, wav.data.length));

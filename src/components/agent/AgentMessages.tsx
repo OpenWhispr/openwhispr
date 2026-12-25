@@ -35,6 +35,7 @@ import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { readSkillCardRecord } from "../chat/skillCardRecord";
 import { isSavingNote, readNoteCardRecord, wroteNoteOrFolder } from "../chat/noteCardRecord";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
+import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelease";
 import { openProviderSettings } from "../../utils/describeProviderError";
 import { getSelectionInside } from "../../utils/assistantSelection";
 import { AgentProgressRow } from "./AgentProgressRow";
@@ -47,7 +48,14 @@ export interface ReadAloud {
   toggle: (id: string, markdown: string) => void;
 }
 
+export interface InsertAction {
+  assistantId: string;
+  insert?: () => void;
+  inserting?: boolean;
+}
+
 interface AssistantMessageProps {
+  insertAction?: InsertAction | null;
   message: Message;
   latest: boolean;
   /** A reply is running, so nothing new may start from this one. */
@@ -62,6 +70,7 @@ const ACTION_BUTTON =
   "flex size-7 items-center justify-center rounded-full text-secondary transition-colors hover:bg-text-primary/10 hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40 disabled:opacity-40 disabled:hover:bg-transparent";
 
 function ResponseActions({
+  insertAction,
   message,
   latest,
   busy,
@@ -112,6 +121,23 @@ function ResponseActions({
           </span>
         )}
       </button>
+      {insertAction &&
+        (insertAction.insert ? (
+          <button
+            type="button"
+            onPointerDown={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={insertAction.insert}
+            disabled={busy || savingNote || Boolean(insertAction.inserting)}
+            className={cn(ACTION_BUTTON, "w-auto px-2 text-xs font-medium")}
+          >
+            {t("agentWindow.actions.insert")}
+          </button>
+        ) : (
+          <span role="status" className="px-2 text-xs text-secondary">
+            {t("agentWindow.actions.insertFailed")}
+          </span>
+        ))}
       {message.dbId != null && (
         <button
           type="button"
@@ -138,7 +164,7 @@ function ResponseActions({
           <Volume size={15} />
         </button>
       )}
-      {latest && (
+      {latest && !insertAction && (
         <span className="ms-auto flex items-center gap-1.5 text-[13px] text-secondary/80">
           <TextSelect size={14} />
           {t("agentWindow.selectionHint")}
@@ -231,7 +257,11 @@ const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageP
           onClick={() => openProviderSettings(message.error!.settingsTarget!)}
           className="self-start rounded-sm text-xs font-medium text-brand-solid hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
         >
-          {t("providerErrors.openSettings")}
+          {isDesktopControlReleaseEnabled() &&
+          (message.error.settingsTarget === "dictationAgent" ||
+            message.error.settingsTarget === "agentMode")
+            ? t("agentWindow.desktopModes.viewRecommendedModels")
+            : t("providerErrors.openSettings")}
         </button>
       )}
       {message.error?.technicalDetails && (
@@ -352,6 +382,7 @@ function SelectionToolbar({
 }
 
 interface AgentMessageListProps {
+  insertAction?: InsertAction | null;
   messages: Message[];
   forkOrigin: ForkOrigin | null;
   onOpenParent: (conversationId: number) => void;
@@ -372,6 +403,7 @@ const AWAY_FROM_BOTTOM_PX = 80;
 
 /** The chat, oldest first, scrolling inside the modal and following a reply while at the bottom. */
 export function AgentMessageList({
+  insertAction,
   messages,
   forkOrigin,
   onOpenParent,
@@ -475,6 +507,14 @@ export function AgentMessageList({
                   key={message.id}
                   message={message}
                   latest={message.id === lastId}
+                  insertAction={
+                    message.id === lastId &&
+                    !message.isStreaming &&
+                    !message.error &&
+                    insertAction?.assistantId === message.id
+                      ? insertAction
+                      : null
+                  }
                   busy={busy}
                   readAloud={readAloud}
                   onRegenerate={onRegenerate}

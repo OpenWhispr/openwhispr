@@ -75,6 +75,6 @@ export type VoiceConversationEvent =
       utteranceId: string;
       samples: Float32Array;
     }
-  | { type: "error"; stage: "stt"; sessionId: number; message: string }
+  | { type: "error"; stage: "stt"; sessionId: number; endedAt?: number; message: string }
   | { type: "error"; stage: "worker"; sessionId: number; message: string }
   | { type: "ended"; reason: "meeting"; sessionId: number };

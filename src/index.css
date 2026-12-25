@@ -139,20 +139,33 @@
     min-height: 100vh;
   }
 
-  /* Make dictation window (App) transparent, but keep control panel solid */
+  /* Make dictation window (App), meeting notification, and Guide overlay transparent, but keep control panel solid */
+  :root[data-guide-overlay-window="true"],
+  :root[data-guide-overlay-window="true"] body,
+  :root[data-guide-overlay-window="true"] #root {
+    background: transparent !important;
+    background-color: transparent !important;
+    transition: none !important;
+    overflow: hidden;
+  }
+
+  :root:has([data-guide-overlay]),
   body:has(.dictation-window),
-  body:has(.meeting-notification-window) {
+  body:has(.meeting-notification-window),
+  body:has([data-guide-overlay]) {
     background: transparent;
   }
 
   /* The notification card slides and swipes past the window edge; without this
      the transparent window grows scrollbars mid-animation. */
-  body:has(.meeting-notification-window) {
+  body:has(.meeting-notification-window),
+  body:has([data-guide-overlay]) {
     overflow: hidden;
   }
 
   body:has(.dictation-window) #root,
-  body:has(.meeting-notification-window) #root {
+  body:has(.meeting-notification-window) #root,
+  body:has([data-guide-overlay]) #root {
     background: transparent;
   }
 

@@ -37,8 +37,28 @@ async function setup(t) {
       { systemPrompt: "Answer" },
       signal
     );
-  return { service, listeners, started, cancelled, emit, start };
+  return { service, listeners, started, cancelled, emit, start, vite };
 }
+
+test("cancelAllRequests prevents a cloud retry during the sign-in grace period", async (t) => {
+  const { service, vite } = await setup(t);
+  const { updateLastSignInTime } = await vite.ssrLoadModule("/lib/auth.ts");
+  updateLastSignInTime();
+  let attempts = 0;
+  globalThis.window.electronAPI.cloudReason = async () => {
+    attempts++;
+    if (attempts === 1) {
+      setImmediate(() => service.cancelAllRequests());
+      return { success: false, code: "AUTH_EXPIRED", error: "Session expired" };
+    }
+    return { success: true, text: "ok" };
+  };
+  const send = () =>
+    service.processText("private", "", null, { provider: "openwhispr", systemPrompt: "Answer" });
+  await assert.rejects(send(), /Request cancelled/);
+  assert.equal(attempts, 1);
+  assert.equal(await send(), "ok");
+});
 
 test("cloud streams run concurrently and abort only their owner's request", async (t) => {
   const fixture = await setup(t);

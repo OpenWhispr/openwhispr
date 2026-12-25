@@ -27,12 +27,15 @@ import {
   KEYBOARD_TYPING_LANGUAGES,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
+  keyboardLeftHandedMode,
+  keyboardLeftHandedModeSupported,
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
   offeredKeyboardTypingLayouts,
   reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
+  setKeyboardLeftHandedMode,
   setKeyboardSuggestionsEnabled,
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
@@ -330,6 +333,23 @@ export default function KeyboardSettingsScreen() {
             }
             showChevron={false}
           />
+          {keyboardLeftHandedModeSupported() ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="arrow.left.arrow.right"
+              mdIcon="ArrowLeftRight"
+              title="Left-handed mode"
+              description="Move the dictation button to the left, with assistant and settings on the right"
+              rightElement={
+                <SettingsSwitch
+                  accessibilityLabel="Left-handed mode"
+                  value={keyboardLeftHandedMode(config)}
+                  onValueChange={setKeyboardLeftHandedMode}
+                />
+              }
+              showChevron={false}
+            />
+          ) : null}
           <SettingsRow
             iconStyle="line"
             icon="trash"

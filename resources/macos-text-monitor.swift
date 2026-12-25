@@ -42,6 +42,34 @@ func elementRole(_ element: AXUIElement) -> String? {
     return roleValue as? String
 }
 
+// An app and window can contain several writable fields. Prefer a stable AX
+// identifier when present so layout shifts or composer auto-growth do not
+// invalidate the field; fall back to AX geometry only when absent.
+func fieldKey(_ element: AXUIElement, role: String? = nil) -> String? {
+    func attribute(_ name: String) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
+            ? value : nil
+    }
+    let resolvedRole = role ?? elementRole(element) ?? ""
+    let subrole = attribute(kAXSubroleAttribute) as? String ?? ""
+    if let identifier = attribute(kAXIdentifierAttribute) as? String, !identifier.isEmpty {
+        let fields = ["id", resolvedRole, subrole, identifier]
+        return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
+    }
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    guard let position = attribute(kAXPositionAttribute),
+          let dimensions = attribute(kAXSizeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(),
+          CFGetTypeID(dimensions) == AXValueGetTypeID(),
+          AXValueGetValue(position as! AXValue, .cgPoint, &point),
+          AXValueGetValue(dimensions as! AXValue, .cgSize, &size)
+    else { return nil }
+    let fields = ["geom", resolvedRole, subrole, NSStringFromPoint(point), NSStringFromSize(size)]
+    return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
+}
+
 func isEditableTextElement(_ element: AXUIElement) -> Bool {
     // A live selection means an editable verdict would let generated text
     // paste over the user's highlighted text (--editable-target mode probes
@@ -117,7 +145,7 @@ func observerCallback(
 
 // Usage: macos-text-monitor <pid>
 //        macos-text-monitor --selected-text <pid>
-//        macos-text-monitor --editable-target <pid>
+//        macos-text-monitor --editable-target <pid> [--once]
 //        macos-text-monitor --window-bounds <pid>
 //        macos-text-monitor --app-context <pid>
 //        macos-text-monitor --list-windows
@@ -240,6 +268,7 @@ let windowBoundsMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--window-bounds"
 let appContextMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--app-context"
+let singleAttempt = CommandLine.arguments.contains("--once")
 let pidArgumentIndex =
     selectionReadMode || editableTargetMode || windowBoundsMode || appContextMode ? 2 : 1
 
@@ -247,7 +276,7 @@ guard CommandLine.arguments.count > pidArgumentIndex,
       let targetPid = Int32(CommandLine.arguments[pidArgumentIndex]),
       targetPid > 0 else {
     writeError(
-        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid> | --list-windows | --raise-window <pid> <title>"
+        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid> [--once] | --list-windows | --raise-window <pid> <title>"
     )
     writeOutput("NO_ELEMENT")
     exit(1)
@@ -366,10 +395,21 @@ if !selectionReadMode && !editableTargetMode, let line = readLine(strippingNewli
     originalText = line
 }
 
+// Secure input is a session-global flag set while a password field holds
+// keyboard focus, covering fields a dormant tree hides from AXSecureTextField.
+// Check it before the AX retry ladder so password fields fail closed at once.
+if editableTargetMode && IsSecureEventInputEnabled() {
+    writeOutput("NOT_EDITABLE")
+    exit(0)
+}
+
 // Target the specific application by PID (passed from the Electron host
 // which captures it BEFORE the overlay steals focus).
 let appElement = AXUIElementCreateApplication(monitoredPid)
-let maxRetries = 5
+if selectionReadMode || editableTargetMode {
+    AXUIElementSetMessagingTimeout(appElement, 0.5)
+}
+let maxRetries = singleAttempt ? 1 : 5
 var focusedElement: AXUIElement? = nil
 
 for attempt in 1...maxRetries {
@@ -391,8 +431,12 @@ for attempt in 1...maxRetries {
     }
 
     if attempt < maxRetries {
-        Thread.sleep(forTimeInterval: 0.3)
+        Thread.sleep(forTimeInterval: selectionReadMode || editableTargetMode ? 0.2 : 0.3)
     }
+}
+
+if let element = focusedElement, selectionReadMode || editableTargetMode {
+    AXUIElementSetMessagingTimeout(element, 0.5)
 }
 
 // The editable probe answers in three states: UNKNOWN is the dormant-tree
@@ -400,10 +444,8 @@ for attempt in 1...maxRetries {
 // only the bare window), telling the caller accessibility cannot see the field
 // — distinct from a resolved non-text element, a confirmed NOT_EDITABLE.
 if editableTargetMode {
-    // Secure input is a session-global flag set while a password field holds
-    // keyboard focus, covering the fields a dormant tree hides from the
-    // AXSecureTextField subrole check.
-    if IsSecureEventInputEnabled() {
+    // Re-check after the retry ladder in case focus moved to a password field.
+    if !singleAttempt && IsSecureEventInputEnabled() {
         writeOutput("NOT_EDITABLE")
         exit(0)
     }
@@ -411,10 +453,11 @@ if editableTargetMode {
         writeOutput("UNKNOWN")
         exit(0)
     }
-    if isEditableTextElement(element) {
-        writeOutput("EDITABLE")
+    let role = elementRole(element)
+    if isEditableTextElement(element), let key = fieldKey(element, role: role) {
+        writeOutput("EDITABLE:\(key)")
     } else {
-        writeOutput(elementRole(element) == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
+        writeOutput(role == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
     }
     exit(0)
 }
@@ -436,8 +479,11 @@ if selectionReadMode {
     )
 
     if selectionResult == .success, let selection = selectionValue as? String {
+        let key = fieldKey(resolvedElement)
+        if let key { writeOutput("FIELD:\(key)") }
         if selection.isEmpty {
-            writeOutput(isEditableTextElement(resolvedElement) ? "EDITABLE_NONE:" : "NONE:")
+            let editable = key != nil && !IsSecureEventInputEnabled() && isEditableTextElement(resolvedElement)
+            writeOutput(editable ? "EDITABLE_NONE:" : "NONE:")
         } else {
             writeTextOutput("SELECTED", selection)
         }

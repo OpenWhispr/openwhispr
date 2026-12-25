@@ -1471,7 +1471,7 @@ test("KDE detects Cursor through kdotool and uses Shift+Insert even at the XTest
     },
     fsOverrides: {
       readlinkSync: () => "/opt/Cursor/cursor",
-      existsSync: (filePath) => filePath === "/opt/Cursor/resources/app",
+      existsSync: (filePath) => filePath === path.normalize("/opt/Cursor/resources/app"),
     },
   });
   const manager = new TestClipboardManager();
@@ -1525,7 +1525,7 @@ for (const qdbus of ["qdbus6", "qdbus"]) {
           executableReads.push(filePath);
           return "/opt/Cursor/cursor";
         },
-        existsSync: (filePath) => filePath === "/opt/Cursor/resources/app.asar",
+        existsSync: (filePath) => filePath === path.normalize("/opt/Cursor/resources/app.asar"),
       },
     });
     const manager = new TestClipboardManager();
@@ -1815,9 +1815,7 @@ for (const usePortal of [true, false]) {
 
 test(
   "KWin class detection recovers after temp cleanup or a failed script write",
-  {
-    skip: process.platform === "win32",
-  },
+  { skip: process.platform === "win32" && "Windows has no POSIX file modes" },
   (t) => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-kwin-"));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -2220,7 +2218,8 @@ for (const [app, windowClass, comm, electron, expected] of [
         readFileSync: (filePath, ...args) =>
           filePath === "/proc/4242/comm" ? comm : fs.readFileSync(filePath, ...args),
         readlinkSync: () => "/opt/Cursor/cursor",
-        existsSync: (filePath) => electron && filePath === "/opt/Cursor/resources/app.asar",
+        existsSync: (filePath) =>
+          electron && filePath === path.normalize("/opt/Cursor/resources/app.asar"),
       },
     });
     const manager = new TestClipboardManager();
@@ -2318,6 +2317,10 @@ function loadWithModifierHelper() {
 }
 
 test("the modifier wait resolves on the helper's line, and still kills a helper that never exits", async (t) => {
+  // killProcess sends no signal on Windows, where this Linux helper never runs.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+  t.after(() => Object.defineProperty(process, "platform", platform));
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { awaitRelease, settledResult, helper } = loadWithModifierHelper();
 
@@ -3918,7 +3921,7 @@ test("Hyprland detects Cursor through hyprctl pid and uses Shift+Insert without 
       readFileSync: (filePath, ...args) =>
         filePath === "/proc/4242/comm" ? "cursor\n" : fs.readFileSync(filePath, ...args),
       readlinkSync: () => "/opt/Cursor/cursor",
-      existsSync: (filePath) => filePath === "/opt/Cursor/resources/app.asar",
+      existsSync: (filePath) => filePath === path.normalize("/opt/Cursor/resources/app.asar"),
     },
   });
   const manager = new Manager();

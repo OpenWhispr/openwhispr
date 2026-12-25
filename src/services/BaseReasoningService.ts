@@ -48,6 +48,8 @@ export interface ReasoningConfig {
    * models, `cancelRequest` (ai/requestCancellation) for the renderer's HTTP routes.
    */
   requestId?: string;
+  /** OpenWhispr Cloud only: how long to wait, instead of the purpose's own deadline. */
+  timeoutSeconds?: number;
   requiresAgent?: boolean;
   /** Extra spelling hints for this request only (e.g. spoken snippet triggers already in rawText). */
   extraDictionaryWords?: string[];

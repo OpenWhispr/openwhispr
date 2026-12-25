@@ -261,7 +261,8 @@ test("discoverRunningWindows falls back to xdotool on Linux X11 when wmctrl is a
       if (cmd === "wmctrl") return "";
       if (cmd === "xdotool" && args[0] === "search") return "111\n222\n";
       if (cmd === "xdotool" && args[0] === "getwindowpid")
-        return args[1] === "111" ? "501\n" : "502\n";
+        // Past Linux's highest PID: the app names a live process from /proc instead.
+        return args[1] === "111" ? "4194501\n" : "4194502\n";
       if (cmd === "xdotool" && args[0] === "getwindowname") {
         return args[1] === "111" ? "main.tsx — Cursor\n" : "Grok - Google Chrome\n";
       }

@@ -229,6 +229,25 @@ describe('per-note push retry state', () => {
     expect(repo.getPendingNotes().map((n) => n.id)).toEqual([note.id]);
   });
 
+  it('a summary status is kept on the device: it neither queues the note nor moves its edit time', () => {
+    const { repo, db } = createMemoryRepository();
+    const note = repo.createNote('Title', 'Content');
+    repo.markNotePushed(repo.getNoteById(note.id)!, 'remote', 'server-time', null);
+    const before = noteRow(db, note.id);
+
+    repo.setSummaryStatus(note.id, 'running');
+
+    expect(noteRow(db, note.id)).toMatchObject({
+      summaryStatus: 'running',
+      pendingSync: 0,
+      updatedAt: before.updatedAt,
+    });
+    expect(repo.getPendingNotes()).toEqual([]);
+
+    repo.setSummaryStatus(note.id, null);
+    expect(noteRow(db, note.id).summaryStatus).toBeNull();
+  });
+
   it('touches only the note that failed', () => {
     const { repo, db } = createMemoryRepository();
     const failed = pendingNote(repo, db);
@@ -308,4 +327,48 @@ describe('per-note push retry state', () => {
       expect(noteRow(db, note.id)).toMatchObject({ pushAttempts: 0, pushRetryAt: null });
     },
   );
+});
+
+describe('what a notes list reads besides its rows', () => {
+  it('lists the notes whose push was refused, until one goes up', () => {
+    const { repo } = createMemoryRepository();
+    const terminal = repo.createNote('Terminal', '');
+    const dropped = repo.createNote('Dropped', '');
+    repo.createNote('Fine', '');
+    repo.setSyncState('note.pushRejectedElsewhere', '1');
+
+    repo.markNoteTerminal(terminal.id);
+    repo.dropNotePushAttempt(dropped.id);
+
+    expect(repo.listPushRejectedNoteIds().sort()).toEqual([terminal.id, dropped.id].sort());
+
+    repo.markNotePushed(repo.getNoteById(terminal.id)!, 'remote', 'server-time', null);
+    expect(repo.listPushRejectedNoteIds()).toEqual([dropped.id]);
+  });
+
+  it("gives the start of each note's first transcript line that has text", () => {
+    const { repo } = createMemoryRepository();
+    const meeting = repo.createNote('Meeting', '');
+    const other = repo.createNote('Other', '');
+    const silent = repo.createNote('Silent', '');
+    repo.replaceSegments(meeting.id, [
+      { noteId: meeting.id, startMs: 0, endMs: 1000, text: '  ', speakerLabel: null },
+      {
+        noteId: meeting.id,
+        startMs: 1000,
+        endMs: 2000,
+        text: 'First words spoken here.',
+        speakerLabel: null,
+      },
+      { noteId: meeting.id, startMs: 2000, endMs: 3000, text: 'Later words.', speakerLabel: null },
+    ]);
+    repo.replaceSegments(other.id, [
+      { noteId: other.id, startMs: 0, endMs: 1000, text: 'Another meeting.', speakerLabel: null },
+    ]);
+
+    const previews = repo.getTranscriptPreviews([meeting.id, silent.id], 11);
+
+    expect([...previews]).toEqual([[meeting.id, 'First words']]);
+    expect(repo.getTranscriptPreviews([], 11).size).toBe(0);
+  });
 });

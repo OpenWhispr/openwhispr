@@ -17,6 +17,15 @@ export interface DiarizationResult {
   embeddings: Record<number, number[]>;
 }
 
+/** The most voices kept when no count was given: desktop's 7 remote speakers plus the note taker. */
+export const AUTO_MAX_SPEAKERS = 8;
+
+/** The cap to diarize with: the count the user or the calendar event gave, else the automatic one. */
+export const speakerCapFor = (expectedSpeakerCount: number | null | undefined): number =>
+  expectedSpeakerCount != null && expectedSpeakerCount > 0
+    ? expectedSpeakerCount
+    : AUTO_MAX_SPEAKERS;
+
 /**
  * Engine-agnostic diarizer. The concrete adapter (FluidAudio now; SpeakerKit later)
  * must satisfy this so the service + merge stay engine-independent.

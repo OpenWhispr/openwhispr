@@ -373,6 +373,8 @@ function fitMeetingNotificationWindow(contentHeight, workArea) {
   };
 }
 
+const fullscreenWorkspacesApplied = new WeakSet();
+
 class WindowPositionUtil {
   static getMainWindowPosition(display, customSize = null, position = "bottom-right") {
     const { width, height } = customSize || WINDOW_SIZES.BASE;
@@ -427,16 +429,16 @@ class WindowPositionUtil {
       // macOS: Use panel level for proper floating behavior
       // This ensures the window stays on top across spaces and fullscreen apps
       window.setAlwaysOnTop(true, level, 1);
-      // Re-applying the collection behavior when nothing drifted makes the
-      // window server momentarily pull the window out of the active Space,
-      // which blinks the entire visible window. Enforce calls land on hot
-      // paths (window show, resize), so Spaces membership
-      // is only touched when it was actually lost.
-      if (!window.isVisibleOnAllWorkspaces()) {
+      // BrowserWindow({ visibleOnAllWorkspaces: true }) sets CanJoinAllSpaces
+      // without FullScreenAuxiliary, while isVisibleOnAllWorkspaces() still
+      // returns true. Apply visibleOnFullScreen once per window, then only
+      // re-apply if Spaces membership is lost so hot resizes don't blink.
+      if (!fullscreenWorkspacesApplied.has(window) || !window.isVisibleOnAllWorkspaces()) {
         window.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
           skipTransformProcessType: true, // Keep Dock/Command-Tab behaviour
         });
+        fullscreenWorkspacesApplied.add(window);
       }
       if (window.isFullScreenable()) {
         window.setFullScreenable(false);

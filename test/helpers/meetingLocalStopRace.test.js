@@ -365,6 +365,15 @@ test("rollback lets late finals land before it resets the session", async () => 
   assert.deepEqual(plain(api.segments), []);
 });
 
+test("meeting startup ends desktop Live and ordinary voice calls before recording", async () => {
+  const { api, context, events } = harness();
+  context.desktopAgent = { endLiveSessionForMeeting: () => events.push("end-live") };
+  context.voiceConversation = { endSessionForMeeting: () => events.push("end-voice") };
+  const result = await api.start({ provider: "local", sessionId: "meeting" });
+  assert.equal(result.success, true);
+  assert.deepEqual(events.slice(0, 3), ["end-live", "end-voice", "recording"]);
+});
+
 test("a new session starts with no segments from an earlier one", async () => {
   const { api } = harness();
   api.segments = [{ text: "stale final", source: "mic", timestamp: 1 }];

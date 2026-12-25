@@ -117,6 +117,370 @@ test("captures a verified writable caret in an opaque delivery session", async (
   assert.ok(result.sessionId);
 });
 
+test("assistant capture declines a writable field with no way to identify it", async () => {
+  const { manager } = makeHarness({ selections: [{ state: "none", editable: true }] });
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  assert.equal(manager.sessions.size, 0);
+});
+
+test("an assistant selection edit never reads or activates the panel as the target", async () => {
+  const { manager, pastes } = makeHarness();
+  const capture = await manager.captureSelectedText({ assistant: true });
+  let probed = false;
+  manager._readCurrentSelection = async () => {
+    probed = true;
+    return { status: "selected", text: "original" };
+  };
+  const result = await manager.replaceSelectedText(capture.sessionId, "Replacement", {
+    webContents: { isFocused: () => true },
+  });
+  assert.equal(result.code, "target_changed");
+  assert.equal(probed, false);
+  assert.deepEqual(pastes, []);
+  assert.equal(manager.sessions.size, 0);
+});
+
+for (const selected of [false, true]) {
+  const kind = selected ? "selection" : "caret";
+  const read = (fieldKey) =>
+    selected
+      ? { state: "selected", text: "same text", fieldKey }
+      : { state: "none", editable: true, fieldKey };
+  const deliver = (manager, id) =>
+    selected
+      ? manager.replaceSelectedText(id, "Replacement")
+      : manager.pasteAtCapturedTarget(id, "Answer");
+
+  test(`assistant ${kind} refuses another field in the same document`, async () => {
+    const { manager, pastes } = makeHarness({ selections: [read("one"), read("two")] });
+    manager.textEditMonitor.activatePid = () => assert.fail("must not activate the old app");
+    const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+    assert.equal("fieldKey" in capture, false);
+    assert.deepEqual(await deliver(manager, capture.sessionId), {
+      success: false,
+      code: "target_changed",
+    });
+    assert.deepEqual(pastes, []);
+    assert.equal(manager.sessions.size, 0);
+  });
+
+  test(`assistant ${kind} expires even during clipboard waits`, async () => {
+    let now = 100;
+    const { manager } = makeHarness({ selections: [read("one"), read("one")], now: () => now });
+    const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+    let cancelled = false;
+    manager.clipboardManager._pasteText = async (_text, options) => {
+      now += SelectionManager.SESSION_TTL_MS + 1;
+      cancelled = options.isCancelled();
+      return { pasted: !cancelled };
+    };
+    const result = await deliver(manager, capture.sessionId);
+    assert.equal(cancelled, true);
+    assert.equal(result.success, false);
+    assert.equal(manager.sessions.size, 0);
+  });
+
+  for (const changed of [false, true]) {
+    test(`assistant ${kind} rechecks the ${changed ? "changed" : "same"} field at dispatch`, async () => {
+      const last = changed ? "two" : "one";
+      const { manager } = makeHarness({ selections: [read("one"), read("one"), read(last)] });
+      manager.textEditMonitor._readFrontmostPid = async () => 42;
+      manager.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+        onField(last);
+        return "editable";
+      };
+      let dispatched = false;
+      manager.clipboardManager._pasteText = async (_text, options) => {
+        assert.equal(options.isCancelled(), false);
+        dispatched = await options.validateTarget();
+        return { pasted: dispatched, reason: dispatched ? undefined : "target-changed" };
+      };
+      const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+      const result = await deliver(manager, capture.sessionId);
+      assert.equal(dispatched, !changed);
+      assert.equal(result.success, !changed);
+      if (changed) assert.equal(result.code, "target_changed");
+      assert.equal(manager.sessions.size, 0);
+    });
+  }
+}
+
+test("assistant replaceSelectedText preserves selection_changed and modifiers_held codes without probing app context", async () => {
+  for (const [revalidation, expectedCode] of [
+    [{ status: "none", target: { kind: "mac-pid", pid: 42 } }, "selection_changed"],
+    [{ status: "unavailable", code: "modifiers_held" }, "modifiers_held"],
+  ]) {
+    let contextCalls = 0;
+    const { manager } = makeHarness({
+      selections: [{ state: "selected", text: "original", fieldKey: "one" }],
+    });
+    manager.textEditMonitor.getAppContext = async () => {
+      contextCalls += 1;
+      return { windowTitle: "Doc" };
+    };
+    const capture = await manager.captureSelectedText({ assistant: true });
+    assert.equal(contextCalls, 1);
+    manager._readCurrentSelection = async () => revalidation;
+    const result = await manager.replaceSelectedText(capture.sessionId, "Replacement");
+    assert.deepEqual(result, { success: false, code: expectedCode });
+    assert.equal(
+      contextCalls,
+      1,
+      "must not probe app context when selection is missing/unavailable"
+    );
+    assert.equal(manager.sessions.size, 0);
+  }
+});
+
+test("pasteAtCapturedTarget handles a webContents destroyed mid-probe cleanly", async () => {
+  let destroyed = false;
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  const originalRead = manager._readCurrentSelection.bind(manager);
+  manager._readCurrentSelection = async (...args) => {
+    const res = await originalRead(...args);
+    destroyed = true;
+    return res;
+  };
+  const webContents = {
+    isDestroyed: () => destroyed,
+    isFocused: () => {
+      if (destroyed) throw new TypeError("Object has been destroyed");
+      return false;
+    },
+  };
+  const result = await manager.pasteAtCapturedTarget(capture.sessionId, "Answer", { webContents });
+  assert.deepEqual(result, { success: false, code: "target_changed" });
+  assert.equal(manager.sessions.size, 0);
+});
+
+test("assistant caret tolerates macOS unread badge changes while rejecting real tab/window title switches", async () => {
+  const titles = ["(1) Slack - #general", "(2) Slack - #general", "(2) Slack - #general"];
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  manager.textEditMonitor.getAppContext = async () => ({ windowTitle: titles.shift() });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Answer"), {
+    success: true,
+  });
+
+  // Real tab/document change must still reject.
+  const tabTitles = ["Doc A", "Doc B"];
+  const { manager: m2 } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  m2.textEditMonitor.getAppContext = async () => ({ windowTitle: tabTitles.shift() });
+  const c2 = await m2.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await m2.pasteAtCapturedTarget(c2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
+test("Windows assistant caret rejects tab switches via window title and omits targetWindow restore", async () => {
+  const pastes = [];
+  const winTarget1 = { kind: "win-hwnd", id: "00001A2B" };
+  const winTarget2 = { kind: "win-hwnd", id: "00001A2B" };
+  const manager = new SelectionManager({
+    clipboardManager: {
+      runClipboardOperation: (op) => op(),
+      _pasteText: async (text, options) => {
+        pastes.push({ text, options });
+        return { pasted: true, restoreComplete: Promise.resolve() };
+      },
+    },
+    textEditMonitor: {
+      stopMonitoring: () => {},
+    },
+    platform: "win32",
+    now: () => 1000,
+  });
+  manager.lastTarget = winTarget1;
+  manager._targetTitles.set(winTarget1, "fileA.ts - Visual Studio Code");
+  manager._targetTitles.set(winTarget2, "fileA.ts - Visual Studio Code");
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget1,
+  });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(capture.status, "editable");
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget2,
+  });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Answer"), {
+    success: true,
+  });
+  assert.equal(pastes.length, 1);
+  assert.equal(
+    "targetWindow" in pastes[0].options,
+    false,
+    "assistant paste must fail closed, not restore"
+  );
+
+  // Now switch VS Code tab on the same HWND + RuntimeId.
+  const winTarget3 = { kind: "win-hwnd", id: "00001A2B" };
+  manager._targetTitles.set(winTarget3, "fileB.ts - Visual Studio Code");
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget1,
+  });
+  const c2 = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  manager._readCurrentSelection = async () => ({
+    status: "editable",
+    fieldKey: "42.100",
+    target: winTarget3,
+  });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(c2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
+test("assistant paste declines when pasteResult.notRead resolves true", async () => {
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true, fieldKey: "one" },
+      { state: "none", editable: true, fieldKey: "one" },
+    ],
+  });
+  manager.clipboardManager._pasteText = async () => ({
+    pasted: true,
+    notRead: Promise.resolve(true),
+    restoreComplete: Promise.resolve(),
+  });
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Answer"), {
+    success: false,
+    code: "paste_failed",
+  });
+  assert.equal(manager.sessions.size, 0);
+});
+
+test("Windows real _readWindowsSelection preserves press-time window title across object spread and validates at dispatch", async () => {
+  let liveTitle = "fileA.ts - Visual Studio Code";
+  let validatePassed = null;
+  const manager = new SelectionManager({
+    clipboardManager: {
+      runClipboardOperation: (op) => op(),
+      resolveWindowsFastPasteBinary: () => "mock-win-paste",
+      isTerminalSignature: () => false,
+      _pasteText: async (_text, options) => {
+        validatePassed = await options.validateTarget();
+        return { pasted: validatePassed, restoreComplete: Promise.resolve() };
+      },
+    },
+    textEditMonitor: {
+      isFocusedEditable: async (_target, onField) => {
+        onField("42.100");
+        return "editable";
+      },
+      stopMonitoring: () => {},
+    },
+    platform: "win32",
+    now: () => 1000,
+  });
+  manager._probeTarget = async () => {
+    const t = { kind: "win-hwnd", id: "00001A2B", exeName: "Code.exe" };
+    manager._targetTitles.set(t, liveTitle);
+    return t;
+  };
+  manager._captureViaClipboard = async () => ({
+    status: "none",
+    target: { kind: "win-hwnd", id: "00001A2B" },
+  });
+
+  await manager.captureTarget();
+  const cap = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(cap.status, "editable");
+  // Same tab succeeds through real _readWindowsSelection + real _isCapturedCaretTarget.
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap.sessionId, "Answer"), {
+    success: true,
+  });
+  assert.equal(validatePassed, true);
+
+  // Switching tab on the same HWND + RuntimeId declines with target_changed.
+  await manager.captureTarget();
+  const cap2 = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  liveTitle = "fileB.ts - Visual Studio Code";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
+test("Linux Wayland AT-SPI preserves press-time window title across fresh target construction and validates at dispatch", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX helper script test");
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const scriptPath = path.join(os.tmpdir(), `mock-atspi-${process.pid}-${Date.now()}.sh`);
+  fs.writeFileSync(scriptPath, "#!/bin/sh\necho 'ATSPI_NONE 777'\n", { mode: 0o755 });
+  t.after(() => fs.rmSync(scriptPath, { force: true }));
+
+  let liveTitle = "fileA.ts - Visual Studio Code";
+  let validatePassed = null;
+  const manager = new SelectionManager({
+    clipboardManager: {
+      runClipboardOperation: (op) => op(),
+      _isWayland: () => true,
+      isLinuxTerminalWindowClass: () => false,
+      resolveLinuxFastPasteBinary: () => scriptPath,
+      _pasteText: async (_text, options) => {
+        validatePassed = await options.validateTarget();
+        return { pasted: validatePassed, restoreComplete: Promise.resolve() };
+      },
+    },
+    textEditMonitor: {
+      isFocusedEditable: async (_target, onField) => {
+        onField("10,20,300,40,0");
+        return "editable";
+      },
+      stopMonitoring: () => {},
+    },
+    platform: "linux",
+    now: () => 1000,
+  });
+  manager._getLinuxAtspiTarget = async () => {
+    const tTarget = { kind: "atspi-pid", id: "777" };
+    manager._targetTitles.set(tTarget, liveTitle);
+    return tTarget;
+  };
+
+  await manager.captureTarget();
+  const cap = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(cap.status, "editable");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap.sessionId, "Answer"), {
+    success: true,
+  });
+  assert.equal(validatePassed, true);
+
+  await manager.captureTarget();
+  const cap2 = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  liveTitle = "fileB.ts - Visual Studio Code";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(cap2.sessionId, "Answer"), {
+    success: false,
+    code: "target_changed",
+  });
+});
+
 test("the editable probe only runs when the capture requests it", async () => {
   const { manager } = makeHarness({ selections: [{ state: "none", editable: true }] });
   manager._isTerminalPid = async () => {
@@ -1378,16 +1742,21 @@ function makeMacClipboardHarness({ copyOutput = "COPY_OK 42 Dia", copied = null 
   // The copied text only becomes visible after the helper runs; anything on the
   // clipboard beforehand is baselined as stale.
   let copySent = false;
+  let currentCopied = copied;
   const clipboardManager = {
     runClipboardOperation: (operation) => operation(),
     resolveFastPasteBinary: () => "/bin/macos-fast-paste",
     isTerminalSignature: (signature) => /ghostty|iterm|terminal/i.test(signature || ""),
     _saveClipboard: () => ({ type: "text", data: "user clipboard" }),
     _restoreClipboard: () => {},
-    _writeClipboardTextAll: (text) => writes.push(text),
+    _writeClipboardTextAll: (text) => {
+      writes.push(text);
+      if (text.startsWith("__OPENWHISPR_SELECTION_")) copySent = false;
+    },
     _readClipboardTextAll: () => {
       if (writes.length === 0) return ["user clipboard"];
-      return copySent && copied !== null ? [copied, writes[0]] : [writes[0]];
+      const latest = writes.at(-1);
+      return copySent && currentCopied !== null ? [currentCopied, latest] : [latest];
     },
   };
   const manager = new SelectionManager({
@@ -1400,7 +1769,13 @@ function makeMacClipboardHarness({ copyOutput = "COPY_OK 42 Dia", copied = null 
     copySent = true;
     return { success: true, stdout: copyOutput, stderr: "" };
   };
-  return { manager, writes };
+  return {
+    manager,
+    writes,
+    setCopied: (next) => {
+      currentCopied = next;
+    },
+  };
 }
 
 test("an inaccessible macOS target falls back to a synthetic copy", async () => {
@@ -1834,4 +2209,290 @@ test("a dormant browser with no readable input is never a caret, so nothing is p
     code: "session_expired",
   });
   assert.deepEqual(pastes, []);
+});
+
+test("missing fieldKey on assistant caret capture logs a one-time warning", async (t) => {
+  const warnings = [];
+  t.mock.method(debugLoggerStub, "warn", (...args) => warnings.push(args));
+  const { manager } = makeHarness({
+    selections: [
+      { state: "none", editable: true },
+      { state: "none", editable: true },
+    ],
+  });
+
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  assert.equal(warnings.length, 1, "missing fieldKey warning must log once");
+  assert.match(warnings[0][0], /field identity key/i);
+});
+
+test("normalizeWindowTitle strips leading dirty/unread markers and trailing unread counters while keeping core titles", () => {
+  const { normalizeWindowTitle } = SelectionManager;
+  assert.equal(normalizeWindowTitle("(2) Slack"), "Slack");
+  assert.equal(normalizeWindowTitle("• app.ts - Visual Studio Code"), "app.ts - Visual Studio Code");
+  assert.equal(normalizeWindowTitle("* Notes.txt - Notepad"), "Notes.txt - Notepad");
+  assert.equal(normalizeWindowTitle("● draft.md - Editor"), "draft.md - Editor");
+  assert.equal(normalizeWindowTitle("Slack - 2 new items"), "Slack");
+  assert.equal(normalizeWindowTitle("Slack - 1 new item"), "Slack");
+  assert.equal(normalizeWindowTitle("Slack (3)"), "Slack");
+  assert.equal(normalizeWindowTitle("#general - Slack (99+)"), "#general - Slack");
+  assert.equal(normalizeWindowTitle("(2) • #general - Slack - 2 new items"), "#general - Slack");
+  assert.notEqual(
+    normalizeWindowTitle("fileA.ts - Visual Studio Code"),
+    normalizeWindowTitle("fileB.ts - Visual Studio Code")
+  );
+  assert.equal(normalizeWindowTitle(undefined), undefined);
+  assert.equal(normalizeWindowTitle(null), null);
+});
+
+test("transient modifiers_held preserves an unexpired caret session for retry (both re-read and dispatch)", async () => {
+  // Path 1: _pasteText held back by modifiers-held, then succeeds on retry.
+  let now = 1000;
+  let pasteAttempt = 0;
+  const { manager } = makeHarness({
+    now: () => now,
+    selections: [
+      { state: "none", editable: true, fieldKey: "k1" },
+      { state: "none", editable: true, fieldKey: "k1" },
+      { state: "none", editable: true, fieldKey: "k1" },
+    ],
+  });
+  manager.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+    onField?.("k1");
+    return "editable";
+  };
+  manager.clipboardManager._pasteText = async () => {
+    pasteAttempt += 1;
+    return pasteAttempt === 1
+      ? { restoreComplete: Promise.resolve(), pasted: false, reason: "modifiers-held" }
+      : { restoreComplete: Promise.resolve(), pasted: true };
+  };
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(capture.status, "editable");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Hello"), {
+    success: false,
+    code: "modifiers_held",
+  });
+  assert.equal(manager.hasCaretSession(capture.sessionId), true, "session survives modifiers_held");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Hello"), {
+    success: true,
+  });
+  assert.equal(manager.hasCaretSession(capture.sessionId), false, "session consumed on success");
+
+  // Path 2: _readCurrentSelection held back by modifiers_held, then succeeds on retry.
+  const { manager: m2 } = makeHarness({
+    now: () => now,
+    selections: [{ state: "none", editable: true, fieldKey: "k2" }],
+  });
+  m2.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+    onField?.("k2");
+    return "editable";
+  };
+  const cap2 = await m2.captureSelectedText({ assistant: true, probeEditable: true });
+  let readAttempt = 0;
+  m2._readCurrentSelection = async () => {
+    readAttempt += 1;
+    return readAttempt === 1
+      ? { status: "unavailable", code: "modifiers_held" }
+      : { status: "editable", fieldKey: "k2", target: { kind: "mac-pid", pid: 42 } };
+  };
+  assert.deepEqual(await m2.pasteAtCapturedTarget(cap2.sessionId, "Hello"), {
+    success: false,
+    code: "modifiers_held",
+  });
+  assert.equal(m2.hasCaretSession(cap2.sessionId), true);
+  assert.deepEqual(await m2.pasteAtCapturedTarget(cap2.sessionId, "Hello"), {
+    success: true,
+  });
+});
+
+test("assistant capture on a dormant macOS Chromium/Electron app delivers explicit pastes while preserving window, terminal, password, omnibox, selection, typed-browser, and notRead guards", async () => {
+  // 1. Happy path: Slack/Antigravity/Chrome with dormant AX ("unknown") captures
+  // an assistant caret session and pastes when app + window title still match.
+  const { manager, setCopied } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Slack",
+    copied: null,
+  });
+  const pastes = [];
+  let title = "#general - Slack";
+  let verdict = "unknown";
+  let dispatchVerdict = null;
+  let dispatchFieldKey = null;
+  let frontmostPid = 42;
+  let pasteMethod = "cgevent";
+  manager.textEditMonitor._readFrontmostPid = async () => frontmostPid;
+  manager.textEditMonitor.getAppContext = async () => (title == null ? {} : { windowTitle: title });
+  manager.textEditMonitor.isFocusedEditable = async (_target, onField) => {
+    const active = dispatchVerdict ?? verdict;
+    if (active === "editable" && dispatchFieldKey) onField?.(dispatchFieldKey);
+    return active;
+  };
+  manager.clipboardManager._pasteText = async (text, options) => {
+    const valid = await options.validateTarget();
+    if (!valid) return { pasted: false, reason: "target-changed" };
+    pastes.push(text);
+    return { restoreComplete: Promise.resolve(), pasted: true, method: pasteMethod };
+  };
+
+  const capture = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.equal(capture.status, "editable");
+  assert.ok(capture.sessionId);
+  assert.equal("unverifiedEditable" in capture, false);
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capture.sessionId, "Hello Slack"), {
+    success: true,
+  });
+  assert.deepEqual(pastes, ["Hello Slack"]);
+
+  // 2. Chromium typedBrowsers single-line typing returns unconfirmed so the panel stays visible.
+  pasteMethod = "typed";
+  const capTyped = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capTyped.sessionId, "Hello Chrome"), {
+    success: true,
+    unconfirmed: true,
+  });
+  pasteMethod = "cgevent";
+
+  // 3. Missing/empty windowTitle fails closed at capture (no cross-tab guard).
+  title = null;
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  title = "";
+  assert.deepEqual(await manager.captureSelectedText({ assistant: true, probeEditable: true }), {
+    status: "none",
+  });
+  title = "#general - Slack";
+
+  // 4. Switching channels/tabs (windowTitle change or disappearing title) declines the paste.
+  const capTab = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  title = "#random - Slack";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capTab.sessionId, "Wrong channel"), {
+    success: false,
+    code: "target_changed",
+  });
+  title = "#general - Slack";
+
+  // 5. Mid-turn selection in the same dormant-AX window declines (never overwrites highlighted text).
+  const capSelect = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  setCopied("newly highlighted text");
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capSelect.sessionId, "Overwrite"), {
+    success: false,
+    code: "target_changed",
+  });
+  setCopied(null);
+
+  // 6. Focusing a password field or non-editable element ("not_editable") declines at re-read AND dispatch.
+  const capSecure = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  verdict = "not_editable";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capSecure.sessionId, "Secret"), {
+    success: false,
+    code: "target_changed",
+  });
+  verdict = "unknown";
+
+  const capDispatchSecure = await manager.captureSelectedText({
+    assistant: true,
+    probeEditable: true,
+  });
+  const basePaste = manager.clipboardManager._pasteText;
+  manager.clipboardManager._pasteText = async (text, options) => {
+    dispatchVerdict = "not_editable";
+    try {
+      return await basePaste(text, options);
+    } finally {
+      dispatchVerdict = null;
+    }
+  };
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capDispatchSecure.sessionId, "Late secret"), {
+    success: false,
+    code: "target_changed",
+  });
+
+  // 7. Moving from dormant web DOM to a native toolbar control (e.g. Chrome URL omnibox
+  // exposing a concrete fieldKey) declines at both re-read and dispatch.
+  manager.clipboardManager._pasteText = basePaste;
+  const capOmnibox = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  verdict = "editable";
+  dispatchFieldKey = "omnibox-key";
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capOmnibox.sessionId, "Into URL bar"), {
+    success: false,
+    code: "target_changed",
+  });
+  verdict = "unknown";
+  dispatchFieldKey = null;
+
+  const capDispatchOmnibox = await manager.captureSelectedText({
+    assistant: true,
+    probeEditable: true,
+  });
+  manager.clipboardManager._pasteText = async (text, options) => {
+    dispatchVerdict = "editable";
+    dispatchFieldKey = "omnibox-key";
+    try {
+      return await basePaste(text, options);
+    } finally {
+      dispatchVerdict = null;
+      dispatchFieldKey = null;
+    }
+  };
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capDispatchOmnibox.sessionId, "Late URL"), {
+    success: false,
+    code: "target_changed",
+  });
+  manager.clipboardManager._pasteText = basePaste;
+
+  // 8. Switching apps declines.
+  const capApp = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  frontmostPid = 99;
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capApp.sessionId, "Wrong app"), {
+    success: false,
+    code: "target_changed",
+  });
+  frontmostPid = 42;
+
+  // 9. Focused assistant panel declines.
+  const capPanel = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  assert.deepEqual(
+    await manager.pasteAtCapturedTarget(capPanel.sessionId, "Into panel", {
+      webContents: { isDestroyed: () => false, isFocused: () => true },
+    }),
+    { success: false, code: "target_changed" }
+  );
+
+  // 10. Blank page with no cursor (PASTE_NOT_READ) reports paste_failed so panel keeps answer.
+  const capBlank = await manager.captureSelectedText({ assistant: true, probeEditable: true });
+  manager.clipboardManager._pasteText = async () => ({
+    restoreComplete: Promise.resolve(),
+    notRead: Promise.resolve(true),
+  });
+  assert.deepEqual(await manager.pasteAtCapturedTarget(capBlank.sessionId, "No input"), {
+    success: false,
+    code: "paste_failed",
+  });
+
+  // 11. Standalone terminals are still refused even for assistant captures.
+  const { manager: termManager } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Ghostty",
+    copied: null,
+  });
+  termManager.textEditMonitor.getAppContext = async () => ({ windowTitle: "zsh" });
+  termManager.textEditMonitor.isFocusedEditable = async () => "unknown";
+  assert.equal(
+    (await termManager.captureSelectedText({ assistant: true, probeEditable: true })).status,
+    "none"
+  );
+  assert.deepEqual(pastes, ["Hello Slack", "Hello Chrome"]);
+});
+
+test("a macOS line copy in Antigravity reads as no selection", async () => {
+  const { manager } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Antigravity",
+    copied: "const x = 1;\n",
+  });
+  assert.equal((await manager.captureSelectedText()).status, "none");
 });

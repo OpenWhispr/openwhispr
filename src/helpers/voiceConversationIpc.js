@@ -117,7 +117,8 @@ function registerVoiceConversationIpc({
       for (const name of rendererEvents) webContents.removeListener(name, endSession);
     };
     // Turns decode one at a time, so they reach the renderer in the order they were spoken.
-    session = { id: nextSessionId++, turns: Promise.resolve(), inputPaused: false, ...fields };
+    const id = nextSessionId++;
+    session = { id, inputId: id, turns: Promise.resolve(), inputPaused: false, ...fields };
     return session;
   };
 
@@ -142,30 +143,32 @@ function registerVoiceConversationIpc({
     if (result?.success === false) {
       throw new Error(result.error || result.message || "transcription failed");
     }
+    // A partial transcript can omit the correction that cancels an action.
+    if (result?.warning === "truncated") throw new Error("Incomplete voice transcription");
     return result?.text?.trim() || "";
   };
 
-  // Events name the session the worker's turn state was reset for: one already on its
-  // way when the next call started belongs to the call before.
+  // The worker's input ID changes on resume. The renderer keeps its call ID.
+  const currentInput = (id) => session && !session.inputPaused && session.inputId === id;
   voiceWorker.on("speech-start", ({ sessionId } = {}) => {
-    if (session && !session.inputPaused && sessionId === session.id) {
+    if (currentInput(sessionId)) {
       send({ type: "speech-start", sessionId: session.id, at: Date.now() });
     }
   });
 
   voiceWorker.on("speech-segment", ({ samples, endpoint, sessionId }) => {
     const turnSession = session;
-    if (!turnSession || turnSession.inputPaused || sessionId !== turnSession.id) return;
+    if (!currentInput(sessionId)) return;
     // Heard by the model of the language it was spoken in, even if the language changes while it waits.
     const { recognizer } = turnSession;
     const endedAt = Date.now();
     const speechMs = Math.round((samples.length / VAD_SAMPLE_RATE) * 1000);
     turnSession.turns = turnSession.turns.then(async () => {
+      if (!currentInput(sessionId)) return;
       try {
         const wav = pcm16ToWav(float32ToPcm16Buffer(samples), VAD_SAMPLE_RATE);
         const text = await transcribe(wav, recognizer);
-        // A session stopped (or replaced) while this decoded never hears about it.
-        if (session !== turnSession) return;
+        if (!currentInput(sessionId)) return;
         send({
           type: "transcript",
           sessionId: turnSession.id,
@@ -177,10 +180,11 @@ function registerVoiceConversationIpc({
         });
       } catch (error) {
         debugLogger.error("voice conversation transcription failed", { error: error?.message });
-        if (session === turnSession) {
+        if (currentInput(sessionId)) {
           send({
             type: "error",
             stage: "stt",
+            endedAt,
             sessionId: turnSession.id,
             message: error?.message || String(error),
           });
@@ -354,8 +358,10 @@ function registerVoiceConversationIpc({
   ipcMain.handle("voice-conversation:pause-input", (event, sessionId, paused) => {
     if (!session || !isFromCallWindow(event) || event.sender !== sender || sessionId !== session.id)
       return false;
+    if (session.inputPaused === (paused === true)) return true;
     session.inputPaused = paused === true;
-    voiceWorker.notify("vad-reset", { sessionId });
+    if (!session.inputPaused) session.inputId = nextSessionId++;
+    voiceWorker.notify("vad-reset", { sessionId: session.inputId });
     return true;
   });
 
@@ -403,7 +409,7 @@ function registerVoiceConversationIpc({
     if (!Array.isArray(request.texts)) return { queued: 0 };
     const lines = request.texts.filter((text) => typeof text === "string" && text.length <= 200);
     return voiceWorker.request("prepare-speech", {
-      texts: lines.slice(0, 10),
+      texts: lines.slice(0, 16),
       profile: toSpeechProfile(request.profile),
     });
   });

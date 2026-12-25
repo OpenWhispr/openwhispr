@@ -29,6 +29,9 @@ jest.mock('@/lib/uuid', () => ({
   randomUUID: () => 'test-uuid',
 }));
 let mockRepo: import('@/data/local/notesRepository').LocalNotesRepository;
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   get notesRepository() {
     return mockRepo;

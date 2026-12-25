@@ -11,7 +11,7 @@ Protocol (stdout):
   INITIAL_VALUE_B64:<base64> - Initial text field value (multiline)
   CHANGED:<text>        - Text field value after a change
   CHANGED_B64:<base64>  - Text field value after a change (multiline)
-  EDITABLE              - Focused element in the active window of <pid> is
+  EDITABLE:<x>,<y>,<w>,<h>,<caret> - Focused element in the active window of <pid> is
                           writable with no live selection (--probe-editable <pid>)
   NOT_EDITABLE          - Focused element is not safely writable
   NO_ELEMENT            - Could not get focused element (with --probe-editable,
@@ -178,9 +178,11 @@ def main():
         # and Qt terminals expose the TERMINAL role; the caller separately
         # refuses terminals by executable name. A role that cannot be read
         # could be either, so it is not editable.
+        role = None
         if editable:
             try:
-                if focused.get_role() in (Atspi.Role.PASSWORD_TEXT, Atspi.Role.TERMINAL):
+                role = focused.get_role()
+                if role in (Atspi.Role.PASSWORD_TEXT, Atspi.Role.TERMINAL):
                     editable = False
             except Exception:
                 editable = False
@@ -207,7 +209,35 @@ def main():
                     editable = False
             except Exception:
                 editable = False
-        print("EDITABLE" if editable else "NOT_EDITABLE", flush=True)
+        verdict = "NOT_EDITABLE"
+        if editable:
+            try:
+                caret = Atspi.Text.get_caret_offset(text_iface)
+            except Exception:
+                caret = -1
+            if caret >= 0:
+                rect = None
+                try:
+                    component = focused.get_component_iface()
+                    rect = component.get_extents(Atspi.CoordType.SCREEN) if component else None
+                except Exception:
+                    rect = None
+                if rect and rect.width > 0 and rect.height > 0:
+                    verdict = f"EDITABLE:{rect.x},{rect.y},{rect.width},{rect.height},{caret}"
+                else:
+                    try:
+                        index_in_parent = focused.get_index_in_parent()
+                    except Exception:
+                        index_in_parent = -1
+                    try:
+                        name = focused.get_name() or ""
+                    except Exception:
+                        name = ""
+                    role_val = int(role) if role is not None else -1
+                    identity = f"{role_val}:{index_in_parent}:{name}".encode("utf-8")
+                    encoded = base64.b64encode(identity).decode("ascii")
+                    verdict = f"EDITABLE:id:{encoded}"
+        print(verdict, flush=True)
         sys.exit(0)
 
     # Check if the element supports the Text interface

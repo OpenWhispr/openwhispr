@@ -41,6 +41,14 @@ export interface PendingNoteWrite {
   readonly updates: PendingNoteUpdates;
 }
 
+/**
+ * Text the user typed: a save carrying none (a title alone, a clear) has nothing worth a copy of
+ * its own.
+ */
+export function carriesTypedText(updates: PendingNoteUpdates): boolean {
+  return !!updates.content?.trim() || !!updates.enhanced_content?.trim();
+}
+
 interface NoteDraftSource {
   readonly id: number;
   readonly title: string;

@@ -30,6 +30,20 @@ export function confirmDestructive(
   else Alert.alert(title, message, buttons);
 }
 
+// Stop ends the recording for good, so every Stop asks first.
+export function confirmEndMeeting(onConfirm: () => void): void {
+  safeHaptics('warning');
+  Alert.alert('End meeting?', undefined, [
+    { text: 'Keep recording', style: 'cancel' },
+    { text: 'End meeting', style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
+// Keep both leaves the editor on the server's version, so this says where the other one went.
+export function alertConflictCopySaved(): void {
+  Alert.alert('Saved as a new note', 'Your version is now a separate note next to this one.');
+}
+
 // Capture keeps writing into the note and Stop links its recording to it, so a deleted note would
 // end up with audio uploaded for a row nobody can see.
 export function alertMeetingNoteNotDeletable(): void {

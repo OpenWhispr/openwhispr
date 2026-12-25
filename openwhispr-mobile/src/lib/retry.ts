@@ -15,7 +15,12 @@ export interface RetryOptions {
   backoffMultiplier?: number;
   shouldRetry?: (error: unknown) => boolean;
   onRetry?: (attempt: number, error: unknown, delayMs: number) => void;
+  /** Waits out one backoff delay. Defaults to a plain timer; a caller's own can end early. */
+  wait?: (delayMs: number) => Promise<void>;
 }
+
+const waitWithTimer = (delayMs: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, delayMs));
 
 export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions = {}): Promise<T> {
   const {
@@ -25,6 +30,7 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
     backoffMultiplier = RETRY_CONFIG.BACKOFF_MULTIPLIER,
     shouldRetry = () => true,
     onRetry,
+    wait = waitWithTimer,
   } = options;
 
   let lastError: unknown;
@@ -41,7 +47,7 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
       }
 
       onRetry?.(attempt + 1, error, delay);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await wait(delay);
       delay = Math.min(delay * backoffMultiplier, maxDelay);
     }
   }

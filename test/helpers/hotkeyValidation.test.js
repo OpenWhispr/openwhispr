@@ -143,6 +143,8 @@ test("system-reserved shortcuts are rejected — registering them would break co
     ["Control+C", "linux"],
     ["Alt+Tab", "win32"],
     ["Alt+F4", "win32"],
+    ["Super+H", "win32"],
+    ["Control+Super+S", "win32"],
     ["Control+Alt+Delete", "linux"],
   ]) {
     const result = validateHotkey(hotkey, platform);

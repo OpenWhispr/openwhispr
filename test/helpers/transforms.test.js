@@ -42,6 +42,14 @@ test("createDefaultTransforms seeds Polish and Prompt Engineer as editable start
   assert.equal(defaults[1].respectToneStyle, false);
 });
 
+test("Polish and Make concise keep each you form", async () => {
+  const { TRANSFORM_PRESETS } = await loadTransforms();
+  for (const id of ["polish", "concise"]) {
+    const preset = TRANSFORM_PRESETS.find((entry) => entry.id === id);
+    assert.match(preset.instructions, /each 'you' form \(such as du\/Sie/, id);
+  }
+});
+
 test("normalizeCustomTransforms filters invalid and duplicate IDs while preserving valid presets", async () => {
   const { normalizeCustomTransforms, POLISH_TRANSFORM_ID } = await loadTransforms();
   const normalized = normalizeCustomTransforms([

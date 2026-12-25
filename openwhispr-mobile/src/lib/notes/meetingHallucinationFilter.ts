@@ -323,6 +323,8 @@ export function inspectRepetitionLoop(rawText: string): {
         }
       }
       if (empty) continue;
+      // A phrase made of one word is that word repeated, which the one-word pass judged.
+      if (n > 1 && norm.slice(start, start + n).every((token) => token === norm[start])) continue;
 
       let repeats = 1;
       while (start + (repeats + 1) * n <= tokens.length) {
@@ -340,6 +342,13 @@ export function inspectRepetitionLoop(rawText: string): {
       if (repeats >= minRepeats) {
         const loopWords = repeats * n;
         const loopEnd = start + loopWords;
+        // Only a segment that is nothing but the repeat is dropped; words around it are speech.
+        if (loopWords === tokens.length) {
+          return { action: 'drop', text: '' };
+        }
+        const mostlyLoop = loopWords / tokens.length >= 0.6;
+        // One word said over and over inside a longer utterance is emphasis ("no no no no no").
+        if (n === 1 && !mostlyLoop) continue;
         if (start >= 4 && loopEnd >= tokens.length - n) {
           const prefix = tokens
             .slice(0, start)
@@ -349,7 +358,7 @@ export function inspectRepetitionLoop(rawText: string): {
           if (prefix) return { action: 'trim', text: prefix };
         }
         const trailingWords = tokens.length - loopEnd;
-        if (start === 0 && trailingWords >= 4 && loopWords / tokens.length < 0.6) {
+        if (start === 0 && trailingWords >= 4 && !mostlyLoop) {
           const suffix = tokens
             .slice(loopEnd)
             .join(' ')
@@ -357,8 +366,12 @@ export function inspectRepetitionLoop(rawText: string): {
             .trim();
           if (suffix) return { action: 'trim', text: suffix };
         }
-        if (loopWords / tokens.length >= 0.6) {
-          return { action: 'drop', text: '' };
+        if (mostlyLoop) {
+          // The repeat is said once, and the words around it stay.
+          return {
+            action: 'trim',
+            text: [...tokens.slice(0, start + n), ...tokens.slice(loopEnd)].join(' '),
+          };
         }
       }
     }
@@ -477,7 +490,8 @@ export function evaluateMeetingTranscript(
   }
 
   const repetition = inspectRepetitionLoop(trimmed);
-  if (repetition.action === 'drop') {
+  // A repeat heard at speaking level was said; with no audio to go by it is taken as a loop.
+  if (repetition.action === 'drop' && !(hasTelemetry && !lowEnergy)) {
     return { action: 'drop', text: '', reason: 'repetition_loop' };
   }
   if (repetition.action === 'trim') {

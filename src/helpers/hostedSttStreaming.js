@@ -1,4 +1,5 @@
 const WebSocket = require("ws");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   HOSTED_STT_MODEL,
   HOSTED_STT_PCM_PROTOCOL,
@@ -90,7 +91,8 @@ function streamingUrl(baseUrl) {
 // Credentials stay in the main process and are sent only to the selected host.
 class HostedSttStreaming {
   constructor({
-    createSocket = (url, options, protocols) => new WebSocket(url, protocols, options),
+    createSocket = (url, options, protocols) =>
+      new WebSocket(url, protocols, withSystemProxyAgent(url, options)),
     timeoutMs = 30000,
     retryCapacity = true,
     livenessMs = null,

@@ -72,8 +72,11 @@ export type AgentState =
 
 /** Screenshot riding along with a voice command or manual screen region selection (base64 without a data-URL prefix). */
 export interface ChatImageAttachment {
+  /** Destination selected at capture time. Never sent to a provider. */
+  screenRoute?: string;
   image: string;
   mediaType: string;
+  elementSummary?: string;
   activeWindow?: {
     appName?: string;
     windowTitle?: string;

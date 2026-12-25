@@ -165,17 +165,6 @@ enum KeyboardOptionsMenu {
     return toneApplicable && tone != "default"
   }
 
-  /// Short label shown beside "Tap to speak" on the resting pill when an applicable custom rule is active.
-  static func restingPillRuleTag(
-    for activeRule: KeyboardStyleRuleItem?, toneApplicable: Bool = true, maxLength: Int = 14
-  ) -> String? {
-    guard let activeRule, !activeRule.requiresCleanupTone || toneApplicable else { return nil }
-    let name = activeRule.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty, maxLength > 1 else { return nil }
-    if name.count <= maxLength { return name }
-    return String(name.prefix(maxLength - 1)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
-  }
-
   private static func decode<T: Decodable>(_ json: String?) -> T? {
     guard let data = json?.data(using: .utf8) else { return nil }
     return try? JSONDecoder().decode(T.self, from: data)

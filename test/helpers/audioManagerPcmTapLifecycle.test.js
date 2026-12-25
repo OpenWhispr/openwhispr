@@ -130,7 +130,7 @@ const offlineLocal = {
 };
 
 test("only offline local engines get a tap", async (t) => {
-  const { setSettings, createManager } = await loadWithSettings(t, offlineLocal);
+  const { setSettings, createManager, window } = await loadWithSettings(t, offlineLocal);
   const manager = createManager({ getWorkletBlobUrl: () => "blob:worklet" });
   const taps = (settings) => {
     setSettings(settings);
@@ -140,7 +140,10 @@ test("only offline local engines get a tap", async (t) => {
   };
 
   assert.equal(taps({ useLocalWhisper: true, localTranscriptionProvider: "whisper" }), true);
-  assert.equal(taps(offlineLocal), true);
+  for (const platform of ["darwin", "win32", "linux"]) {
+    window.electronAPI.getPlatform = () => platform;
+    assert.equal(taps(offlineLocal), true, `offline Parakeet on ${platform}`);
+  }
   assert.equal(taps({ useLocalWhisper: true, localTranscriptionProvider: "cohere" }), true);
   assert.equal(
     taps({

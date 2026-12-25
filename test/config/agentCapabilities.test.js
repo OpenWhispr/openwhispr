@@ -62,6 +62,19 @@ test("a model too small for tools never promises integrations a surface doesn't 
   assert.equal(entry.name, "Tools (web search, calendar, searching or changing notes)");
 });
 
+test("tool-free models name computer control only on a surface where policy permits it", async () => {
+  const { resolveUnavailableCapabilities } = await load();
+  for (const allowed of [true, false]) {
+    const [entry] = resolveUnavailableCapabilities(
+      input({
+        supportsTools: false,
+        desktopControl: { allowed, blockedByOrg: !allowed, modeOff: false },
+      })
+    );
+    assert.equal(entry.name.includes("computer control"), allowed);
+  }
+});
+
 test("signed out, web search and connectors say to sign in", async () => {
   const { resolveUnavailableCapabilities } = await load();
   const unavailable = resolveUnavailableCapabilities(input({ isSignedIn: false }));

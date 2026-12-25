@@ -87,10 +87,13 @@ describe('processMeeting', () => {
     expect(calls.diarizeArgs).toEqual(['file://m.wav', 3]);
   });
 
-  it('passes 0 (auto) when no count hint is provided', async () => {
+  it('caps automatic detection at 8 voices when no count hint is provided', async () => {
     const { deps, calls } = makeDeps();
     await processMeeting({ noteId: 1, wavUri: 'file://m.wav' }, deps);
-    expect(calls.diarizeArgs).toEqual(['file://m.wav', 0]);
+    expect(calls.diarizeArgs).toEqual(['file://m.wav', 8]);
+
+    await processMeeting({ noteId: 1, wavUri: 'file://m.wav', expectedSpeakerCount: 0 }, deps);
+    expect(calls.diarizeArgs).toEqual(['file://m.wav', 8]);
   });
 
   it('returns speaker embeddings keyed by persisted speaker labels', async () => {
@@ -495,5 +498,131 @@ describe('processMeeting', () => {
       { noteId: 1, text: 'Yeah.', startMs: 600, endMs: 1100, speakerLabel: null },
       { noteId: 1, text: 'Got it.', startMs: 1200, endMs: 1900, speakerLabel: null },
     ]);
+  });
+
+  describe('hallucination filter', () => {
+    const utterances = (texts: string[]): TranscriptionResponse => ({
+      text: texts.join(' '),
+      duration: texts.length,
+      provider: 'local',
+      segmentGranularity: 'utterance',
+      segments: texts.map((text, index) => ({ text, t0: index * 100, t1: index * 100 + 90 })),
+    });
+
+    it('drops a known phantom line and keeps the speech', async () => {
+      const { deps, calls } = makeDeps({
+        transcribe: async () =>
+          utterances(['Let us finalize the budget.', 'Thanks for watching!', '[Music]']),
+      });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+      expect((calls.segments as Array<{ text: string }>).map((segment) => segment.text)).toEqual([
+        'Let us finalize the budget.',
+      ]);
+    });
+
+    // No audio evidence here says whether a repeat was said or is a decoder loop.
+    it('keeps a repeat whole: a lone repeat, a chant, and a line that is mostly one phrase', async () => {
+      const spoken = [
+        'no no no no no',
+        'Defense! Defense! Defense! Defense! Defense! Defense!',
+        'and then I told him no no no no no',
+        'I said thank you thank you thank you thank you thank you thank you thank you',
+        'we want cake we want cake we want cake we want cake we want cake',
+      ];
+      const { deps, calls } = makeDeps({ transcribe: async () => utterances(spoken) });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+      expect((calls.segments as Array<{ text: string }>).map((segment) => segment.text)).toEqual(
+        spoken,
+      );
+    });
+
+    it('keeps a recording that is only a repeat instead of failing with no speech', async () => {
+      const { deps, calls } = makeDeps({
+        transcribe: async () => utterances(['no no no no no', 'Thanks for watching!']),
+      });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+      expect((calls.segments as Array<{ text: string }>).map((segment) => segment.text)).toEqual([
+        'no no no no no',
+      ]);
+    });
+
+    it('keeps every word of a diarized repeat', async () => {
+      const words = ['no', 'no', 'no', 'no', 'no', 'no'];
+      const { deps, calls } = makeDeps({
+        transcribe: async () => ({
+          text: words.join(' '),
+          duration: 5,
+          provider: 'local',
+          segments: words.map((text, index) => ({ text, t0: index * 50, t1: index * 50 + 40 })),
+        }),
+      });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', expectedSpeakerCount: 2 }, deps);
+
+      expect(
+        (calls.segments as Array<{ text: string }>).map((segment) => segment.text).join(' '),
+      ).toBe('no no no no no no');
+    });
+
+    it("drops a short fragment in a script the note's languages do not use", async () => {
+      const response = utterances(['We agreed on the launch date.', 'Да.']);
+      const withLanguages = makeDeps({ transcribe: async () => response });
+      await processMeeting(
+        { noteId: 1, wavUri: 'file://m.wav', skipDiarization: true, languages: ['en'] },
+        withLanguages.deps,
+      );
+      expect(
+        (withLanguages.calls.segments as Array<{ text: string }>).map((segment) => segment.text),
+      ).toEqual(['We agreed on the launch date.']);
+
+      const unknown = makeDeps({ transcribe: async () => response });
+      await processMeeting(
+        { noteId: 1, wavUri: 'file://m.wav', skipDiarization: true },
+        unknown.deps,
+      );
+      expect(unknown.calls.segments).toHaveLength(2);
+    });
+
+    it('filters diarized segments and adds no speaker whose only line was dropped', async () => {
+      const { deps, calls } = makeDeps({
+        transcribe: async () => ({
+          text: 'hello there Thanks for watching!',
+          duration: 5,
+          provider: 'local',
+          segments: [
+            { text: 'hello', t0: 0, t1: 60 },
+            { text: 'there', t0: 70, t1: 200 },
+            { text: 'Thanks', t0: 250, t1: 300 },
+            { text: 'for', t0: 300, t1: 350 },
+            { text: 'watching!', t0: 350, t1: 420 },
+          ],
+        }),
+      });
+
+      await processMeeting({ noteId: 1, wavUri: 'file://m.wav', expectedSpeakerCount: 2 }, deps);
+
+      expect((calls.segments as Array<{ text: string }>).map((segment) => segment.text)).toEqual([
+        'hello there',
+      ]);
+      expect(
+        (calls.speakers as Array<{ speakerLabel: string }>).map((row) => row.speakerLabel),
+      ).toEqual(['speaker_0']);
+    });
+
+    it('fails with no speech when every segment was a phantom', async () => {
+      const { deps, calls } = makeDeps({ transcribe: async () => utterances(['[Music]']) });
+
+      await expect(
+        processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps),
+      ).rejects.toThrow('No speech was detected in this recording.');
+      expect(calls.segments).toBeUndefined();
+      expect(calls.status).toEqual(['transcribing', 'failed']);
+    });
   });
 });
