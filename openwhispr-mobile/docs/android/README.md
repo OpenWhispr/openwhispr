@@ -63,6 +63,8 @@ For a second display on Android 11 or later, use a debug build and set `TEST_DIS
 
 With the bubble enabled, also check that the bubble and its hold menu follow the focused editor with the software keyboard hidden, stay off password fields, and return to the phone after disconnecting the monitor.
 
+Leave OpenWhispr open on the phone, focus a text field on the external display, then long-press the bubble and choose **Settings**. Check that Settings opens on the external display. Repeat with the displays reversed and with the app window closed.
+
 Private competitor analysis, audio, screenshots and logs are intentionally outside this public repository. Remaining account, provider and physical-device gaps are recorded in the acceptance matrix.
 
 ### Private HTTP providers

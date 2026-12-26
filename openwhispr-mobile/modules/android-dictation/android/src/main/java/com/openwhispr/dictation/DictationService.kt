@@ -48,7 +48,7 @@ class DictationService : Service() {
     }
     fun backgroundActivity() { appDisplay = null }
     var practiceVisible = false
-    /** A screen requested from the bubble before Root mounted, consumed once it opens. */
+    /** Keep Settings pending until the destination activity has resumed and its router is ready. */
     @Volatile var pendingOpen: String? = null
     const val PREFERENCES = "bubble"
     /** How often the listening bubble hears the microphone's level. */
@@ -545,7 +545,7 @@ class DictationService : Service() {
     learnedTab = LearnedTab(windowContext, overlays, font,
       onUndo = { words -> emit?.invoke("onLearnedUndo", mapOf("words" to words)) },
       onRedo = { words -> emit?.invoke("onLearnedRedo", mapOf("words" to words)) },
-      onOpen = ::openDictionary).also { it.create() }
+      onOpen = { launchApp("onOpenDictionary") }).also { it.create() }
     layout = params
     render()
     overlays.addView(view, params)
@@ -638,10 +638,6 @@ class DictationService : Service() {
     } else learned.show(text, bubbleRect(), dockRight, dot)
     return true
   }
-  private fun openDictionary() {
-    emit?.invoke("onOpenDictionary", emptyMap())
-    packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-  }
   private fun menuAboveHeight(): Int {
     val open = menu ?: return 0
     if (open.measuredHeight == 0) open.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
@@ -733,6 +729,9 @@ class DictationService : Service() {
     StatusMessage.MEETING_RECORDING -> getString(R.string.ow_status_meeting_recording) to getString(R.string.ow_status_stop_to_dictate)
   }
   private fun act(message: StatusMessage) {
+    // Dismissing the tab can move the idle bubble to a different editor.
+    val sourceDisplay = displayId
+    fun openApp(event: String) = launchApp(event, sourceDisplay)
     when (message) {
       StatusMessage.STILL_WRITING -> Unit
       StatusMessage.SAVED -> openResult()
@@ -762,10 +761,25 @@ class DictationService : Service() {
     if (state == BubbleState.RETRY) dismiss()
     else if (state == BubbleState.RECOVER) setState(BubbleState.READY)
   }
-  private fun openApp(event: String) {
-    if (event == "onOpenSettings") pendingOpen = event
-    emit?.invoke(event, emptyMap())
-    packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+  private fun launchApp(event: String, sourceDisplay: Int = displayId) {
+    val intent = packageManager.getLaunchIntentForPackage(packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return
+    // Moving across displays can recreate the activity. The old JS root must not consume
+    // the Settings request just before Android replaces it.
+    if (event == "onOpenSettings") pendingOpen = event else emit?.invoke(event, emptyMap())
+    // The service has no activity display. Without an explicit target Android can bring the
+    // singleTask window forward on its previous screen, even for a tap on the other one.
+    if (Build.VERSION.SDK_INT >= 30 && displays.getDisplay(sourceDisplay)?.isValid == true) {
+      val options = ActivityOptions.makeBasic().setLaunchDisplayId(sourceDisplay).toBundle()
+      try {
+        startActivity(intent, options)
+        return
+      } catch (failure: RuntimeException) {
+        // An external display can disconnect or refuse activities after accepting overlays.
+        if (sourceDisplay == Display.DEFAULT_DISPLAY || (failure !is SecurityException &&
+            failure !is IllegalArgumentException && failure !is WindowManager.InvalidDisplayException)) throw failure
+      }
+    }
+    startActivity(intent)
   }
 
   /** Errors get a short shake and two ticks, never red; then the tab says what happened. */
@@ -968,12 +982,12 @@ class DictationService : Service() {
     if (!row.enabled) {
       // The assistant isn't available: picking any of its rows opens the app (sign-in) instead of recording.
       val block = AssistantBlock.fromWire(preferences.getString("assistantBlock", null))
-      openApp(if (block == AssistantBlock.SIGN_IN) "onOpenSignIn" else "onOpenModels")
+      launchApp(if (block == AssistantBlock.SIGN_IN) "onOpenSignIn" else "onOpenModels")
       return
     }
     face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     if (row.item == MenuItem.SETTINGS) {
-      openApp("onOpenSettings")
+      launchApp("onOpenSettings")
       return
     }
     row.item.mode?.let { begin(it) }
@@ -1173,8 +1187,7 @@ class DictationService : Service() {
   private fun openResult() {
     unseen = false; face?.unseen = false
     tab.hide()
-    emit?.invoke("onOpenResult", emptyMap())
-    packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    launchApp("onOpenResult")
     setState(BubbleState.READY)
   }
   /**
