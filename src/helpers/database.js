@@ -4034,7 +4034,10 @@ class DatabaseManager {
   updateTranscriptionText(id, text, rawText) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const stmt = this.db.prepare("UPDATE transcriptions SET text = ?, raw_text = ? WHERE id = ?");
+      const stmt = this.db.prepare(
+        "UPDATE transcriptions SET text = ?, raw_text = ?, " +
+          "error_code = CASE WHEN error_code = 'CLEANUP_FAILED' THEN NULL ELSE error_code END WHERE id = ?"
+      );
       this.db.transaction(() => {
         const existing = this.db
           .prepare("SELECT text, raw_text FROM transcriptions WHERE id = ?")

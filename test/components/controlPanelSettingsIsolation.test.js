@@ -20,6 +20,8 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
   let output = `${clean}\n\n${clean}`;
   dom.electronAPI = {
     getPlatform: () => "linux",
+    onDictationProgress: () => () => {},
+    getDictationProgress: async () => null,
     getTranscriptions: async () => rows,
     retryTranscription: async () => ({ success: true, transcription: rows[0], warning }),
     processLocalReasoning: async () => ({ success: true, text: output }),

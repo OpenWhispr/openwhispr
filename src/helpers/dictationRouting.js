@@ -83,6 +83,13 @@ export function resolveDictationTranslationReachability({
   });
 }
 
+// Live dictation, translation cleanup and History retry share this policy.
+// Bridges can default to 0.7 (local) or 0.3 (Anthropic/enterprise). Only
+// direct Gemini owns its defaults. Other modes may retain a stale provider.
+export function resolveCleanupTemperature({ mode, provider }) {
+  return mode === "providers" && provider === "gemini" ? undefined : 0;
+}
+
 export function resolveModeProvider({ isCloud, mode, provider }) {
   switch (mode) {
     case "openwhispr":

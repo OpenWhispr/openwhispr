@@ -188,6 +188,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
       let cloudReply = "Should not run.";
       let cloudCalls = 0;
       let toneCalls = 0;
+      const stages = [];
       window.electronAPI.cloudTranscribe = async () => ({ success: true, text: rawTranscript });
       window.electronAPI.cloudReason = async () => {
         cloudCalls += 1;
@@ -195,6 +196,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
       };
 
       const manager = createManager({
+        onCleanupStart: () => stages.push("cleanup"),
         consumeToneStyle: async () => {
           toneCalls += 1;
           return null;
@@ -204,6 +206,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
       // Standalone trigger bypasses /api/reason and consumeToneStyle.
       const standalone = await manager.processWithOpenWhisprCloud(new Blob(["audio"]));
       assert.equal(standalone.text, "Review this PR.");
+      assert.deepEqual(stages, []);
       assert.equal(cloudCalls, 0);
       assert.equal(toneCalls, 0);
 
@@ -213,6 +216,7 @@ test("dictation cleanup skips standalone snippet triggers and guards embedded sn
       const leaked = await manager.processWithOpenWhisprCloud(new Blob(["audio"]));
       assert.equal(leaked.text, rawTranscript);
       assert.equal(cloudCalls, 1);
+      assert.deepEqual(stages, ["cleanup"]);
       assert.equal(
         manager._takePendingResultExtras().cleanupFailure?.messageKey,
         "hooks.audioRecording.errorDescriptions.cleanupDictionaryLeak"

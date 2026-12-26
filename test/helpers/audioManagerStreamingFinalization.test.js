@@ -3063,6 +3063,34 @@ test("group-score fallback failure still discards the unsupported transcript", a
   assert.equal(r.errors.length, 1);
 });
 
+test("Hosted STT reports cleanup while the combined final is still pending", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const events = [];
+  let listener;
+  globalThis.window.electronAPI.onDictationRealtimeCleanupStart = (cb) => {
+    listener = cb;
+    return () => {
+      listener = undefined;
+    };
+  };
+  const { published } = await stopManagedDictation(AudioManager, {
+    overrides: {
+      onCleanupStart: () => events.push("cleanup"),
+      getStreamingProvider: () => ({
+        ...hostedSttProvider(),
+        async finalize() {
+          listener?.();
+          events.push("final");
+          return { success: true, text: "hello" };
+        },
+      }),
+    },
+  });
+  assert.deepEqual(events, ["cleanup", "final"]);
+  assert.equal(listener, undefined);
+  assert.equal(published.length, 1);
+});
+
 test("combined cleanup is reused once, while changed options or failed cleanup use the ordinary route", async (t) => {
   const AudioManager = await loadManagerClass(t, {
     "/stores/settingsStore": `
@@ -3284,6 +3312,27 @@ const CLEANUP_ROUTING_STORE = `
 `;
 
 const LOCAL_CLEANUP_MODEL = "qwen3.5-4b-q4_k_m";
+
+test("streaming skips cleanup progress for a standalone snippet", async (t) => {
+  const AudioManager = await loadManagerClass(t, {
+    "/stores/settingsStore": CLEANUP_ROUTING_STORE,
+  });
+  for (const text of ["my signature.", "Please insert my signature."]) {
+    const stages = [];
+    const { published, reasonCalls } = await stopManagedDictation(AudioManager, {
+      final: { success: true, text },
+      language: "en",
+      settings: {
+        ...cleanupRoutingSettings({ cleanupMode: "openwhispr", cleanupCloudMode: "openwhispr" }),
+        snippets: [{ trigger: "my signature", replacement: "Regards" }],
+      },
+      overrides: { onCleanupStart: () => stages.push("cleanup") },
+    });
+    assert.equal(published.length, 1);
+    assert.deepEqual(stages, text === "my signature." ? [] : ["cleanup"]);
+    assert.equal(reasonCalls.length, stages.length);
+  }
+});
 
 // `expected` is where cleanup runs: "cloud" (cloudReason), "model" (the scope's
 // own model) or "raw" (no reachable cleanup, so the transcript is kept as is).

@@ -156,3 +156,35 @@ test("local analytics save uses the propagated occurrence time", async (t) => {
 
   assert.equal(recordedEvent.occurredAt, analyticsOccurredAt);
 });
+
+test("the saved app rule route decides whether a cleanup failure can be retried", async (t) => {
+  const { window, setSettings, createManager } = await loadAudioManager(t);
+  setSettings({
+    dataRetentionEnabled: true,
+    audioRetentionDays: 0,
+    customDictionary: [],
+    snippets: [],
+  });
+  window.electronAPI.recordAnalyticsEvent = async () => {};
+  const saved = [];
+  window.electronAPI.saveTranscription = async (_text, _raw, options) => {
+    saved.push(options);
+    return {};
+  };
+  const manager = createManager();
+  for (const routeKind of ["translation", null]) {
+    // The rule overrides the original hotkey in either direction.
+    manager.translationRequested = routeKind === null;
+    await manager.saveTranscription("fallback", "raw", {
+      cleanupFailed: true,
+      historyRoute: { routeKind, appRuleId: "rule" },
+    });
+  }
+  assert.deepEqual(
+    saved.map(({ routeKind, appRuleId, errorCode }) => [routeKind, appRuleId, errorCode]),
+    [
+      ["translation", "rule", undefined],
+      [null, "rule", "CLEANUP_FAILED"],
+    ]
+  );
+});

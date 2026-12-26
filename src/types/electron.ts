@@ -240,6 +240,7 @@ export type NoteRecordingConfigResult =
   { success: true; providers: NoteRecordingProvider[] } | NoteRecordingConfigFailure;
 
 export type TranscriptionErrorCode =
+  | "CLEANUP_FAILED"
   | "TIMEOUT"
   | "NETWORK"
   | "SERVER_ERROR"
@@ -449,6 +450,11 @@ export interface NoteWriteGuard {
 export interface DatabaseAccountScope {
   accountId: string | null;
   visibleAccountId: string | null;
+}
+
+export interface DictationProgress {
+  stage: "transcribing" | "cleanup";
+  startedAt: number;
 }
 
 export interface TranscriptionItem {
@@ -2338,6 +2344,9 @@ declare global {
         callback: (payload?: { reason?: "timeout" | "reset" | "manual" }) => void
       ) => () => void;
       micWarmHoldChanged?: (active: boolean) => void;
+      dictationCleanupStarted: (attempt: string) => void;
+      getDictationProgress: () => Promise<DictationProgress | null>;
+      onDictationProgress: (callback: (progress: DictationProgress | null) => void) => () => void;
       dictationLifecycleStateChanged: (
         state: "idle" | "preparing" | "recording" | "processing",
         attempt: string,
@@ -2497,7 +2506,9 @@ declare global {
       updateTranscriptionText: (
         id: number,
         text: string,
-        rawText: string
+        rawText: string,
+        expected?: Pick<TranscriptionItem, "text" | "client_transcription_id" | "error_code"> &
+          Pick<NoteWriteGuard, "accountId" | "authGeneration">
       ) => Promise<{ success: boolean; transcription?: TranscriptionItem; error?: string }>;
 
       // Dictionary operations
@@ -5132,6 +5143,7 @@ declare global {
       dictationRealtimeAbort?: (captureId: string) => Promise<{ success: boolean }>;
       onDictationRealtimePartial?: (callback: (text: string) => void) => () => void;
       onDictationRealtimeFinal?: (callback: (text: string) => void) => () => void;
+      onDictationRealtimeCleanupStart?: (callback: () => void) => () => void;
       onDictationRealtimeLanguage?: (
         callback: (metadata: DictationLanguageMetadata) => void
       ) => () => void;

@@ -104,6 +104,13 @@ test("tuned cleanup models get the one-line instruction, the app's suffix lines 
     return calls[0];
   };
 
+  await t.test("a History language override reaches the tuned cleanup prompt", async () => {
+    const current = { preferredLanguage: "zh-TW" };
+    const retried = await cleanup(MODEL, current, { language: "auto" });
+    const detected = await cleanup(MODEL, {});
+    assert.equal(retried.config.systemPrompt, detected.config.systemPrompt);
+  });
+
   const rendered = [];
   for (const testCase of CASES) {
     const tuned = await cleanup(MODEL, testCase);

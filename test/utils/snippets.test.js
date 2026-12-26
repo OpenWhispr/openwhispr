@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  restoreSavedSnippetExpansions,
   expandSnippets,
   findSnippetTriggerRanges,
   standaloneSnippetTrigger,
@@ -878,4 +879,63 @@ test("suppressed moved words leave every personal tier, other personal words sta
   assert.deepEqual(getKeytermDictionaryWords(settings), ["Piha", "Kube"]);
   assert.deepEqual(getEffectiveDictionaryWords(settings), ["Piha", "Kube"]);
   assert.deepEqual(getLlmDictionaryWords(settings, { includeTriggers: false }), ["Piha", "Kube"]);
+});
+
+test("History restores recorded values without evaluating changed snippet templates", () => {
+  const snippets = [
+    { trigger: "my stamp", replacement: "changed" },
+    { trigger: "my link", replacement: "{{clipboard}}" },
+  ];
+  const restore = (spoken, saved, cleaned) =>
+    restoreSavedSnippetExpansions(spoken, saved, cleaned, snippets);
+  assert.equal(
+    restore(
+      "send my stamp and my link now",
+      "send old date and a\nb {{clipboard}} now",
+      "Send my stamp, and my link now."
+    ),
+    "Send old date, and a\nb {{clipboard}} now."
+  );
+  assert.equal(
+    restore("my stamp my link", "old date old clipboard", "My stamp my link!"),
+    "old date old clipboard!"
+  );
+  assert.equal(
+    restore("my stamp and my stamp", "first and second", "My stamp, then my stamp."),
+    "first, then second."
+  );
+  assert.equal(restore("my stamp", "my stamp", "My stamp."), "My stamp.");
+  assert.equal(restore("hello", "hello", "Hello my link."), "Hello my link.");
+  assert.equal(restore("my link", "$& {{date}} my stamp", "My link!"), "$& {{date}} my stamp!");
+  assert.equal(
+    restoreSavedSnippetExpansions("imzam", "Ece", "İmzam.", [
+      { trigger: "imzam", replacement: "{{name}}" },
+    ]),
+    "Ece."
+  );
+});
+
+test("History uses the same Turkish trigger key as expansion, including dotless I", () => {
+  const snippets = [{ trigger: "ışık", replacement: "LIGHT" }];
+  assert.equal(expandSnippets("Işık.", snippets), "LIGHT.");
+  assert.equal(restoreSavedSnippetExpansions("ışık", "LIGHT", "Işık.", snippets), "LIGHT.");
+  // A distinct, explicit dotted trigger takes precedence, even with the same template.
+  snippets.push({ trigger: "işık", replacement: "LIGHT" });
+  assert.equal(restoreSavedSnippetExpansions("ışık", "LIGHT", "Işık.", [...snippets]), null);
+});
+
+test("History declines a rewrite if it cannot safely identify the original expansions", () => {
+  const snippets = [
+    { trigger: "stamp", replacement: "a" },
+    { trigger: "link", replacement: "b" },
+  ];
+  for (const [spoken, saved, cleaned] of [
+    ["stamp and link", "one and two", "Link and stamp."],
+    ["stamp and link", "one and two", "Stamp."],
+    ["stamp and link", "one and two and three", "Stamp, then link."],
+    ["send stamp", "unexpected content", "Send stamp."],
+    ["removed trigger", "old private value", "Removed trigger."],
+  ]) {
+    assert.equal(restoreSavedSnippetExpansions(spoken, saved, cleaned, snippets), null);
+  }
 });

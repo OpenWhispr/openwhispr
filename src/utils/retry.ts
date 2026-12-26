@@ -53,6 +53,7 @@ export function createApiRetryStrategy() {
       // A client-side deadline is not a transient fault: the same request under
       // the same deadline expires again, and the provider bills every attempt.
       if (error?.code === LLM_REQUEST_TIMEOUT_CODE) return false;
+      if (error?.modelLoadFailed) return false;
 
       // An empty account stays empty: retrying only delays the message.
       if (error?.code === PROVIDER_ERROR_CODES.QUOTA_EXHAUSTED) return false;
