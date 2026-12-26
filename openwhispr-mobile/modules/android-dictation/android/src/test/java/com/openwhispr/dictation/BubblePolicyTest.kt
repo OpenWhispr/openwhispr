@@ -16,6 +16,46 @@ class BubblePolicyTest {
     assertFalse(visible(appVisible = true, typing = true))
   }
 
+  @Test fun secondaryAndHardwareKeyboardEditorsDoNotRequireASoftKeyboard() {
+    assertTrue(BubblePolicy.checkEditor(secondary = true, hardwareKeyboard = false, imeVisible = false))
+    assertTrue(BubblePolicy.checkEditor(secondary = false, hardwareKeyboard = true, imeVisible = false))
+    assertTrue(BubblePolicy.checkEditor(secondary = false, hardwareKeyboard = false, imeVisible = true))
+    assertFalse(BubblePolicy.checkEditor(secondary = false, hardwareKeyboard = false, imeVisible = false))
+  }
+
+  @Test fun floatingDesktopImeToolbarDoesNotPushTheBubbleToTheTop() {
+    assertNull(BubblePolicy.keyboardTop(top = 128, bottom = 288, screenHeight = 1080))
+    assertNull(BubblePolicy.keyboardTop(top = 0, bottom = 1080, screenHeight = 1080))
+    assertEquals(670, BubblePolicy.keyboardTop(top = 670, bottom = 1080, screenHeight = 1080))
+  }
+
+  @Test fun phonePositionStaysPutAsTheFloatingToolbarAppearsAndDisappearsAfterUndocking() {
+    // Fold5 landscape. The same text field stays focused while the toolbar moves into place.
+    val toolbar = listOf(null, 328 to 474, 140 to 286, null, 135 to 281, null, 135 to 281)
+    fun position(bounds: Pair<Int, Int>?): Int {
+      val keyboard = bounds?.let { BubblePolicy.keyboardTop(it.first, it.second, 904) }
+      return BubblePolicy.bubbleTop(null, keyboard, 904, 147, 42, 126) - 36
+    }
+    assertEquals(listOf(378), toolbar.map(::position).distinct())
+    assertEquals(335, position(560 to 904))
+  }
+
+  @Test fun followsFocusAcrossDisplaysOnlyBetweenGesturesAndDictations() {
+    assertEquals(41, BubblePolicy.overlayDisplay(0, 41, busy = false, touching = false))
+    assertEquals(41, BubblePolicy.overlayDisplay(41, 0, busy = true, touching = false))
+    assertEquals(41, BubblePolicy.overlayDisplay(41, 0, busy = false, touching = true))
+    assertEquals(0, BubblePolicy.overlayDisplay(41, 0, busy = false, touching = false))
+  }
+
+  @Test fun resumedPhoneAppDoesNotHideAnExternalEditorOrCancelItsRecording() {
+    assertFalse(BubblePolicy.appOnBubbleDisplay(null, 0, 0, busy = false))
+    assertFalse(BubblePolicy.appOnBubbleDisplay(0, 0, 41, busy = false))
+    assertFalse(BubblePolicy.appOnBubbleDisplay(0, 41, 0, busy = true))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(0, 41, 0, busy = false))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(41, 41, 0, busy = true))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(41, 0, 41, busy = false))
+  }
+
   @Test fun practiceAlwaysShowsAndAnActiveDictationStaysOnScreen() {
     assertTrue(visible(appVisible = true, practice = true))
     assertTrue(visible(busy = true, typing = false))
@@ -210,8 +250,23 @@ class BubblePolicyTest {
 
   private fun layer(
     current: OverlayLayer = OverlayLayer.APP, accessibility: Boolean = true, locked: Boolean = false,
-    systemField: Boolean = false, busy: Boolean = false, touching: Boolean = false,
-  ) = BubblePolicy.overlayLayer(current, accessibility, locked, systemField, busy, touching)
+    systemField: Boolean = false, busy: Boolean = false, touching: Boolean = false, presentation: Boolean = false,
+  ) = BubblePolicy.overlayLayer(current, accessibility, locked, systemField, busy, touching, presentation)
+
+  @Test fun presentationEditorRequiresTheConnectedServiceAndAnUnlockedScreen() {
+    assertEquals(OverlayLayer.ABOVE_SHADE, layer(presentation = true))
+    assertEquals(OverlayLayer.APP, layer(presentation = true, locked = true))
+    assertEquals(OverlayLayer.APP, layer(presentation = true, accessibility = false))
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, presentation = true, locked = true, busy = true))
+    assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.ABOVE_SHADE, presentation = false))
+  }
+
+  @Test fun presentationLayerChangesWaitForTheEndOfAGestureOrDictation() {
+    assertEquals(OverlayLayer.APP, layer(presentation = true, touching = true))
+    assertEquals(OverlayLayer.APP, layer(presentation = true, busy = true))
+    assertEquals(OverlayLayer.ABOVE_SHADE, layer(current = OverlayLayer.ABOVE_SHADE, touching = true))
+    assertEquals(OverlayLayer.ABOVE_SHADE, layer(current = OverlayLayer.ABOVE_SHADE, busy = true))
+  }
 
   @Test fun goesAboveTheShadeOnlyForATextBoxInASystemWindow() {
     assertEquals(OverlayLayer.ABOVE_SHADE, layer(systemField = true))

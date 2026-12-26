@@ -4,8 +4,8 @@ import { watchLocalMode } from './settings/processingDefault';
 
 // Local Mode no longer ties the tasks together: anything that enters it becomes On device.
 watchLocalMode();
-import { useEffect, useRef, useState } from 'react';
-import { Stack, router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -61,7 +61,7 @@ export default function AndroidRoot() {
   const [slow, setSlow] = useState(false);
   const [bootError, setBootError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const showAppRef = useRef(false);
+  const firstSegment = useSegments()[0];
   const accountError = useAccountData((state) => state.error);
   const accountRevision = useAccountData((state) => state.revision);
   const accountBlocked = useAccountData((state) => state.blocked);
@@ -93,11 +93,6 @@ export default function AndroidRoot() {
       // An ended session keeps its account, so /auth opens Sign in again (2.5 / 2.5b) for it.
       dictationEvents?.addListener('onOpenSignIn', () => router.push('/auth')),
       dictationEvents?.addListener('onOpenModels', () => router.push('/android-models')),
-      dictationEvents?.addListener('onOpenSettings', () => {
-        if (!showAppRef.current) return;
-        AndroidDictation?.takePendingOpen?.();
-        if (onboardingDone()) router.navigate('/(account)');
-      }),
     ];
     return () => subscriptions.forEach((subscription) => subscription?.remove());
   }, []);
@@ -121,16 +116,19 @@ export default function AndroidRoot() {
   const fontsSettled = Boolean(fonts || fontError);
   const failed = bootError || accountError;
   const showApp = ready && !accountBlocked && fontsSettled;
-  showAppRef.current = showApp;
   useEffect(() => {
-    if (!showApp) return;
-    const pending = AndroidDictation?.takePendingOpen?.();
-    if (pending !== 'onOpenSettings' || !onboardingDone()) return;
-    const timer = setTimeout(() => {
-      router.navigate('/(account)');
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [showApp]);
+    // The initial index redirects to Home or setup. Wait for it to finish, including when
+    // Android recreates the activity on a display with a different density.
+    if (!showApp || !firstSegment) return;
+    const openSettings = () => {
+      if (AndroidDictation?.takePendingOpen?.() === 'onOpenSettings' && onboardingDone()) {
+        router.navigate('/(account)');
+      }
+    };
+    const subscription = dictationEvents?.addListener('onOpenSettings', openSettings);
+    openSettings();
+    return () => subscription?.remove();
+  }, [showApp, firstSegment]);
   // One splash (F1): Android's own stays up until the app can draw its first real screen. Only a
   // slow open hands over, to the identical screen with one line under the icon.
   useEffect(() => {

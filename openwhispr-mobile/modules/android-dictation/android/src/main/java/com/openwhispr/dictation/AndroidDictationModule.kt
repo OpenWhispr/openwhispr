@@ -92,13 +92,14 @@ class AndroidDictationModule : Module() {
     OnActivityEntersForeground {
       DebugLog.event('I', "app", "foreground", "module" to "m$instanceNumber")
       navigationBar.attach(appContext.currentActivity)
-      DictationService.appVisible = true
+      DictationService.foregroundActivity(appContext.currentActivity)
       DictationService.instance?.unhide()
       DictationService.instance?.updateVisibility()
+      DictationService.pendingOpen?.let { sendEvent(it, emptyMap<String, Any>()) }
     }
     OnActivityEntersBackground {
       DebugLog.event('I', "app", "background", "module" to "m$instanceNumber")
-      DictationService.appVisible = false
+      DictationService.backgroundActivity()
       DictationService.instance?.updateVisibility()
     }
     OnDestroy {
@@ -142,7 +143,7 @@ class AndroidDictationModule : Module() {
     /** Who holds the microphone: `meeting`, `bubble`, `in_app`, `practice`, or null when it's free. */
     /** Errors the native side saw while JS wasn't listening, for Sentry (sent only with Usage analytics on). */
     Function("takeErrorReports") { DebugLog.init(context); DebugLog.takeReports() }
-    /** Consumes a pending screen open requested from the bubble before Root mounted. */
+    /** Consume a Settings request once the destination router is ready. */
     Function("takePendingOpen") {
       val event = DictationService.pendingOpen
       DictationService.pendingOpen = null

@@ -44,8 +44,10 @@ jest.mock('@/android/strings', () => ({ observeAndroidLanguage: () => () => {} }
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const mockNavigate = jest.fn();
 const mockPush = jest.fn();
+let mockSegments: string[] = ['(tabs)', '(record)'];
 // A cold deep link mounts its destination, without mounting Home/useAppInit.
 jest.mock('expo-router', () => ({
+  useSegments: () => mockSegments,
   Stack: () =>
     require('react').createElement(require('react-native').Text, null, 'Workspace ready'),
   router: {
@@ -207,6 +209,7 @@ beforeEach(() => {
   forgetAppData();
   jest.clearAllMocks();
   mockOnboardingDone = false;
+  mockSegments = ['(tabs)', '(record)'];
   mockPendingOpen = null;
   mockListeners.clear();
   mockInitializeAuth.mockReset().mockImplementation(() => mockAuth);
@@ -292,6 +295,36 @@ it('opens Settings from the bubble on both cold and warm launches once onboardin
     mockListeners.get('onOpenSettings')?.();
   });
   expect(mockNavigate).toHaveBeenCalledTimes(2);
+  expect(mockPendingOpen).toBeNull();
+  view.unmount();
+});
+
+it('waits for the new display to finish the initial redirect and ignores a duplicate resume', async () => {
+  mockSegments = [];
+  mockOnboardingDone = true;
+  mockPendingOpen = 'onOpenSettings';
+  mockInitializeAuth.mockResolvedValueOnce(undefined);
+  const view = render(<AndroidRoot />);
+  await waitFor(() => expect(view.getByText('Workspace ready')).toBeTruthy());
+  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(mockPendingOpen).toBe('onOpenSettings');
+
+  mockSegments = ['(tabs)', '(record)'];
+  view.rerender(<AndroidRoot />);
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/(account)'));
+  act(() => mockListeners.get('onOpenSettings')?.());
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockPendingOpen).toBeNull();
+  view.unmount();
+});
+
+it('discards a Settings request during setup', async () => {
+  mockSegments = ['android-setup'];
+  mockPendingOpen = 'onOpenSettings';
+  mockInitializeAuth.mockResolvedValueOnce(undefined);
+  const view = render(<AndroidRoot />);
+  await waitFor(() => expect(view.getByText('Workspace ready')).toBeTruthy());
+  expect(mockNavigate).not.toHaveBeenCalled();
   expect(mockPendingOpen).toBeNull();
   view.unmount();
 });

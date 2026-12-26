@@ -8,9 +8,9 @@ import android.view.WindowManager
  * through this, so all of them can change layer together.
  *
  * They normally sit in the app overlay layer (TYPE_APPLICATION_OVERLAY), which the pulled-down
- * notification shade covers. While someone types in a reply box inside the shade, [moveTo] puts them
- * in the accessibility service's overlay layer, which Android draws above the shade, and puts them
- * back afterwards. A window can't change type in place, so a move removes and re-adds each window
+ * notification shade covers. For inline Reply and external editors, [moveTo] uses the accessibility
+ * service's window manager for the same display. A window can't change type in place, so a move
+ * removes and re-adds each window
  * in the order they were first added (the learned tab and hide target stay under the bubble). Views
  * keep their state across a move: only their windows are new. Main thread only.
  */

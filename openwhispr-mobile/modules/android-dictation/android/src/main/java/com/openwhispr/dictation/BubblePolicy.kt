@@ -94,9 +94,8 @@ object BubblePolicy {
   }
 
   /**
-   * The bubble goes above the notification shade only while someone types in a text box that lives
-   * in a system window (a notification's inline Reply in the pulled-down shade), which Android draws
-   * over every app overlay. Everywhere else it stays in the app layer, as it always has. A dictation
+   * Use the accessibility service for inline Reply on the phone and for an active editor on a
+   * public presentation display. Each display needs its own window manager and token. A dictation
    * in flight keeps the layer it started in, so its Stop and ✕ never slip under the shade, and a
    * window never changes layer under a finger (a drag, a hold, a tap in progress). With the screen
    * off or locked it is always the app layer: the accessibility layer draws over the lock screen.
@@ -108,11 +107,13 @@ object BubblePolicy {
     typingInSystemWindow: Boolean,
     busy: Boolean,
     touching: Boolean,
+    presentationEditor: Boolean = false,
   ): OverlayLayer = when {
     !accessibilityOn || locked -> OverlayLayer.APP
     touching -> current
     typingInSystemWindow -> OverlayLayer.ABOVE_SHADE
     busy -> current
+    presentationEditor -> OverlayLayer.ABOVE_SHADE
     else -> OverlayLayer.APP
   }
 
@@ -137,6 +138,24 @@ object BubblePolicy {
 
   /** Only a focused, editable field that isn't a password can take dictation. */
   fun canDictate(editable: Boolean, password: Boolean) = editable && !password
+
+  /** Desktop editors and hardware keyboards can accept input without a visible soft keyboard.
+   * On a touch-only phone, Back should still dismiss the bubble with the keyboard. */
+  fun checkEditor(secondary: Boolean, hardwareKeyboard: Boolean, imeVisible: Boolean) =
+    secondary || hardwareKeyboard || imeVisible
+
+  /** A floating toolbar can disappear from accessibility when the bubble covers it.
+   * Only a docked keyboard should constrain placement, including after returning to the phone. */
+  fun keyboardTop(top: Int, bottom: Int, screenHeight: Int): Int? =
+    top.takeIf { it > 0 && it < screenHeight && bottom >= screenHeight }
+
+  /** Never move Stop away from a recording or a window out from under a finger. */
+  fun overlayDisplay(current: Int, focused: Int, busy: Boolean, touching: Boolean): Int =
+    if (busy || touching) current else focused
+
+  /** Hide over OpenWhispr itself. A recording stays on the display where it started. */
+  fun appOnBubbleDisplay(app: Int?, current: Int, focused: Int, busy: Boolean): Boolean =
+    app == if (busy) current else focused
 
   private const val INPUT_CLASS_MASK = 0x0000000f
   private const val INPUT_VARIATION_MASK = 0x00000ff0
