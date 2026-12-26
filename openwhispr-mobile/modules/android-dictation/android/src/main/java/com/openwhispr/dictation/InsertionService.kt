@@ -1,15 +1,19 @@
 package com.openwhispr.dictation
 
 import android.accessibilityservice.AccessibilityService
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.core.util.isEmpty
+import androidx.core.util.size
 
 class InsertionService : AccessibilityService() {
   companion object {
@@ -21,8 +25,8 @@ class InsertionService : AccessibilityService() {
     private const val PARTIAL_ANCESTOR_LIMIT = 500
   }
   private sealed interface Target {
-    data class Node(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int) : Target
-    data class Editor(val pkg: String, val key: Int, val field: Field) : Target
+    data class Node(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int, val displayId: Int) : Target
+    data class Editor(val pkg: String, val key: Int, val field: Field, val displayId: Int) : Target
   }
   private var target: Target? = null
   /**
@@ -129,29 +133,61 @@ class InsertionService : AccessibilityService() {
   }
   private val typingCheck = Runnable { refreshTyping() }
   private var editorFallbackLogged: Int? = null
+  private data class InputWindows(val displayId: Int, val keyboard: Rect?)
+
+  /** getWindows() sees only the default display. Use the window with input focus, never the
+   * location of the IME, which may be on a different display or absent entirely. */
+  private fun inputWindows(): InputWindows? = runCatching {
+    val all = if (Build.VERSION.SDK_INT >= 30) windowsOnAllDisplays else null
+    val displayId = if (all == null || all.isEmpty()) Display.DEFAULT_DISPLAY else {
+      val focused = (0 until all.size).filter { i -> all.valueAt(i).any { it.isFocused } }
+      val index = focused.singleOrNull() ?: focused.singleOrNull { i ->
+        all.valueAt(i).any { it.isFocused && it.isActive }
+      }
+      // A sensitive editor can hide its window. On a single display its IME is unambiguous.
+      if (index != null) all.keyAt(index) else if (all.size == 1) all.keyAt(0) else return null
+    }
+    val keyboard = (all?.get(displayId) ?: windows).firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    InputWindows(displayId, keyboard?.let { Rect().also(it::getBoundsInScreen) })
+  }.getOrNull()
+
+  private fun hardwareKeyboard(): Boolean = resources.configuration.let {
+    it.keyboard == Configuration.KEYBOARD_QWERTY && it.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
+  }
+
   fun refreshTyping() {
     val service = DictationService.instance ?: return
-    val keyboard = runCatching { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrNull()
-    val top = keyboard?.let { Rect().also(it::getBoundsInScreen).top }
-    val field = if (keyboard == null) null else runCatching { focusedField() }.getOrNull()
-    if (keyboard != null && field == null && Build.VERSION.SDK_INT >= 33) {
+    val input = inputWindows()
+    if (input == null || !BubblePolicy.checkEditor(input.displayId != Display.DEFAULT_DISPLAY, hardwareKeyboard(), input.keyboard != null)) {
+      service.onTyping(false, null)
+      return
+    }
+    val field = runCatching { focusedField() }.getOrNull()
+    if (field == null && Build.VERSION.SDK_INT >= 33) {
       val editor = runCatching { ServiceTyping.focusedEditor(this, packageName) }.getOrNull()
       if (editor != null) {
         if (editor.key != editorFallbackLogged) {
           editorFallbackLogged = editor.key
           DebugLog.event('I', "ins", "editor_fallback", "pkg" to editor.pkg, "search" to editor.search)
         }
-        service.onTyping(true, top, editor.key, editor.search, false)
+        service.onTyping(true, input.keyboard, editor.key, editor.search, false, input.displayId)
         return
       }
     }
-    val typing = field != null && BubblePolicy.canDictate(field.isEditable, field.isPassword)
+    val typing = field != null && BubblePolicy.canDictate(field.isEditable, field.isPassword) &&
+      field.onDisplay(input.displayId)
     // The focused node's identity (window and source id) tells a newly focused field from typing in the same one.
     val key = field?.hashCode()
     val search = typing && runCatching { searchField(field!!) }.getOrDefault(false)
     val system = typing && runCatching { inSystemWindow(field!!) }.getOrDefault(false)
     field?.recycle()
-    service.onTyping(typing, top, key, search, system)
+    service.onTyping(typing, input.keyboard, key, search, system, input.displayId)
+  }
+
+  private fun AccessibilityNodeInfo.onDisplay(id: Int): Boolean {
+    if (Build.VERSION.SDK_INT < 30) return true
+    val owner = window ?: return id == Display.DEFAULT_DISPLAY
+    return try { owner.displayId == id } finally { owner.recycle() }
   }
   /**
    * Whether the field sits in a system window, such as a notification's inline Reply box in the
@@ -276,21 +312,22 @@ class InsertionService : AccessibilityService() {
     stopWatch()
     clearTarget()
     targetApp = ""
+    val display = inputWindows()?.displayId ?: return ""
     val node = focusedField()
     if (node == null) {
       if (Build.VERSION.SDK_INT < 33) return ""
       val snapshot = runCatching { ServiceTyping.readEditor(this, packageName) }.getOrNull() ?: return ""
       targetApp = snapshot.pkg
-      target = Target.Editor(snapshot.pkg, snapshot.key, snapshot.field)
+      target = Target.Editor(snapshot.pkg, snapshot.key, snapshot.field, display)
       return snapshot.field.text.substring(snapshot.field.start, snapshot.field.end)
     }
     targetApp = node.packageName?.toString().orEmpty()
-    if (!node.isEditable || node.isPassword) { node.recycle(); return "" }
+    if (!node.isEditable || node.isPassword || !node.onDisplay(display)) { node.recycle(); return "" }
     val (text, start, end) = resolvedField(node)
     if (start < 0 || end < start || end > text.length) {
       node.recycle(); return ""
     }
-    target = Target.Node(node, text, start, end)
+    target = Target.Node(node, text, start, end, display)
     return text.substring(start, end)
   }
   /**
@@ -373,9 +410,12 @@ class InsertionService : AccessibilityService() {
       return
     }
     captured as Target.Node
+    if (inputWindows()?.displayId != captured.displayId) { clearTarget(); return outcome(false, "field_changed") }
     val current = focusedField()
     if (current == null) { clearTarget(); return outcome(false, "no_focus") }
-    if (!current.isEditable || current.isPassword) { current.recycle(); clearTarget(); return outcome(false, "not_editable") }
+    if (!current.isEditable || current.isPassword || !current.onDisplay(captured.displayId)) {
+      current.recycle(); clearTarget(); return outcome(false, "not_editable")
+    }
     partial = isPartial(current)
     val (currentText, start, end) = resolvedField(current, partial)
     val plan = if (current != captured.node) null
@@ -456,7 +496,7 @@ class InsertionService : AccessibilityService() {
     if (Build.VERSION.SDK_INT < 33) { clearTarget(); return outcome(false, "no_focus") }
     val snapshot = runCatching { ServiceTyping.readEditor(this, packageName) }.getOrNull()
     if (snapshot == null) { clearTarget(); return outcome(false, "no_focus") }
-    if (snapshot.pkg != captured.pkg || snapshot.key != captured.key) {
+    if (snapshot.pkg != captured.pkg || snapshot.key != captured.key || inputWindows()?.displayId != captured.displayId) {
       clearTarget(); return outcome(false, "field_changed")
     }
     val (currentText, start, end) = snapshot.field

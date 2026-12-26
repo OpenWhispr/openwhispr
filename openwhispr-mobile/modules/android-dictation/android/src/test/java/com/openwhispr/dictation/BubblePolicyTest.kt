@@ -16,6 +16,35 @@ class BubblePolicyTest {
     assertFalse(visible(appVisible = true, typing = true))
   }
 
+  @Test fun secondaryAndHardwareKeyboardEditorsDoNotRequireASoftKeyboard() {
+    assertTrue(BubblePolicy.checkEditor(secondary = true, hardwareKeyboard = false, imeVisible = false))
+    assertTrue(BubblePolicy.checkEditor(secondary = false, hardwareKeyboard = true, imeVisible = false))
+    assertTrue(BubblePolicy.checkEditor(secondary = false, hardwareKeyboard = false, imeVisible = true))
+    assertFalse(BubblePolicy.checkEditor(secondary = false, hardwareKeyboard = false, imeVisible = false))
+  }
+
+  @Test fun floatingDesktopImeToolbarDoesNotPushTheBubbleToTheTop() {
+    assertNull(BubblePolicy.keyboardTop(top = 128, bottom = 288, screenHeight = 1080))
+    assertNull(BubblePolicy.keyboardTop(top = 0, bottom = 1080, screenHeight = 1080))
+    assertEquals(670, BubblePolicy.keyboardTop(top = 670, bottom = 1080, screenHeight = 1080))
+  }
+
+  @Test fun followsFocusAcrossDisplaysOnlyBetweenGesturesAndDictations() {
+    assertEquals(41, BubblePolicy.overlayDisplay(0, 41, busy = false, touching = false))
+    assertEquals(41, BubblePolicy.overlayDisplay(41, 0, busy = true, touching = false))
+    assertEquals(41, BubblePolicy.overlayDisplay(41, 0, busy = false, touching = true))
+    assertEquals(0, BubblePolicy.overlayDisplay(41, 0, busy = false, touching = false))
+  }
+
+  @Test fun resumedPhoneAppDoesNotHideAnExternalEditorOrCancelItsRecording() {
+    assertFalse(BubblePolicy.appOnBubbleDisplay(null, 0, 0, busy = false))
+    assertFalse(BubblePolicy.appOnBubbleDisplay(0, 0, 41, busy = false))
+    assertFalse(BubblePolicy.appOnBubbleDisplay(0, 41, 0, busy = true))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(0, 41, 0, busy = false))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(41, 41, 0, busy = true))
+    assertTrue(BubblePolicy.appOnBubbleDisplay(41, 0, 41, busy = false))
+  }
+
   @Test fun practiceAlwaysShowsAndAnActiveDictationStaysOnScreen() {
     assertTrue(visible(appVisible = true, practice = true))
     assertTrue(visible(busy = true, typing = false))
