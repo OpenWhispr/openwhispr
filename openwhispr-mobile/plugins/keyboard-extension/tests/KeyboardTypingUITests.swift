@@ -1645,9 +1645,9 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     keyboard.uiTestTrackpad { $0.began(at: start, time: 2) }
     keyboard.uiTestTrackpad { $0.holdTimerFired(time: 2.36) }
     checks.check("hold starts trackpad mode: labels fade with a tick", keyboard.uiTestLabelsFaded && feedback.ticks == ticks + 1)
-    keyboard.uiTestTrackpad { $0.moved(to: CGPoint(x: 200 - 27, y: 250), time: 2.6) }
+    keyboard.uiTestTrackpad { $0.moved(to: CGPoint(x: 200 - 22, y: 250), time: 2.6) }
     checks.check("dragging moves the cursor", proxy.cursorMoves.reduce(0, +) == -3)
-    keyboard.uiTestTrackpad { $0.ended(at: CGPoint(x: 173, y: 250), time: 2.7) }
+    keyboard.uiTestTrackpad { $0.ended(at: CGPoint(x: 178, y: 250), time: 2.7) }
     checks.check("lifting ends trackpad mode and leaves the cursor", !keyboard.uiTestLabelsFaded && proxy.cursorMoves.reduce(0, +) == -3)
   }
 

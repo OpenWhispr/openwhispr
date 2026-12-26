@@ -135,7 +135,7 @@ extension TypingTests {
     _ = gesture.holdTimerFired(time: hold)
     check("trackpad: commitPendingSpace leaves an active trackpad drag alone", gesture.commitPendingSpace() == .none && gesture.isTracking)
 
-    // A slow drag: one grapheme per 9 pt, the remainder carried over.
+    // A slow drag: about one grapheme per 7.6 pt, the remainder carried over.
     gesture = TrackpadGesture()
     _ = gesture.began(at: origin, time: 0)
     _ = gesture.holdTimerFired(time: hold)
@@ -148,14 +148,54 @@ extension TypingTests {
     var point = origin
     check("trackpad: under a step moves nothing", drag(&gesture, dx: 5, from: &point, over: 0.1) == .none)
     check("trackpad: the remainder completes a step", drag(&gesture, dx: 5, from: &point, over: 0.1) == .move(steps: 1, lines: 0))
-    check("trackpad: 18 pt slowly is two steps", drag(&gesture, dx: 17, from: &point, over: 0.2) == .move(steps: 2, lines: 0))
-    check("trackpad: dragging left steps back", drag(&gesture, dx: -27, from: &point, over: 0.3) == .move(steps: -3, lines: 0))
-    check("trackpad: a fast drag covers three times as far", drag(&gesture, dx: 27, from: &point, over: 0.01) == .move(steps: 9, lines: 0))
-    check("trackpad: sideways drift changes no line", drag(&gesture, dx: 40, dy: 30, from: &point, over: 0.4) == .move(steps: 4, lines: 0))
-    check("trackpad: 24 pt down is a line", drag(&gesture, dx: 0, dy: 25, from: &point, over: 0.2) == .move(steps: 0, lines: 1))
-    check("trackpad: 48 pt up is two lines", drag(&gesture, dx: 0, dy: -50, from: &point, over: 0.3) == .move(steps: 0, lines: -2))
-    check("trackpad: acceleration is 1 when slow", TrackpadGesture.acceleration(atSpeed: 100) == 1)
-    check("trackpad: acceleration is capped", TrackpadGesture.acceleration(atSpeed: 5000) == TrackpadGesture.maxAcceleration)
+    check("trackpad: 16 pt slowly is two steps", drag(&gesture, dx: 16, from: &point, over: 0.3) == .move(steps: 2, lines: 0))
+    check("trackpad: dragging left steps back", drag(&gesture, dx: -27, from: &point, over: 0.5) == .move(steps: -3, lines: 0))
+
+    // Each drag below starts from rest, so no remainder or direction carries over.
+    func fresh(dx: CGFloat, dy: CGFloat = 0, over seconds: TimeInterval) -> TrackpadOutput {
+      var gesture = TrackpadGesture()
+      _ = gesture.began(at: origin, time: 0)
+      _ = gesture.holdTimerFired(time: hold)
+      return gesture.moved(to: CGPoint(x: origin.x + dx, y: origin.y + dy), time: hold + seconds)
+    }
+    check("trackpad: 40 pt slowly is five steps", fresh(dx: 40, over: 0.5) == .move(steps: 5, lines: 0))
+    check("trackpad: the same 40 pt fast goes further", fresh(dx: 40, over: 0.04) == .move(steps: 14, lines: 0))
+    check("trackpad: 45 pt up slowly is two lines", fresh(dx: 0, dy: -45, over: 0.6) == .move(steps: 0, lines: -2))
+    check("trackpad: the same 45 pt up fast goes further", fresh(dx: 0, dy: -45, over: 0.045) == .move(steps: 0, lines: -6))
+    check("trackpad: sideways drift changes no line", fresh(dx: 80, dy: 36, over: 0.8) == .move(steps: 11, lines: 0))
+    check("trackpad: a diagonal drag moves both ways", fresh(dx: 40, dy: -36, over: 0.6) == .move(steps: 5, lines: -1))
+    check("trackpad: events at the same instant stay finite", fresh(dx: 5, over: 0) == .move(steps: 1, lines: 0))
+
+    // The direction follows a turn, and one stray event inside a level drag changes no line.
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.holdTimerFired(time: hold)
+    point = origin
+    var lines = 0
+    for index in 0..<30 {
+      if case let .move(_, moved) = drag(&gesture, dx: 5, dy: index % 6 == 0 ? 4 : 0, from: &point, over: 1 / 60) { lines += moved }
+    }
+    check("trackpad: stray vertical events in a sideways drag change no line", lines == 0)
+    for _ in 0..<10 {
+      if case let .move(_, moved) = drag(&gesture, dx: 0, dy: -5, from: &point, over: 1 / 60) { lines += moved }
+    }
+    check("trackpad: turning upward soon counts lines (\(lines))", lines <= -3)
+
+    // Wobble during the hold moves nothing, however the hold completes.
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.moved(to: CGPoint(x: 100, y: 11), time: 0.2)
+    _ = gesture.holdTimerFired(time: hold)
+    check("trackpad: the drag starts from the finger, not where it landed", gesture.moved(to: CGPoint(x: 101, y: 10), time: hold + 0.016) == .none)
+
+    // The speed curve: level with the finger when slow, never falling, no jumps where its parts meet.
+    check("trackpad: a still finger has a gain of 1", TrackpadGesture.gain(atSpeed: 0) == 1)
+    let gains = stride(from: CGFloat(0), through: 5000, by: 1).map { TrackpadGesture.gain(atSpeed: $0) }
+    check("trackpad: the gain rises smoothly with speed", zip(gains, gains.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 < 0.01 })
+    // Values the iOS keyboard's own curve gives, by finger travel per 60 Hz event.
+    for (travel, expected) in [(CGFloat(1), CGFloat(1.04)), (2, 1.16), (5, 1.64), (10, 2.197), (20, 2.866), (40, 3.75), (80, 4.971)] {
+      check("trackpad: the gain at \(travel) pt per event", abs(TrackpadGesture.gain(atSpeed: travel * 60) - expected) < 0.01)
+    }
 
     // Cursor offsets, in UTF-16 units, one grapheme per step.
     let family = "👨‍👩‍👧"  // 8 units
@@ -185,7 +225,7 @@ extension TypingTests {
         offsets.append(cursor.move(steps: steps, lines: lines))
       }
     }
-    check("cursor: a scripted drag gives the offsets \(offsets)", offsets == [1, 2, -8, 0])
+    check("cursor: a scripted drag gives the offsets \(offsets)", offsets == [1, 3, -9, 0])
     check("cursor: and ends at the start of the text", cursor.index == 0 && gesture.ended(at: point, time: time + 0.1) == .ended)
 
     // Vertical moves cross hard line breaks and keep the column.

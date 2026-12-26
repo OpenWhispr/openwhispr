@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What a touch on the space bar turned out to mean.
@@ -23,19 +24,14 @@ struct TrackpadGesture {
   static let holdThreshold: TimeInterval = 0.35
   /// A finger that travels further than this before the hold completes is swiping.
   static let slop: CGFloat = 10
-  /// Slow horizontal drag distance per grapheme.
-  static let pointsPerStep: CGFloat = 9
-  /// Vertical drag distance per line: more than a step, so a sideways drag doesn't change line.
-  static let pointsPerLine: CGFloat = 24
-  /// Drags at or below this speed (points per second) move one grapheme per `pointsPerStep`.
-  static let slowSpeed: CGFloat = 250
-  /// Drags at or above this speed move `maxAcceleration` times as far.
-  static let fastSpeed: CGFloat = 1250
-  static let maxAcceleration: CGFloat = 3
+  /// Cursor travel per grapheme: about the width of a character of 17pt body text.
+  static let pointsPerStep: CGFloat = 7.6
+  /// Cursor travel per line: about the line height of 17pt body text.
+  static let pointsPerLine: CGFloat = 20
 
   private enum State {
     case idle
-    case pending(start: CGPoint, time: TimeInterval)
+    case pending(start: CGPoint, last: CGPoint, time: TimeInterval)
     /// Moved past slop before the hold completed: won't become a trackpad, still types a space.
     case swiping
     case tracking(last: CGPoint, time: TimeInterval)
@@ -45,6 +41,8 @@ struct TrackpadGesture {
   /// Parts of a step and of a line not yet paid out.
   private var stepRemainder: CGFloat = 0
   private var lineRemainder: CGFloat = 0
+  /// The drag's recent direction: each movement counts half as much as the one after it.
+  private var heading = CGPoint.zero
 
   var isTracking: Bool {
     if case .tracking = state { return true }
@@ -52,9 +50,10 @@ struct TrackpadGesture {
   }
 
   mutating func began(at point: CGPoint, time: TimeInterval) -> TrackpadOutput {
-    state = .pending(start: point, time: time)
+    state = .pending(start: point, last: point, time: time)
     stepRemainder = 0
     lineRemainder = 0
+    heading = .zero
     return .none
   }
 
@@ -62,26 +61,32 @@ struct TrackpadGesture {
     switch state {
     case .idle, .swiping:
       return .none
-    case let .pending(start, startTime):
+    case let .pending(start, _, startTime):
       if TrackpadGesture.distance(start, point) > TrackpadGesture.slop {
         // Too far whether or not the time is up: the timer would have fired first had the
         // finger rested through the threshold.
         state = .swiping
         return .none
       }
-      guard time - startTime >= TrackpadGesture.holdThreshold else { return .none }
+      guard time - startTime >= TrackpadGesture.holdThreshold else {
+        state = .pending(start: start, last: point, time: startTime)
+        return .none
+      }
       // The drag is measured from here, so the wobble during the hold moves nothing.
       state = .tracking(last: point, time: time)
       return .began
     case let .tracking(last, lastTime):
       state = .tracking(last: point, time: time)
       let dx = point.x - last.x, dy = point.y - last.y
-      let elapsed = CGFloat(time - lastTime)
-      let speed = elapsed > 0 ? abs(dx) / elapsed : 0
-      stepRemainder += dx * TrackpadGesture.acceleration(atSpeed: speed) / TrackpadGesture.pointsPerStep
-      // Only a mostly vertical movement counts toward a line, or the drift of a long
-      // sideways drag would add up to one.
-      if abs(dy) > abs(dx) { lineRemainder += dy / TrackpadGesture.pointsPerLine }
+      // The floor, one frame at 120 Hz, keeps events delivered together (or a touch stamped
+      // before the hold timer fired) from reading as one very fast movement.
+      let elapsed = max(CGFloat(time - lastTime), 1 / 120)
+      let gain = TrackpadGesture.gain(atSpeed: (dx * dx + dy * dy).squareRoot() / elapsed)
+      stepRemainder += dx * gain / TrackpadGesture.pointsPerStep
+      // A mostly sideways drag (within about 27 degrees of level) changes no line, or its
+      // drift would add up to one. Any steeper drag moves both ways.
+      heading = CGPoint(x: heading.x / 2 + dx, y: heading.y / 2 + dy)
+      if abs(heading.y) > abs(heading.x) / 2 { lineRemainder += dy * gain / TrackpadGesture.pointsPerLine }
       let steps = Int(stepRemainder), lines = Int(lineRemainder)  // toward zero
       stepRemainder -= CGFloat(steps)
       lineRemainder -= CGFloat(lines)
@@ -91,9 +96,10 @@ struct TrackpadGesture {
 
   /// The caller's hold timer went off at `time`.
   mutating func holdTimerFired(time: TimeInterval) -> TrackpadOutput {
-    guard case let .pending(start, startTime) = state,
+    guard case let .pending(_, last, startTime) = state,
           time - startTime >= TrackpadGesture.holdThreshold else { return .none }
-    state = .tracking(last: start, time: time)
+    // From where the finger is now, not where it landed: see `moved`.
+    state = .tracking(last: last, time: time)
     return .began
   }
 
@@ -130,10 +136,14 @@ struct TrackpadGesture {
     }
   }
 
-  /// How many times further a drag at `speed` (points per second) carries the cursor.
-  static func acceleration(atSpeed speed: CGFloat) -> CGFloat {
-    let share = (speed - slowSpeed) / (fastSpeed - slowSpeed)
-    return 1 + (maxAcceleration - 1) * min(max(share, 0), 1)
+  /// How far the cursor travels per point of finger at `speed` (points per second), the same
+  /// in every direction. Fitted to the iOS keyboard's own curve, which works on the distance
+  /// covered per 60 Hz touch event: near 1 for a careful drag, about 1.6 at 300 pt/s, 2.7 at 1000.
+  static func gain(atSpeed speed: CGFloat) -> CGFloat {
+    let travel = speed / 60
+    if travel <= 2 { return 1 + 0.04 * travel * travel }
+    if travel <= 5 { return 0.84 + 0.16 * travel }
+    return 0.981 + 0.455 * (travel - 2.9).squareRoot()
   }
 
   private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
