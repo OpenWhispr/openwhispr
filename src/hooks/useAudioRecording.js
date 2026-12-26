@@ -1949,6 +1949,9 @@ export const useAudioRecording = (toast, options = {}) => {
 
     const disposeCancelPreparation = window.electronAPI.onCancelDictationPreparation?.(() => {
       if (activeTransformRef.current) return;
+      // Opening History can dismiss onboarding after capture has finished.
+      // A late mic preparation reset must not abandon an active transcription.
+      if (audioManagerRef.current?.getState().isProcessing) return;
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       setIsPreparing(false);
