@@ -166,27 +166,69 @@ extension TypingTests {
     check("trackpad: a diagonal drag moves both ways", fresh(dx: 40, dy: -36, over: 0.6) == .move(steps: 5, lines: -1))
     check("trackpad: events at the same instant stay finite", fresh(dx: 5, over: 0) == .move(steps: 1, lines: 0))
 
-    // The direction follows a turn, and one stray event inside a level drag changes no line.
+    // Whole drags, sent as a phone sends them: positions on its pixel grid, 60 or 120 a second.
+    func swept(_ hz: Double, seconds: Double, _ position: (Double) -> (x: Double, y: Double)) -> (steps: Int, lines: Int) {
+      var gesture = TrackpadGesture()
+      _ = gesture.began(at: .zero, time: 0)
+      _ = gesture.holdTimerFired(time: hold)
+      var total = (steps: 0, lines: 0), last = CGPoint.zero
+      for index in 1...Int((seconds * hz).rounded()) {
+        let at = position(Double(index) / hz)
+        let point = CGPoint(x: (at.x * 3).rounded() / 3, y: (at.y * 3).rounded() / 3)
+        if point == last { continue }  // a still finger sends nothing
+        last = point
+        if case let .move(steps, lines) = gesture.moved(to: point, time: hold + Double(index) / hz) {
+          total.steps += steps
+          total.lines += lines
+        }
+      }
+      return total
+    }
+    for hz in [60.0, 120] {
+      let rate = "at \(Int(hz)) Hz"
+      for speed in [20.0, 40, 300, 800] {
+        let level = 20 * Double.pi / 180, upright = 10 * Double.pi / 180
+        let sideways = swept(hz, seconds: 200 / speed) { (speed * $0 * cos(level), speed * $0 * sin(level)) }
+        check("trackpad: a drag 20 degrees off level keeps its line \(rate), \(Int(speed)) pt/s (\(sideways))", sideways.lines == 0 && sideways.steps >= 24)
+        let upward = swept(hz, seconds: 100 / speed) { (speed * $0 * sin(upright), -speed * $0 * cos(upright)) }
+        check("trackpad: a drag 10 degrees off upright keeps its column \(rate), \(Int(speed)) pt/s (\(upward))", upward.steps == 0 && upward.lines <= -4)
+      }
+      let bumpy = swept(hz, seconds: 0.5) { (300 * $0, 4 * ($0 * 10 + 1e-6).rounded(.down)) }
+      check("trackpad: stray vertical events in a sideways drag change no line \(rate)", bumpy.lines == 0)
+      let turned = swept(hz, seconds: 0.4) { $0 < 0.2 ? (300 * $0, 0) : (60, -300 * ($0 - 0.2)) }
+      check("trackpad: turning upward soon counts lines \(rate) (\(turned))", turned.lines <= -3)
+      let rested = swept(hz, seconds: 2.5) { $0 < 0.1 ? (2000 * $0, 0) : $0 < 2 ? (200, 0) : (200, -50 * ($0 - 2)) }
+      check("trackpad: after a rest the old direction is forgotten \(rate) (\(rested))", rested.lines == -1)
+    }
+
+    // A quick, slightly slanted drag up past short lines still lands in its column.
     gesture = TrackpadGesture()
     _ = gesture.began(at: origin, time: 0)
     _ = gesture.holdTimerFired(time: hold)
     point = origin
-    var lines = 0
-    for index in 0..<30 {
-      if case let .move(_, moved) = drag(&gesture, dx: 5, dy: index % 6 == 0 ? 4 : 0, from: &point, over: 1 / 60) { lines += moved }
+    time = hold
+    let long = "0123456789abcdefghij"
+    var slanted = TrackpadCursorModel(before: "\(long)\nab\nab\n0123456789abcde", after: "fghij", wrapWidth: 40)
+    var climbed = 0
+    while climbed > -3, case let output = drag(&gesture, dx: 1.3, dy: -8, from: &point, over: 1 / 60), time < hold + 1 {
+      if case let .move(steps, lines) = output {
+        climbed += lines
+        _ = slanted.move(steps: steps, lines: lines)
+      }
     }
-    check("trackpad: stray vertical events in a sideways drag change no line", lines == 0)
-    for _ in 0..<10 {
-      if case let .move(_, moved) = drag(&gesture, dx: 0, dy: -5, from: &point, over: 1 / 60) { lines += moved }
-    }
-    check("trackpad: turning upward soon counts lines (\(lines))", lines <= -3)
+    check("trackpad: a slanted drag past short lines keeps the column (\(slanted.before))", slanted.before == "0123456789abcde")
 
-    // Wobble during the hold moves nothing, however the hold completes.
+    // Wobble during the hold moves nothing, whether the timer or a movement completes it.
     gesture = TrackpadGesture()
     _ = gesture.began(at: origin, time: 0)
     _ = gesture.moved(to: CGPoint(x: 100, y: 11), time: 0.2)
     _ = gesture.holdTimerFired(time: hold)
     check("trackpad: the drag starts from the finger, not where it landed", gesture.moved(to: CGPoint(x: 101, y: 10), time: hold + 0.016) == .none)
+    gesture = TrackpadGesture()
+    _ = gesture.began(at: origin, time: 0)
+    _ = gesture.moved(to: CGPoint(x: 100, y: 11), time: 0.2)
+    check("trackpad: a movement past the threshold begins it too", gesture.moved(to: CGPoint(x: 100, y: 11), time: hold + 0.01) == .began)
+    check("trackpad: and the drag starts from there", gesture.moved(to: CGPoint(x: 101, y: 10), time: hold + 0.026) == .none)
 
     // The speed curve: level with the finger when slow, never falling, no jumps where its parts meet.
     check("trackpad: a still finger has a gain of 1", TrackpadGesture.gain(atSpeed: 0) == 1)

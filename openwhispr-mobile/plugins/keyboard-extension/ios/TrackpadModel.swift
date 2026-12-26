@@ -28,6 +28,10 @@ struct TrackpadGesture {
   static let pointsPerStep: CGFloat = 7.6
   /// Cursor travel per line: about the line height of 17pt body text.
   static let pointsPerLine: CGFloat = 20
+  /// A movement's share of the drag's direction halves over this much travel, or this long.
+  /// Not per event: phones send 60 or 120 a second, and a slow drag's are a pixel each.
+  static let headingHalfTravel: CGFloat = 8
+  static let headingHalfLife: CGFloat = 0.3
 
   private enum State {
     case idle
@@ -41,7 +45,8 @@ struct TrackpadGesture {
   /// Parts of a step and of a line not yet paid out.
   private var stepRemainder: CGFloat = 0
   private var lineRemainder: CGFloat = 0
-  /// The drag's recent direction: each movement counts half as much as the one after it.
+  /// The drag's recent direction: the sum of its movements, each fading as the finger
+  /// travels on or rests.
   private var heading = CGPoint.zero
 
   var isTracking: Bool {
@@ -81,11 +86,13 @@ struct TrackpadGesture {
       // The floor, one frame at 120 Hz, keeps events delivered together (or a touch stamped
       // before the hold timer fired) from reading as one very fast movement.
       let elapsed = max(CGFloat(time - lastTime), 1 / 120)
-      let gain = TrackpadGesture.gain(atSpeed: (dx * dx + dy * dy).squareRoot() / elapsed)
-      stepRemainder += dx * gain / TrackpadGesture.pointsPerStep
-      // A mostly sideways drag (within about 27 degrees of level) changes no line, or its
-      // drift would add up to one. Any steeper drag moves both ways.
-      heading = CGPoint(x: heading.x / 2 + dx, y: heading.y / 2 + dy)
+      let travel = TrackpadGesture.distance(last, point)
+      let gain = TrackpadGesture.gain(atSpeed: travel / elapsed)
+      let kept = pow(0.5, travel / TrackpadGesture.headingHalfTravel + elapsed / TrackpadGesture.headingHalfLife)
+      heading = CGPoint(x: heading.x * kept + dx, y: heading.y * kept + dy)
+      // A drag within about 18 degrees of upright keeps its column and one within about 27
+      // degrees of level keeps its line, or their drift would add up. Between, it moves both ways.
+      if abs(heading.x) > abs(heading.y) / 3 { stepRemainder += dx * gain / TrackpadGesture.pointsPerStep }
       if abs(heading.y) > abs(heading.x) / 2 { lineRemainder += dy * gain / TrackpadGesture.pointsPerLine }
       let steps = Int(stepRemainder), lines = Int(lineRemainder)  // toward zero
       stepRemainder -= CGFloat(steps)
