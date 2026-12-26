@@ -402,6 +402,54 @@ test("disconnect sends audioStreamEnd once and waits for the end of the turn", a
   );
 });
 
+test("all-zero dictation ends the stream without waiting for a turn that never started", async () => {
+  await withServer(
+    async ({ streaming, received }) => {
+      await streaming.connect({ token: "t", mode: "byok" });
+      streaming.sendAudio(FRAME);
+      streaming._awaitTurnEnd = () => assert.fail("unexpected turn wait on digital silence");
+
+      const result = await streaming.finalizeAndWait();
+      assert.equal(result.text, "");
+      const closed = new Promise((resolve) => streaming.ws.once("close", resolve));
+      assert.deepEqual(await streaming.disconnect(), { text: "" });
+      await closed;
+      assert.equal(received.filter((m) => m.realtimeInput?.audioStreamEnd).length, 1);
+    },
+    (socket, message) => {
+      if (message.setup) socket.send(JSON.stringify({ setupComplete: {} }));
+    }
+  );
+});
+
+test("one nonzero PCM sample before trailing silence still waits for the final", async () => {
+  await withServer(
+    async ({ streaming }) => {
+      await streaming.connect({ token: "t", mode: "byok" });
+      const quiet = Buffer.alloc(FRAME.length);
+      quiet.writeInt16LE(1, quiet.length - 2);
+      streaming.sendAudio(quiet);
+      streaming.sendAudio(FRAME);
+      const result = await streaming.finalizeAndWait();
+      assert.equal(result.text, "quiet words");
+      await streaming.disconnect();
+    },
+    (socket, message) => {
+      if (message.setup) socket.send(JSON.stringify({ setupComplete: {} }));
+      if (message.realtimeInput?.audioStreamEnd) {
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "quiet words" },
+              generationComplete: true,
+            },
+          })
+        );
+      }
+    }
+  );
+});
+
 test("disconnect still waits for the final when finalize() already closed the turn", async () => {
   await withServer(
     async ({ streaming, received }) => {

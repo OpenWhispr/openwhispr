@@ -240,6 +240,7 @@ class GeminiLiveStreaming {
     this.coldStartBufferSize = 0;
     this.bufferingAudio = false;
     this.audioBytesSent = 0;
+    this._hasNonZeroAudio = false;
     this.meetingMode = false;
     this._smartMode = false;
     this._smartSegmentOffset = 0;
@@ -497,6 +498,7 @@ class GeminiLiveStreaming {
       this._smartSegmentOffset = 0;
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
+      this._hasNonZeroAudio = false;
       this._hasRotated = false;
       this.sessionStartedAt = null;
       this._gatewaySpeakerEmbeddings.clear();
@@ -1343,7 +1345,9 @@ class GeminiLiveStreaming {
         ? SYSTEM_TURN_REOPEN_RMS
         : MEETING_MIC_TURN_REOPEN_RMS
       : TURN_REOPEN_RMS;
-    if (computePcm16Rms(pcmBuffer) >= speechThreshold) {
+    const rms = computePcm16Rms(pcmBuffer);
+    if (rms > 0) this._hasNonZeroAudio = true;
+    if (rms >= speechThreshold) {
       this._consecutiveSilentAudioMs = 0;
       if (this._turnSpeechStartAt === null || this._turnSpeechStartStale) {
         this._turnSpeechStartAt = effectiveCapturedAt;
@@ -1492,8 +1496,12 @@ class GeminiLiveStreaming {
       this._flushColdStartBuffer();
     }
     if (this.ws.readyState === WebSocket.OPEN && this.audioBytesSent > 0) {
-      this.finalize();
-      if (!this._turnEnded) await this._awaitTurnEnd();
+      const sentEnd = this.finalize();
+      // A muted mic may never get a turn response. Only skip a new wait for
+      // exact digital silence, never for speech below the turn-reopen threshold.
+      const silentDictation =
+        sentEnd && !this.meetingMode && !this._hasNonZeroAudio && !this.getFullTranscript();
+      if (!this._turnEnded && !silentDictation) await this._awaitTurnEnd();
       if (this._asrFinalMs === null && this._audioStreamEndSentAt !== null) {
         this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
       }
