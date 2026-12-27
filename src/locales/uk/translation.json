@@ -6438,7 +6438,8 @@
       "hotkeyToSpeak": "{{hotkey}} — говорити",
       "recording": "Запис…",
       "processing": "Обробка…",
-      "waitingForMicrophone": "Очікування мікрофона…"
+      "waitingForMicrophone": "Очікування мікрофона…",
+      "silentWarning": "Звуку не виявлено. Перевірте мікрофон."
     },
     "buttons": {
       "cancelRecording": "Скасувати запис",

@@ -6006,7 +6006,8 @@
       "hotkeyToSpeak": "{{hotkey}} для записи",
       "recording": "Запись...",
       "processing": "Обработка...",
-      "waitingForMicrophone": "Ожидание микрофона…"
+      "waitingForMicrophone": "Ожидание микрофона…",
+      "silentWarning": "Звук не обнаружен. Проверьте микрофон."
     },
     "buttons": {
       "cancelRecording": "Отменить запись",

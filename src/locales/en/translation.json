@@ -6194,7 +6194,8 @@
       "hotkeyToSpeak": "{{hotkey}} to talk",
       "recording": "Recording...",
       "processing": "Processing...",
-      "waitingForMicrophone": "Waiting for microphone…"
+      "waitingForMicrophone": "Waiting for microphone…",
+      "silentWarning": "No audio detected. Check your microphone."
     },
     "buttons": {
       "cancelRecording": "Cancel recording",

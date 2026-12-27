@@ -191,6 +191,7 @@ export default function App() {
     isPreparing,
     isStopping,
     micCaptureStatus,
+    isMicSilent,
     toggleListening,
     cancelRecording,
     cancelProcessing,
@@ -424,11 +425,12 @@ export default function App() {
   };
 
   const micState = getMicState();
+  const showSilentMicWarning = micState === "recording" && isMicSilent;
 
   const getMicTooltip = () => {
     switch (micState) {
       case "recording":
-        return t("app.mic.recording");
+        return showSilentMicWarning ? t("app.mic.silentWarning") : t("app.mic.recording");
       case "unavailable":
         return t("app.mic.waitingForMicrophone");
       case "processing":
@@ -564,6 +566,8 @@ export default function App() {
               integratedWithPanel={liveTranscript.open}
               liquidFused={cancelSkinActive}
               showExpandChevron={canReopenLiveTranscript && isHovered}
+              silentMicWarning={showSilentMicWarning}
+              silentMicWarningLabel={t("app.mic.silentWarning")}
               getAudioLevel={getAudioLevel}
               isDragging={isDragging}
               horizontalDirection={voiceHorizontalDirection}

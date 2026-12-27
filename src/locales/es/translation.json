@@ -5900,7 +5900,8 @@
       "hotkeyToSpeak": "{{hotkey}} para hablar",
       "recording": "Grabando...",
       "processing": "Procesando...",
-      "waitingForMicrophone": "Esperando el micrófono…"
+      "waitingForMicrophone": "Esperando el micrófono…",
+      "silentWarning": "No se detecta audio. Comprueba tu micrófono."
     },
     "buttons": {
       "cancelRecording": "Cancelar grabación",

@@ -5824,7 +5824,8 @@
       "hotkeyToSpeak": "{{hotkey}} で話す",
       "recording": "録音中...",
       "processing": "処理中...",
-      "waitingForMicrophone": "マイクを待っています…"
+      "waitingForMicrophone": "マイクを待っています…",
+      "silentWarning": "音声が検出されません。マイクを確認してください。"
     },
     "buttons": {
       "cancelRecording": "録音をキャンセル",

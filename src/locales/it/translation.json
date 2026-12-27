@@ -5848,7 +5848,8 @@
       "hotkeyToSpeak": "{{hotkey}} per parlare",
       "recording": "Registrazione...",
       "processing": "Elaborazione...",
-      "waitingForMicrophone": "In attesa del microfono…"
+      "waitingForMicrophone": "In attesa del microfono…",
+      "silentWarning": "Nessun audio rilevato. Controlla il microfono."
     },
     "buttons": {
       "cancelRecording": "Annulla registrazione",

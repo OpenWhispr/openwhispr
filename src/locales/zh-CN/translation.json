@@ -5824,7 +5824,8 @@
       "hotkeyToSpeak": "{{hotkey}} 说话",
       "recording": "录音中...",
       "processing": "处理中...",
-      "waitingForMicrophone": "等待麦克风…"
+      "waitingForMicrophone": "等待麦克风…",
+      "silentWarning": "未检测到音频。请检查麦克风。"
     },
     "buttons": {
       "cancelRecording": "取消录音",

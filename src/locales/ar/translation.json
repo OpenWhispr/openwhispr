@@ -3714,7 +3714,8 @@
       "hotkeyToSpeak": "{{hotkey}} للتحدث",
       "recording": "جاري التسجيل...",
       "processing": "جاري المعالجة...",
-      "waitingForMicrophone": "في انتظار الميكروفون…"
+      "waitingForMicrophone": "في انتظار الميكروفون…",
+      "silentWarning": "لم يتم رصد أي صوت. تحقق من الميكروفون."
     },
     "buttons": {
       "cancelRecording": "إلغاء التسجيل",

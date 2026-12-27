@@ -6224,7 +6224,8 @@
       "hotkeyToSpeak": "{{hotkey}} pour parler",
       "recording": "Enregistrement...",
       "processing": "Traitement...",
-      "waitingForMicrophone": "En attente du microphone…"
+      "waitingForMicrophone": "En attente du microphone…",
+      "silentWarning": "Aucun son détecté. Vérifiez votre microphone."
     },
     "buttons": {
       "cancelRecording": "Annuler l’enregistrement",

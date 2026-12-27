@@ -11,6 +11,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react
 import { useTranslation } from "react-i18next";
 import { hasEnabledAppRules, toMainProcessRuleMatchers } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
+import { createSilentMicMonitor } from "../helpers/silentMicMonitor.js";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
@@ -189,6 +190,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const [isPreparing, setIsPreparing] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
   const [micCaptureStatus, setMicCaptureStatus] = useState("inactive");
+  const [isMicSilent, setIsMicSilent] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [partialTranscript, setPartialTranscript] = useState("");
   const audioManagerRef = useRef(null);
@@ -211,6 +213,11 @@ export const useAudioRecording = (toast, options = {}) => {
   const pastesInFlightRef = useRef(0);
   const clipboardNoticeShownRef = useRef(false);
   const wasMicUnavailableRef = useRef(false);
+  const micUnavailableRef = useRef(false);
+  useLayoutEffect(() => {
+    micUnavailableRef.current =
+      micCaptureStatus === "reconnecting" || micCaptureStatus === "unavailable";
+  }, [micCaptureStatus]);
   const demoKindRef = useRef("dictation");
   const onDemoEventRef = useRef(options.onDemoEvent);
   const reportedLifecycleRef = useRef(null);
@@ -708,6 +715,7 @@ export const useAudioRecording = (toast, options = {}) => {
       setIsStopping(stopLockRef.current);
       setIsAssistantVoice(false);
       setMicCaptureStatus("inactive");
+      setIsMicSilent(false);
       wasMicUnavailableRef.current = false;
       setPartialTranscript("");
     }
@@ -2069,17 +2077,27 @@ export const useAudioRecording = (toast, options = {}) => {
   );
 
   useEffect(() => {
-    if (!isRecording) return undefined;
+    if (!isRecording) {
+      setIsMicSilent(false);
+      return undefined;
+    }
 
+    const silentMic = createSilentMicMonitor({ intervalMs: DEMO_AUDIO_LEVEL_INTERVAL_MS });
     const reportAudioLevel = () => {
       const level = getAudioLevel();
+      const nextSilent = micUnavailableRef.current ? silentMic.reset() : silentMic.sample(level);
+      setIsMicSilent((prev) => (prev === nextSilent ? prev : nextSilent));
       if (level === null) return;
       // The onboarding demo's pill draws its waveform from these levels.
       onDemoEventRef.current?.({ kind: demoKindRef.current, status: "level", level });
     };
     reportAudioLevel();
     const interval = setInterval(reportAudioLevel, DEMO_AUDIO_LEVEL_INTERVAL_MS);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      silentMic.reset();
+      setIsMicSilent(false);
+    };
   }, [getAudioLevel, isRecording]);
 
   const toggleListening = async ({
@@ -2103,6 +2121,7 @@ export const useAudioRecording = (toast, options = {}) => {
     isPreparing,
     isStopping,
     micCaptureStatus,
+    isMicSilent,
     transcript,
     partialTranscript,
     startRecording: performStartRecording,
