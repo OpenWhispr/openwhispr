@@ -1,10 +1,10 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import {
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
   createSilentMicMonitor,
   SILENT_MIC_RMS_THRESHOLD,
   SILENT_MIC_WARNING_DELAY_MS,
-} from "../../src/helpers/silentMicMonitor.js";
+} = require("../../src/helpers/silentMicMonitor.js");
 
 test("warns after 5s of continuous near-zero finite RMS, including after speech", () => {
   const monitor = createSilentMicMonitor();
