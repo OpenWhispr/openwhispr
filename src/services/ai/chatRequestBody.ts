@@ -1,5 +1,9 @@
 import type { ReasoningConfig } from "../BaseReasoningService";
-import { getOpenAiApiConfig, type ReasoningEffortCapability } from "../../models/ModelRegistry";
+import {
+  getCloudModel,
+  getOpenAiApiConfig,
+  type ReasoningEffortCapability,
+} from "../../models/ModelRegistry";
 import {
   getReasoningEffortCapability,
   hasSelectableReasoningEffort,
@@ -191,6 +195,36 @@ export const OUTPUT_LIMIT_BEFORE_ANSWER_CODE = "OUTPUT_LIMIT_BEFORE_ANSWER";
 // recommends reserving at least 25k tokens for reasoning plus output. A cap,
 // not a spend: an unused allowance costs nothing.
 export const REASONING_MODEL_MIN_OUTPUT_TOKENS = 25_000;
+
+const CHAT_MAX_OUTPUT_TOKENS = 4096;
+
+/**
+ * Providers whose registry reasoning models have room for the higher cap. The
+ * rest keep the default cap: OpenRouter counts the allowed output up front
+ * against a credit-based budget, Groq counts tokens per minute (8k on the free
+ * tier), and a custom, self-hosted or deployment-named model has a limit we do
+ * not know, so a higher cap could get a request that works today refused.
+ */
+const CHAT_REASONING_ROOM_PROVIDERS = new Set([
+  "openai",
+  "anthropic",
+  "gemini",
+  "vertex",
+  "tinfoil",
+]);
+
+/**
+ * Output cap for an assistant chat turn. Goes by the model, not by whether
+ * thinking is on: some models (gpt-oss, GLM-5.3) reason even when it is off.
+ */
+export function chatMaxOutputTokens(provider: string, model: string, maxTokens?: number): number {
+  if (maxTokens) return maxTokens;
+  if (!CHAT_REASONING_ROOM_PROVIDERS.has(provider)) return CHAT_MAX_OUTPUT_TOKENS;
+  const entry = getCloudModel(model, provider);
+  const reasons =
+    entry?.supportsTemperature === false || entry?.supportsThinking || entry?.reasoningEffort;
+  return reasons ? REASONING_MODEL_MIN_OUTPUT_TOKENS : CHAT_MAX_OUTPUT_TOKENS;
+}
 
 /** A reply with no text at all; providers pass their own wording for the logs. */
 export function emptyOutputError(
