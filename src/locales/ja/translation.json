@@ -5187,6 +5187,12 @@
       },
       "search": "スニペットを検索",
       "searchPlaceholder": "スニペットを検索…",
+      "sort": {
+        "label": "スニペットを並べ替え",
+        "created": "作成順",
+        "triggerAz": "トリガー A–Z",
+        "replacementAz": "置換テキスト A–Z"
+      },
       "variablesCount_one": "{{count}} 個の変数",
       "expandEditor": "エディターを拡大",
       "collapseEditor": "エディターを縮小",

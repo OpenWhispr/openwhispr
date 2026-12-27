@@ -2492,6 +2492,12 @@
       },
       "search": "البحث في المقتطفات",
       "searchPlaceholder": "ابحث في المقتطفات…",
+      "sort": {
+        "label": "فرز المقتطفات",
+        "created": "ترتيب الإنشاء",
+        "triggerAz": "المحفّز أ–ي",
+        "replacementAz": "البديل أ–ي"
+      },
       "expandEditor": "توسيع المحرر",
       "collapseEditor": "تصغير المحرر",
       "writeTab": "كتابة",

@@ -6053,6 +6053,12 @@
       },
       "search": "Шукати шаблони",
       "searchPlaceholder": "Пошук шаблонів…",
+      "sort": {
+        "label": "Сортувати шаблони",
+        "created": "Порядок створення",
+        "triggerAz": "Тригер А–Я",
+        "replacementAz": "Заміна А–Я"
+      },
       "expandEditor": "Розгорнути редактор",
       "collapseEditor": "Згорнути редактор",
       "writeTab": "Текст",

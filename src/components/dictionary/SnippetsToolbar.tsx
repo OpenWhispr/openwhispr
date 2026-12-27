@@ -1,14 +1,32 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Search, X } from "../icons";
+import { ArrowUpDown, Check, Plus, Search, X } from "../icons";
 import { Button } from "../ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
 import { Tooltip } from "../ui/tooltip";
 import { cn } from "../lib/utils";
 
+export type SnippetSortKey = "created" | "trigger" | "replacement";
+
+const SNIPPET_SORT_LABEL_KEYS: Record<SnippetSortKey, string> = {
+  created: "dictionary.snippets.sort.created",
+  trigger: "dictionary.snippets.sort.triggerAz",
+  replacement: "dictionary.snippets.sort.replacementAz",
+};
+
+const SORT_KEYS = Object.keys(SNIPPET_SORT_LABEL_KEYS) as SnippetSortKey[];
+
 interface SnippetsToolbarProps {
   search: string;
   onSearchChange: (search: string) => void;
+  sort: SnippetSortKey;
+  onSortChange: (sort: SnippetSortKey) => void;
   onNewSnippet: () => void;
 }
 
@@ -18,6 +36,8 @@ const ICON_BUTTON_CLASS =
 export function SnippetsToolbar({
   search,
   onSearchChange,
+  sort,
+  onSortChange,
   onNewSnippet,
 }: SnippetsToolbarProps): ReactElement {
   const { t } = useTranslation();
@@ -89,6 +109,41 @@ export function SnippetsToolbar({
           </button>
         </div>
       </div>
+
+      <DropdownMenu>
+        <Tooltip content={t("dictionary.snippets.sort.label")}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("dictionary.snippets.sort.label")}
+              className={ICON_BUTTON_CLASS}
+            >
+              <ArrowUpDown size={14} />
+            </button>
+          </DropdownMenuTrigger>
+        </Tooltip>
+        <DropdownMenuContent
+          align="end"
+          aria-label={t("dictionary.snippets.sort.label")}
+          className="min-w-40 rounded-lg p-1"
+        >
+          {SORT_KEYS.map((key) => {
+            const selected = key === sort;
+            return (
+              <DropdownMenuItem
+                key={key}
+                role="menuitemradio"
+                aria-checked={selected}
+                onSelect={() => onSortChange(key)}
+                className="gap-2 rounded-md px-2 py-1.5 text-xs"
+              >
+                <span className="flex-1">{t(SNIPPET_SORT_LABEL_KEYS[key])}</span>
+                {selected && <Check size={12} aria-hidden="true" className="text-brand-solid" />}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <Button size="sm" onClick={onNewSnippet} className="h-8 gap-1.5 px-3.5 text-xs">
         <Plus size={14} />

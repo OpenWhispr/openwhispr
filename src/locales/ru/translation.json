@@ -5384,6 +5384,12 @@
       },
       "search": "Поиск сниппетов",
       "searchPlaceholder": "Поиск сниппетов…",
+      "sort": {
+        "label": "Сортировать сниппеты",
+        "created": "Порядок создания",
+        "triggerAz": "Триггер А–Я",
+        "replacementAz": "Замена А–Я"
+      },
       "expandEditor": "Развернуть редактор",
       "collapseEditor": "Свернуть редактор",
       "writeTab": "Текст",

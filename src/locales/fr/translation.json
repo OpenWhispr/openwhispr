@@ -5859,6 +5859,12 @@
       "variablesCount_many": "{{count}} variables",
       "search": "Rechercher des snippets",
       "searchPlaceholder": "Rechercher des snippets…",
+      "sort": {
+        "label": "Trier les snippets",
+        "created": "Ordre de création",
+        "triggerAz": "Déclencheur A–Z",
+        "replacementAz": "Remplacement A–Z"
+      },
       "expandEditor": "Agrandir l'éditeur",
       "collapseEditor": "Réduire l'éditeur",
       "writeTab": "Écrire",

@@ -5849,6 +5849,12 @@
       },
       "search": "Search snippets",
       "searchPlaceholder": "Search snippets…",
+      "sort": {
+        "label": "Sort snippets",
+        "created": "Creation order",
+        "triggerAz": "Trigger A–Z",
+        "replacementAz": "Replacement A–Z"
+      },
       "expandEditor": "Expand editor",
       "collapseEditor": "Collapse editor",
       "writeTab": "Write",

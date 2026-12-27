@@ -5849,6 +5849,12 @@
       },
       "search": "Snippets durchsuchen",
       "searchPlaceholder": "Snippets durchsuchen…",
+      "sort": {
+        "label": "Snippets sortieren",
+        "created": "Erstellungsreihenfolge",
+        "triggerAz": "Auslöser A–Z",
+        "replacementAz": "Ersetzung A–Z"
+      },
       "expandEditor": "Editor vergrößern",
       "collapseEditor": "Editor verkleinern",
       "writeTab": "Schreiben",

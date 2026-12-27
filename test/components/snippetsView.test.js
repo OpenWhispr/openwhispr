@@ -400,3 +400,130 @@ test("standalone Snippets toolbar filters snippets and clears search when the la
     "new snippet is visible without stale search filtering it out"
   );
 });
+
+const SORT_STORAGE_KEY = "openwhispr:snippets-sort";
+
+test("Snippets toolbar sorts display order, combines with search, and persists preference without mutating snippets", async (t) => {
+  const initialSnippets = Object.freeze([
+    { trigger: "zeta", replacement: "Same note" },
+    { trigger: "café", replacement: "Zebra note" },
+    { trigger: "Beta", replacement: "Same note" },
+    { trigger: "alpha", replacement: "apple note" },
+  ]);
+  globalThis.__mockSnippets = initialSnippets;
+  globalThis.__recordedSnippets = null;
+  happyWindow.localStorage.removeItem(SORT_STORAGE_KEY);
+  t.after(() => {
+    globalThis.__mockSnippets = [];
+    globalThis.__recordedSnippets = null;
+    happyWindow.localStorage.removeItem(SORT_STORAGE_KEY);
+  });
+
+  const mountView = async () => {
+    const container = doc().createElement("div");
+    doc().body.appendChild(container);
+    const root = createRoot(container);
+    t.after(async () => {
+      await ui.act(() => root.unmount());
+      container.remove();
+    });
+    await ui.act(() => root.render(h(SnippetsView)));
+    return { container, root };
+  };
+
+  const renderedTriggers = (container) =>
+    Array.from(
+      container.querySelectorAll("ul > li"),
+      (li) => li.querySelector("span")?.textContent
+    );
+
+  const openSortMenu = async () => {
+    const sortButton = doc().querySelector('button[aria-label="Sort snippets"]');
+    assert.ok(sortButton, "Sort snippets toolbar button is rendered");
+    await ui.press(sortButton, "Enter");
+    const menu = doc().querySelector('[role="menu"]');
+    assert.ok(menu, "sort menu opens");
+    return menu;
+  };
+
+  const findSortOption = (menu, label) => {
+    const item = Array.from(menu.querySelectorAll('[role="menuitemradio"]')).find(
+      (candidate) => candidate.textContent?.trim() === label
+    );
+    assert.ok(item, `sort option "${label}" is rendered`);
+    return item;
+  };
+
+  const first = await mountView();
+  assert.deepEqual(
+    renderedTriggers(first.container),
+    ["zeta", "café", "Beta", "alpha"],
+    "defaults to creation order"
+  );
+  const alphaRow = Array.from(first.container.querySelectorAll("ul > li")).find(
+    (li) => li.querySelector("span")?.textContent === "alpha"
+  );
+  assert.ok(alphaRow, "alpha row exists before sorting");
+
+  let menu = await openSortMenu();
+  assert.equal(findSortOption(menu, "Creation order").getAttribute("aria-checked"), "true");
+  assert.equal(findSortOption(menu, "Trigger A–Z").getAttribute("aria-checked"), "false");
+  assert.equal(findSortOption(menu, "Replacement A–Z").getAttribute("aria-checked"), "false");
+
+  await ui.click(findSortOption(menu, "Trigger A–Z"));
+  assert.deepEqual(
+    renderedTriggers(first.container),
+    ["alpha", "Beta", "café", "zeta"],
+    "Trigger A–Z uses locale-aware comparison"
+  );
+  assert.equal(
+    first.container.querySelector("ul > li"),
+    alphaRow,
+    "reordering preserves stable row DOM identity"
+  );
+  assert.equal(happyWindow.localStorage.getItem(SORT_STORAGE_KEY), "trigger");
+
+  menu = await openSortMenu();
+  assert.equal(findSortOption(menu, "Trigger A–Z").getAttribute("aria-checked"), "true");
+  await ui.click(findSortOption(menu, "Replacement A–Z"));
+  assert.deepEqual(
+    renderedTriggers(first.container),
+    ["alpha", "Beta", "zeta", "café"],
+    "Replacement A–Z groups equal replacements and ties by trigger"
+  );
+  assert.equal(happyWindow.localStorage.getItem(SORT_STORAGE_KEY), "replacement");
+
+  await ui.click(doc().querySelector('button[aria-label="Search snippets"]'));
+  const searchInput = doc().querySelector('input[aria-label="Search snippets"]');
+  await ui.type(searchInput, "same");
+  assert.deepEqual(
+    renderedTriggers(first.container),
+    ["Beta", "zeta"],
+    "search preserves filtered semantics within active sort order"
+  );
+
+  // Remount to confirm selected sort order is restored from localStorage.
+  await ui.act(() => first.root.unmount());
+  const second = await mountView();
+  assert.deepEqual(
+    renderedTriggers(second.container),
+    ["alpha", "Beta", "zeta", "café"],
+    "remounted view restores persisted sort order from localStorage"
+  );
+
+  menu = await openSortMenu();
+  assert.equal(findSortOption(menu, "Replacement A–Z").getAttribute("aria-checked"), "true");
+  await ui.click(findSortOption(menu, "Creation order"));
+  assert.deepEqual(
+    renderedTriggers(second.container),
+    ["zeta", "café", "Beta", "alpha"],
+    "switching back to Creation order restores original order"
+  );
+  assert.equal(happyWindow.localStorage.getItem(SORT_STORAGE_KEY), "created");
+  assert.equal(globalThis.__recordedSnippets, null, "sorting is display-only and never saves list");
+  assert.deepEqual(
+    initialSnippets.map((snippet) => snippet.trigger),
+    ["zeta", "café", "Beta", "alpha"],
+    "underlying snippets list is never mutated"
+  );
+});

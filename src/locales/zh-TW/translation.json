@@ -5259,6 +5259,12 @@
       },
       "search": "搜尋片段",
       "searchPlaceholder": "搜尋片段…",
+      "sort": {
+        "label": "排序片段",
+        "created": "建立順序",
+        "triggerAz": "觸發詞 A–Z",
+        "replacementAz": "取代內容 A–Z"
+      },
       "variablesCount_one": "{{count}} 個變數",
       "expandEditor": "展開編輯器",
       "collapseEditor": "收合編輯器",

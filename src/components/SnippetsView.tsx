@@ -64,7 +64,7 @@ import {
   type SnippetVariableName,
 } from "../utils/snippets";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
-import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
+import { SnippetsToolbar, type SnippetSortKey } from "./dictionary/SnippetsToolbar";
 
 const VARIABLE_ICONS: Record<SnippetVariableName, IconComponent> = {
   clipboard: ClipboardCheck,
@@ -668,6 +668,48 @@ export default function SnippetsView({ guided = false }: SnippetsViewProps): Rea
   return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} guided={guided} />;
 }
 
+const SORT_STORAGE_KEY = "openwhispr:snippets-sort";
+
+function readSortPreference(): SnippetSortKey {
+  try {
+    const saved = window.localStorage.getItem(SORT_STORAGE_KEY);
+    return saved === "trigger" || saved === "replacement" ? saved : "created";
+  } catch {
+    return "created";
+  }
+}
+
+function writeSortPreference(sort: SnippetSortKey): void {
+  try {
+    window.localStorage.setItem(SORT_STORAGE_KEY, sort);
+  } catch {
+    // Ignore storage write errors (e.g. restricted environments).
+  }
+}
+
+function createSnippetCollator(locale?: string): Intl.Collator {
+  try {
+    return new Intl.Collator(locale || undefined);
+  } catch {
+    return new Intl.Collator();
+  }
+}
+
+function sortSnippets(
+  items: readonly Snippet[],
+  sort: SnippetSortKey,
+  collator: Intl.Collator
+): readonly Snippet[] {
+  if (sort === "created") return items;
+  return [...items].sort((left, right) => {
+    if (sort === "replacement") {
+      const byReplacement = collator.compare(left.replacement, right.replacement);
+      if (byReplacement !== 0) return byReplacement;
+    }
+    return collator.compare(left.trigger, right.trigger);
+  });
+}
+
 function SnippetsEditor({
   listsOwner,
   guided = false,
@@ -675,11 +717,16 @@ function SnippetsEditor({
   listsOwner: number;
   guided?: boolean;
 }): React.ReactElement {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const snippets = useSettingsStore((settings) => settings.snippets);
   const setSnippets = useSettingsStore((settings) => settings.setSnippets);
   const { isSignedIn } = useAuth();
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<SnippetSortKey>(readSortPreference);
+  const collator = useMemo(
+    () => createSnippetCollator(snippetLocale(i18n.language)),
+    [i18n.language]
+  );
   const platform = getCachedPlatform();
   const [importError, setImportError] = useState<{ title: string; description: string } | null>(
     null
@@ -765,15 +812,23 @@ function SnippetsEditor({
     });
   };
 
+  const handleSortChange = (nextSort: SnippetSortKey) => {
+    setSort(nextSort);
+    writeSortPreference(nextSort);
+  };
+
   const trimmedSearch = search.trim();
   const searchQuery = trimmedSearch.toLowerCase();
-  const visibleSnippets = searchQuery
-    ? snippets.filter(
-        (s) =>
-          s.trigger.toLowerCase().includes(searchQuery) ||
-          s.replacement.toLowerCase().includes(searchQuery)
-      )
-    : snippets;
+  const visibleSnippets = useMemo(() => {
+    const filtered = searchQuery
+      ? snippets.filter(
+          (s) =>
+            s.trigger.toLowerCase().includes(searchQuery) ||
+            s.replacement.toLowerCase().includes(searchQuery)
+        )
+      : snippets;
+    return sortSnippets(filtered, sort, collator);
+  }, [snippets, searchQuery, sort, collator]);
 
   const handleSave = (saved: Snippet) => {
     if (editorState.snippet) {
@@ -872,6 +927,8 @@ function SnippetsEditor({
         <SnippetsToolbar
           search={search}
           onSearchChange={setSearch}
+          sort={sort}
+          onSortChange={handleSortChange}
           onNewSnippet={() => setEditorState({ open: true, snippet: null })}
         />
       )}
