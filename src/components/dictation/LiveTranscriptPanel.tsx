@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Check, ChevronDown, Copy } from "../icons";
+import { AlertTriangle, Check, ChevronDown, Copy } from "../icons";
 import { useTranslation } from "react-i18next";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { useStickToBottom } from "../../hooks/useStickToBottom";
@@ -14,6 +14,7 @@ interface LiveTranscriptPanelProps {
   processing: boolean;
   controlsVisible: boolean;
   contentVisible: boolean;
+  micWarning?: string;
   onCollapse: () => void;
   onHoldChange?: (held: boolean) => void;
 }
@@ -27,6 +28,7 @@ export function LiveTranscriptPanel({
   processing,
   controlsVisible,
   contentVisible,
+  micWarning,
   onCollapse,
   onHoldChange,
 }: LiveTranscriptPanelProps) {
@@ -48,6 +50,16 @@ export function LiveTranscriptPanel({
 
   return (
     <>
+      {contentVisible && micWarning && (
+        <div className="shrink-0 px-4 pt-3">
+          <div className="flex items-center gap-2 rounded-lg border border-default/60 bg-surface-secondary px-2.5 py-1.5 text-xs text-primary">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-amber" />
+            <span dir="auto" className="min-w-0 wrap-break-word">
+              {micWarning}
+            </span>
+          </div>
+        </div>
+      )}
       <main
         ref={scrollRef}
         onScroll={handleScroll}

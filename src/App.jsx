@@ -426,11 +426,12 @@ export default function App() {
 
   const micState = getMicState();
   const showSilentMicWarning = micState === "recording" && isMicSilent;
+  const silentMicWarningLabel = t("app.mic.silentWarning");
 
   const getMicTooltip = () => {
     switch (micState) {
       case "recording":
-        return showSilentMicWarning ? t("app.mic.silentWarning") : t("app.mic.recording");
+        return showSilentMicWarning ? silentMicWarningLabel : t("app.mic.recording");
       case "unavailable":
         return t("app.mic.waitingForMicrophone");
       case "processing":
@@ -551,7 +552,12 @@ export default function App() {
           }}
         >
           <PillTooltip
-            content={canReopenLiveTranscript ? t("transcriptionPreview.label") : micTooltip}
+            content={
+              canReopenLiveTranscript && !showSilentMicWarning
+                ? t("transcriptionPreview.label")
+                : micTooltip
+            }
+            wrap={showSilentMicWarning}
             disabled={panelMounted}
             align={voicePillPopoverAlign}
           >
@@ -565,9 +571,9 @@ export default function App() {
               waveformOnlyWhileRecording={panelMounted}
               integratedWithPanel={liveTranscript.open}
               liquidFused={cancelSkinActive}
-              showExpandChevron={canReopenLiveTranscript && isHovered}
+              showExpandChevron={canReopenLiveTranscript && isHovered && !showSilentMicWarning}
               silentMicWarning={showSilentMicWarning}
-              silentMicWarningLabel={t("app.mic.silentWarning")}
+              silentMicWarningLabel={silentMicWarningLabel}
               getAudioLevel={getAudioLevel}
               isDragging={isDragging}
               horizontalDirection={voiceHorizontalDirection}
@@ -696,6 +702,7 @@ export default function App() {
           processing={liveTranscript.mounted && isProcessing && !isAssistantVoice}
           controlsVisible={liveTranscript.mounted && liveTranscriptEntrance.controlsVisible}
           contentVisible={liveTranscript.mounted && liveTranscriptEntrance.contentVisible}
+          micWarning={showSilentMicWarning ? silentMicWarningLabel : undefined}
           onCollapse={() => liveTranscript.close({ suppress: true })}
           onHoldChange={liveTranscript.holdFinal}
         />
