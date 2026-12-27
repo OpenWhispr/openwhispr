@@ -119,7 +119,7 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^6.0.1",
-    "autoprefixer": "^10.5.0",
+    "autoprefixer": "^10.7.1",
     "concurrently": "^10.0.3",
     "cross-env": "^10.0.0",
     "electron": "^43.8.3",
