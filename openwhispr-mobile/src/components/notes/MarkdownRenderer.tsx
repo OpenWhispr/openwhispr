@@ -1,13 +1,7 @@
 import { useMemo } from 'react';
-import {
-  View,
-  PlatformColor,
-  ScrollView,
-  StyleSheet,
-  type StyleProp,
-  type TextStyle,
-} from 'react-native';
+import { View, ScrollView, StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { parseMarkdownBlocks, type MarkdownBlock } from './markdownBlocks';
 import { NOTES_GROUP_RADIUS } from './tokens';
 
@@ -16,11 +10,15 @@ interface MarkdownRendererProps {
   selectable?: boolean;
 }
 
-const labelColor = PlatformColor('label') as unknown as string;
-const secondaryColor = PlatformColor('secondaryLabel') as unknown as string;
-const tertiaryBg = PlatformColor('tertiarySystemBackground') as unknown as string;
-
 type InlineSegment = { text: string; bold?: boolean; italic?: boolean; code?: boolean };
+
+const unescapeDollar = (s: string) =>
+  s.replace(/(\\+)\$/g, (match, slashes: string, offset: number) => {
+    if (slashes.length === 1 && offset >= 2 && /[a-zA-Z]:/.test(s.slice(offset - 2, offset))) {
+      return match;
+    }
+    return '\\'.repeat(Math.floor(slashes.length / 2)) + '$';
+  });
 
 function parseInline(text: string): InlineSegment[] {
   const segments: InlineSegment[] = [];
@@ -30,24 +28,24 @@ function parseInline(text: string): InlineSegment[] {
 
   while ((match = regex.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      segments.push({ text: text.slice(lastIndex, match.index) });
+      segments.push({ text: unescapeDollar(text.slice(lastIndex, match.index)) });
     }
     const raw = match[0];
     if (raw.startsWith('`')) {
       segments.push({ text: raw.slice(1, -1), code: true });
     } else if (raw.startsWith('**')) {
-      segments.push({ text: raw.slice(2, -2), bold: true });
+      segments.push({ text: unescapeDollar(raw.slice(2, -2)), bold: true });
     } else if (raw.startsWith('*')) {
-      segments.push({ text: raw.slice(1, -1), italic: true });
+      segments.push({ text: unescapeDollar(raw.slice(1, -1)), italic: true });
     }
     lastIndex = match.index + raw.length;
   }
 
   if (lastIndex < text.length) {
-    segments.push({ text: text.slice(lastIndex) });
+    segments.push({ text: unescapeDollar(text.slice(lastIndex)) });
   }
 
-  return segments.length > 0 ? segments : [{ text }];
+  return segments.length > 0 ? segments : [{ text: unescapeDollar(text) }];
 }
 
 function InlineText({
@@ -59,10 +57,11 @@ function InlineText({
   selectable?: boolean;
   style?: StyleProp<TextStyle>;
 }) {
+  const { palette } = useThemePalette();
   return (
     <Text
       selectable={selectable}
-      style={[{ fontSize: 16, lineHeight: 24, color: labelColor }, style]}
+      style={[{ fontSize: 16, lineHeight: 24, color: palette.textPrimary }, style]}
     >
       {segments.map((seg, i) => {
         if (seg.code) {
@@ -72,8 +71,8 @@ function InlineText({
               style={{
                 fontFamily: 'Menlo',
                 fontSize: 14,
-                backgroundColor: tertiaryBg,
-                color: labelColor,
+                backgroundColor: palette.surfaceTertiary,
+                color: palette.textPrimary,
               }}
             >
               {' '}
@@ -160,6 +159,7 @@ function MarkdownTable({ table, selectable }: { table: TableBlock; selectable: b
 }
 
 export function MarkdownRenderer({ content, selectable = false }: MarkdownRendererProps) {
+  const { palette } = useThemePalette();
   const elements = useMemo(() => parseMarkdownBlocks(content), [content]);
 
   return (
@@ -193,12 +193,12 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               style={{
                 fontSize: 22,
                 fontWeight: '700',
-                color: labelColor,
+                color: palette.textPrimary,
                 marginTop: 8,
                 marginBottom: 4,
               }}
             >
-              {el.content}
+              {unescapeDollar(el.content)}
             </Text>
           );
         }
@@ -212,12 +212,12 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               style={{
                 fontSize: 18,
                 fontWeight: '600',
-                color: labelColor,
+                color: palette.textPrimary,
                 marginTop: 6,
                 marginBottom: 3,
               }}
             >
-              {el.content}
+              {unescapeDollar(el.content)}
             </Text>
           );
         }
@@ -231,12 +231,12 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               style={{
                 fontSize: 16,
                 fontWeight: '600',
-                color: labelColor,
+                color: palette.textPrimary,
                 marginTop: 4,
                 marginBottom: 2,
               }}
             >
-              {el.content}
+              {unescapeDollar(el.content)}
             </Text>
           );
         }
@@ -244,7 +244,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
         if (el.type === 'bullet') {
           return (
             <View key={i} style={{ flexDirection: 'row', paddingLeft: 8, gap: 6 }}>
-              <Text style={{ fontSize: 16, color: secondaryColor, lineHeight: 24 }}>
+              <Text style={{ fontSize: 16, color: palette.textSecondary, lineHeight: 24 }}>
                 {'\u2022'}
               </Text>
               <View style={{ flex: 1 }}>
@@ -260,7 +260,7 @@ export function MarkdownRenderer({ content, selectable = false }: MarkdownRender
               <Text
                 style={{
                   fontSize: 16,
-                  color: secondaryColor,
+                  color: palette.textSecondary,
                   lineHeight: 24,
                   minWidth: 18,
                   textAlign: 'right',

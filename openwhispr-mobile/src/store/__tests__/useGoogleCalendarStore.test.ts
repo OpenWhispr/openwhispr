@@ -1,7 +1,13 @@
 import type { GoogleCalendar, GoogleCalendarAccount } from '@/data/calendarTypes';
 import type { ExchangeGoogleCalendarCodeInput } from '@/services/calendar/googleCalendarAuth';
+import type { AuthUser } from '@/lib/authClient';
+
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: require('zustand').create(() => ({ user: null })),
+}));
 
 jest.mock('@/data/calendarRepository', () => ({
+  resetCalendarRepository: jest.fn(),
   calendarRepository: {
     getAccounts: jest.fn(),
     getCalendars: jest.fn(),
@@ -17,7 +23,8 @@ jest.mock('@/services/calendar/googleCalendarSync', () => ({
   syncSelectedGoogleCalendarEventWindow: jest.fn(),
 }));
 
-import { useGoogleCalendarStore } from '../useGoogleCalendarStore';
+import { useAuthStore } from '../useAuthStore';
+import { startCalendarAccountObserver, useGoogleCalendarStore } from '../useGoogleCalendarStore';
 import { calendarRepository } from '@/data/calendarRepository';
 import {
   connectGoogleCalendarAccount,
@@ -42,6 +49,8 @@ let mockCalendarsByAccountId: Record<number, GoogleCalendar[]> = {};
 
 const account = (overrides: Partial<GoogleCalendarAccount> = {}): GoogleCalendarAccount => ({
   id: 1,
+  ownerUserId: 'user-1',
+  credentialRef: null,
   googleSubject: 'google-sub-1',
   email: 'person@example.com',
   displayName: 'Person Example',
@@ -120,6 +129,51 @@ beforeEach(() => {
 });
 
 describe('useGoogleCalendarStore', () => {
+  it('clears the snapshot and all progress immediately, even when the next read fails', async () => {
+    const stop = startCalendarAccountObserver();
+    useAuthStore.setState({ user: { id: 'user-1' } as AuthUser });
+    mockAccounts = [account()];
+    mockCalendarsByAccountId = { 1: [calendar()] };
+    const store = useGoogleCalendarStore.getState();
+    await store.load();
+    store.setAuthSessionActive(true);
+    const refresh = deferred<void>();
+    mockRefreshGoogleCalendarAccount.mockReturnValueOnce(refresh.promise);
+    const pending = store.refresh(1);
+
+    useAuthStore.setState({ user: { id: 'user-2' } as AuthUser });
+    expect(useGoogleCalendarStore.getState()).toMatchObject({
+      accounts: [],
+      calendarsByAccountId: {},
+      refreshingAccountIds: {},
+      isAuthSessionActive: false,
+    });
+    mockCalendarRepository.getAccounts.mockImplementationOnce(() => {
+      throw new Error('Read failed');
+    });
+    await store.load();
+    refresh.reject(new Error('user-1 calendar error'));
+    await expect(pending).rejects.toThrow('Calendar account changed');
+    expect(useGoogleCalendarStore.getState()).toMatchObject({ accounts: [], error: 'Read failed' });
+    stop();
+  });
+
+  it('a sign-out and sign-in cannot revive a pending connect for the previous session', async () => {
+    const stop = startCalendarAccountObserver();
+    const user = { id: 'user-1' } as AuthUser;
+    useAuthStore.setState({ user });
+    const result = deferred<GoogleCalendarAccount>();
+    mockConnectGoogleCalendarAccount.mockReturnValueOnce(result.promise);
+    const pending = useGoogleCalendarStore.getState().connect(authInput);
+    useAuthStore.setState({ user: null });
+    useAuthStore.setState({ user });
+    useGoogleCalendarStore.setState({ isConnecting: true });
+    result.resolve(account());
+    await expect(pending).rejects.toThrow('Calendar account changed');
+    expect(useGoogleCalendarStore.getState()).toMatchObject({ accounts: [], isConnecting: true });
+    stop();
+  });
+
   it('connects an account and refreshes the local account/calendar snapshot', async () => {
     const connectedAccount = account();
     const primaryCalendar = calendar();

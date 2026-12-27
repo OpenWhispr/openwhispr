@@ -86,7 +86,7 @@ function isCompleteInstall(markerPath, binaryPath, config) {
   }
 }
 
-async function downloadBinary(platformArch, config, release, isForce = false) {
+async function downloadBinary(platformArch, config, getReleaseFn, isForce = false) {
   if (!config) {
     console.log(`  [server] ${platformArch}: Not supported`);
     return false;
@@ -100,6 +100,13 @@ async function downloadBinary(platformArch, config, release, isForce = false) {
     return true;
   }
   if (isForce && fs.existsSync(installMarkerPath)) fs.unlinkSync(installMarkerPath);
+
+  const release = typeof getReleaseFn === "function" ? await getReleaseFn() : getReleaseFn;
+  if (!release) {
+    console.error(`[whisper-server] Could not fetch release from ${WHISPER_CPP_REPO}`);
+    console.log(`\nMake sure release exists: https://github.com/${WHISPER_CPP_REPO}/releases`);
+    return false;
+  }
 
   const url = getDownloadUrl(release, config.zipName);
   if (!url) {
@@ -173,16 +180,7 @@ async function downloadAllBinaries(release, isForce, download = downloadBinary) 
 
 async function main() {
   console.log(`\n[whisper-server] Using pinned version: ${WHISPER_CPP_TAG}`);
-  const release = await getRelease();
-
-  if (!release) {
-    console.error(`[whisper-server] Could not fetch release from ${WHISPER_CPP_REPO}`);
-    console.log(`\nMake sure release exists: https://github.com/${WHISPER_CPP_REPO}/releases`);
-    process.exitCode = 1;
-    return;
-  }
-
-  console.log(`\nDownloading whisper-server binaries (${release.tag})...\n`);
+  console.log(`\nDownloading whisper-server binaries (${WHISPER_CPP_TAG})...\n`);
 
   fs.mkdirSync(BIN_DIR, { recursive: true });
 
@@ -199,7 +197,7 @@ async function main() {
     const ok = await downloadBinary(
       args.platformArch,
       BINARIES[args.platformArch],
-      release,
+      getRelease,
       args.isForce
     );
     if (!ok) {
@@ -213,7 +211,7 @@ async function main() {
     }
   } else {
     console.log("Downloading binaries for all platforms:");
-    const allSucceeded = await downloadAllBinaries(release, args.isForce);
+    const allSucceeded = await downloadAllBinaries(getRelease, args.isForce);
     if (!allSucceeded) process.exitCode = 1;
   }
 

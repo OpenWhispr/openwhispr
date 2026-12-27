@@ -23,6 +23,9 @@ const GUARDED_FIELDS = [
   "created_at",
 ];
 const EDITABLE_FIELDS = ["title", "content", "enhanced_content", "folder_id"];
+// Sharing can change while the renderer checks the audience or resolves a folder.
+// Compare these on write without retiring an existing Undo when sharing changes.
+const EXPECTED_FIELDS = [...GUARDED_FIELDS, "is_shared", "share_token", "left_team"];
 // A cloud pull stores an empty field as NULL, so here and in the trigger ''
 // and NULL are equal: the echo of a cleared summary is not a later edit.
 const sameValue = (a, b) => (a ?? "") === (b ?? "");
@@ -72,11 +75,16 @@ function setUpJournal(db) {
   db.prepare("DELETE FROM assistant_note_undo WHERE created_at < ?").run(Date.now() - UNDO_TTL_MS);
 }
 
-function updateNoteWithUndo(manager, id, updates, expected, turn) {
+function updateNoteWithUndo(manager, id, updates, { expected, turn, sharedCloudId, writeGuard }) {
   return manager.db.transaction(() => {
     const before = manager.getNote(id);
     if (!before || before.deleted_at) return { success: false, error: "Note not found" };
-    if (!expected || GUARDED_FIELDS.some((key) => !sameValue(before[key], expected[key]))) {
+    if (
+      !expected ||
+      EXPECTED_FIELDS.some((key) => !sameValue(before[key], expected[key])) ||
+      (before.left_team && !sameValue(before.cloud_id, expected.cloud_id)) ||
+      (sharedCloudId && (sharedCloudId !== expected.cloud_id || sharedCloudId !== before.cloud_id))
+    ) {
       return { success: false, error: "Note changed. Read it again before editing." };
     }
     if (
@@ -84,8 +92,15 @@ function updateNoteWithUndo(manager, id, updates, expected, turn) {
     ) {
       return { success: false, error: "Unsupported assistant note field" };
     }
+    const folder =
+      updates.folder_id == null ? null : manager._getFolderInAccountScope(updates.folder_id);
+    if (
+      writeGuard?.destination &&
+      !manager.matchesNoteDestination(before.space_id, folder, writeGuard.destination)
+    ) {
+      return { success: false, error: "Note destination changed" };
+    }
     if (updates.folder_id != null) {
-      const folder = manager._getFolderInAccountScope(updates.folder_id);
       if (!folder || folder.deleted_at || folder.space_id !== before.space_id) {
         return { success: false, error: "Folder is no longer available in this space" };
       }
@@ -98,9 +113,13 @@ function updateNoteWithUndo(manager, id, updates, expected, turn) {
     );
     if (!Object.keys(previous).length) return { success: true, note: before };
     // Read before the write: the update trigger retires the live recovery.
-    const live = liveUndo(manager, "note_id", id);
+    const live = manager.noteUndoReady ? liveUndo(manager, "note_id", id) : null;
     const result = manager.updateNote(id, updates);
     if (!result.success) return result;
+    // A confirmed remote link or invitation must sync even with Personal Backup off.
+    // This is server bookkeeping. Undo restores the edit, never the old share flag.
+    if (sharedCloudId) result.note = manager.updateNoteShareState(id, { is_shared: 1 });
+    if (!manager.noteUndoReady) return result;
     // A summary clear also resets its prompt and hash; Undo restores them too.
     for (const key of SUMMARY_CLEARED_METADATA) {
       if (!(key in previous) && before[key] !== result.note[key]) previous[key] = before[key];

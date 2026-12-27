@@ -4,11 +4,21 @@ const Module = require("node:module");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { desktopName } = require("../../package.json");
 
 const helperPath = require.resolve("../../src/helpers/linuxUrlSchemeHandler");
 const originalLoad = Module._load;
 
-const MANAGED_ENV = ["XDG_DATA_HOME", "APPIMAGE", "FLATPAK_ID"];
+const MANAGED_ENV = [
+  "XDG_DATA_HOME",
+  "XDG_DATA_DIRS",
+  "XDG_CURRENT_DESKTOP",
+  "XDG_SESSION_DESKTOP",
+  "DESKTOP_SESSION",
+  "NODE_ENV",
+  "APPIMAGE",
+  "FLATPAK_ID",
+];
 const HANDLER_FILE = "openwhispr-url-handler.desktop";
 
 // Assigning undefined to process.env coerces to the string "undefined".
@@ -31,6 +41,7 @@ function withInstall(fn) {
     const savedResourcesPath = process.resourcesPath;
     MANAGED_ENV.forEach((name) => setEnv(name, undefined));
     process.env.XDG_DATA_HOME = path.join(root, "data");
+    process.env.XDG_DATA_DIRS = path.join(root, "system");
     const resourcesPath = path.join(root, "install", "resources");
     fs.mkdirSync(resourcesPath, { recursive: true });
     setProcessPath("execPath", path.join(root, "install", "open-whispr-app"));
@@ -105,6 +116,73 @@ test(
   })
 );
 
+function bundleIcon(resourcesPath) {
+  const assetsDir = path.join(resourcesPath, "src", "assets");
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(path.join(assetsDir, "icon.png"), "icon");
+}
+
+// GNOME 46+ takes a window's icon only from a desktop entry that matches it.
+test(
+  "on GNOME the handler entry also gives the window its icon",
+  withInstall(async ({ root, resourcesPath, applicationsDir }) => {
+    const { registerLinuxUrlSchemeHandler } = loadHelper(createXdg());
+    process.env.APPIMAGE = "/home/user/Apps/OpenWhispr.AppImage";
+    process.env.XDG_CURRENT_DESKTOP = "ubuntu:GNOME";
+    bundleIcon(resourcesPath);
+
+    assert.deepEqual(registerLinuxUrlSchemeHandler("openwhispr", []), { registered: true });
+
+    const entry = readHandler(applicationsDir);
+    const windowClass = desktopName.replace(/\.desktop$/, "");
+    assert.match(entry, /^NoDisplay=true$/m);
+    assert.match(entry, new RegExp(`^StartupWMClass=${windowClass}$`, "m"));
+    const iconName = entry.match(/^Icon=(.*)$/m)[1];
+    const iconPath = path.join(root, "data/icons/hicolor/256x256/apps", `${iconName}.png`);
+    assert.equal(fs.readFileSync(iconPath, "utf8"), "icon");
+  })
+);
+
+test(
+  "the handler entry claims the window only for a GNOME install with an icon",
+  withInstall(async ({ root, resourcesPath, applicationsDir }) => {
+    const { registerLinuxUrlSchemeHandler } = loadHelper(createXdg());
+    const assertNoClaim = (appArgs) => {
+      assert.deepEqual(registerLinuxUrlSchemeHandler("openwhispr", appArgs), { registered: true });
+      assert.doesNotMatch(readHandler(applicationsDir), /^(Icon|StartupWMClass)=/m);
+    };
+
+    process.env.XDG_CURRENT_DESKTOP = "GNOME";
+    assertNoClaim([]);
+
+    bundleIcon(resourcesPath);
+    assertNoClaim(["/repo"]);
+    for (const desktop of ["X-Cinnamon", "KDE", "XFCE"]) {
+      process.env.XDG_CURRENT_DESKTOP = desktop;
+      assertNoClaim([]);
+    }
+    assert.equal(fs.existsSync(path.join(root, "data", "icons")), false);
+  })
+);
+
+test(
+  "an entry from an older version gains the window icon, and loses it off GNOME",
+  withInstall(async ({ resourcesPath, applicationsDir }) => {
+    const { registerLinuxUrlSchemeHandler } = loadHelper(createXdg());
+    bundleIcon(resourcesPath);
+    registerLinuxUrlSchemeHandler("openwhispr", []);
+    const olderEntry = readHandler(applicationsDir);
+
+    process.env.XDG_CURRENT_DESKTOP = "GNOME";
+    registerLinuxUrlSchemeHandler("openwhispr", []);
+    assert.match(readHandler(applicationsDir), /^StartupWMClass=/m);
+
+    process.env.XDG_CURRENT_DESKTOP = "KDE";
+    registerLinuxUrlSchemeHandler("openwhispr", []);
+    assert.equal(readHandler(applicationsDir), olderEntry);
+  })
+);
+
 // Newer xdg-mime takes the first space-separated word of Exec as the program,
 // quotes included, and refuses the entry if it is not executable. So a plain
 // path stays bare and only a path the spec says must be quoted gets quotes.
@@ -169,7 +247,11 @@ test(
     assert.deepEqual(registerLinuxUrlSchemeHandler("openwhispr", []), { registered: true });
 
     const wrapper = path.join(root, "install", "open-whispr");
-    assert.equal(execLine(applicationsDir), `${wrapper} %U`);
+    // A Windows temp path has backslashes, which the Desktop Entry spec reserves:
+    // the helper quotes it and writes each backslash as four.
+    const expected =
+      process.platform === "win32" ? `"${wrapper.replace(/\\/g, "\\\\\\\\")}"` : wrapper;
+    assert.equal(execLine(applicationsDir), `${expected} %U`);
   })
 );
 

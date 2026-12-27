@@ -112,7 +112,13 @@ function OverlayContent({
       <View style={styles.container}>
         <View style={[styles.backdrop, { backgroundColor: theme.backdrop }]} />
 
-        <View style={[styles.topGroup, { top: insets.top + 12 }]} pointerEvents="none">
+        <View
+          style={[
+            styles.topGroup,
+            { top: insets.top + 12, left: insets.left, right: insets.right },
+          ]}
+          pointerEvents="none"
+        >
           <Glass className="rounded-full">
             <View style={styles.pillInner}>
               <PulsingDot />
@@ -122,7 +128,10 @@ function OverlayContent({
           <Text style={[styles.timer, { color: theme.timer }]}>{formatTime(durationSeconds)}</Text>
         </View>
 
-        <View style={styles.waveformWrap} pointerEvents="none">
+        <View
+          style={[styles.waveformWrap, { left: insets.left, right: insets.right }]}
+          pointerEvents="none"
+        >
           <RecordingBars
             isRecording
             amplitude={amplitude}
@@ -143,6 +152,7 @@ function OverlayContent({
             styles.discardButton,
             {
               top: insets.top + 12,
+              left: insets.left + 16,
               backgroundColor: theme.discardBg,
               borderColor: theme.discardBorder,
             },
@@ -151,12 +161,17 @@ function OverlayContent({
           <SystemIcon name="xmark" mdName="X" size={16} color={theme.iconColor} />
         </Pressable>
 
-        <Pressable
-          onPress={handleDonePress}
-          style={[styles.doneButton, { bottom: insets.bottom + 56 }]}
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.doneButtonWrap,
+            { bottom: insets.bottom + 56, left: insets.left, right: insets.right },
+          ]}
         >
-          <SystemIcon name="checkmark" mdName="Check" size={32} color="#FFFFFF" />
-        </Pressable>
+          <Pressable onPress={handleDonePress} style={styles.doneButton}>
+            <SystemIcon name="checkmark" mdName="Check" size={32} color="#FFFFFF" />
+          </Pressable>
+        </View>
       </View>
     </>
   );
@@ -194,7 +209,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   backdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   discardButton: {
     position: 'absolute',
@@ -245,10 +260,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  doneButton: {
+  doneButtonWrap: {
     position: 'absolute',
-    left: '50%',
-    marginLeft: -38,
+    alignItems: 'center',
+  },
+  doneButton: {
     width: 76,
     height: 76,
     borderRadius: 38,

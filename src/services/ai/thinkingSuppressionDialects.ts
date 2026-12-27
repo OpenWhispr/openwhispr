@@ -1,3 +1,4 @@
+import { getRegistryData } from "../../models/registryData.js";
 import { getModelFamilyConstraints } from "./modelFamilyConstraints";
 import { matchesHost } from "../../utils/urlUtils";
 
@@ -29,15 +30,40 @@ export function detectEndpointDialect(baseUrl: string | null | undefined): Endpo
   return null;
 }
 
+// The floor a catalog entry declares for itself, for Gemini's native thinking config. It
+// lets a model added through the registry work without an app release.
+export function geminiCatalogThinkingFloor(
+  model: string
+):
+  | { thinkingLevel: "minimal" | "low"; includeThoughts: false }
+  | { thinkingBudget: number; includeThoughts: false }
+  | undefined {
+  const floor = getRegistryData()
+    .cloudProviders.find((provider) => provider.id === "gemini")
+    ?.models.find((entry) => entry.id === model)?.thinkingFloor;
+  if (!floor) return undefined;
+  return "level" in floor
+    ? { thinkingLevel: floor.level, includeThoughts: false }
+    : { thinkingBudget: floor.budget, includeThoughts: false };
+}
+
 export function suppressThinking(
   requestBody: Record<string, unknown>,
   providerKey: string,
-  model: string
+  model: string,
+  endpoint?: string
 ): void {
-  const family = getModelFamilyConstraints(model);
+  const family = getModelFamilyConstraints(model, endpoint);
 
   if (providerKey === "gemini") {
-    requestBody.reasoning_effort = "minimal";
+    const floor = geminiCatalogThinkingFloor(model);
+    // This dialect has no budget field. "low" is its smallest effort that a model with a
+    // budget floor accepts.
+    requestBody.reasoning_effort = floor
+      ? "thinkingLevel" in floor
+        ? floor.thinkingLevel
+        : "low"
+      : (family?.reasoningEffort?.suppressValue ?? "minimal");
     return;
   }
 
@@ -75,6 +101,12 @@ export function suppressThinking(
 
   if (providerKey === "local") {
     requestBody.think = false;
+    // GPT-OSS reads reasoning_effort from the llama.cpp template. The
+    // enable_thinking flag alone leaves every tool step at medium effort.
+    if (family?.family === "gpt-oss" && family.reasoningEffort) {
+      requestBody.chat_template_kwargs = { reasoning_effort: family.reasoningEffort.suppressValue };
+      return;
+    }
   } else if (providerKey === "lan") {
     // `lan` always talks to an OpenAI-compat /v1 endpoint: the `reasoning` object
     // disables Ollama thinking; other backends drop it (flat reasoning_effort trips vLLM).

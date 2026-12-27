@@ -23,6 +23,46 @@ const managedPolicy = {
   minAppVersion: null,
 };
 
+test("enterprise-only transcription policy resolves meeting mode and provider before capture", async (t) => {
+  installBrowserGlobals(t, {
+    initialStorage: {
+      _providerSettingsMigrated: "1",
+      uploadTranscriptionMigrated: "true",
+      meetingFollowsTranscription: "false",
+      meetingTranscriptionMode: "openwhispr",
+      meetingCloudTranscriptionProvider: "openai",
+    },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-enterprise-meeting-policy-",
+  });
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { getSettings, useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const { isTranscriptionContextAllowed } = await vite.ssrLoadModule("/stores/policyRules.ts");
+  for (const provider of ["azure", "openai-compatible"]) {
+    usePolicyStore.setState({
+      status: "managed",
+      managed: true,
+      appVersion: "1.11.0",
+      policy: {
+        ...managedPolicy,
+        transcription: {
+          allowedModes: ["enterprise"],
+          allowedByokProviders: [],
+          allowedEnterpriseProviders: [provider],
+        },
+      },
+    });
+    assert.equal(getSettings().meetingTranscriptionMode, "enterprise");
+    assert.equal(getSettings().meetingCloudTranscriptionProvider, provider);
+    assert.equal(
+      isTranscriptionContextAllowed(usePolicyStore.getState(), getSettings(), "meeting"),
+      true
+    );
+    assert.equal(useSettingsStore.getState().meetingTranscriptionMode, "openwhispr");
+  }
+});
+
 test("runtime settings use managed fallbacks without overwriting raw preferences", async (t) => {
   const browser = installBrowserGlobals(t, {
     initialStorage: {
@@ -142,7 +182,8 @@ test("managed transcription fallback binds known providers to their canonical en
   const effective = getSettings();
   assert.equal(effective.cloudTranscriptionProvider, "openai");
   assert.equal(effective.cloudTranscriptionBaseUrl, openai.baseUrl);
-  assert.equal(effective.cloudTranscriptionModel, openai.models[0].id);
+  // Picker order does not determine the provider's configured fallback.
+  assert.equal(effective.cloudTranscriptionModel, openai.defaultModel);
   assert.equal(effective.meetingCloudTranscriptionProvider, "openai");
   assert.equal(effective.meetingCloudTranscriptionBaseUrl, openai.baseUrl);
   assert.equal(effective.uploadCloudTranscriptionProvider, "openai");
@@ -205,7 +246,7 @@ test("automatic Custom fallbacks never inherit another provider's endpoint", asy
   assert.equal(raw.cleanupCloudBaseUrl, unrelatedEndpoint);
 });
 
-test("Note Recording never inherits an unsupported self-hosted policy fallback", async (t) => {
+test("Note Recording preserves self-hosted when policy allows it and falls back when disallowed", async (t) => {
   installBrowserGlobals(t, {
     initialStorage: {
       _providerSettingsMigrated: "1",
@@ -238,8 +279,25 @@ test("Note Recording never inherits an unsupported self-hosted policy fallback",
   const effective = getSettings();
   assert.equal(effective.transcriptionMode, "self-hosted");
   assert.equal(effective.uploadTranscriptionMode, "self-hosted");
-  assert.equal(effective.meetingTranscriptionMode, "local");
-  assert.equal(effective.meetingUseLocalWhisper, true);
+  assert.equal(effective.meetingTranscriptionMode, "self-hosted");
+  assert.equal(effective.meetingUseLocalWhisper, false);
+
+  usePolicyStore.setState({
+    status: "managed",
+    managed: true,
+    policy: {
+      ...managedPolicy,
+      transcription: {
+        allowedModes: ["local"],
+        allowedByokProviders: [],
+      },
+    },
+    appVersion: "1.8.1",
+  });
+
+  const disallowed = getSettings();
+  assert.equal(disallowed.meetingTranscriptionMode, "local");
+  assert.equal(disallowed.meetingUseLocalWhisper, true);
 });
 
 test("a managed screen-context denial forces the effective setting off without touching the preference", async (t) => {
@@ -321,4 +379,39 @@ test("an enterprise-only transcription policy resolves for dictation and upload"
   assert.equal(isTranscriptionContextAllowed(usePolicyStore.getState(), effective, "upload"), true);
   // Raw preferences are untouched.
   assert.equal(useSettingsStore.getState().transcriptionMode, "providers");
+});
+
+test("a local scope with no model stays unset under a policy that allows local", async (t) => {
+  // Onboarding's local setup writes a switched-off row as local with no model.
+  installBrowserGlobals(t, {
+    initialStorage: {
+      cleanupMode: "local",
+      cleanupProvider: "",
+      cleanupModel: "",
+      chatAgentMode: "local",
+      chatAgentProvider: "qwen",
+      chatAgentModel: "qwen3.5-4b-q4_k_m",
+    },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-policy-effective-local-unset-test-",
+  });
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { getSettings } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+
+  usePolicyStore.setState({
+    status: "managed",
+    managed: true,
+    policy: {
+      ...managedPolicy,
+      llm: { ...managedPolicy.llm, allowedModes: ["openwhispr", "local"] },
+    },
+    appVersion: "1.8.1",
+  });
+
+  const effective = getSettings();
+  assert.equal(effective.cleanupMode, "local");
+  assert.equal(effective.cleanupModel, "");
+  // A scope with a model keeps it.
+  assert.equal(effective.chatAgentModel, "qwen3.5-4b-q4_k_m");
 });

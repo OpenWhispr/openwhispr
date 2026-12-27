@@ -3,13 +3,14 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { SwipeableCard } from '@/components/ui/SwipeableCard';
-import { SearchField } from '@/components/ui/SearchField';
 import { Fab, FAB_BOTTOM_PADDING } from '@/components/ui/Fab';
 import { AddSnippetSheet } from '@/components/features/AddSnippetSheet';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import type { Snippet } from '@/lib/snippets';
 import { safeHaptics } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 function SnippetRow({
   snippet,
@@ -30,11 +31,14 @@ function SnippetRow({
         className="bg-secondarySystemGroupedBackground px-4 py-3.5"
       >
         <View className="flex-row items-center gap-2">
-          <Text className="shrink-0 text-[15px] font-semibold text-label" numberOfLines={1}>
+          <Text
+            className="max-w-[40%] shrink-0 text-[15px] font-semibold text-label"
+            numberOfLines={1}
+          >
             {snippet.trigger}
           </Text>
           <SystemIcon name="arrow.right" mdName="ArrowRight" size={12} color="tertiaryLabel" />
-          <Text className="min-w-0 flex-1 text-[15px] text-secondaryLabel" numberOfLines={1}>
+          <Text className="min-w-0 flex-1 text-[15px] text-secondaryLabel" numberOfLines={2}>
             {snippet.replacement}
           </Text>
         </View>
@@ -44,7 +48,7 @@ function SnippetRow({
 }
 
 function RowDivider() {
-  return <View style={styles.divider} />;
+  return <View style={styles.divider} className="bg-border-default" />;
 }
 
 function EmptyState({ onAdd }: { onAdd: () => void }) {
@@ -64,7 +68,7 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
       <Pressable
         onPress={onAdd}
         style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 })}
-        className="flex-row items-center gap-2 rounded-xl bg-link px-4 py-2.5"
+        className="flex-row items-center gap-2 rounded-xl bg-brand px-4 py-2.5"
       >
         <SystemIcon name="plus" mdName="Plus" size={15} color="#fff" />
         <Text className="text-[15px] font-semibold text-white">Add your first snippet</Text>
@@ -73,13 +77,13 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
   );
 }
 
-export function SnippetsView() {
+export function SnippetsView({ query = '' }: { query?: string }) {
+  const { isDark } = useThemePalette();
   const entries = useSnippetsStore((s) => s.entries);
   const addSnippet = useSnippetsStore((s) => s.addSnippet);
   const updateSnippet = useSnippetsStore((s) => s.updateSnippet);
   const removeSnippet = useSnippetsStore((s) => s.removeSnippet);
 
-  const [query, setQuery] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<Snippet | null>(null);
 
@@ -132,17 +136,12 @@ export function SnippetsView() {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          contentContainerStyle={{ paddingBottom: FAB_BOTTOM_PADDING }}
+          contentContainerStyle={[readableColumn, { paddingBottom: FAB_BOTTOM_PADDING }]}
           showsVerticalScrollIndicator={false}
         >
-          <View className="mx-4 mb-3 mt-3 flex-row">
-            <SearchField
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search snippets"
-              accessibilityLabel="Search snippets"
-            />
-          </View>
+          <Text className="mx-5 mb-3 mt-2 text-[14px] leading-5 text-secondaryLabel">
+            Say the cue while you dictate and OpenWhispr writes the full text for you.
+          </Text>
 
           {hasNoResults ? (
             <View className="items-center px-8 pt-12">
@@ -152,11 +151,11 @@ export function SnippetsView() {
             </View>
           ) : (
             <View
-              className="mx-4 mb-2 bg-secondarySystemGroupedBackground"
-              style={styles.cardShadow}
+              className="mx-4 mb-2 bg-surface-primary"
+              style={[styles.cardRadius, !isDark && CARD_SHADOW]}
             >
               <View
-                className="overflow-hidden rounded-[14px] border border-separator"
+                className="overflow-hidden rounded-[16px] border border-border-default"
                 style={styles.cardInner}
               >
                 {filtered.map((snippet, i) => (
@@ -193,12 +192,10 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     marginLeft: 16,
-    backgroundColor: iosColor('separator'),
   },
-  cardShadow: {
-    borderRadius: 14,
+  cardRadius: {
+    borderRadius: CARD_RADIUS,
     borderCurve: 'continuous',
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.10)',
   },
   cardInner: {
     borderCurve: 'continuous',

@@ -1,6 +1,6 @@
 import { Modal, View, ScrollView, Alert } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GroupedList } from './GroupedList';
 import { FolderRow } from './FolderRow';
 import { SpaceRow } from './SpaceRow';
@@ -8,6 +8,7 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { safeHaptics } from '@/lib/utils';
 import type { Folder, Space } from '@/data';
+import { UNASSIGNED_PRIVATE_ID, type PrivateFolderGroup } from '@/lib/privateWorkspaces';
 
 export type MoveToFolderSheetProps = {
   visible: boolean;
@@ -20,6 +21,10 @@ export type MoveToFolderSheetProps = {
   onClose: () => void;
   onPickFolder: (folderId: number) => void;
   onCreateAndPick: (name: string) => void;
+  /** The account's other workspaces' Private folders, one group per workspace (see useMoveNote).
+   * Only personal content gets them, and only once the API keeps a Private per workspace: a
+   * note moved there leaves its workspace, so each is listed under that workspace's name. */
+  privateGroups?: PrivateFolderGroup<Folder>[];
   /** The spaces this note may move to, already filtered by the caller (see canMoveBetweenSpaces):
    * team content never leaves its workspace and never returns to the private space, so a team
    * note is only ever offered its workspace's other spaces. Omitted/empty (the default) renders
@@ -39,6 +44,7 @@ export function MoveToFolderSheet({
   onClose,
   onPickFolder,
   onCreateAndPick,
+  privateGroups = [],
   spaces = [],
   activeSpaceId = null,
   onPickSpace,
@@ -74,7 +80,7 @@ export function MoveToFolderSheet({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View className="flex-1 bg-systemBackground">
+      <SafeAreaView edges={['left', 'right']} className="flex-1 bg-systemBackground">
         <View className="flex-row items-center justify-between px-6 pb-4 pt-8">
           <Text accessibilityRole="header" className="text-[22px] font-bold text-label">
             {title}
@@ -120,6 +126,26 @@ export function MoveToFolderSheet({
             </GroupedList>
           )}
 
+          {privateGroups.map((group) => (
+            <View key={group.workspaceId ?? UNASSIGNED_PRIVATE_ID} className="gap-2">
+              <Text className="px-1 text-[13px] uppercase tracking-wider text-secondaryLabel">
+                {`${group.name} · Private`}
+              </Text>
+              <GroupedList>
+                {group.folders.map((folder) => (
+                  <FolderRow
+                    key={folder.id}
+                    sfName="folder"
+                    mdName="Folder"
+                    label={folder.name}
+                    count={folderCounts[folder.id] ?? 0}
+                    onPress={() => handlePick(folder.id)}
+                  />
+                ))}
+              </GroupedList>
+            </View>
+          ))}
+
           {spaces.length > 0 && (
             <View className="gap-2">
               <Text className="px-1 text-[13px] uppercase tracking-wider text-secondaryLabel">
@@ -137,7 +163,7 @@ export function MoveToFolderSheet({
             </View>
           )}
         </ScrollView>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

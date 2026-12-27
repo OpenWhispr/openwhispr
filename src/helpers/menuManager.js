@@ -1,6 +1,22 @@
 const { Menu } = require("electron");
 const { i18nMain } = require("./i18nMain");
 
+function buildViewSubmenu() {
+  return [
+    { role: "reload" },
+    { role: "forceReload" },
+    { role: "toggleDevTools" },
+    { type: "separator" },
+    { role: "resetZoom" },
+    { role: "zoomIn" },
+    // zoomIn defaults to CommandOrControl+Plus (Shift+=); also accept plain =.
+    { role: "zoomIn", accelerator: "CommandOrControl+=", visible: false },
+    { role: "zoomOut" },
+    { type: "separator" },
+    { role: "togglefullscreen" },
+  ];
+}
+
 class MenuManager {
   static setupMainMenu(onOpenSettings) {
     if (process.platform === "darwin") {
@@ -56,7 +72,7 @@ class MenuManager {
           ],
         },
         {
-          label: "Edit",
+          label: i18nMain.t("menu.edit"),
           submenu: [
             { role: "undo" },
             { role: "redo" },
@@ -75,21 +91,11 @@ class MenuManager {
           ],
         },
         {
-          label: "View",
-          submenu: [
-            { role: "reload" },
-            { role: "forceReload" },
-            { role: "toggleDevTools" },
-            { type: "separator" },
-            { role: "resetZoom" },
-            { role: "zoomIn" },
-            { role: "zoomOut" },
-            { type: "separator" },
-            { role: "togglefullscreen" },
-          ],
+          label: i18nMain.t("menu.view"),
+          submenu: buildViewSubmenu(),
         },
         {
-          label: "Window",
+          label: i18nMain.t("menu.window"),
           submenu: [
             { role: "minimize" },
             { role: "close" },
@@ -102,6 +108,10 @@ class MenuManager {
         {
           label: i18nMain.t("menu.help"),
           submenu: [
+            {
+              label: i18nMain.t("menu.sendFeedback"),
+              click: () => onOpenSettings?.("help"),
+            },
             {
               label: i18nMain.t("menu.learnMore"),
               click: async () => {
@@ -131,7 +141,7 @@ class MenuManager {
           ],
         },
         {
-          label: "Edit",
+          label: i18nMain.t("menu.edit"),
           submenu: [
             { role: "undo" },
             { role: "redo" },
@@ -144,18 +154,8 @@ class MenuManager {
           ],
         },
         {
-          label: "View",
-          submenu: [
-            { role: "reload" },
-            { role: "forceReload" },
-            { role: "toggleDevTools" },
-            { type: "separator" },
-            { role: "resetZoom" },
-            { role: "zoomIn" },
-            { role: "zoomOut" },
-            { type: "separator" },
-            { role: "togglefullscreen" },
-          ],
+          label: i18nMain.t("menu.view"),
+          submenu: buildViewSubmenu(),
         },
       ];
 

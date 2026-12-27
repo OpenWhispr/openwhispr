@@ -7,6 +7,7 @@ import type {
   speakerProfiles,
 } from '@/db/schema';
 import type { TranscriptionStatus } from '@/lib/diarization/diarizer';
+import type { SummaryStatus } from '@/lib/notes/summaryStatus';
 
 export type Note = typeof notes.$inferSelect;
 export type Folder = typeof folders.$inferSelect;
@@ -42,6 +43,11 @@ export type NoteUpdate = Partial<
     | 'enhancedAtContentHash'
   >
 >;
+/** A note search found, with the part of its transcript around the match when that holds one. */
+export interface NoteSearchResult {
+  note: Note;
+  transcriptExcerpt: string | null;
+}
 export type ActionUpdate = Partial<Pick<Action, 'name' | 'description' | 'prompt'>>;
 
 // Meeting/diarization columns NoteUpdate cannot reach. These remain local-only; selected calendar
@@ -56,6 +62,7 @@ export type MeetingNoteUpdate = Partial<
     | 'expectedSpeakerCount'
     | 'sourceFile'
     | 'audioDurationSeconds'
+    | 'recordingStartedAt'
   >
 >;
 export type MeetingCalendarContextUpdate = Partial<Pick<Note, 'calendarEventId' | 'participants'>>;
@@ -70,6 +77,7 @@ export interface RemoteFolder {
   deleted_at: string | null;
   updated_at: string;
   // Scope fields declared for a later task; not yet populated by pull/apply.
+  private_workspace_id?: string | null;
   space_id?: string | null;
   workspace_id?: string | null;
   previous_space_id?: string | null;
@@ -103,6 +111,7 @@ export interface RemoteNote {
   created_at?: string;
   updated_at: string;
   // Scope fields declared for a later task; not yet populated by pull/apply.
+  private_workspace_id?: string | null;
   space_id?: string | null;
   workspace_id?: string | null;
   previous_space_id?: string | null;
@@ -149,6 +158,33 @@ export interface ConflictedNote {
   conflictServerNote: RemoteNote | null;
 }
 
+/** The notes picked to answer a chat question, and how many matched before the cap. */
+export interface ChatCandidateNotes {
+  notes: Note[];
+  total: number;
+  /** The returned notes whose transcript matches a term, so their matching lines can be sent. */
+  transcriptMatchIds?: number[];
+}
+
+/** A period a chat question names: the notes created from `start` up to (not including) `end`. */
+export interface ChatNoteWindow {
+  start: Date;
+  end: Date;
+  meetingsOnly: boolean;
+}
+
+export interface ChatCandidateOptions {
+  includePrivate: boolean;
+  limit: number;
+  window?: ChatNoteWindow;
+}
+
+export interface CreateFolderOptions {
+  privateWorkspaceId?: string | null;
+  isDefault?: boolean;
+  sortOrder?: number;
+}
+
 export interface NotesRepository {
   // Existing methods
   getFolders(): Folder[];
@@ -171,8 +207,12 @@ export interface NotesRepository {
   /** Folders belonging to one space — the private space's own list is getPrivateFolders(). */
   getFoldersBySpace(spaceId: number): Folder[];
   getFolderCounts(): Record<number, number>;
-  /** Defaults to the private space; pass `spaceId` to create the folder inside a team space. */
-  createFolder(name: string, spaceId?: number): Folder;
+  /**
+   * Defaults to the private space; pass `spaceId` to create the folder inside a team space.
+   * A private folder takes `options.privateWorkspaceId`, the workspace whose Private it is in
+   * (null: the default workspace's).
+   */
+  createFolder(name: string, spaceId?: number, options?: CreateFolderOptions): Folder;
   renameFolder(id: number, name: string): void;
   deleteFolder(id: number): void;
   getNotesByFolder(folderId: number): Note[];
@@ -214,7 +254,24 @@ export interface NotesRepository {
    * content into any team space, team content only within its own workspace.
    */
   moveNoteToSpace(noteId: number, spaceId: number): void;
-  searchNotes(query: string, folderId?: number): Note[];
+  /**
+   * Live notes whose title, text, AI summary or transcript holds the query as written (ASCII case
+   * aside), newest first; with a folder, only that folder's.
+   */
+  searchNotes(query: string, folderId?: number): NoteSearchResult[];
+  /**
+   * Adds up to `limit` notes whose transcripts search can't see yet to its index, and returns how
+   * many it added. Fewer than `limit` means none are left.
+   */
+  indexTranscriptsForSearch(limit: number): number;
+  /**
+   * Notes for answering a chat question: a term matches title, content, AI summary or transcript,
+   * and a term held by fewer of the notes searched weighs more. Only notes scoring at least half
+   * as well as the best one count, the best first, then the newest. With a window, only notes
+   * created in it are searched. With no terms, the most recent notes. Capped at `limit`; `total`
+   * counts them all before the cap.
+   */
+  getChatCandidateNotes(terms: string[], options: ChatCandidateOptions): ChatCandidateNotes;
   getActions(): Action[];
   getActionById(id: number): Action | null;
   createAction(name: string, description: string, prompt: string): Action;
@@ -253,6 +310,10 @@ export interface NotesRepository {
    * still holds unpushed local work.
    */
   forkNoteToPrivate(noteId: number): void;
+  /** Retry a refused folderless create in the default Private, if its identity/filing is unchanged. */
+  resetRejectedNotePrivateWorkspace(pushed: Note): void;
+  /** Retry a refused folder create in the default Private, if its identity/placement is unchanged. */
+  resetRejectedFolderPrivateWorkspace(pushed: Folder): void;
   markFolderPushed(
     localId: number,
     remoteId: string,
@@ -307,6 +368,10 @@ export interface NotesRepository {
   ): void;
   /** Clears pendingSync with no other changes — used when a push was permanently rejected (e.g. HTTP 400) and retrying would never succeed. */
   markNoteTerminal(localId: number): void;
+  /** Counts a push failure that may pass, and holds the note out of the push queue until `retryAt` (an ISO time). */
+  recordNotePushFailure(localId: number, retryAt: string): void;
+  /** Lets every note waiting on a failed push go with the next pass; the failure counts stay. */
+  clearNotePushRetryTimes(): void;
   /**
    * Abandons the local push attempt for a row the server refused on permission
    * grounds (note_access_denied / note_scope_change_denied): clears pendingSync
@@ -317,18 +382,34 @@ export interface NotesRepository {
   dropNotePushAttempt(localId: number): void;
   /** True while the note's latest push was refused (terminal or dropped) and no later push, pull or delete has settled it. */
   isNotePushRejected(localId: number): boolean;
+  /** Every note whose latest push was refused, for lists that mark them. */
+  listPushRejectedNoteIds(): number[];
+  /** The start of each note's first transcript line with text, for the notes that have one. */
+  getTranscriptPreviews(noteIds: number[], maxLength: number): Map<number, string>;
   /**
    * Records a push-time 409 note_version_conflict: stores the server's current
    * copy in conflict_server_note and leaves pendingSync untouched (local edits
    * are preserved). The row is excluded from getPendingNotes until resolved.
    */
   parkNoteConflict(localId: number, serverNote: RemoteNote): void;
+  /**
+   * An unsaved draft met a copy a pull just stored: keep the pulled copy as the row's parked
+   * server copy and save the draft as the local version. False, and nothing changed, unless the
+   * row is a clean synced note.
+   */
+  parkDraftConflict(noteId: number, draft: { title?: string; content?: string }): boolean;
   /** Rows currently parked in conflict — data source for the future Keep-mine/Use-server banner. */
   listConflictedNotes(): ConflictedNote[];
   /** Keep the local edit: clear the conflict and adopt the stored server updated_at as the new base (so the next push wins); pendingSync stays set. */
   resolveConflictKeepMine(noteId: number): void;
   /** Use the server's copy: apply the stored server note over the local row, then clear the conflict and pendingSync. */
   resolveConflictUseServer(noteId: number): void;
+  /**
+   * Keep both: save the local version as a new note with its own cloud identity, then use the
+   * server's copy on the original. Returns the new note's id, or null when the row has no
+   * readable server copy and nothing was changed.
+   */
+  resolveConflictKeepBoth(noteId: number): number | null;
   hardDeleteFolder(localId: number): void;
   hardDeleteNote(localId: number): void;
   getSyncState(key: string): string | null;
@@ -363,6 +444,8 @@ export interface NotesRepository {
   getSegments(noteId: number): Segment[];
   /** Atomically replaces ALL segments for a note (hard-deletes existing, then inserts). Use after a diarize/merge pass. */
   replaceSegments(noteId: number, segments: NewSegment[]): void;
+  /** Inserts local-only draft segments (pendingSync 0) without touching existing ones or the note's sync flag, so a half-recorded meeting is never pushed. replaceSegments, at Stop or in recovery, makes the transcript syncable. */
+  appendSegments(noteId: number, segments: NewSegment[]): void;
 
   // Cross-device transcript sync (desktop <-> mobile via notes.transcript)
   /** Rebuilds a note's segments + speakers from desktop-shape transcript JSON and stores the raw string. */
@@ -427,10 +510,16 @@ export interface NotesRepository {
   getTranscriptionStatus(noteId: number): TranscriptionStatus;
   /** Low-level status writer. Call ONLY inside a guarded transition (store.transitionStatus / service advance()). */
   setTranscriptionStatus(noteId: number, status: TranscriptionStatus): void;
+  /** Local-only: where the note's summary pass stands. Leaves the sync queue and updated_at alone. */
+  setSummaryStatus(noteId: number, status: SummaryStatus | null): void;
   /** Update local-only meeting/diarization columns NoteUpdate cannot reach. */
   updateNoteMeta(noteId: number, updates: MeetingNoteUpdate): void;
   /** Points a meeting with no recording path back at its recording, keeping its place in lists. */
   restoreMeetingRecordingPath(noteId: number, sourceFile: string): void;
   /** Update selected calendar context; public notes mark pending sync, private notes stay local-only. */
   updateNoteCalendarContext(noteId: number, updates: MeetingCalendarContextUpdate): void;
+  /** Every live note linked to a calendar event, with the link as stored. */
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[];
 }
+
+export type CalendarLinkedNote = Pick<Note, 'id' | 'calendarEventId'>;

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from 'expo-router/react-navigation';
 import { requestSync } from '@/sync/syncEngine';
 
 interface ManualSyncRefresh {

@@ -16,6 +16,21 @@ test("system mode maps the native default name to an exact Chromium input", asyn
   assert.equal(result.status, "native-exact");
 });
 
+test("system mode maps Bluetooth AirPods labels to the physical Chromium input so deviceId caches", async () => {
+  const { isCacheableMicrophoneResolution, resolveMicrophoneSelection } =
+    await import("../../src/helpers/microphoneSelection.js");
+  const expected = mic("airpods-bt-id", "AirPods (Bluetooth)");
+  const result = resolveMicrophoneSelection(
+    [mic("default", "Default - AirPods (Bluetooth)"), expected],
+    { microphoneSelectionMode: "system" },
+    { name: "AirPods" }
+  );
+
+  assert.equal(result.device, expected);
+  assert.equal(result.status, "native-exact");
+  assert.equal(isCacheableMicrophoneResolution(result), true);
+});
+
 test("system mode uses Chromium's explicit default device when native mapping is unavailable", async () => {
   const { isCacheableMicrophoneResolution, resolveMicrophoneSelection } =
     await import("../../src/helpers/microphoneSelection.js");
@@ -117,4 +132,31 @@ test("built-in mode pins the physical built-in device, not Chromium's Windows al
 
   assert.equal(result.device, expected);
   assert.equal(result.status, "built-in");
+});
+
+test("specific mode with a Chromium alias ('communications' or 'default') normalizes to system default", async () => {
+  const { getMicrophoneSelectionMode, resolveMicrophoneSelection } = await import(
+    "../../src/helpers/microphoneSelection.js"
+  );
+  const physical = mic("real-usb-id", "Shure MV7");
+  const inputs = [
+    mic("default", "Default - Shure MV7"),
+    mic("communications", "Communications - Headset"),
+    physical,
+  ];
+
+  assert.equal(
+    getMicrophoneSelectionMode({
+      microphoneSelectionMode: "specific",
+      selectedMicDeviceId: "communications",
+    }),
+    "system"
+  );
+  const resolved = resolveMicrophoneSelection(
+    inputs,
+    { microphoneSelectionMode: "specific", selectedMicDeviceId: "communications" },
+    { name: "Shure MV7" }
+  );
+  assert.equal(resolved.mode, "system");
+  assert.equal(resolved.device, physical);
 });

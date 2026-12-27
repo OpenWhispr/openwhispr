@@ -16,8 +16,11 @@ import {
   getLocalReasoningUnavailableMessage,
 } from '@/lib/localReasoning';
 import type { LocalModelKey } from '@/lib/localModelCatalog';
+import type { LocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { type InferenceSelection, type MobileInferenceScope } from '@/lib/mobileProviders';
 import { getPrivateModeReadiness, getPrivateModeUnavailableMessage } from '@/lib/privateMode';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 type SpeechScope = 'dictation' | 'upload';
 
@@ -39,10 +42,10 @@ async function transcriptionModelReady(): Promise<ModeSwitchResult | null> {
     Alert.alert('On-Device Unavailable', getPrivateModeUnavailableMessage());
     return 'refused';
   }
-  // Nothing to run yet: open the model list, where every on-device model can be
+  // Nothing to run yet: open the speech models, where every on-device speech model can be
   // downloaded.
   if (readiness.status === 'missing') {
-    router.push('/(account)/model-download');
+    router.push(modelDownloadHref('speech'));
     return 'needs-model';
   }
   return null;
@@ -66,6 +69,22 @@ async function appleIntelligenceReady(): Promise<ModeSwitchResult | null> {
     `${message} Keep this page open and On-Device turns on once Apple Intelligence is ready.`,
   );
   return 'not-ready';
+}
+
+async function localCleanupReady(): Promise<ModeSwitchResult | null> {
+  if (LocalCleanupModelService.isAvailable()) {
+    const downloaded = await LocalCleanupModelService.getDownloadedMap();
+    if (Object.values(downloaded).some(Boolean)) return null;
+  }
+  const readiness = await getLocalReasoningReadiness({ refresh: true });
+  if (readiness.status === 'ready') return null;
+  // On devices with llama.rn available, let the user download an OpenWhispr Text Edit model
+  // even if Apple Intelligence isn't supported or enabled.
+  if (LocalCleanupModelService.isAvailable()) {
+    router.push(modelDownloadHref('cleanup'));
+    return 'needs-model';
+  }
+  return appleIntelligenceReady();
 }
 
 // On-Device dictation keeps only dictation on this iPhone, so turning it on offers to move note
@@ -115,7 +134,9 @@ export async function switchWorkflowMode(
   if (mode === 'local') {
     const blocked = isSpeechScope(scope)
       ? await transcriptionModelReady()
-      : await appleIntelligenceReady();
+      : scope === 'cleanup'
+        ? await localCleanupReady()
+        : await appleIntelligenceReady();
     if (blocked) return blocked;
   }
 
@@ -134,9 +155,14 @@ export async function switchWorkflowMode(
 
 // Saves the on-device model for a workflow; undefined means Automatic. The pick is also
 // remembered so switching back to On-Device restores it.
+export async function pickLocalModel(scope: SpeechScope, model?: LocalModelKey): Promise<void>;
 export async function pickLocalModel(
-  scope: SpeechScope,
-  model: LocalModelKey | undefined,
+  scope: 'cleanup',
+  model?: LocalCleanupOptionKey,
+): Promise<void>;
+export async function pickLocalModel(
+  scope: SpeechScope | 'cleanup',
+  model?: LocalModelKey | LocalCleanupOptionKey,
 ): Promise<void> {
   const { config, updateConfig } = useConfigStore.getState();
   const selection: InferenceSelection = model

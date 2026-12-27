@@ -25,6 +25,7 @@ const mockSwitchMode = jest.fn();
 let mockLocalReasoningReady = false;
 const mockPrivateReadiness = jest.fn();
 let mockFocusEffect: (() => (() => void) | undefined) | undefined;
+const mockFocusEffects = new Set<() => (() => void) | undefined>();
 const MockText = require('react-native').Text;
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
@@ -36,6 +37,7 @@ jest.mock('expo-router', () => ({
   // Tests call the latest effect to act out returning to the page.
   useFocusEffect: (effect: () => (() => void) | undefined) => {
     mockFocusEffect = effect;
+    mockFocusEffects.add(effect);
   },
 }));
 const mockLocalReadiness = jest.fn();
@@ -65,6 +67,11 @@ jest.mock('@/components/settings/OnDeviceModelSection', () => ({
     </MockText>
   ),
 }));
+jest.mock('@/components/settings/OnDeviceCleanupModelSection', () => ({
+  OnDeviceCleanupModelSection: ({ picked }: { picked?: string }) => (
+    <MockText>{`On-device cleanup models, picked ${picked ?? 'Automatic'}`}</MockText>
+  ),
+}));
 const mockToggle = jest.fn();
 jest.mock('@/hooks/useConfigToggle', () => ({
   useConfigToggle: (key: string) => (value: unknown) => mockToggle(key, value),
@@ -73,8 +80,8 @@ jest.mock('@/store/useCustomPromptsStore', () => ({
   useCustomPromptsStore: (selector: (state: unknown) => unknown) =>
     selector({ customPrompts: { cleanup: mockStoredPrompt } }),
 }));
-jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
-jest.mock('@react-navigation/native', () => ({
+jest.mock('expo-router/react-navigation', () => ({
+  useHeaderHeight: () => 0,
   useNavigation: () => ({ dispatch: mockDispatch }),
   usePreventRemove: (...args: unknown[]) => mockPreventRemove(...args),
 }));
@@ -128,6 +135,7 @@ jest.mock('@/services/providers/ProviderCredentials', () => ({
 
 import { WorkflowSettingsScreen } from '../WorkflowSettingsScreen';
 import { CLOUD_CLEANUP_NEEDS_ACCOUNT_NOTE } from '@/lib/aiWorkflows';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 
 function chooseProvider(provider: string): void {
   fireEvent.press(screen.getByText('Provider'));
@@ -928,38 +936,38 @@ it('asks for a key when none is saved', async () => {
   await waitFor(() => expect(mockCredentialStatus).toHaveBeenCalled());
 });
 
-describe('the Note Chat page', () => {
+describe('the Chat page', () => {
   beforeEach(() => {
     mockScope = 'noteChat';
   });
 
-  it('shows only the Note Chat switch on the Note Chat page', () => {
+  it('shows only the Chat switch on the Chat page', () => {
     const view = render(<WorkflowSettingsScreen />);
     const page = JSON.stringify(view.toJSON());
-    expect(page.indexOf('Note Chat')).toBeLessThan(page.indexOf('OpenWhispr Cloud'));
+    expect(page.indexOf('Enable Chat')).toBeLessThan(page.indexOf('OpenWhispr Cloud'));
     expect(screen.queryByLabelText('Voice Assistant')).toBeNull();
-    fireEvent(screen.getByLabelText('Note Chat'), 'valueChange', false);
+    fireEvent(screen.getByLabelText('Chat'), 'valueChange', false);
     expect(mockToggle).toHaveBeenCalledWith('noteChatEnabled', false);
   });
 
-  it('hides the model choice while note chat is off', () => {
+  it('hides the model choice while chat is off', () => {
     mockConfig = { defaultMode: 'cloud', noteChatEnabled: false };
     render(<WorkflowSettingsScreen />);
-    expect(screen.getByLabelText('Note Chat').props.value).toBe(false);
+    expect(screen.getByLabelText('Chat').props.value).toBe(false);
     expect(screen.queryByText('OpenWhispr Cloud')).toBeNull();
   });
 
   it('stays on when only the voice assistant is off', () => {
     mockConfig = { defaultMode: 'cloud', dictationAgentEnabled: false };
     render(<WorkflowSettingsScreen />);
-    expect(screen.getByLabelText('Note Chat').props.value).toBe(true);
+    expect(screen.getByLabelText('Chat').props.value).toBe(true);
   });
 
   it('says what switching note chat off does', () => {
     mockConfig = { defaultMode: 'cloud', noteChatEnabled: false };
     render(<WorkflowSettingsScreen />);
     expect(
-      screen.getByText('Notes don’t offer Ask about this note while note chat is off.'),
+      screen.getByText('The Chat tab and Ask about this note are off while chat is off.'),
     ).toBeTruthy();
   });
 
@@ -982,7 +990,7 @@ describe('the Voice Assistant page', () => {
     const view = render(<WorkflowSettingsScreen />);
     const page = JSON.stringify(view.toJSON());
     expect(page.indexOf('Voice Assistant Settings')).toBeLessThan(page.indexOf('OpenWhispr Cloud'));
-    expect(screen.queryByLabelText('Note Chat')).toBeNull();
+    expect(screen.queryByLabelText('Chat')).toBeNull();
     fireEvent(screen.getByLabelText('Voice Assistant'), 'valueChange', false);
     expect(mockUpdateConfig).toHaveBeenCalledWith({ dictationAgentEnabled: false });
     fireEvent.press(screen.getByText('Voice Assistant Settings'));
@@ -1132,13 +1140,13 @@ it.each([
   expect(selectedMode()).toBe(label);
 });
 
-it('explains what Local Mode means for note chat', () => {
+it('explains what Local Mode means for chat', () => {
   mockConfig = { defaultMode: 'private' };
   mockActiveMode = 'private';
   mockScope = 'noteChat';
   render(<WorkflowSettingsScreen />);
   expect(
-    screen.getByText('In Local Mode note chat asks before sending a note off this iPhone.'),
+    screen.getByText('In Local Mode chat asks before sending notes off this iPhone.'),
   ).toBeTruthy();
 });
 
@@ -1212,11 +1220,11 @@ it('locks no mode outside Local Mode', () => {
 it.each([
   [
     'cloud',
-    'On-Device turns on Local Mode: dictation stays on this iPhone, notes you make stay private, and note chat asks before leaving it.',
+    'On-Device turns on Local Mode: dictation stays on this iPhone, notes you make stay private, and chat asks before leaving it.',
   ],
   [
     'private',
-    'Local Mode is on: dictation stays on this iPhone, notes you make stay private, and note chat asks before leaving it. Choose OpenWhispr Cloud or Bring Your Own Key to turn it off.',
+    'Local Mode is on: dictation stays on this iPhone, notes you make stay private, and chat asks before leaving it. Choose OpenWhispr Cloud or Bring Your Own Key to turn it off.',
   ],
 ])('explains Local Mode on the Dictation page in %s mode', (mode, note) => {
   mockConfig = { defaultMode: mode };
@@ -1527,5 +1535,138 @@ describe('an iPhone that cannot run Apple Intelligence', () => {
     ).toBeTruthy();
     expect(selectedMode()).toBeUndefined();
     expect(screen.queryByText('Runs on Apple Intelligence on this iPhone.')).not.toBeOnTheScreen();
+  });
+});
+
+it('lists a legacy model only while it is the saved selection', async () => {
+  mockCredentialStatus.mockResolvedValue({ isConfigured: true });
+  mockActiveMode = 'providers';
+  mockScope = 'cleanup';
+  const saved = (modelId: string): typeof mockConfig => ({
+    defaultMode: 'providers',
+    inference: { cleanup: { mode: 'providers', providerId: 'openai', modelId } },
+  });
+
+  mockConfig = saved('gpt-5-mini');
+  const { unmount } = render(<WorkflowSettingsScreen />);
+  fireEvent.press(screen.getByText('Model'));
+  expect(screen.getAllByText('GPT-5 Mini').length).toBeGreaterThan(0);
+  expect(screen.queryByText('GPT-4.1')).toBeNull();
+  await waitFor(() => expect(mockCredentialStatus).toHaveBeenCalled());
+  unmount();
+
+  mockConfig = saved('gpt-6-astra');
+  render(<WorkflowSettingsScreen />);
+  fireEvent.press(screen.getByText('Model'));
+  expect(screen.queryByText('GPT-5 Mini')).toBeNull();
+  expect(screen.getByText('GPT-6 Luna')).toBeTruthy();
+  await waitFor(() => expect(mockCredentialStatus).toHaveBeenCalled());
+});
+
+describe('Text Cleanup when local GGUF models are available', () => {
+  let isAvailableSpy: jest.SpyInstance;
+  let getDownloadedMapSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    isAvailableSpy = jest.spyOn(LocalCleanupModelService, 'isAvailable').mockReturnValue(true);
+    getDownloadedMapSpy = jest
+      .spyOn(LocalCleanupModelService, 'getDownloadedMap')
+      .mockResolvedValue({
+        'openwhispr-text-edit-0.8b-v1-q8_0': false,
+        'openwhispr-text-edit-2b-v1-q4_k_m': false,
+        'openwhispr-text-edit-4b-v1-q4_k_m': false,
+      });
+    mockScope = 'cleanup';
+  });
+
+  afterEach(() => {
+    isAvailableSpy.mockRestore();
+    getDownloadedMapSpy.mockRestore();
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['appleIntelligenceOff', 'Apple Intelligence is turned off in iOS Settings.'],
+    [
+      'unsupportedLanguage',
+      "Apple Intelligence doesn't support Polish (Poland), your iPhone's language.",
+    ],
+  ])('does not show Apple Intelligence %s status on the On-Device row', async (status, reason) => {
+    mockLocalReadiness.mockResolvedValue({
+      status,
+      tokenCounting: false,
+      deviceLanguage: 'Polish (Poland)',
+    });
+    render(<WorkflowSettingsScreen />);
+    await act(async () => {});
+    expect(screen.queryByText(reason)).not.toBeOnTheScreen();
+    expect(modeRow('On-Device').props.accessibilityState?.disabled).toBeFalsy();
+  });
+
+  it('does not show the Apple Intelligence waiting note or poll when ineligible, and switches on return after downloading GGUF', async () => {
+    jest.useFakeTimers();
+    mockLocalReadiness.mockResolvedValue({ status: 'unsupportedDevice', tokenCounting: false });
+    mockConfig = { defaultMode: 'cloud', inference: { cleanup: { mode: 'openwhispr' } } };
+    mockSwitchMode.mockResolvedValueOnce('needs-model');
+
+    render(<WorkflowSettingsScreen />);
+    await act(async () => {});
+    fireEvent.press(screen.getByText('On-Device'));
+    await waitFor(() => expect(mockSwitchMode).toHaveBeenCalledTimes(1));
+
+    expect(
+      screen.queryByText(
+        'Switches to On-Device once Apple Intelligence is ready, while this page stays open.',
+      ),
+    ).not.toBeOnTheScreen();
+
+    const readinessCallsBefore = mockLocalReadiness.mock.calls.length;
+    let leavePage: (() => void) | undefined;
+    await act(async () => {
+      leavePage = mockFocusEffect?.();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+    });
+    expect(mockLocalReadiness).toHaveBeenCalledTimes(readinessCallsBefore);
+    expect(mockSwitchMode).toHaveBeenCalledTimes(1);
+    leavePage?.();
+
+    getDownloadedMapSpy.mockResolvedValue({
+      'openwhispr-text-edit-0.8b-v1-q8_0': false,
+      'openwhispr-text-edit-2b-v1-q4_k_m': true,
+      'openwhispr-text-edit-4b-v1-q4_k_m': false,
+    });
+    await act(async () => {
+      leavePage = mockFocusEffect?.();
+    });
+    await waitFor(() => expect(mockSwitchMode).toHaveBeenCalledTimes(2));
+    expect(mockSwitchMode).toHaveBeenLastCalledWith('cleanup', 'local');
+    expect(selectedMode()).toBe('On-Device');
+    leavePage?.();
+  });
+
+  it('shows Unused Cleanup Models storage recovery even when Text Cleanup is turned off', async () => {
+    mockScope = 'cleanup';
+    mockConfig = { cleanupEnabled: false };
+    mockFocusEffects.clear();
+    const storageSpy = jest
+      .spyOn(LocalCleanupModelService, 'getLegacyCleanupStorageBytes')
+      .mockResolvedValue(811_843_616);
+    try {
+      render(<WorkflowSettingsScreen />);
+      await act(async () => {
+        for (const effect of mockFocusEffects) effect();
+      });
+      const row = await screen.findByText('Unused Cleanup Models');
+      expect(screen.getByText('774.2 MB on device · Delete to free up storage.')).toBeTruthy();
+      fireEvent.press(row);
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: '/(account)/model-download',
+        params: { kind: 'cleanup' },
+      });
+    } finally {
+      storageSpy.mockRestore();
+    }
   });
 });

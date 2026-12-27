@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from "react";
 import { cn } from "../lib/utils";
 
 interface EmptyStateCardProps {
-  icon: ComponentType<{ size?: number; className?: string }>;
+  icon?: ComponentType<{ size?: number; className?: string }>;
   title?: string;
   description?: string;
   /** Announce the title as a heading when the card is the page's main content. */
@@ -12,7 +12,7 @@ interface EmptyStateCardProps {
   className?: string;
 }
 
-/** Card-shaped empty state: icon tile, title, one-line description, then the single next action. */
+/** Card-shaped empty state: icon tile (optional), title, one-line description, then the next action. */
 export default function EmptyStateCard({
   icon: Icon,
   title,
@@ -24,28 +24,30 @@ export default function EmptyStateCard({
   return (
     <div
       className={cn(
-        "flex flex-col items-center rounded-2xl border border-border/70 bg-card/50 px-6 py-10 text-center dark:border-white/10 dark:bg-surface-2/60",
+        "flex flex-col items-center rounded-2xl border border-default/70 bg-surface-primary/50 px-6 py-10 text-center dark:bg-surface-primary/60",
         className
       )}
     >
-      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface-3 text-foreground/70 dark:bg-surface-3">
-        <Icon size={20} />
-      </span>
+      {Icon && (
+        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface-tertiary text-primary/70">
+          <Icon size={20} />
+        </span>
+      )}
       {title && (
         <p
           role={headingLevel ? "heading" : undefined}
           aria-level={headingLevel}
-          className="mt-4 text-[15px] font-medium text-foreground"
+          className={cn("text-[15px] font-medium text-primary", Icon && "mt-4")}
         >
           {title}
         </p>
       )}
       {description && (
-        <p className="mt-1 max-w-xs text-[13px] leading-relaxed text-foreground/70">
-          {description}
-        </p>
+        <p className="mt-1 max-w-xs text-[13px] leading-relaxed text-primary/70">{description}</p>
       )}
-      {children && <div className="mt-5 flex flex-col items-center gap-2">{children}</div>}
+      {children && (
+        <div className="mt-5 flex flex-col items-center gap-2 self-stretch">{children}</div>
+      )}
     </div>
   );
 }

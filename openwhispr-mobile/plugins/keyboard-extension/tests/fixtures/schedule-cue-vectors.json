@@ -1,0 +1,86 @@
+{
+  "cue": "\\bmy\\s+(?:calendar|schedule|availability)\\b(?!\\s+(?:link|invite|url))|\\bmy\\s+(?:next|first|last)\\s+(?:meeting|call|appointment)s?\\b|\\b(?:after|before|until|till|between|around)\\s+my\\s+(?:[\\w-]+\\s+)?(?:meeting|call|appointment)s?\\b|\\b(?:when|what\\s+time)(?:['’]?s|\\s+is|\\s+does|\\s+are|\\s+do)\\s+my\\s+(?:[\\w-]+\\s+){0,2}?(?:(?:meeting|call|appointment)s?|(?:day|morning|afternoon|evening|week|tomorrow|today))\\b|\\b(?:am\\s+i|when\\s+i['’]?m|when\\s+i\\s+am|if\\s+i['’]?m|times?\\s+i['’]?m)\\s+(?:still\\s+|not\\s+|next\\s+|double\\s+)?(?:free|available|busy|booked)\\b|\\b(?:i['’]?m|i\\s+am|i['’]?ll\\s+be|i\\s+will\\s+be)\\s+(?:still\\s+|not\\s+)?(?:free|available)\\b(?!\\s+(?:to\\b|of\\b|from\\b|for\\s+(?:hire|comment)|on\\s+slack|in\\s+\\d))|\\bmy\\s+\\d{1,2}(?::\\d{2}\\b|(?::\\d{2})?\\s*(?:[ap]\\.?m\\b|o['’]?clock\\b))|\\bwhat(?:['’]?s|\\s+is|\\s+do\\s+i\\s+have)\\s+(?:next\\s+)?on\\s+(?:my\\s+(?:plate|agenda|(?:day|morning|afternoon|evening|week|tomorrow|today))|for\\s+(?:today|tomorrow|tonight))\\b|\\bwhat\\s+(?:do\\s+i\\s+have|have\\s+i\\s+got)\\s+(?:on\\s+)?(?:today|tomorrow|tonight|this|next)\\b|\\b(?:do|will)\\s+i\\s+have\\s+(?:anything|something|time|any\\s+(?:meeting|call|appointment)s?|an?\\s+(?:meeting|call|appointment)s?)\\b|\\b(?:what|which|how\\s+many)\\s+(?:meeting|call|appointment)s?\\s+do\\s+i\\s+have\\b|\\bwhat(?:['’]?s|\\s+is|\\s+does)\\s+my\\s+(?:day|morning|afternoon|evening|week|tomorrow|today)\\b|\\bis\\s+my\\s+(?:day|morning|afternoon|evening|week|tomorrow|today)\\b|\\b(?:who|when|where)\\s+am\\s+i\\s+meeting\\b|\\bwhen\\s+(?:am\\s+i|are\\s+we)\\s+(?:free|available|meeting)\\b|\\bcan\\s+i\\s+(?:make|do)\\s+(?:an?\\s+)?\\d{1,2}(?::\\d{2}\\b|(?::\\d{2})?\\s*(?:[ap]\\.?m\\b|o['’]?clock\\b))",
+  "skipCue": "\\bask\\s+(?:(?!if\\b|whether\\b|to\\b|for\\b|about\\b)[\\w'’]+\\s+){0,2}?(?:what|when|who|where|which|how|will|do|did|am|is|can)",
+  "cases": [
+    {
+      "text": "Tell Sam I'm free after my 2pm",
+      "attaches": true
+    },
+    {
+      "text": "tell him im free after my 3 oclock",
+      "attaches": true
+    },
+    {
+      "text": "When is my next meeting?",
+      "attaches": true
+    },
+    {
+      "text": "whats on my calendar",
+      "attaches": true
+    },
+    {
+      "text": "Do I have any meetings today",
+      "attaches": true
+    },
+    {
+      "text": "What time is my dentist appointment",
+      "attaches": true
+    },
+    {
+      "text": "What's my day look like",
+      "attaches": true
+    },
+    {
+      "text": "Can I make a 4pm",
+      "attaches": true
+    },
+    {
+      "text": "Tell her I’m busy until my 3:30",
+      "attaches": true
+    },
+    {
+      "text": "Say yes",
+      "attaches": false
+    },
+    {
+      "text": "Feel free to reach out with any questions",
+      "attaches": false
+    },
+    {
+      "text": "Tell mom I can't come today",
+      "attaches": false
+    },
+    {
+      "text": "Tell her I'm busy tonight, sorry",
+      "attaches": false
+    },
+    {
+      "text": "Thanks for taking my call",
+      "attaches": false
+    },
+    {
+      "text": "Send my availability link",
+      "attaches": false
+    },
+    {
+      "text": "Ask the vet when is my dog ready for pickup",
+      "attaches": false
+    },
+    {
+      "text": "Ask when are we meeting",
+      "attaches": false
+    },
+    {
+      "text": "What's on my mind",
+      "attaches": false
+    },
+    {
+      "text": "Tell her I will be free of this cold by Monday",
+      "attaches": false
+    },
+    {
+      "text": "What did we decide about pricing?",
+      "attaches": false
+    }
+  ]
+}

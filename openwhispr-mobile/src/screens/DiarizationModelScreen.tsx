@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { useNotesStore } from '@/store/useNotesStore';
 import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
@@ -95,7 +96,7 @@ export default function DiarizationModelScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-systemBackground px-6">
         <View
-          style={{ borderCurve: 'continuous' }}
+          style={[readableColumn, { borderCurve: 'continuous' }]}
           className="w-full rounded-[10px] bg-secondarySystemGroupedBackground p-5"
         >
           <Text className="mb-2 text-center text-base font-semibold text-label">
@@ -117,7 +118,7 @@ export default function DiarizationModelScreen() {
     <ScrollView
       className="flex-1 bg-systemBackground"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+      contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 32 }]}
     >
       <Text className="mb-4 px-1 text-sm text-secondaryLabel">
         Required to label who&apos;s speaking in meeting recordings.

@@ -1,5 +1,13 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
+const {
+  closedBeforeReady,
+  connectTimeoutError,
+  tagWebSocketError,
+} = require("./streamingCloseError");
+const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -9,7 +17,7 @@ const KEEPALIVE_INTERVAL_MS = 15000;
 // Corti's WSS transport: OAuth token in the query, a JSON config message after
 // open, then raw PCM frames. Mirrors the AssemblyAI/Deepgram streaming classes.
 class CortiStreaming {
-  constructor() {
+  constructor(options = {}) {
     this.ws = null;
     this.sessionId = null;
     this.isConnected = false;
@@ -40,6 +48,14 @@ class CortiStreaming {
     this.warmSessionId = null;
     this.warmSessionStartedAt = null;
     this.keepAliveInterval = null;
+    this.warmIdleTimeoutMs = options?.warmIdleTimeoutMs ?? WARM_IDLE_TIMEOUT_MS;
+    this._warmIdle = new WarmConnectionIdleTimer({
+      defaultTimeoutMs: this.warmIdleTimeoutMs,
+      onTimeout: () => {
+        debugLogger.debug("Corti warm connection idle timeout reached, closing connection");
+        this.cleanupWarmConnection();
+      },
+    });
   }
 
   buildWebSocketUrl(options) {
@@ -92,15 +108,21 @@ class CortiStreaming {
     this.audioBytesSent = 0;
     this.sampleRate = options.sampleRate || SAMPLE_RATE;
 
-    // A warm socket is bound to the region and tenant it opened against.
+    // A warm socket is bound to the region and tenant it opened against, and to
+    // the language its config named, which an app rule can change per dictation.
     if (
       this.hasWarmConnection() &&
       (this.warmConnectionOptions.environment !== environment ||
-        this.warmConnectionOptions.tenant !== tenant)
+        this.warmConnectionOptions.tenant !== tenant ||
+        this.warmConnectionOptions.language !== options.language)
     ) {
       debugLogger.debug("Corti warm connection differs, cold-starting", {
-        warm: [this.warmConnectionOptions.environment, this.warmConnectionOptions.tenant],
-        requested: [environment, tenant],
+        warm: [
+          this.warmConnectionOptions.environment,
+          this.warmConnectionOptions.tenant,
+          this.warmConnectionOptions.language,
+        ],
+        requested: [environment, tenant, options.language],
       });
       this.cleanupWarmConnection();
     }
@@ -122,12 +144,13 @@ class CortiStreaming {
 
       this.connectionTimeout = setTimeout(() => {
         this.cleanup();
-        reject(new Error("Corti WebSocket connection timeout"));
+        reject(connectTimeoutError("Corti WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const ws = new WebSocket(url);
+      const ws = new WebSocket(url, withSystemProxyAgent(url));
       this.ws = ws;
       ws.on("open", () => {
+        if (ws !== this.ws) return;
         debugLogger.debug("Corti WebSocket connected, sending config");
         ws.send(JSON.stringify({ type: "config", configuration }));
       });
@@ -146,6 +169,7 @@ class CortiStreaming {
 
     ws.on("error", (error) => {
       if (ws !== this.ws) return;
+      tagWebSocketError(error);
       const wasActive = this.isConnected;
       debugLogger.error("Corti WebSocket error", { error: error.message });
       this.cleanup();
@@ -170,7 +194,9 @@ class CortiStreaming {
         wasActive,
       });
       if (this.pendingReject) {
-        this.pendingReject(new Error(`Corti WebSocket closed before ready (code: ${code})`));
+        this.pendingReject(
+          closedBeforeReady(`Corti WebSocket closed before ready (code: ${code})`, code)
+        );
         this.pendingReject = null;
         this.pendingResolve = null;
       }
@@ -192,6 +218,24 @@ class CortiStreaming {
     }
   }
 
+  get warmIdleTimer() {
+    return this._warmIdle.timer;
+  }
+
+  startWarmIdleTimer(timeoutMs) {
+    this._warmIdle.start(timeoutMs);
+  }
+
+  stopWarmIdleTimer() {
+    this._warmIdle.stop();
+  }
+
+  resetWarmIdleTimer(timeoutMs) {
+    if (this.hasWarmConnection()) {
+      this._warmIdle.start(timeoutMs);
+    }
+  }
+
   // Pre-open the socket and finish the config handshake before recording, so the
   // first words aren't lost waiting for CONFIG_ACCEPTED. Mirrors Deepgram/AssemblyAI.
   async warmup(options = {}) {
@@ -200,6 +244,9 @@ class CortiStreaming {
       throw new Error("Corti warmup requires token, environment, and tenant");
     }
     if (this.warmConnection) {
+      if (this.warmConnectionReady) {
+        this.resetWarmIdleTimer(options.idleTimeoutMs);
+      }
       debugLogger.debug(
         this.warmConnectionReady
           ? "Corti connection already warm"
@@ -219,7 +266,7 @@ class CortiStreaming {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url, withSystemProxyAgent(url));
       this.warmConnection = socket;
 
       const warmupTimeout = setTimeout(() => {
@@ -248,6 +295,7 @@ class CortiStreaming {
           this.warmSessionId = message.sessionId || null;
           this.warmSessionStartedAt = Date.now();
           this.startKeepAlive();
+          this.startWarmIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Corti connection warmed up", { sessionId: this.warmSessionId });
           resolve();
         }
@@ -305,6 +353,7 @@ class CortiStreaming {
     }
 
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
     this.ws = this.warmConnection;
     this.isConnected = true;
     this.configAccepted = true;
@@ -348,13 +397,15 @@ class CortiStreaming {
 
   cleanupWarmConnection() {
     this.stopKeepAlive();
+    this.stopWarmIdleTimer();
     if (this.warmConnection) {
+      const socket = this.warmConnection;
+      this.warmConnection = null;
       try {
-        this.warmConnection.close(1000);
+        socket.close(1000);
       } catch (err) {
         // Ignore close errors
       }
-      this.warmConnection = null;
     }
     this.warmConnectionReady = false;
     this.warmConnectionOptions = null;
@@ -394,7 +445,7 @@ class CortiStreaming {
           const trimmed = text.trim();
           if (!trimmed) break;
           this.completedSegments.push(trimmed);
-          this.accumulatedText = this.completedSegments.join(" ");
+          this.accumulatedText = joinTranscriptSegments(this.completedSegments);
           const startedAt =
             this.sessionStartedAt != null && typeof message.data.start === "number"
               ? this.sessionStartedAt + message.data.start * 1000
@@ -489,7 +540,17 @@ class CortiStreaming {
     });
   }
 
-  async disconnect(closeStream = true) {
+  async disconnect({ commit = true } = {}) {
+    if (this.pendingReject) {
+      this.pendingReject(new Error("Realtime connection cancelled"));
+      this.pendingReject = null;
+      this.pendingResolve = null;
+      this.isDisconnecting = true;
+      const result = { text: this.accumulatedText };
+      this.cleanup();
+      this.isDisconnecting = false;
+      return result;
+    }
     if (!this.ws) {
       // A stop before the socket exists must not leave the start's held audio behind.
       this.cleanup();
@@ -498,7 +559,7 @@ class CortiStreaming {
 
     this.isDisconnecting = true;
 
-    if (closeStream && this.ws.readyState === WebSocket.OPEN) {
+    if (commit && this.ws.readyState === WebSocket.OPEN) {
       // Corti's close handshake: flush buffered audio, wait for the trailing
       // finals (`flushed`), then signal `end` and close cleanly.
       this.ws.send(JSON.stringify({ type: "flush" }));

@@ -6,6 +6,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useUsageStore } from '@/store/useUsageStore';
 import { requestSync } from '@/sync/syncEngine';
+import { NotesNotSyncedError } from '@/sync/syncContext';
 import { notesRepository } from '@/data';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { formatRelativeTime, safeHaptics } from '@/lib/utils';
@@ -28,6 +29,7 @@ function describe(
   if (!cloudBackupEnabled) return 'Syncing paused. Re-enable in Settings.';
   if (status === 'running') return 'Syncing…';
   if (status === 'error') {
+    if (lastError instanceof NotesNotSyncedError) return `${lastError.message} — tap to retry`;
     const msg = lastError?.message ?? 'unknown error';
     return `Sync failed: ${msg} — tap to retry`;
   }

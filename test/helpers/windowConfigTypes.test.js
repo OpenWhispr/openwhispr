@@ -87,6 +87,10 @@ test("onboarding sizing does not resize the normal control panel", () => {
   );
   assert.deepEqual(windowConfig.ONBOARDING_WINDOW_SIZES.COMPACT, { width: 480, height: 624 });
   assert.deepEqual(windowConfig.ONBOARDING_WINDOW_SIZES.EXPANDED, { width: 1000, height: 740 });
+  assert.deepEqual(windowConfig.ONBOARDING_WINDOW_SIZES.LOCAL_SETUP, {
+    width: 1000,
+    height: 840,
+  });
 });
 
 test("the overlay resolver preserves every unaffected platform and session", () => {
@@ -223,4 +227,37 @@ test("a stale SWAYSOCK does not change Hyprland window types", () => {
       notification: "toolbar",
     }
   );
+});
+
+test("macOS setupAlwaysOnTop applies visibleOnFullScreen once even when visibleOnAllWorkspaces started true", () => {
+  const windowConfig = loadWindowConfig({ platform: "darwin", environment: {} });
+  const workspaceCalls = [];
+  let visibleOnAll = true;
+  const fakeWin = {
+    setAlwaysOnTop() {},
+    isVisibleOnAllWorkspaces: () => visibleOnAll,
+    setVisibleOnAllWorkspaces: (flag, opts) => {
+      workspaceCalls.push({ flag, opts });
+      visibleOnAll = flag;
+    },
+    isFullScreenable: () => false,
+    isVisible: () => true,
+  };
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  try {
+    windowConfig.WindowPositionUtil.setupAlwaysOnTop(fakeWin);
+    assert.equal(workspaceCalls.length, 1);
+    assert.deepEqual(workspaceCalls[0], {
+      flag: true,
+      opts: { visibleOnFullScreen: true, skipTransformProcessType: true },
+    });
+
+    // Hot-path repeat while still on all workspaces does not blink/re-apply
+    windowConfig.WindowPositionUtil.setupAlwaysOnTop(fakeWin);
+    assert.equal(workspaceCalls.length, 1);
+  } finally {
+    Object.defineProperty(process, "platform", origPlatform);
+  }
 });

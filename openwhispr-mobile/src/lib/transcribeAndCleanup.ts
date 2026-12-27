@@ -13,15 +13,22 @@ import { requiresRealAccount } from './accountAccess';
 import { cleanupRunsOnDevice } from './aiWorkflows';
 import { cleanupTranscript } from './cleanupTranscript';
 import { isDictationContext } from './dictationHints';
-import { isToneApplicable } from './keyboardTone';
-import { getLocalReasoningReadiness } from './localReasoning';
+import { applyStyleRuleToRequest, resolveCleanupStyleForKeyboard } from './keyboardStyleRules';
+import {
+  isTranslationApplicable,
+  shouldTranslate,
+  withTranslationWarning,
+} from './keyboardTranslation';
+import { isLocalCleanupOptionKey } from './localCleanupCatalog';
 import { isNoSpeechError } from './permissions';
+import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupModelService';
 import { withRetry, type RetryOptions } from './retry';
 import { expandSnippets } from './snippets';
+import { translateTranscript } from './translateTranscript';
 import { isUsageLimitError } from './usageLimitError';
 import type { KeyboardTone, TranscriptionRequest, TranscriptionResponse } from '@/types';
 
-type ProcessingStage = 'transcribing' | 'cleaning';
+type ProcessingStage = 'transcribing' | 'cleaning' | 'translating';
 
 export interface DictationProcessingLifecycle {
   onStage?: (stage: ProcessingStage, details?: { fusedCleanup?: boolean }) => void;
@@ -42,6 +49,7 @@ export interface DictationProcessingResult {
   transcription: TranscriptionResponse;
   cleanupApplied: boolean;
   fusedCleanup: boolean;
+  translatedTo?: string;
 }
 
 // The transcript before any cleanup pass: returned for local/private transcripts
@@ -73,29 +81,101 @@ function cleansLocalTranscript(request: TranscriptionRequest): boolean {
 
 // Cleanup runs On-Device without the user having saved On-Device for it: unset or held on Cloud in
 // Local Mode, or held there automatically (pinnedInference), which a dictation change keeps in any
-// mode. When Apple Intelligence can't run, AI Models already says that cleanup is skipped, so it is
-// skipped quietly rather than warning on every transcript the user never asked to clean. The cached
-// readiness outlives a fix in iOS Settings, so it is checked again before skipping.
+// mode. When neither OpenWhispr Text Edit nor Apple Intelligence can run, AI Models already says
+// that cleanup is skipped, so it is skipped quietly rather than warning on every transcript the
+// user never asked to clean. The cached Apple Intelligence readiness outlives a fix in iOS
+// Settings, so it is checked again before skipping.
 async function skipsLocalModeCleanup(request: TranscriptionRequest): Promise<boolean> {
   if (request.cleanupRoute?.mode !== 'local') return false;
   const config = useConfigStore.getState().config;
   if (config?.inference?.cleanup?.mode === 'local' && !config.pinnedInference?.includes('cleanup'))
     return false;
-  if ((await getLocalReasoningReadiness()).status === 'ready') return false;
-  return (await getLocalReasoningReadiness({ refresh: true })).status !== 'ready';
+  const picked = isLocalCleanupOptionKey(request.cleanupRoute.modelId)
+    ? request.cleanupRoute.modelId
+    : undefined;
+  let { choice } = await resolveLocalCleanupChoice(picked);
+  if (choice.engine === 'none') {
+    ({ choice } = await resolveLocalCleanupChoice(picked, { refreshAppleReadiness: true }));
+  }
+  return choice.engine === 'none';
 }
 
-// Tones are a Cloud cleanup option: On-Device cleanup never takes one, and in Private mode the
-// keyboard offers none (isToneApplicable), so a tone picked earlier can't rewrite its dictations.
-function cleanupToneForRequest(request: TranscriptionRequest): KeyboardTone | undefined {
-  if (request.requestContext !== 'keyboard') return undefined;
-  if (!request.keyboardTone || request.keyboardTone === 'default') return undefined;
-  if (request.cleanupRoute?.mode === 'local') return undefined;
-  const { activeMode } = useProcessingModeStore.getState();
-  if (!isToneApplicable(activeMode, useConfigStore.getState().config?.cleanupEnabled)) {
-    return undefined;
+interface ResolvedDictationStyle {
+  tone?: KeyboardTone;
+  customStyle?: string;
+  fromStyleRule?: boolean;
+  cleanupLanguage?: string | null;
+  skipCleanup: boolean;
+}
+
+// Tones and custom styles are a Cloud/BYOK cleanup option: On-Device cleanup never takes one,
+// and in Private mode the keyboard offers none (isToneApplicable), so a tone or custom style
+// picked earlier can't rewrite its dictations.
+function cleanupStyleForRequest(
+  request: TranscriptionRequest,
+  resolved: ResolvedDictationStyle,
+): {
+  tone?: KeyboardTone;
+  customStyle?: string;
+  fromStyleRule?: boolean;
+} {
+  if (request.requestContext !== 'keyboard') return {};
+  return resolveCleanupStyleForKeyboard(
+    {
+      cleanupMode: request.cleanupRoute?.mode,
+      activeMode: useProcessingModeStore.getState().activeMode,
+      cleanupEnabled: useConfigStore.getState().config?.cleanupEnabled,
+    },
+    {
+      keyboardTone: resolved.tone ?? request.keyboardTone,
+      customStyle: resolved.customStyle,
+      fromStyleRule: Boolean(resolved.fromStyleRule),
+    },
+  );
+}
+
+function effectiveRequestWithStyleRule(request: TranscriptionRequest): {
+  request: TranscriptionRequest;
+  style: ResolvedDictationStyle;
+  /** True when `translationTarget` came from an explicit rule override (must still be applicability-checked). */
+  ruleRequestedTranslation: boolean;
+} {
+  if (request.requestContext !== 'keyboard' || !request.keyboardStyleRule) {
+    return {
+      request,
+      style: { skipCleanup: false },
+      ruleRequestedTranslation: false,
+    };
   }
-  return request.keyboardTone;
+  const applied = applyStyleRuleToRequest(
+    {
+      language: request.language,
+      keyboardTone: request.keyboardTone,
+      translationTarget: request.translationTarget,
+      localOnly: Boolean(request.localOnly),
+    },
+    request.keyboardStyleRule,
+  );
+  const ruleTarget = request.keyboardStyleRule.overrides?.translationTarget;
+  const ruleRequestedTranslation = Boolean(ruleTarget && ruleTarget !== 'off');
+  return {
+    request: {
+      ...request,
+      language: applied.language,
+      languageOverride: applied.languageOverride,
+      cleanupLanguage: applied.cleanupLanguage,
+      keyboardTone: applied.keyboardTone,
+      translationTarget: applied.translationTarget,
+    },
+    style: {
+      tone: applied.keyboardTone,
+      customStyle: applied.customStyle,
+      fromStyleRule: applied.fromStyleRule,
+      cleanupLanguage: applied.cleanupLanguage,
+      skipCleanup: applied.skipCleanup,
+    },
+    ruleRequestedTranslation,
+  };
 }
 
 function cleanupContextForRequest(
@@ -149,7 +229,11 @@ function transcriptionRetry(lifecycle: DictationProcessingLifecycle): RetryOptio
   };
 }
 
-async function shouldAttemptFusedCloudCleanup(request: TranscriptionRequest): Promise<boolean> {
+async function shouldAttemptFusedCloudCleanup(
+  request: TranscriptionRequest,
+  resolvedStyle: ResolvedDictationStyle,
+): Promise<boolean> {
+  if (resolvedStyle.skipCleanup) return false;
   if (
     request.provider !== 'cloud' ||
     request.cleanupRoute?.mode !== 'openwhispr' ||
@@ -157,13 +241,13 @@ async function shouldAttemptFusedCloudCleanup(request: TranscriptionRequest): Pr
   ) {
     return false;
   }
-  // A non-default keyboard tone must use the serial path: tone is injected via
-  // /api/reason, which only the serial cleanup pass calls. That endpoint refuses
-  // anonymous sessions, so they keep the fused cleanup and go without the tone.
+  // A custom style rule or non-default keyboard tone must use the serial path: both are injected
+  // via /api/reason, which only the serial cleanup pass calls. That endpoint refuses anonymous
+  // sessions, so they keep the fused cleanup and go without the tone/style.
+  const style = cleanupStyleForRequest(request, resolvedStyle);
   if (
     request.requestContext === 'keyboard' &&
-    request.keyboardTone &&
-    request.keyboardTone !== 'default' &&
+    (style.customStyle || (style.tone && style.tone !== 'default')) &&
     !requiresRealAccount(useAuthStore.getState().user)
   ) {
     return false;
@@ -197,6 +281,7 @@ async function shouldAttemptFusedCloudCleanup(request: TranscriptionRequest): Pr
 async function runSerialTranscribeAndCleanup(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle,
+  resolvedStyle: ResolvedDictationStyle = { skipCleanup: false },
 ): Promise<DictationProcessingResult> {
   lifecycle.onStage?.('transcribing', { fusedCleanup: false });
   const transcription = await withRetry(
@@ -207,6 +292,10 @@ async function runSerialTranscribeAndCleanup(
 
   const originalText = transcription.text;
   lifecycle.onRawTranscript?.(originalText, transcription);
+
+  if (resolvedStyle.skipCleanup) {
+    return rawTranscriptResult(transcription);
+  }
 
   // A transcript made on this iPhone leaves it only for the cleanup route pinned for it;
   // otherwise it is cleaned by On-Device cleanup or not at all.
@@ -223,8 +312,9 @@ async function runSerialTranscribeAndCleanup(
 
   let cleanupWarning: string | undefined;
   lifecycle.onStage?.('cleaning', { fusedCleanup: false });
-  // Tone applies only to keyboard dictation; snippet triggers to dictation
+  // Tone/custom style applies only to keyboard dictation; snippet triggers to dictation
   // contexts (recording/keyboard) — never to file uploads.
+  const style = cleanupStyleForRequest(request, resolvedStyle);
   const finalText = await cleanupTranscript(originalText, {
     inferenceRoute: request.cleanupRoute,
     cleanupUnavailable: request.cleanupUnavailable,
@@ -232,7 +322,10 @@ async function runSerialTranscribeAndCleanup(
     onSkipped: (message) => {
       cleanupWarning = message;
     },
-    tone: cleanupToneForRequest(request),
+    tone: style.tone,
+    customStyle: style.customStyle,
+    fromStyleRule: style.fromStyleRule,
+    language: resolvedStyle.cleanupLanguage,
     includeSnippetTriggers: isDictationContext(request.requestContext),
     context: cleanupContextForRequest(request.requestContext),
   });
@@ -259,8 +352,9 @@ async function runSerialTranscribeAndCleanup(
 async function runTranscribeAndCleanup(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle = {},
+  resolvedStyle: ResolvedDictationStyle = { skipCleanup: false },
 ): Promise<DictationProcessingResult> {
-  if (await shouldAttemptFusedCloudCleanup(request)) {
+  if (await shouldAttemptFusedCloudCleanup(request, resolvedStyle)) {
     lifecycle.onStage?.('transcribing', { fusedCleanup: true });
     try {
       const transcription = await withRetry(
@@ -291,12 +385,16 @@ async function runTranscribeAndCleanup(
 
       lifecycle.onStage?.('cleaning', { fusedCleanup: false });
       let cleanupWarning: string | undefined;
+      const style = cleanupStyleForRequest(request, resolvedStyle);
       const finalText = await cleanupTranscript(originalText, {
         onSkipped: (reason): void => {
           cleanupWarning = reason;
         },
         inferenceRoute: request.cleanupRoute,
-        tone: cleanupToneForRequest(request),
+        tone: style.tone,
+        customStyle: style.customStyle,
+        fromStyleRule: style.fromStyleRule,
+        language: resolvedStyle.cleanupLanguage,
         includeSnippetTriggers: isDictationContext(request.requestContext),
         context: cleanupContextForRequest(request.requestContext),
       });
@@ -324,7 +422,7 @@ async function runTranscribeAndCleanup(
     }
   }
 
-  return runSerialTranscribeAndCleanup(request, lifecycle);
+  return runSerialTranscribeAndCleanup(request, lifecycle, resolvedStyle);
 }
 
 // Single chokepoint for snippet expansion: every dictation path (fused, serial,
@@ -335,6 +433,7 @@ async function runTranscribeAndCleanup(
 async function processTranscriptionJob(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle = {},
+  resolvedStyle: ResolvedDictationStyle = { skipCleanup: false },
 ): Promise<DictationProcessingResult> {
   const captured = snapshotTextInference(request.provider);
   const pinnedRequest: TranscriptionRequest = {
@@ -347,7 +446,7 @@ async function processTranscriptionJob(
   if (request.provider === 'byok' && !request.inferenceRoute) {
     throw new Error('The original provider route is unavailable. Start a new transcription.');
   }
-  const result = await runTranscribeAndCleanup(pinnedRequest, lifecycle);
+  const result = await runTranscribeAndCleanup(pinnedRequest, lifecycle, resolvedStyle);
   result.transcription = {
     ...result.transcription,
     cleanupRoute: pinnedRequest.cleanupRoute,
@@ -368,12 +467,81 @@ async function processTranscriptionJob(
   };
 }
 
+// Keyboard dictation only: translates the final text (cleaned or raw, snippets expanded) with the
+// job's pinned cleanup route. originalText stays the raw transcript. A skipped or failed translation
+// keeps the untranslated text, and its reason joins any warning cleanup left.
+async function applyTranslation(
+  result: DictationProcessingResult,
+  request: TranscriptionRequest,
+  lifecycle: DictationProcessingLifecycle,
+  ruleRequestedTranslation: boolean,
+): Promise<DictationProcessingResult> {
+  const target = request.translationTarget;
+  if (request.requestContext !== 'keyboard' || !target) return result;
+  if (request.localOnly) return result;
+  if (
+    ruleRequestedTranslation &&
+    !isTranslationApplicable({
+      mode: result.transcription.cleanupRoute?.mode ?? null,
+      cleanupUnavailable: Boolean(result.transcription.cleanupUnavailable),
+      guest: requiresRealAccount(useAuthStore.getState().user),
+    })
+  ) {
+    return result;
+  }
+  const sourceLanguage =
+    request.cleanupLanguage === null ? undefined : (request.cleanupLanguage ?? request.language);
+  if (!shouldTranslate(sourceLanguage, target)) return result;
+  if (lifecycle.shouldCancel?.() || !result.text.trim()) return result;
+
+  let skipReason: string | undefined;
+  lifecycle.onStage?.('translating');
+  const translation = await translateTranscript(result.text, {
+    target,
+    inferenceRoute: result.transcription.cleanupRoute,
+    cleanupUnavailable: result.transcription.cleanupUnavailable,
+    onSkipped: (reason): void => {
+      skipReason = reason;
+    },
+    shouldCancel: lifecycle.shouldCancel,
+  });
+  if (!translation.translated) {
+    if (!skipReason) return result;
+    return {
+      ...result,
+      transcription: {
+        ...result.transcription,
+        cleanupWarning: withTranslationWarning(result.transcription.cleanupWarning, skipReason),
+      },
+    };
+  }
+  return {
+    ...result,
+    text: translation.text,
+    translatedTo: target,
+    transcription: { ...result.transcription, text: translation.text, translatedTo: target },
+  };
+}
+
 export async function transcribeAndCleanup(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle = {},
 ): Promise<DictationProcessingResult> {
+  const {
+    request: effectiveRequest,
+    style,
+    ruleRequestedTranslation,
+  } = effectiveRequestWithStyleRule(request);
   return withActiveProviderJob(
-    request.provider === 'byok' ? (request.jobId ?? request.clientTranscriptionId) : undefined,
-    () => processTranscriptionJob(request, lifecycle),
+    effectiveRequest.provider === 'byok'
+      ? (effectiveRequest.jobId ?? effectiveRequest.clientTranscriptionId)
+      : undefined,
+    async () =>
+      applyTranslation(
+        await processTranscriptionJob(effectiveRequest, lifecycle, style),
+        effectiveRequest,
+        lifecycle,
+        ruleRequestedTranslation,
+      ),
   );
 }

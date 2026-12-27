@@ -1,7 +1,17 @@
+const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
+const {
+  runLocalModelOperation,
+  isLocalModelPolicyRefusal,
+  assertLocalModelOperation,
+  localModelOperationSignal,
+  bindLocalModelDownload,
+} = require("./localModelPolicyGate");
+const { EventEmitter } = require("events");
 const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
 const debugLogger = require("./debugLogger");
+const { listSpeechModelInventory } = require("./localTranscriptionModels");
 const { warnGpuFallback } = require("./gpuFallbackLog");
 const {
   downloadFile,
@@ -12,22 +22,37 @@ const {
   checkDiskSpace,
 } = require("./downloadUtils");
 const WhisperServerManager = require("./whisperServer");
+const { getWhisperLanguageHint } = require("../utils/languageSupport.ts");
 const { createAbortError } = require("./abortError");
 const {
   getCacheRoot,
   getModelsDirForService,
+  isModelFileReadable,
   pathHasProblematicChars,
 } = require("./modelDirUtils");
 
-const modelRegistryData = require("../models/modelRegistryData.json");
+const {
+  registryData: modelRegistryData,
+  getRunnableSpeechModel,
+} = require("../models/registryData.js");
+const {
+  rememberInstalledModel,
+  forgetInstalledModels,
+  pruneInstalledModels,
+} = require("./installedModels");
 
 const CACHE_TTL_MS = 30000;
+// A GPU can take longer to come back after wake than the first re-warm waits
+const WAKE_GPU_RETRY_DELAY_MS = 30000;
+// Room a download reserves: the model file plus headroom.
+const WHISPER_DISK_SPACE_FACTOR = 1.2;
 
 function getWhisperModelConfig(modelName) {
   const modelInfo = modelRegistryData.whisperModels[modelName];
   if (!modelInfo) return null;
   return {
     url: modelInfo.downloadUrl,
+    sha256: modelInfo.sha256,
     size: modelInfo.expectedSizeBytes || modelInfo.sizeMb * 1_000_000,
     fileName: modelInfo.fileName,
   };
@@ -83,18 +108,30 @@ function shouldRewarmOnWake({
   isRemote,
   useCuda,
   useVulkan,
+  wantsGpu,
   modelName,
   transcribing,
   rewarmInFlight,
 }) {
-  // Only re-warm a running local GPU whisper-server: sleep evicts its model from
-  // VRAM. Skip remote/CPU servers, and skip while a transcription (already warming
-  // the server) or another re-warm is in flight. See #766.
-  return !isRemote && !!(useCuda || useVulkan) && !!modelName && !transcribing && !rewarmInFlight;
+  // Re-warm a running local GPU whisper-server, since sleep evicts its model from
+  // VRAM (#766), and a CPU one that should be on the GPU again, since wake is when
+  // a GPU that failed this session is likely back (#2265). Skip remote servers,
+  // and skip while a transcription (already warming the server) or another
+  // re-warm is in flight.
+  return (
+    !isRemote &&
+    !!(useCuda || useVulkan || wantsGpu) &&
+    !!modelName &&
+    !transcribing &&
+    !rewarmInFlight
+  );
 }
 
-class WhisperManager {
+// Emits "gpu-status-changed" when a wake re-warm or its retry has tried a GPU
+// that failed this session again, so the GPU cards re-read (ipcHandlers).
+class WhisperManager extends EventEmitter {
   constructor() {
+    super();
     this.cachedFFmpegPath = null;
     this.currentDownloadProcess = null;
     this.ffmpegAvailabilityCache = { result: null, expiresAt: 0 };
@@ -102,16 +139,57 @@ class WhisperManager {
     // Server manager for HTTP-based transcription
     this.serverManager = new WhisperServerManager();
     this.currentServerModel = null;
+    // An idle-unloaded server is gone on purpose: a wake from sleep must not
+    // load it back onto the GPU (onWakeFromSleep keys off currentServerModel).
+    // The next dictation starts it again and sets the model.
+    this.serverManager.on("idle-stop", () => {
+      this.currentServerModel = null;
+      this._giveFailedGpuAFreshStart();
+    });
     this.cachedVadModelPath = undefined;
-    this._transcribing = false;
+    // A count, not a flag: dictations, uploads and retries can overlap
+    this._activeTranscriptions = 0;
     this._rewarmInFlight = false;
+    this._wakeGpuRetryTimer = null;
+    // Set by a wake with unload-when-idle on, until the next transcription
+    this._retryGpuAfterWake = false;
     this._cudaBinaryManager = null;
     this._vulkanBinaryManager = null;
+
+    // A proven backend's failure (see the server's startedGpuKeys) keeps it
+    // off only until the next wake or launch. It is never written to
+    // WHISPER_GPU_FAILED, so no manual Retry is needed once the GPU is back.
+    // Maps the backend to its failure reason, for the GPU card. #2265
+    this._sessionGpuFailures = new Map();
+    this.serverManager.on("cuda-fallback", ({ proven, reason } = {}) => {
+      if (proven) this._sessionGpuFailures.set("cuda", reason || null);
+    });
+    this.serverManager.on("gpu-fallback", ({ proven, reason } = {}) => {
+      if (proven) this._sessionGpuFailures.set("vulkan", reason || null);
+    });
   }
 
   setGpuBinaryManagers({ cuda, vulkan }) {
     this._cudaBinaryManager = cuda || null;
     this._vulkanBinaryManager = vulkan || null;
+  }
+
+  getFailedGpuBackends() {
+    return [
+      ...new Set([
+        ...resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED),
+        ...this._sessionGpuFailures.keys(),
+      ]),
+    ];
+  }
+
+  getSessionGpuFailureReason(backend) {
+    return this._sessionGpuFailures.get(backend) ?? null;
+  }
+
+  forgetSessionGpuFailures(backend) {
+    if (backend) this._sessionGpuFailures.delete(backend);
+    else this._sessionGpuFailures.clear();
   }
 
   // The GPU backend for every server start is resolved fresh from the current
@@ -124,19 +202,25 @@ class WhisperManager {
   // lists backends that crashed on this machine (persisted by ipcHandlers
   // when the server falls back to CPU); they stay off until the user retries
   // or re-downloads, so a doomed backend isn't re-attempted — and its model
-  // reload re-paid — on every launch.
+  // reload re-paid — on every launch. Session-only failures (see the
+  // constructor) stay off until the next wake or launch.
   resolveGpuStartOptions() {
-    const failed = resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
+    const failed = this.getFailedGpuBackends();
     const useCuda =
       (process.env.WHISPER_CUDA_ENABLED || "").toLowerCase() !== "false" &&
       !failed.includes("cuda") &&
       !!this._cudaBinaryManager?.isDownloaded();
-    const useVulkan =
-      !useCuda &&
+    const vulkanAvailable =
       (process.env.WHISPER_VULKAN_ENABLED || "").toLowerCase() !== "false" &&
       !failed.includes("vulkan") &&
       !!this._vulkanBinaryManager?.isDownloaded();
-    return { useCuda, useVulkan };
+    // Always set fallbackToVulkan: callers merge this over the last start's
+    // options, so an omitted false would keep a stale true
+    return {
+      useCuda,
+      useVulkan: !useCuda && vulkanAvailable,
+      fallbackToVulkan: useCuda && vulkanAvailable,
+    };
   }
 
   // Why a backend the user wants can't be used, or null when it isn't wanted.
@@ -150,9 +234,14 @@ class WhisperManager {
     if (needsUpdate) return "pack needs update";
     if (!downloaded) return "pack not installed or missing required libraries";
     // A wanted, downloaded pack is skipped only after it failed on this machine.
-    return resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED).includes(backend)
-      ? "previous failure recorded"
-      : null;
+    if (resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED).includes(backend)) {
+      return "previous failure recorded";
+    }
+    if (this._sessionGpuFailures.has(backend)) {
+      const reason = this._sessionGpuFailures.get(backend);
+      return `failed this session, tried again after wake${reason ? `: ${reason}` : ""}`;
+    }
+    return null;
   }
 
   _warnIfGpuFallback() {
@@ -188,15 +277,20 @@ class WhisperManager {
   // runs on it; while a pack change restarts the server, it names the target),
   // else the installed pack that fell back to CPU, CUDA first, so its reason
   // and Retry show. null when neither applies (no pack, or a pack opted out
-  // with WHISPER_*_ENABLED=false that never failed): the card then chooses
-  // which pack to offer.
+  // with WHISPER_*_ENABLED=false): the card then chooses which pack to offer.
   resolveGpuPackInUse() {
     const { useCuda, useVulkan } = this.resolveGpuStartOptions();
     if (useCuda) return "cuda";
     if (useVulkan) return "vulkan";
-    const failed = resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
-    if (failed.includes("cuda") && this._cudaBinaryManager?.isDownloaded()) return "cuda";
-    if (failed.includes("vulkan") && this._vulkanBinaryManager?.isDownloaded()) return "vulkan";
+    const failed = this.getFailedGpuBackends();
+    const cudaEnabled = (process.env.WHISPER_CUDA_ENABLED || "").toLowerCase() !== "false";
+    const vulkanEnabled = (process.env.WHISPER_VULKAN_ENABLED || "").toLowerCase() !== "false";
+    if (cudaEnabled && failed.includes("cuda") && this._cudaBinaryManager?.isDownloaded()) {
+      return "cuda";
+    }
+    if (vulkanEnabled && failed.includes("vulkan") && this._vulkanBinaryManager?.isDownloaded()) {
+      return "vulkan";
+    }
     return null;
   }
 
@@ -219,8 +313,8 @@ class WhisperManager {
 
   validateModelName(modelName) {
     // Only allow known model names to prevent path traversal attacks
-    const validModels = getValidModelNames();
-    if (!validModels.includes(modelName)) {
+    if (!getRunnableSpeechModel("whisperModels", modelName)) {
+      const validModels = getValidModelNames();
       throw new Error(`Invalid model name: ${modelName}. Valid models: ${validModels.join(", ")}`);
     }
     return true;
@@ -228,12 +322,14 @@ class WhisperManager {
 
   getModelPath(modelName) {
     this.validateModelName(modelName);
-    const config = getWhisperModelConfig(modelName);
-    return path.join(this.getModelsDir(), config.fileName);
+    return path.join(
+      this.getModelsDir(),
+      getRunnableSpeechModel("whisperModels", modelName).fileName
+    );
   }
 
   isModelDownloaded(modelName) {
-    return fs.existsSync(this.getModelPath(modelName));
+    return isModelFileReadable(this.getModelPath(modelName));
   }
 
   getVadModelPath() {
@@ -254,6 +350,77 @@ class WhisperManager {
     return vadModelPath;
   }
 
+  async _preWarmServer(settings) {
+    if (this.serverManager.unloadWhenIdle) {
+      debugLogger.debug("Skipping server pre-warm: unload when idle enabled");
+      return;
+    }
+
+    // Pre-warm whisper-server if local mode enabled (eliminates 2-5s cold-start delay)
+    const { localTranscriptionProvider, whisperModel } = settings;
+    const gpuOptions = this.resolveGpuStartOptions();
+    const { useCuda, useVulkan } = gpuOptions;
+
+    if (
+      localTranscriptionProvider === "whisper" &&
+      whisperModel &&
+      this.serverManager.isAvailable()
+    ) {
+      const modelPath = this.getModelPath(whisperModel);
+
+      if (fs.existsSync(modelPath)) {
+        this._warnIfGpuFallback();
+        debugLogger.info("Pre-warming whisper-server", {
+          model: whisperModel,
+          modelPath,
+          cuda: useCuda,
+          vulkan: useVulkan,
+        });
+
+        try {
+          const serverStartTime = Date.now();
+          await this.serverManager.start(modelPath, { ...gpuOptions, policyMemoryOnly: true });
+          this.currentServerModel = whisperModel;
+
+          debugLogger.info("whisper-server pre-warmed successfully", {
+            model: whisperModel,
+            startupTimeMs: Date.now() - serverStartTime,
+            port: this.serverManager.port,
+          });
+        } catch (err) {
+          debugLogger.warn("Server pre-warm failed (will start on first use)", {
+            error: err.message,
+            model: whisperModel,
+          });
+          // Non-fatal: server will start on first transcription
+          if (err.code === "POLICY_UNRESOLVABLE") {
+            this.localModelPolicy?.runOnceVerdictSettles(() => {
+              // A dictation in the meantime already started what it needs.
+              if (this.serverManager.ready || this.serverManager.startupPromise) return;
+              this._preWarmServer(settings).catch((error) => {
+                debugLogger.warn("Resumed server pre-warm failed", { error: error.message });
+              });
+            });
+          }
+        }
+      } else {
+        debugLogger.debug("Skipping server pre-warm: model not downloaded", {
+          model: whisperModel,
+          modelPath,
+        });
+      }
+    } else {
+      debugLogger.debug("Skipping server pre-warm", {
+        reason:
+          localTranscriptionProvider !== "whisper"
+            ? "provider not whisper"
+            : !whisperModel
+              ? "no model selected"
+              : "server binary not available",
+      });
+    }
+  }
+
   async initializeAtStartup(settings = {}) {
     const startTime = Date.now();
 
@@ -262,59 +429,7 @@ class WhisperManager {
 
       await cleanupStaleDownloads(this.getModelsDir());
 
-      // Pre-warm whisper-server if local mode enabled (eliminates 2-5s cold-start delay)
-      const { localTranscriptionProvider, whisperModel } = settings;
-      const { useCuda, useVulkan } = this.resolveGpuStartOptions();
-
-      if (
-        localTranscriptionProvider === "whisper" &&
-        whisperModel &&
-        this.serverManager.isAvailable()
-      ) {
-        const modelPath = this.getModelPath(whisperModel);
-
-        if (fs.existsSync(modelPath)) {
-          this._warnIfGpuFallback();
-          debugLogger.info("Pre-warming whisper-server", {
-            model: whisperModel,
-            modelPath,
-            cuda: useCuda,
-            vulkan: useVulkan,
-          });
-
-          try {
-            const serverStartTime = Date.now();
-            await this.serverManager.start(modelPath, { useCuda, useVulkan });
-            this.currentServerModel = whisperModel;
-
-            debugLogger.info("whisper-server pre-warmed successfully", {
-              model: whisperModel,
-              startupTimeMs: Date.now() - serverStartTime,
-              port: this.serverManager.port,
-            });
-          } catch (err) {
-            debugLogger.warn("Server pre-warm failed (will start on first use)", {
-              error: err.message,
-              model: whisperModel,
-            });
-            // Non-fatal: server will start on first transcription
-          }
-        } else {
-          debugLogger.debug("Skipping server pre-warm: model not downloaded", {
-            model: whisperModel,
-            modelPath,
-          });
-        }
-      } else {
-        debugLogger.debug("Skipping server pre-warm", {
-          reason:
-            localTranscriptionProvider !== "whisper"
-              ? "provider not whisper"
-              : !whisperModel
-                ? "no model selected"
-                : "server binary not available",
-        });
-      }
+      await this._preWarmServer(settings);
     } catch (error) {
       debugLogger.warn("Whisper initialization error", {
         error: error.message,
@@ -387,6 +502,22 @@ class WhisperManager {
   }
 
   async startServer(modelName, options = {}) {
+    try {
+      return await runLocalModelOperation(
+        this,
+        "transcription",
+        modelName,
+        () => this._policyAllowedStartServer(modelName, options),
+        { onAbort: () => this.stopServer() }
+      );
+    } catch (error) {
+      if (isLocalModelPolicyRefusal(error))
+        return { success: false, reason: error.message, code: error.code };
+      throw error;
+    }
+  }
+
+  async _policyAllowedStartServer(modelName, options = {}) {
     if (!this.serverManager.isAvailable()) {
       return { success: false, reason: "whisper-server binary not found" };
     }
@@ -406,7 +537,7 @@ class WhisperManager {
       return { success: true, port: this.serverManager.port };
     } catch (error) {
       debugLogger.error("Failed to start whisper-server", { error: error.message });
-      return { success: false, reason: error.message };
+      return { success: false, reason: error.message, code: error.code };
     }
   }
 
@@ -418,35 +549,132 @@ class WhisperManager {
   async onWakeFromSleep() {
     const sm = this.serverManager;
     const modelName = this.currentServerModel;
+    const gpu = this.resolveGpuStartOptions();
+    this.cancelWakeGpuRetry();
+    this._retryGpuAfterWake = sm.unloadWhenIdle;
+    // With unload-when-idle on, never reload onto the GPU on wake with nobody
+    // dictating — stop and clear currentServerModel instead so the next
+    // dictation warms it on demand.
+    if (
+      sm.unloadWhenIdle &&
+      !sm.isRemote &&
+      this._activeTranscriptions === 0 &&
+      !sm.hasIdleHolds?.() &&
+      (modelName || sm.process)
+    ) {
+      debugLogger.info(
+        "whisper-server unload-when-idle enabled, stopping on wake instead of re-warming",
+        {
+          model: modelName,
+        }
+      );
+      await this.stopServer();
+      this._giveFailedGpuAFreshStart();
+      return false;
+    }
     if (
       !shouldRewarmOnWake({
         isRemote: sm.isRemote,
         useCuda: sm.useCuda,
         useVulkan: sm.useVulkan,
+        // A session-only failure is a GPU that worked earlier this session, so
+        // wake is when to try it again
+        wantsGpu: gpu.useCuda || gpu.useVulkan || this._sessionGpuFailures.size > 0,
         modelName,
-        transcribing: this._transcribing,
+        transcribing: this._activeTranscriptions > 0,
         rewarmInFlight: this._rewarmInFlight,
       })
     ) {
+      if (this._sessionGpuFailures.size === 0) return false;
+      if (modelName && !sm.isRemote) {
+        // The local server is busy: try the GPU again once it is free
+        this._scheduleWakeGpuRetry(modelName);
+      } else {
+        // No local server to reload: its next start tries the GPU
+        this._giveFailedGpuAFreshStart();
+      }
       return false;
     }
 
-    // Replay the last start options (VAD, threads) so the reloaded server
-    // matches the signature the next dictation will use; a bare start would
-    // otherwise be rejected by start()'s no-op guard and reload the model on
-    // the first dictation. See #766. GPU flags are re-resolved so a backend
-    // that failed since is not re-attempted.
-    const options = { ...sm.lastStartOptions, ...this.resolveGpuStartOptions() };
+    const rewarmed = await this._retrySessionGpu(modelName);
+    // The re-warm runs seconds after wake, which can be before the GPU is usable
+    // again or while its start times out on a busy system: when it fell back
+    // from a proven backend, try once more a little later.
+    if (rewarmed && this._sessionGpuFailures.size > 0) this._scheduleWakeGpuRetry(modelName);
+    return rewarmed;
+  }
+
+  // With no server loaded, the next start is free to try this session's failed
+  // GPUs again. The cards re-read, since they still show the failures.
+  _giveFailedGpuAFreshStart() {
+    if (this._sessionGpuFailures.size === 0) return;
+    this.forgetSessionGpuFailures();
+    this.emit("gpu-status-changed");
+  }
+
+  _scheduleWakeGpuRetry(modelName) {
+    this.cancelWakeGpuRetry();
+    this._wakeGpuRetryTimer = setTimeout(() => {
+      this._wakeGpuRetryTimer = null;
+      // Skip when a Retry, a pack change or another start already moved on
+      if (!this._sessionGpuOutranksRunning() || this.currentServerModel !== modelName) return;
+      // Never restart under a running dictation or another re-warm: wait again
+      if (this._activeTranscriptions > 0 || this._rewarmInFlight) {
+        this._scheduleWakeGpuRetry(modelName);
+        return;
+      }
+      this._retrySessionGpu(modelName).catch((err) => {
+        debugLogger.warn("whisper-server wake GPU retry failed", { error: err.message });
+      });
+    }, WAKE_GPU_RETRY_DELAY_MS);
+  }
+
+  // Whether a backend that failed this session comes before the one the server
+  // runs now (CUDA, then Vulkan, then CPU): a CUDA failure that landed on
+  // Vulkan is still worth retrying.
+  _sessionGpuOutranksRunning() {
+    const sm = this.serverManager;
+    const runningRank = sm.useCuda ? 0 : sm.useVulkan ? 1 : 2;
+    return [...this._sessionGpuFailures.keys()].some(
+      (backend) => (backend === "cuda" ? 0 : 1) < runningRank
+    );
+  }
+
+  // Tries this session's failed GPUs again. The cards re-read whatever it
+  // lands on, since they still show the failures it forgot.
+  async _retrySessionGpu(modelName) {
+    const hadFailures = this._sessionGpuFailures.size > 0;
+    this.forgetSessionGpuFailures();
+    try {
+      return await this._rewarmServer(modelName);
+    } finally {
+      if (hadFailures) this.emit("gpu-status-changed");
+    }
+  }
+
+  cancelWakeGpuRetry() {
+    clearTimeout(this._wakeGpuRetryTimer);
+    this._wakeGpuRetryTimer = null;
+  }
+
+  isRewarmingAfterWake() {
+    return this._rewarmInFlight;
+  }
+
+  // Reloads with the last start options (VAD, threads) so the server matches
+  // the signature the next dictation will use; a bare start would otherwise be
+  // rejected by start()'s no-op guard and reload the model on the first
+  // dictation. See #766. GPU flags are re-resolved, so a backend remembered as
+  // failed is not re-attempted.
+  async _rewarmServer(modelName) {
     this._rewarmInFlight = true;
     try {
       debugLogger.info("Re-warming whisper-server after wake from sleep", { model: modelName });
-      await this.stopServer();
-      const result = await this.startServer(modelName, options);
-      if (!result?.success) {
-        debugLogger.warn("whisper-server wake re-warm failed", { reason: result?.reason });
-        return false;
+      const result = await this.restartServerWithGpuPreference(modelName);
+      if (!result.success) {
+        debugLogger.warn("whisper-server wake re-warm failed", { reason: result.reason });
       }
-      return true;
+      return result.success;
     } finally {
       this._rewarmInFlight = false;
     }
@@ -456,7 +684,7 @@ class WhisperManager {
     return this.serverManager.getStatus();
   }
 
-  async checkWhisperInstallation() {
+  async checkWhisperInstallation(verifyExecutable = false) {
     const serverPath = this.serverManager.getServerBinaryPath();
     if (!serverPath) {
       return { installed: false, working: false };
@@ -464,12 +692,22 @@ class WhisperManager {
 
     return {
       installed: true,
-      working: this.serverManager.isAvailable(),
+      working: verifyExecutable === true ? await canLaunchSpeechDecoder(serverPath) : true,
       path: serverPath,
     };
   }
 
   async transcribeLocalWhisper(audioBlob, options = {}) {
+    return runLocalModelOperation(
+      this,
+      "transcription",
+      options.model ?? "",
+      () => this._policyAllowedTranscribeLocalWhisper(audioBlob, options),
+      { onAbort: () => this.stopServer() }
+    );
+  }
+
+  async _policyAllowedTranscribeLocalWhisper(audioBlob, options = {}) {
     debugLogger.logWhisperPipeline("transcribeLocalWhisper - start", {
       options,
       audioBlobType: audioBlob?.constructor?.name,
@@ -486,7 +724,7 @@ class WhisperManager {
     }
 
     const model = options.model || "base";
-    const language = options.language || null;
+    const language = getWhisperLanguageHint(options.language) || null;
     const initialPrompt = options.initialPrompt || null;
     const vadEnabled = options.vadEnabled === true;
     const vadConfig = options.vadConfig || null;
@@ -501,20 +739,41 @@ class WhisperManager {
       vadConfig,
       signal: options.signal,
       skipDecoderThresholds: options.skipDecoderThresholds === true,
+      disableContextCarryover: options.disableContextCarryover === true,
     });
   }
 
   async transcribeViaServer(audioBlob, model, language, initialPrompt = null, options = {}) {
     // Mark the server busy so a wake re-warm doesn't kill an in-flight dictation. See #766.
-    this._transcribing = true;
+    this._activeTranscriptions += 1;
     try {
       return await this._runServerTranscription(audioBlob, model, language, initialPrompt, options);
     } finally {
-      this._transcribing = false;
+      this._activeTranscriptions -= 1;
     }
   }
 
   async _runServerTranscription(audioBlob, model, language, initialPrompt = null, options = {}) {
+    return runLocalModelOperation(
+      this,
+      "transcription",
+      model,
+      () =>
+        this._policyAllowedRunServerTranscription(audioBlob, model, language, initialPrompt, {
+          ...options,
+          signal: localModelOperationSignal(this, options.signal),
+        }),
+      { onAbort: () => this.stopServer() }
+    );
+  }
+
+  async _policyAllowedRunServerTranscription(
+    audioBlob,
+    model,
+    language,
+    initialPrompt = null,
+    options = {}
+  ) {
     // An already-cancelled upload skips the server boot entirely.
     if (options.signal?.aborted) {
       throw createAbortError("whisper-server transcription cancelled");
@@ -537,6 +796,12 @@ class WhisperManager {
       vadConfig: options.vadConfig || null,
     });
     this.currentServerModel = model;
+    // The first load after a wake can find the GPU not ready yet and fall back:
+    // try it again a little later, as a wake re-warm does.
+    if (this._retryGpuAfterWake) {
+      this._retryGpuAfterWake = false;
+      if (this._sessionGpuFailures.size > 0) this._scheduleWakeGpuRetry(model);
+    }
 
     // Convert audioBlob to Buffer if needed
     let audioBuffer;
@@ -571,6 +836,7 @@ class WhisperManager {
       initialPrompt,
       signal: options.signal,
       skipDecoderThresholds: options.skipDecoderThresholds,
+      disableContextCarryover: options.disableContextCarryover === true,
     });
     const elapsed = Date.now() - startTime;
 
@@ -616,6 +882,7 @@ class WhisperManager {
     const result = await this.serverManager.transcribe(audioBuffer, {
       language: options.language || null,
       initialPrompt: options.initialPrompt || null,
+      disableContextCarryover: options.disableContextCarryover === true,
     });
     const elapsed = Date.now() - startTime;
 
@@ -694,14 +961,22 @@ class WhisperManager {
   }
 
   async downloadWhisperModel(modelName, progressCallback = null) {
+    return runLocalModelOperation(this, "transcription", modelName, () =>
+      this._policyAllowedDownloadWhisperModel(modelName, progressCallback)
+    );
+  }
+
+  async _policyAllowedDownloadWhisperModel(modelName, progressCallback = null) {
     this.validateModelName(modelName);
     const modelConfig = getWhisperModelConfig(modelName);
+    if (!modelConfig) throw new Error(`Whisper model "${modelName}" is retired.`);
 
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
+      rememberInstalledModel("whisperModels", "", modelName);
       return {
         model: modelName,
         downloaded: true,
@@ -717,6 +992,7 @@ class WhisperManager {
     }
 
     const { signal, abort } = createDownloadSignal();
+    const unbindPolicy = bindLocalModelDownload(this, abort);
     const downloadProcess = {
       abort,
       model: modelName,
@@ -730,18 +1006,23 @@ class WhisperManager {
     try {
       await fsPromises.mkdir(modelsDir, { recursive: true });
 
-      const spaceCheck = await checkDiskSpace(modelsDir, modelConfig.size * 1.2);
+      const spaceCheck = await checkDiskSpace(
+        modelsDir,
+        modelConfig.size * WHISPER_DISK_SPACE_FACTOR
+      );
       if (!spaceCheck.ok) {
         throw new Error(
-          `Not enough disk space to download model. Need ~${Math.round((modelConfig.size * 1.2) / 1_000_000)}MB, ` +
+          `Not enough disk space to download model. Need ~${Math.round((modelConfig.size * WHISPER_DISK_SPACE_FACTOR) / 1_000_000)}MB, ` +
             `only ${Math.round(spaceCheck.availableBytes / 1_000_000)}MB available.`
         );
       }
 
+      assertLocalModelOperation(this);
       await downloadFile(modelConfig.url, modelPath, {
         timeout: 600000,
         signal,
         expectedSize: modelConfig.size,
+        expectedSha256: modelConfig.sha256,
         onProgress: (downloadedBytes, totalBytes) => {
           downloadProcess.percentage =
             totalBytes > 0 ? Math.round((downloadedBytes / totalBytes) * 100) : 0;
@@ -764,8 +1045,11 @@ class WhisperManager {
       const stats = await fsPromises.stat(modelPath);
 
       if (progressCallback) {
+        assertLocalModelOperation(this);
         progressCallback({ type: "complete", model: modelName, percentage: 100 });
       }
+
+      rememberInstalledModel("whisperModels", "", modelName);
 
       return {
         model: modelName,
@@ -783,6 +1067,7 @@ class WhisperManager {
       }
       throw error;
     } finally {
+      unbindPolicy();
       if (this.currentDownloadProcess === downloadProcess) {
         this.currentDownloadProcess = null;
       }
@@ -808,7 +1093,7 @@ class WhisperManager {
       totalBytes: activeDownload ? this.currentDownloadProcess.totalBytes : 0,
     };
 
-    if (fs.existsSync(modelPath)) {
+    if (isModelFileReadable(modelPath)) {
       const stats = await fsPromises.stat(modelPath);
       return {
         model: modelName,
@@ -825,43 +1110,41 @@ class WhisperManager {
   }
 
   async listWhisperModels() {
-    const models = getValidModelNames();
-    const modelInfo = [];
-
-    for (const model of models) {
-      const status = await this.checkModelStatus(model);
-      modelInfo.push(status);
-    }
-
-    return {
-      models: modelInfo,
-      cache_dir: this.getModelsDir(),
-      success: true,
-    };
+    return listSpeechModelInventory(this, getValidModelNames());
   }
 
   async deleteWhisperModel(modelName) {
     const modelPath = this.getModelPath(modelName);
 
     if (fs.existsSync(modelPath)) {
-      const stats = await fsPromises.stat(modelPath);
-      await fsPromises.unlink(modelPath);
-      return {
-        model: modelName,
-        deleted: true,
-        freed_bytes: stats.size,
-        freed_mb: Math.round(stats.size / (1024 * 1024)),
-        success: true,
-      };
+      try {
+        const stats = await fsPromises.stat(modelPath);
+        await fsPromises.unlink(modelPath);
+        forgetInstalledModels("whisperModels", "", modelName);
+        return {
+          model: modelName,
+          deleted: true,
+          freed_bytes: stats.size,
+          freed_mb: Math.round(stats.size / (1024 * 1024)),
+          success: true,
+        };
+      } catch (error) {
+        if (error?.code !== "ENOENT") {
+          return { model: modelName, deleted: false, error: error.message, success: false };
+        }
+      }
     }
 
-    return { model: modelName, deleted: false, error: "Model not found", success: false };
+    // Already absent counts as deleted, so the renderer refreshes its stale list.
+    forgetInstalledModels("whisperModels", "", modelName);
+    return { model: modelName, deleted: false, freed_bytes: 0, freed_mb: 0, success: true };
   }
 
   async deleteAllWhisperModels() {
     const modelsDir = this.getModelsDir();
     let totalFreed = 0;
     let deletedCount = 0;
+    let failed = false;
 
     try {
       if (!fs.existsSync(modelsDir)) {
@@ -877,14 +1160,23 @@ class WhisperManager {
             await fsPromises.unlink(filePath);
             totalFreed += stats.size;
             deletedCount++;
-          } catch {
-            // Continue with other files if one fails
+          } catch (error) {
+            if (error?.code === "ENOENT") continue;
+            failed = true;
+            debugLogger.error(
+              "Failed to delete Whisper model",
+              { file, error: error?.message },
+              "whisper"
+            );
           }
         }
       }
 
+      pruneInstalledModels("whisperModels", (_id, model) =>
+        fs.existsSync(path.join(modelsDir, model.fileName))
+      );
       return {
-        success: true,
+        success: !failed,
         deleted_count: deletedCount,
         freed_bytes: totalFreed,
         freed_mb: Math.round(totalFreed / (1024 * 1024)),
@@ -1050,3 +1342,4 @@ class WhisperManager {
 module.exports = WhisperManager;
 module.exports.shouldRewarmOnWake = shouldRewarmOnWake;
 module.exports.resolveFailedGpuBackends = resolveFailedGpuBackends;
+module.exports.WHISPER_DISK_SPACE_FACTOR = WHISPER_DISK_SPACE_FACTOR;

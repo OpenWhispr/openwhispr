@@ -7,7 +7,7 @@ const cp = require("child_process");
 
 const { buildLinuxWrapperScript } = require("../../scripts/lib/linux-launcher.js");
 
-const isLinux = process.platform === "linux";
+const linuxOnly = { skip: process.platform !== "linux" && "the Linux launcher is a bash script" };
 const BINARY_NAME = "open-whispr";
 
 function setupLauncher() {
@@ -42,6 +42,9 @@ function runLauncher(ctx, { unshareExit = 0, env = {}, args = [] } = {}) {
       PATH: `${ctx.stubBin}:${process.env.PATH}`,
       XDG_SESSION_TYPE: "x11",
       XDG_CONFIG_HOME: path.join(ctx.tmp, "xdg"),
+      // Keeps these cases about the sandbox when they run on a real Hyprland
+      // desktop, where the scale probe would otherwise add a flag of its own.
+      HYPRLAND_INSTANCE_SIGNATURE: "",
       STUB_UNSHARE_EXIT: String(unshareExit),
       ...env,
     },
@@ -54,7 +57,7 @@ function launchedArgs(ctx) {
 
 test(
   "appends --no-sandbox before user args when chrome-sandbox is not setuid root and the userns probe fails",
-  { skip: !isLinux },
+  linuxOnly,
   () => {
     const ctx = setupLauncher();
     const res = runLauncher(ctx, { unshareExit: 1, args: ["--user-arg"] });
@@ -65,7 +68,7 @@ test(
   }
 );
 
-test("keeps the sandbox when user namespaces are available", { skip: !isLinux }, () => {
+test("keeps the sandbox when user namespaces are available", linuxOnly, () => {
   const ctx = setupLauncher();
   const res = runLauncher(ctx, { unshareExit: 0 });
 
@@ -75,7 +78,7 @@ test("keeps the sandbox when user namespaces are available", { skip: !isLinux },
 
 test(
   "keeps the sandbox when chrome-sandbox is setuid root even if the userns probe fails",
-  { skip: !isLinux },
+  linuxOnly,
   () => {
     const ctx = setupLauncher();
     const sandboxPath = path.join(ctx.appDir, "chrome-sandbox");
@@ -90,7 +93,7 @@ test(
   }
 );
 
-test("keeps the sandbox when unshare is unavailable", { skip: !isLinux }, () => {
+test("keeps the sandbox when unshare is unavailable", linuxOnly, () => {
   const ctx = setupLauncher();
   const isolatedBin = path.join(ctx.tmp, "isolated-bin");
   fs.mkdirSync(isolatedBin);
@@ -109,7 +112,7 @@ test("keeps the sandbox when unshare is unavailable", { skip: !isLinux }, () => 
 
 test(
   "orders the XWayland flag, the sandbox fallback, and flags-file entries before user args",
-  { skip: !isLinux },
+  linuxOnly,
   () => {
     const ctx = setupLauncher();
     const xdgDir = path.join(ctx.tmp, "xdg");

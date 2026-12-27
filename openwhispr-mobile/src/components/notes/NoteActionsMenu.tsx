@@ -1,8 +1,9 @@
-import { Alert, ActivityIndicator, Pressable, useColorScheme } from 'react-native';
+import { Alert, ActivityIndicator, Pressable } from 'react-native';
 import { MenuView, type MenuAction } from '@react-native-menu/menu';
 import * as Sentry from '@sentry/react-native';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GlassCapsule } from '@/components/ui/GlassIconButton';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { useNotesStore } from '@/store/useNotesStore';
 import { safeHaptics } from '@/lib/utils';
 import { BRAND } from '@/config/colors';
@@ -21,7 +22,8 @@ interface NoteActionsMenuProps {
   onCopyGeneratedNote?: () => void;
   onViewTranscript?: () => void;
   onShare: () => void;
-  onDelete: () => void;
+  /** Omitted to leave Delete out, e.g. for the note a live meeting records into. */
+  onDelete?: () => void;
 }
 
 const MANAGE_ID = '__manage';
@@ -50,8 +52,8 @@ export function NoteActionsMenu({
   const isPrivate = useNotesStore((s) => s.notes.find((n) => n.id === noteId)?.isPrivate === 1);
   const setNotePrivacy = useNotesStore((s) => s.setNotePrivacy);
 
-  const scheme = useColorScheme();
-  const iconColor = scheme === 'dark' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.85)';
+  const { palette, isDark } = useThemePalette();
+  const iconColor = isDark ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.85)';
 
   const disabled = isRecording || processing;
 
@@ -113,15 +115,19 @@ export function NoteActionsMenu({
       image: isPrivate ? 'icloud' : 'icloud.slash',
       imageColor: iconColor,
     },
-    {
-      id: DELETE_ID,
-      title: 'Delete',
-      image: 'trash',
-      // Hex literal — @react-native-menu/menu's processColor can't serialize
-      // PlatformColor/iosColor; passing one collapses to imageColor=0 (transparent).
-      imageColor: '#FF3B30',
-      attributes: { destructive: true },
-    },
+    ...(onDelete
+      ? [
+          {
+            id: DELETE_ID,
+            title: 'Delete',
+            image: 'trash',
+            // Hex literal — @react-native-menu/menu's processColor can't serialize
+            // PlatformColor; pass the resolved desktop red token string instead.
+            imageColor: palette.redSolid,
+            attributes: { destructive: true },
+          },
+        ]
+      : []),
   ];
 
   const handlePress = ({ nativeEvent }: { nativeEvent: { event: string } }) => {
@@ -160,7 +166,7 @@ export function NoteActionsMenu({
       return;
     }
     if (id === DELETE_ID) {
-      onDelete();
+      onDelete?.();
       return;
     }
 

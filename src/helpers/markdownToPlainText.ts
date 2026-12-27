@@ -12,6 +12,8 @@
 // break is removed without matching across paragraphs, tables or code.
 // Setext (underlined) headings remain out of scope.
 
+import { MENTION_HREF_PREFIX } from "../utils/mentionMarkdown.ts";
+
 const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
 const HORIZONTAL_RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
@@ -71,11 +73,13 @@ function stripLinks(text: string, preserve: (content: string) => string): string
     const destination = text.slice(destinationStart, destinationEnd).replace(/\\([\\()])/g, "$1");
     const label = match[2];
     result += text.slice(previousEnd, match.index);
-    result += match[1]
-      ? label
-      : label === destination
-        ? preserve(destination)
-        : `${label} (${preserve(destination)})`;
+    // A mention's destination is an internal id; its `@Name` label is the text.
+    result +=
+      match[1] || destination.startsWith(MENTION_HREF_PREFIX)
+        ? label
+        : label === destination
+          ? preserve(destination)
+          : `${label} (${preserve(destination)})`;
     previousEnd = destinationEnd + closing[0].length;
   }
   return result + text.slice(previousEnd);
@@ -92,6 +96,13 @@ function hasOpenEmphasis(text: string, marker: string): boolean {
   }
   return count % 2 === 1;
 }
+
+const unescapePathDollars = (resource: string): string =>
+  resource.includes("/") && !/^(?:https?|ftp):\/\//i.test(resource)
+    ? resource.replace(/(\\+)\$/g, (_match, slashes: string) => {
+        return "\\".repeat(Math.floor(slashes.length / 2)) + "$";
+      })
+    : resource;
 
 function stripInline(text: string): string {
   // Code, URL destinations and file paths are data, even when they contain
@@ -117,30 +128,35 @@ function stripInline(text: string): string {
     .replace(
       /(["'])((?:[a-z]:\\|\\\\[^\s\\]+\\|[a-z0-9_.-]+\\|~\/|\.{1,2}\/|\/|[a-z0-9_.-]+\/)[^\r\n]*?)\1/gi,
       (match, quote: string, path: string): string =>
-        path.includes("/") || hasWindowsPathStructure(path) ? quote + preserve(path) + quote : match
+        path.includes("/") || hasWindowsPathStructure(path)
+          ? quote + preserve(unescapePathDollars(path)) + quote
+          : match
     )
     .replace(LITERAL_RESOURCE, (resource: string, offset: number, source: string): string => {
       if (!resource.includes("/") && !hasWindowsPathStructure(resource)) return resource;
+      const normalized = unescapePathDollars(resource);
       // Earlier resources cannot open emphasis; only the surrounding prose can.
       resourceContext += source.slice(resourceEnd, offset);
       resourceEnd = offset + resource.length;
       // A marked-up word after whitespace belongs to prose, not an unquoted
       // directory. Quoted paths were already protected, including such names.
-      const proseStart = resource.search(/\s+(?=(?:__\S.*?__|_\S.*?_|~~\S.*?~~)(?:\s|$))/);
+      const proseStart = normalized.search(/\s+(?=(?:__\S.*?__|_\S.*?_|~~\S.*?~~)(?:\s|$))/);
       if (proseStart !== -1) {
-        const prose = resource.slice(proseStart);
+        const prose = normalized.slice(proseStart);
         resourceContext += prose;
-        return preserve(resource.slice(0, proseStart)) + prose;
+        return preserve(normalized.slice(0, proseStart)) + prose;
       }
-      const closing = resource.match(/(\*{1,3}|_{1,3}|~~)([.,!?;:)\]]*)$/);
+      const closing = normalized.match(/(\*{1,3}|_{1,3}|~~)([.,!?;:)\]]*)$/);
       if (closing && hasOpenEmphasis(resourceContext, closing[1])) {
         resourceContext += closing[0];
-        return preserve(resource.slice(0, -closing[0].length)) + closing[0];
+        return preserve(normalized.slice(0, -closing[0].length)) + closing[0];
       }
-      return preserve(resource);
+      return preserve(normalized);
     })
     // Escaped punctuation is literal, including at a would-be closing marker.
-    .replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, (_match, literal: string): string => preserve(literal))
+    .replace(/\\([\\`*_{}[\]()#+\-.!|>~$])/g, (_match, literal: string): string =>
+      preserve(literal)
+    )
     // `**` may sit intraword (intraword bold is legitimate); `__` requires a
     // non-word close that is also not `(`, so dunder identifiers such as
     // `__init__` (immediately followed by a call's `(`) are never mistaken

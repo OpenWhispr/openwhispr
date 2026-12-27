@@ -1,4 +1,6 @@
+const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -131,15 +133,18 @@ test.before(async () => {
 
   const IPCHandlers = require(modulePath);
   IPCHandlers.prototype.setupHandlers.call(
-    new Proxy(target, {
-      get: (value, property) => (property in value ? value[property] : anything()),
-    })
+    withDevicePolicy(
+      new Proxy(target, {
+        get: (value, property) => (property in value ? value[property] : anything()),
+      })
+    )
   );
 });
 
 test.after(async () => {
   for (const client of server.clients) client.terminate();
   await new Promise((resolve) => server.close(resolve));
+  disposeIpcServices(target);
   Module._load = originalLoad;
   fs.rmSync(userDataDirectory, { recursive: true, force: true });
 });

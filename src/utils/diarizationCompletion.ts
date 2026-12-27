@@ -1,5 +1,9 @@
 import type { TranscriptSegment } from "../stores/meetingRecordingStore";
-import { mergeTranscriptSegments } from "./transcriptSpeakerState";
+import {
+  mergeTranscriptSegments,
+  type IncomingDiarizedSegment,
+  type SplitLiveSpeakers,
+} from "./transcriptSpeakerState";
 
 // Routing rules for meeting-diarization-complete events (issue #1495): a result
 // must be persisted to the note that owns the recording session, never to
@@ -89,26 +93,53 @@ export function withoutRemovedSegments<
 }
 
 // Merges main's result into this session's rows only: the first `seedLength`
-// rows are a resumed note's earlier sessions and stay as saved. `removedCount`
-// is how many of this session's rows were dropped.
+// rows are a resumed note's earlier sessions and stay as saved, and so do the
+// rows from `sessionEnd` on, which a later recording added. `removedCount` is
+// the net number of rows dropped, including replacement of stop-only text;
+// negative when lines split by speaker added more rows than were dropped.
 export function mergeSessionDiarization(params: {
   existing: TranscriptSegment[];
   seedLength: number;
-  segments: Array<Omit<TranscriptSegment, "id"> & { id?: string }>;
+  sessionEnd?: number;
+  fallbackTranscript?: string;
+  segments: Array<Omit<IncomingDiarizedSegment, "id"> & { id?: string }>;
   removedSegments?: RemovedTranscriptSegment[];
+  splitLiveSpeakers?: SplitLiveSpeakers;
+  reconciledLiveSpeakerIds?: Record<string, string>;
 }): { segments: TranscriptSegment[]; removedCount: number } {
-  const { existing, seedLength, segments, removedSegments } = params;
+  const { existing, seedLength, fallbackTranscript, segments, removedSegments, splitLiveSpeakers } =
+    params;
   const seededCount = Math.min(seedLength, existing.length);
-  const sessionRows = existing.slice(seededCount);
+  const sessionEnd = Math.max(
+    seededCount,
+    Math.min(params.sessionEnd ?? Infinity, existing.length)
+  );
+  const sessionRows = existing.slice(seededCount, sessionEnd);
+  const laterRows = existing.slice(sessionEnd);
+  const incoming = segments.map((segment, index) => ({
+    ...segment,
+    id: segment.id || `diarized-${index}`,
+  }));
+  if (fallbackTranscript && sessionRows[0]?.text === fallbackTranscript) {
+    return {
+      segments: [
+        ...existing.slice(0, seededCount),
+        ...mergeTranscriptSegments([], incoming),
+        ...sessionRows.slice(1),
+        ...laterRows,
+      ],
+      removedCount: 1 - incoming.length,
+    };
+  }
   const keptRows = withoutRemovedSegments(sessionRows, removedSegments);
+  const mergedRows = mergeTranscriptSegments(
+    keptRows,
+    incoming,
+    splitLiveSpeakers,
+    params.reconciledLiveSpeakerIds
+  );
   return {
-    segments: [
-      ...existing.slice(0, seededCount),
-      ...mergeTranscriptSegments(
-        keptRows,
-        segments.map((segment, index) => ({ ...segment, id: segment.id || `diarized-${index}` }))
-      ),
-    ],
-    removedCount: sessionRows.length - keptRows.length,
+    segments: [...existing.slice(0, seededCount), ...mergedRows, ...laterRows],
+    removedCount: sessionRows.length - mergedRows.length,
   };
 }

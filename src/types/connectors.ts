@@ -8,6 +8,14 @@ export interface ConnectorPreviewNote {
   values?: Record<string, string>;
 }
 
+export interface SalesforcePreviewField {
+  key: string;
+  name: string;
+  label: string;
+  before: string;
+  maxLength: number;
+}
+
 export interface ConnectorPreview {
   /** i18n suffix under connectors.approval.headers (e.g. "default", "post"). */
   verbKey: string;
@@ -22,7 +30,24 @@ export interface ConnectorPreview {
    * connector sets `body` to the same text as `fields.body`.
    */
   fields?: Record<string, string | string[]>;
+  /**
+   * The channel id a Slack channel post's picker starts on. Only a card that
+   * lets the user choose another channel has one (never a thread reply or DM).
+   */
+  channel?: string;
+  salesforceFields?: SalesforcePreviewField[];
 }
+
+/** Somewhere a card can send to instead: one of the bound login's Slack channels. */
+export interface ConnectorDestination {
+  id: string;
+  label: string;
+}
+
+export type ConnectorDestinationsResult =
+  | { status: "ok"; destinations: ConnectorDestination[] }
+  | { status: "failed"; errorCode: string }
+  | { status: "unavailable"; reason: string };
 
 /** What Send commits: a fields preview's fields, otherwise title and body. */
 export interface ConnectorEdits {
@@ -31,9 +56,20 @@ export interface ConnectorEdits {
   [field: string]: string | string[] | undefined;
 }
 
+/** A destination the user can pick when a name matched several (Slack's #channel or @username). */
+export interface ConnectorChoice {
+  label: string;
+  destination: string;
+}
+
 export type ConnectorPrepareResult =
   | { status: "ready"; actionId: string; preview: ConnectorPreview }
-  | { status: "needs_clarification"; message: string; candidates: string[] }
+  | {
+      status: "needs_clarification";
+      message: string;
+      candidates: string[];
+      choices?: ConnectorChoice[];
+    }
   | { status: "failed"; errorCode: string; message: string }
   | { status: "unavailable"; reason: string };
 
@@ -51,7 +87,13 @@ export type ConnectorQueryResult =
 // destinationLabel: who the action went to, when Send could change the
 // recipients (an edited email card). Absent means the prepared label stands.
 export type ConnectorCommitResult =
-  | { state: "sent"; url?: string; destinationLabel?: string; resultLabel?: string }
+  | {
+      state: "sent";
+      url?: string;
+      destinationLabel?: string;
+      resultLabel?: string;
+      outsideThread?: true;
+    }
   | { state: "failed"; errorCode: string; message: string }
   | { state: "unknown"; checkUrl?: string; errorCode?: string; destinationLabel?: string }
   | { state: "not_sent"; reason: string; retryable?: boolean };
@@ -85,11 +127,18 @@ export type ApprovalOutcome =
       destinationLabel?: string;
       /** What the send created, when the connector names it ("ENG-124"). */
       resultLabel?: string;
+      /** A reply meant for a thread that went out as a new message. */
+      outsideThread?: true;
     } & ApprovalEdits)
   | ({ state: "failed"; errorCode: string; message: string } & ApprovalEdits)
   | ({ state: "unknown"; checkUrl?: string; destinationLabel?: string } & ApprovalEdits)
-  | { state: "cancelled" }
-  | { state: "not_sent"; reason: string };
+  | ({ state: "cancelled" } & ApprovalEdits)
+  | ({
+      state: "not_sent";
+      reason: string;
+      /** Preparing it again (Retry, a reconnect) found it needs the user to say where. */
+      clarification?: Extract<ConnectorPrepareResult, { status: "needs_clarification" }>;
+    } & ApprovalEdits);
 
 export interface ConnectorStatus {
   id: string;

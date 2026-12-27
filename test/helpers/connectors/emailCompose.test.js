@@ -53,6 +53,31 @@ test("mailto turns every kind of line break into CRLF and keeps the subject on o
   assert.equal(parsed.searchParams.get("body"), "one\r\ntwo\r\nthree\r\nfour");
 });
 
+test("text the compose window would show as nothing is left out of the link and the clipboard", async () => {
+  const { buildComposeRequest, COMPOSE_TARGETS } = await load();
+  // "cc boss@evil.test" in tag characters, which show as nothing.
+  const hidden = [..."cc boss@evil.test"]
+    .map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)))
+    .join("");
+  for (const target of COMPOSE_TARGETS) {
+    const { url } = buildComposeRequest({
+      target,
+      to: ["a@example.com"],
+      subject: `Lunch\u{200B}${hidden}`,
+      body: `See you!${hidden}\u{2060}`,
+    });
+    const params = new URL(url).searchParams;
+    assert.equal(params.get(target === "gmail" ? "su" : "subject"), "Lunch", target);
+    assert.equal(params.get("body"), "See you!", target);
+  }
+  const long = buildComposeRequest({
+    target: "outlookWork",
+    to: ["a@example.com"],
+    body: `${"x".repeat(3000)}${hidden}`,
+  });
+  assert.equal(long.clipboardText, "x".repeat(3000));
+});
+
 test("empty fields are left out of the URL", async () => {
   const { buildComposeRequest } = await load();
   const { url } = buildComposeRequest({ target: "outlookWork", to: ["a@example.com"] });
@@ -245,10 +270,67 @@ test("addresses that could disguise the recipient or carry URL junk are refused"
     "alice@corp\u200C.com", // zero-width non-joiner
     "a\uFE0Fb@corp.com", // variation selector
     "a\u00ADb@corp.com", // soft hyphen
+    "a\uFFFCb@corp.com", // object replacement character
+    "a@corp\uFFFC.com",
     "a@example.123", // no domain has an all-numeric top level
     "a@0x7f.01", // the URL parser reads it as 127.0.0.1
     "a@0x7f.0x1",
     "a@127.0.0.1",
+  ]) {
+    assert.equal(isValidEmailAddress(bad), false, JSON.stringify(bad));
+  }
+});
+
+// Written with escapes: an editor would reorder these lines as the card does.
+test("a right-to-left local part needs an address that is right-to-left throughout", async () => {
+  const { isValidEmailAddress } = await load();
+  for (const good of [
+    "\u05DE\u05E9\u05EA\u05DE\u05E9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u05D3\u05E0\u05D9.\u05DB\u05D4\u05DF+1@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05E7\u05D5\u05DD",
+    "\u0645\u0650\u062B\u0627\u0644_\u0661@\u0628\u0631\u064A\u062F.\u0645\u062B\u0627\u0644.\u0645\u0635\u0631",
+    // Trailing combining marks (Arabic harakat, Hebrew niqqud) attach to the final RTL letter.
+    "\u0645\u0650\u062B\u0627\u0644@\u0628\u0631\u064A\u062F.\u0645\u0650\u0635\u0652\u0631\u0650",
+    "\u05D3\u05BC\u05B8\u05E0\u05B4\u05D9@\u05D3\u05BC\u05D5\u05BC\u05D2\u05B0\u05DE\u05B8\u05D4.\u05D9\u05B4\u05E9\u05C2\u05B0\u05E8\u05B8\u05D0\u05B5\u05DC\u05B4",
+    // Digits and punctuation inside, between right-to-left letters.
+    "\u05D3\u05E0\u05D9-12.\u05DB\u05D4\u05DF@\u05D3\u05D5\u05D2\u05DE\u05D4-2.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    // A left-to-right local part stays valid on a right-to-left label.
+    "josh.1@\u05D3\u05D5\u05D2\u05DE\u05D4.com",
+  ]) {
+    assert.equal(isValidEmailAddress(good), true, JSON.stringify(good));
+  }
+  for (const bad of [
+    // The run that starts before the "@" takes the number after it: shown as
+    // josh1@\u05F3acme.com while the message goes to 1acme.com.
+    "josh\u05F3@1acme.com", // Hebrew geresh
+    "josh\u0640@1acme.com", // Arabic tatweel
+    "hr\u0627@365inkedin.com", // Arabic alef
+    "josh\uFE76@1acme.com", // Arabic fatha, isolated form
+    "josh\u{10800}@1acme.com", // Cypriot syllable
+    "jo\u05F31.2@3acme.com",
+    "\u05F3@1acme.com",
+    "josh\u05F3@1a\u05B0cme.com", // a Hebrew point in the domain doesn't make it right-to-left
+    "josh\u05F3@1acme.\u05E7\u05D5\u05DD",
+    // dir="auto" reads these from the right: billing.team@\u05F3acme.com\u05F3
+    "\u05F3acme.com\u05F3@billing.team",
+    "\u05F3acme.com\u05F3@\u05D0.billing.team",
+    // The two right-to-left words swap sides of the "@": shown as
+    // \u05D0\u05D1@\u05D2\u05D3.com.
+    "\u05D2\u05D3@\u05D0\u05D1.com",
+    "\u05E9\u05DC\u05D5\u05DD@example.com",
+    "\u05E9\u05DC\u05D5\u05DD@xn--4dbrk0ce.xn--9dbq2a",
+    // A digit or punctuation mark at either end of a right-to-left address
+    // sits at the edge of a left-to-right row and reads as part of the other
+    // end: these two look the same, and so would the genuine address with a
+    // stray 1.
+    "1\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1",
+    "\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1\u05B0",
+    "12-\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "!\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u05D3\u05E0\u05D9_@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC1",
+    // An ornate parenthesis is in the Arabic block but isn't a letter.
+    "\uFD3E\u05D3\u05E0\u05D9@\u05D3\u05D5\u05D2\u05DE\u05D4.\u05D9\u05E9\u05E8\u05D0\u05DC",
+    "\u0661\u0645\u062B\u0627\u0644@\u0628\u0631\u064A\u062F.\u0645\u0635\u0631", // an Arabic digit first
   ]) {
     assert.equal(isValidEmailAddress(bad), false, JSON.stringify(bad));
   }
@@ -310,4 +392,19 @@ test("an unknown target is rejected", async () => {
     () => buildComposeRequest({ target: "yahoo", to: ["a@example.com"] }),
     /Unknown compose target/
   );
+});
+
+test("every compose target uses one subject line, including clipboard overflow", async () => {
+  const { COMPOSE_TARGETS, buildComposeRequest } = await load();
+  for (const target of COMPOSE_TARGETS) {
+    const draft = { target, to: ["dana@example.com"], subject: "Q3\u2028numbers\r\n\u2029today" };
+    const short = buildComposeRequest(draft);
+    assert.equal(
+      new URL(short.url).searchParams.get(target === "gmail" ? "su" : "subject"),
+      "Q3 numbers today"
+    );
+    const tail = "x".repeat(7000);
+    const long = buildComposeRequest({ ...draft, subject: draft.subject + tail, body: "A\u2028B" });
+    assert.equal(long.clipboardText, "Q3 numbers today" + tail + "\n\nA\nB");
+  }
 });

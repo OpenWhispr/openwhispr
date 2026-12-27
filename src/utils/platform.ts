@@ -14,7 +14,7 @@ export function getPlatform(): Platform {
   }
 
   // Fallback to user agent detection
-  if (typeof navigator !== "undefined") {
+  if (typeof navigator !== "undefined" && typeof navigator.userAgent === "string") {
     const ua = navigator.userAgent.toLowerCase();
     if (ua.includes("mac")) return "darwin";
     if (ua.includes("win")) return "win32";
@@ -35,4 +35,11 @@ export function getCachedPlatform(): Platform {
     cachedPlatform = getPlatform();
   }
   return cachedPlatform;
+}
+
+/** The label for revealing a file or folder in the system's file manager. */
+export function showInFolderLabelKey(platform: Platform): string {
+  if (platform === "win32") return "controlPanel.history.showInFolderWindows";
+  if (platform === "linux") return "controlPanel.history.showInFolderLinux";
+  return "controlPanel.history.showInFolder";
 }

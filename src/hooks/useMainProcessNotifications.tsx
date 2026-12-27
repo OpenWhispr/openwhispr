@@ -1,11 +1,11 @@
 import { useEffect } from "react";
 import type { TFunction } from "i18next";
-import { ToastActionButton } from "../components/ui/Toast";
 import type { ToastContextType } from "../components/ui/useToast";
 
 /**
- * Surfaces main-process notifications (hotkey fallback/failure, GPU fallback,
- * learned dictionary corrections) as toasts in the dictation window.
+ * Surfaces main-process notifications (hotkey fallback/failure, a blocked
+ * Windows key listener, GPU fallback, learned dictionary corrections) as toasts
+ * in the dictation window.
  */
 export function useMainProcessNotifications({
   toast,
@@ -30,13 +30,44 @@ export function useMainProcessNotifications({
 
     // Main's translated reason names the hotkey, which matters when several slots
     // restore at startup.
-    const unsubscribeFailed = window.electronAPI?.onHotkeyRegistrationFailed?.((data) => {
+    const showHotkeyFailure = (data: { error: string }) => {
       toast({
         title: t("app.toasts.hotkeyUnavailable.title"),
         description: data?.error || t("app.toasts.hotkeyUnavailable.description"),
         duration: 10000,
       });
+    };
+    const unsubscribeFailed = window.electronAPI?.onHotkeyRegistrationFailed?.(showHotkeyFailure);
+    // evdev can reject several restored shortcuts before this window mounts.
+    const takeLinuxRefusals = async () => {
+      const refusals = await window.electronAPI?.takeLinuxHotkeyRefusals?.();
+      refusals?.forEach(showHotkeyFailure);
+    };
+    const unsubscribeLinuxRefusals = window.electronAPI?.onLinuxHotkeyUnrecognized?.(() => {
+      void takeLinuxRefusals();
     });
+    void takeLinuxRefusals();
+
+    // Recorded when the helper was blocked and dictation switched to a Tap
+    // shortcut, often before this window listens, so it is taken from main on
+    // mount and on the push. Taking it clears it, so it shows once even if this
+    // effect was cleaned up meanwhile (StrictMode remounts). Without a shortcut,
+    // the hotkey failure toast above already explains it.
+    const takeListenerBlockedNotice = async () => {
+      const notice = await window.electronAPI?.getPendingWindowsListenerBlocked?.();
+      if (!notice?.hotkey) return;
+      toast({
+        title: t("app.toasts.keyListenerBlocked.title"),
+        description: notice.message,
+        duration: 12000,
+      });
+    };
+    void takeListenerBlockedNotice();
+    const unsubscribeListenerBlocked = window.electronAPI?.onWindowsPushToTalkUnavailable?.(
+      (data) => {
+        if (data.reason === "startup_failed") void takeListenerBlockedNotice();
+      }
+    );
 
     const showGpuFallbackToast = () => {
       let toastId: string;
@@ -44,20 +75,21 @@ export function useMainProcessNotifications({
         title: t("app.toasts.gpuFallback.title"),
         description: t("app.toasts.gpuFallback.description"),
         duration: 10000,
-        action: (
-          <ToastActionButton
-            onClick={async () => {
+        actions: [
+          {
+            label: t("app.toasts.gpuFallback.retry"),
+            icon: "retry",
+            dismissOnClick: false,
+            onClick: async () => {
               try {
                 const result = await window.electronAPI?.whisperGpuRetry?.();
                 if (result?.success) dismiss(toastId);
               } catch {
                 // silently fail — toast stays up for another attempt
               }
-            }}
-          >
-            {t("app.toasts.gpuFallback.retry")}
-          </ToastActionButton>
-        ),
+            },
+          },
+        ],
       });
     };
     const unsubscribeCudaFallback =
@@ -73,27 +105,20 @@ export function useMainProcessNotifications({
           title: t("app.toasts.addedToDict", { words: wordList }),
           variant: "success",
           duration: 6000,
-          action: (
-            <button
-              onClick={async () => {
+          actions: [
+            {
+              label: t("app.toasts.undo"),
+              dismissOnClick: false,
+              onClick: async () => {
                 try {
                   const result = await window.electronAPI?.undoLearnedCorrections?.(words);
-                  if (result?.success) {
-                    dismiss(toastId);
-                  }
+                  if (result?.success) dismiss(toastId);
                 } catch {
                   // silently fail — word stays in dictionary
                 }
-              }}
-              className="text-[10px] font-medium px-2.5 py-1 rounded-sm whitespace-nowrap
-                text-emerald-100/90 hover:text-white
-                bg-emerald-500/15 hover:bg-emerald-500/25
-                border border-emerald-400/20 hover:border-emerald-400/35
-                transition-all duration-150"
-            >
-              {t("app.toasts.undo")}
-            </button>
-          ),
+              },
+            },
+          ],
         });
       }
     });
@@ -101,6 +126,8 @@ export function useMainProcessNotifications({
     return () => {
       unsubscribeFallback?.();
       unsubscribeFailed?.();
+      unsubscribeLinuxRefusals?.();
+      unsubscribeListenerBlocked?.();
       unsubscribeCudaFallback?.();
       unsubscribeGpuFallback?.();
       unsubscribeCorrections?.();

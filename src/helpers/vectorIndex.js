@@ -76,12 +76,12 @@ class VectorIndex {
     if (!this.client) return [];
     try {
       const vector = await localEmbeddings.embedText(queryText);
-      const results = await this.client.search(this.collectionName, {
-        vector: Array.from(vector),
+      const { points } = await this.client.query(this.collectionName, {
+        query: Array.from(vector),
         limit,
         ...(filter ? { filter } : {}),
       });
-      return results.map((r) => ({ noteId: r.id, score: r.score }));
+      return points.map((r) => ({ noteId: r.id, score: r.score }));
     } catch (err) {
       debugLogger.debug("Vector search failed", { error: err.message });
       return [];
@@ -142,17 +142,21 @@ class VectorIndex {
     }
   }
 
-  async searchConversations(queryText, limit = 10) {
+  async searchConversations(queryText, limit = 10, conversationIds = null) {
     if (!this.client) return [];
     try {
       const vector = await localEmbeddings.embedText(queryText);
-      const results = await this.client.search(this.conversationChunksCollection, {
-        vector: Array.from(vector),
+      const { points } = await this.client.query(this.conversationChunksCollection, {
+        query: Array.from(vector),
+        with_payload: ["conversation_id"],
         limit: limit * 3,
+        ...(conversationIds
+          ? { filter: { must: [{ key: "conversation_id", match: { any: conversationIds } }] } }
+          : {}),
       });
 
       const bestByConversation = new Map();
-      for (const r of results) {
+      for (const r of points) {
         if (r.score < 0.3) continue;
         const convId = r.payload.conversation_id;
         if (!bestByConversation.has(convId) || r.score > bestByConversation.get(convId)) {

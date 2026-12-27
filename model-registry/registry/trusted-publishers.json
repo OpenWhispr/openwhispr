@@ -1,0 +1,17 @@
+{
+  "huggingFace": [
+    "LiquidAI",
+    "OpenWhispr",
+    "Qwen",
+    "bartowski",
+    "ggerganov",
+    "gizmolabs",
+    "ggml-org",
+    "google",
+    "mistralai",
+    "mradermacher",
+    "oruk",
+    "unsloth",
+    "whisperian"
+  ]
+}

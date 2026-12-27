@@ -4,6 +4,20 @@ const { WHISPER_CPP_TAG, WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("./whisperCp
 // Pinned so untested future binaries never auto-ship; bump together with the digests below
 // sha256 per release tag; tags without an entry fall back to the API-reported digest
 const EXPECTED_DIGESTS = {
+  // Windows binary Authenticode-signed via Azure Artifact Signing
+  "0.0.12": {
+    "whisper-server-win32-x64-vulkan.zip":
+      "ebec57131d71fa15049231acd9b8b71c8781429c441f4bff119e22698f2a16d1",
+    "whisper-server-linux-x64-vulkan.zip":
+      "998b5a5e84b97cfeeb1f393d7238e516cd55478223ff7f23519354592074c612",
+  },
+  // Same source as 0.0.10, rebuilt alongside the bundled Linux CUDA runtime
+  "0.0.11": {
+    "whisper-server-win32-x64-vulkan.zip":
+      "24790f91e3ffb161f4c2c9d1f3f6e9d138a23898808d13741b6cdd8921258029",
+    "whisper-server-linux-x64-vulkan.zip":
+      "aa14ad4196ceedbc958366ea5957b1f0497c9999eeef78a4159baa04236af497",
+  },
   // Adds app-local MSVC runtime DLLs to the Windows archive
   "0.0.10": {
     "whisper-server-win32-x64-vulkan.zip":
@@ -26,6 +40,13 @@ const EXPECTED_DIGESTS = {
   },
 };
 
+const EXPECTED_SIZES = {
+  "0.0.12": {
+    "whisper-server-win32-x64-vulkan.zip": 23_668_556,
+    "whisper-server-linux-x64-vulkan.zip": 24_013_076,
+  },
+};
+
 const BIN_SUBDIR = "whisper-vulkan";
 
 // Linux is statically linked; Windows still needs the app-local MSVC runtime
@@ -36,6 +57,7 @@ class WhisperVulkanManager extends GpuBinaryManager {
       dirName: BIN_SUBDIR,
       releaseUrl: `https://api.github.com/repos/OpenWhispr/whisper.cpp/releases/tags/${WHISPER_CPP_TAG}`,
       expectedDigests: EXPECTED_DIGESTS[WHISPER_CPP_TAG],
+      expectedSizes: EXPECTED_SIZES[WHISPER_CPP_TAG],
       assets: {
         "win32-x64": {
           assetName: "whisper-server-win32-x64-vulkan.zip",

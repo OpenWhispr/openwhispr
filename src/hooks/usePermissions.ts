@@ -4,11 +4,14 @@ import { useTranslation } from "react-i18next";
 import type { PasteToolsResult } from "../types/electron";
 import { useLocalStorage } from "./useLocalStorage";
 import logger from "../utils/logger";
+import { usesAppControlPicker } from "../utils/macAppControl";
+import { clearAccessibilitySkipped } from "../utils/permissions";
 
 export interface UsePermissionsReturn {
   // State
   micPermissionGranted: boolean;
   accessibilityPermissionGranted: boolean;
+  accessibilityChecked: boolean;
   micPermissionError: string | null;
   pasteToolsInfo: PasteToolsResult | null;
   isCheckingPasteTools: boolean;
@@ -18,6 +21,7 @@ export interface UsePermissionsReturn {
   requestAccessibilityPermission: () => Promise<void>;
   checkPasteToolsAvailability: () => Promise<PasteToolsResult | null>;
   openMicPrivacySettings: () => Promise<void>;
+  openAccessibilitySettings: () => Promise<void>;
   openSoundInputSettings: () => Promise<void>;
   setMicPermissionGranted: (granted: boolean) => void;
   setAccessibilityPermissionGranted: (granted: boolean) => void;
@@ -116,34 +120,87 @@ export const usePermissions = (
     false
   );
   const [micPermissionError, setMicPermissionError] = useState<string | null>(null);
-  const [accessibilityPermissionGranted, setAccessibilityPermissionGranted] = useLocalStorage(
+  const [accessibilityPermissionGranted, setStoredAccessibilityPermissionGranted] = useLocalStorage(
     "accessibilityPermissionGranted",
     false
+  );
+  const setAccessibilityPermissionGranted = useCallback(
+    (granted: boolean) => {
+      setStoredAccessibilityPermissionGranted(granted);
+      if (granted && getPlatform() === "darwin") {
+        clearAccessibilitySkipped();
+      }
+    },
+    [setStoredAccessibilityPermissionGranted]
+  );
+  const [accessibilityChecked, setAccessibilityChecked] = useState(
+    () => getPlatform() !== "darwin"
   );
   const [pasteToolsInfo, setPasteToolsInfo] = useState<PasteToolsResult | null>(null);
   const [isCheckingPasteTools, setIsCheckingPasteTools] = useState(false);
   const [accessibilityTroubleshooting, setAccessibilityTroubleshooting] = useState(false);
   const accessibilityPollCount = useRef(0);
+  const owner = useRef(0);
+  const pasteRequest = useRef(0);
+  const micRequest = useRef(0);
+  const accessibilityRequest = useRef(0);
+
+  useEffect(
+    () => () => {
+      ++owner.current;
+      ++pasteRequest.current;
+      ++micRequest.current;
+      ++accessibilityRequest.current;
+    },
+    []
+  );
+
+  const checkAccessibility = useCallback(
+    async (poll = false) => {
+      const request = ++accessibilityRequest.current;
+      try {
+        const granted = await window.electronAPI?.checkAccessibilityPermission?.(true);
+        if (request !== accessibilityRequest.current || granted === undefined) return;
+        setAccessibilityPermissionGranted(granted);
+        setAccessibilityChecked(true);
+        if (granted) {
+          setAccessibilityTroubleshooting(false);
+          accessibilityPollCount.current = 0;
+        } else if (poll && ++accessibilityPollCount.current >= 5) {
+          setAccessibilityTroubleshooting(true);
+        }
+      } catch {}
+    },
+    [setAccessibilityPermissionGranted]
+  );
 
   const openSystemSettings = useCallback(
     async (
       settingType: "microphone" | "sound" | "accessibility",
       apiMethod: () => Promise<{ success: boolean; error?: string } | undefined> | undefined
     ) => {
+      const appControl = settingType === "accessibility" && usesAppControlPicker();
       const titles = {
         microphone: t("hooks.permissions.settingsTitles.microphone"),
         sound: t("hooks.permissions.settingsTitles.sound"),
-        accessibility: t("hooks.permissions.settingsTitles.accessibility"),
+        accessibility: appControl
+          ? t("hooks.audioRecording.errorActions.soundSettingsFailed")
+          : t("hooks.permissions.settingsTitles.accessibility"),
       };
       const unableToOpenDescriptions = {
         microphone: t("hooks.permissions.settingsErrors.unableToOpenMicrophone"),
         sound: t("hooks.permissions.settingsErrors.unableToOpenSound"),
-        accessibility: t("hooks.permissions.settingsErrors.unableToOpenAccessibility"),
+        accessibility: appControl
+          ? t("settingsPage.permissions.appControlReview")
+          : t("hooks.permissions.settingsErrors.unableToOpenAccessibility"),
       };
       try {
         const result = await apiMethod?.();
-        if (result && !result.success && result.error) {
-          showAlertDialog?.({ title: titles[settingType], description: result.error });
+        if (result && !result.success && (appControl || result.error)) {
+          showAlertDialog?.({
+            title: titles[settingType],
+            description: appControl ? unableToOpenDescriptions.accessibility : result.error,
+          });
         }
       } catch (error) {
         logger.error(`Failed to open ${settingType} settings:`, error);
@@ -154,6 +211,11 @@ export const usePermissions = (
       }
     },
     [showAlertDialog, t]
+  );
+
+  const openAccessibilitySettings = useCallback(
+    () => openSystemSettings("accessibility", window.electronAPI?.openAccessibilitySettings),
+    [openSystemSettings]
   );
 
   const openMicPrivacySettings = useCallback(
@@ -167,6 +229,7 @@ export const usePermissions = (
   );
 
   const requestMicPermission = useCallback(async () => {
+    const request = ++micRequest.current;
     if (!navigator?.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
       const message = t("hooks.permissions.micUnavailable");
       setMicPermissionError(message);
@@ -193,11 +256,14 @@ export const usePermissions = (
         }
       }
 
+      if (request !== micRequest.current) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stopTracks(stream);
+      if (request !== micRequest.current) return;
       setMicPermissionGranted(true);
       setMicPermissionError(null);
     } catch (err) {
+      if (request !== micRequest.current) return;
       logger.error("Microphone permission denied:", err);
       const message = describeMicError(err, t);
       setMicPermissionError(message);
@@ -213,10 +279,12 @@ export const usePermissions = (
   }, [showAlertDialog, t, setMicPermissionGranted]);
 
   const checkPasteToolsAvailability = useCallback(async (): Promise<PasteToolsResult | null> => {
+    const request = ++pasteRequest.current;
     setIsCheckingPasteTools(true);
     try {
       if (window.electronAPI?.checkPasteTools) {
         const result = await window.electronAPI.checkPasteTools();
+        if (request !== pasteRequest.current) return null;
         setPasteToolsInfo(result);
 
         // On Windows and Linux with tools available, auto-grant accessibility
@@ -232,24 +300,28 @@ export const usePermissions = (
       logger.error("Failed to check paste tools:", error);
       return null;
     } finally {
-      setIsCheckingPasteTools(false);
+      if (request === pasteRequest.current) setIsCheckingPasteTools(false);
     }
   }, [setAccessibilityPermissionGranted]);
 
   const requestAccessibilityPermission = useCallback(async () => {
+    const generation = owner.current;
     const platform = getPlatform();
 
     if (platform === "darwin") {
-      // Check if already granted
+      // Check if already granted. Read directly: the 2 s poll supersedes checkAccessibility's reads.
       const alreadyGranted = await window.electronAPI?.checkAccessibilityPermission?.(true);
+      if (generation !== owner.current) return;
       if (alreadyGranted) {
+        ++accessibilityRequest.current;
         setAccessibilityPermissionGranted(true);
+        setAccessibilityChecked(true);
         return;
       }
 
       // Open System Settings directly — avoids the undismissable macOS TCC dialog
       // that isTrustedAccessibilityClient(true) would show.
-      await openSystemSettings("accessibility", window.electronAPI?.openAccessibilitySettings);
+      await openAccessibilitySettings();
       return;
     }
 
@@ -262,9 +334,9 @@ export const usePermissions = (
     // On Linux, auto-paste is optional — grant regardless of paste tool availability
     if (platform === "linux") {
       await checkPasteToolsAvailability();
-      setAccessibilityPermissionGranted(true);
+      if (generation === owner.current) setAccessibilityPermissionGranted(true);
     }
-  }, [openSystemSettings, checkPasteToolsAvailability, setAccessibilityPermissionGranted]);
+  }, [openAccessibilitySettings, checkPasteToolsAvailability, setAccessibilityPermissionGranted]);
 
   // Check paste tools on mount
   useEffect(() => {
@@ -275,19 +347,34 @@ export const usePermissions = (
   // localStorage values (e.g. after TCC reset or app update).
   useEffect(() => {
     if (getPlatform() !== "darwin") return;
-    window.electronAPI?.checkMicrophoneAccess?.().then((result) => {
-      if (result) setMicPermissionGranted(result.granted);
-    });
+    const request = ++micRequest.current;
+    window.electronAPI
+      ?.checkMicrophoneAccess?.()
+      .then((result) => {
+        if (result && request === micRequest.current) setMicPermissionGranted(result.granted);
+      })
+      .catch(() => {});
+    const requests = micRequest;
+    return () => {
+      ++requests.current;
+    };
   }, [setMicPermissionGranted]);
 
   // On macOS, re-validate accessibility permission once this screen is allowed
   // to touch protected features, overriding stale localStorage values.
   useEffect(() => {
     if (getPlatform() !== "darwin" || !macAccessibilityChecksEnabled) return;
-    window.electronAPI?.checkAccessibilityPermission?.(true).then((granted) => {
-      setAccessibilityPermissionGranted(granted);
-    });
-  }, [macAccessibilityChecksEnabled, setAccessibilityPermissionGranted]);
+    const refresh = () => void checkAccessibility();
+    refresh();
+    // A grant can be revoked in System Settings after polling has stopped.
+    const appControl = usesAppControlPicker();
+    if (appControl) window.addEventListener("focus", refresh);
+    const requests = accessibilityRequest;
+    return () => {
+      if (appControl) window.removeEventListener("focus", refresh);
+      ++requests.current;
+    };
+  }, [macAccessibilityChecksEnabled, checkAccessibility]);
 
   // Poll for accessibility permission changes on macOS (e.g. user grants in System Settings)
   useEffect(() => {
@@ -299,31 +386,20 @@ export const usePermissions = (
     }
 
     const interval = setInterval(() => {
-      window.electronAPI?.checkAccessibilityPermission?.(true).then((granted) => {
-        if (granted) {
-          setAccessibilityPermissionGranted(true);
-          setAccessibilityTroubleshooting(false);
-          accessibilityPollCount.current = 0;
-        } else {
-          accessibilityPollCount.current += 1;
-          // After ~10s of failed polls, show troubleshooting tips
-          if (accessibilityPollCount.current >= 5) {
-            setAccessibilityTroubleshooting(true);
-          }
-        }
-      });
+      void checkAccessibility(true);
     }, 2000);
 
-    return () => clearInterval(interval);
-  }, [
-    accessibilityPermissionGranted,
-    macAccessibilityChecksEnabled,
-    setAccessibilityPermissionGranted,
-  ]);
+    const requests = accessibilityRequest;
+    return () => {
+      clearInterval(interval);
+      ++requests.current;
+    };
+  }, [accessibilityPermissionGranted, macAccessibilityChecksEnabled, checkAccessibility]);
 
   return {
     micPermissionGranted,
     accessibilityPermissionGranted,
+    accessibilityChecked,
     micPermissionError,
     pasteToolsInfo,
     isCheckingPasteTools,
@@ -332,6 +408,7 @@ export const usePermissions = (
     requestAccessibilityPermission,
     checkPasteToolsAvailability,
     openMicPrivacySettings,
+    openAccessibilitySettings,
     openSoundInputSettings,
     setMicPermissionGranted,
     setAccessibilityPermissionGranted,

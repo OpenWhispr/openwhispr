@@ -20,6 +20,8 @@ export interface InferenceSelection {
 export interface ProviderModel {
   id: string;
   name: string;
+  // Superseded: offered only while it is the selection, so a saved one keeps working.
+  legacy?: boolean;
 }
 export interface ProviderDefinition {
   id: string;
@@ -36,7 +38,7 @@ export type InferencePolicy =
   | { status: 'pending' }
   | { status: 'managed'; transcription: ScopePolicy; llm: ScopePolicy; agentEnabled?: boolean };
 export type InferenceRoute =
-  | { mode: 'openwhispr' | 'local'; scope: InferenceScope }
+  | { mode: 'openwhispr' | 'local'; scope: InferenceScope; modelId?: string }
   | {
       mode: 'providers';
       scope: InferenceScope;
@@ -155,7 +157,16 @@ export function resolveMobileInferenceRoute(input: {
     )
       return { ok: false, code: 'POLICY_BLOCKED' };
   }
-  if (selection.mode !== 'providers') return { ok: true, route: { mode: selection.mode, scope } };
+  if (selection.mode !== 'providers') {
+    return {
+      ok: true,
+      route: {
+        mode: selection.mode,
+        scope,
+        ...(selection.mode === 'local' && selection.modelId ? { modelId: selection.modelId } : {}),
+      },
+    };
+  }
   const provider = getMobileProvidersForScope(scope).find(
     (candidate) => candidate.id === selection.providerId,
   );
@@ -192,5 +203,23 @@ export function resolveMobileInferenceRoute(input: {
       endpoint,
       ...(selection.credentialRef ? { credentialRef: selection.credentialRef } : {}),
     },
+  };
+}
+
+/** How a chat model takes requests; one missing from the catalog takes the common parameters. */
+export function catalogModelConfig(
+  providerId: string,
+  modelId: string,
+): { supportsTemperature: boolean; tokenParam: string } {
+  const providers = catalog.cloudProviders as Array<{
+    id: string;
+    models: Array<{ id: string; supportsTemperature?: boolean; tokenParam?: string }>;
+  }>;
+  const model = providers
+    .find((provider) => provider.id === providerId)
+    ?.models.find((candidate) => candidate.id === modelId);
+  return {
+    supportsTemperature: model?.supportsTemperature ?? true,
+    tokenParam: model?.tokenParam ?? 'max_tokens',
   };
 }

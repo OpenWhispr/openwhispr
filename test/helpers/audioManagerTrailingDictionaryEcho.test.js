@@ -221,3 +221,106 @@ test("proxied transcription strips a recital only when the payload carried the d
     assert.equal(result.rawText, recital);
   });
 });
+
+test("ElevenLabs judges dictionary echoes against the keyterms the service receives", async (t) => {
+  const { window, setSettings, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-elevenlabs-echo-test-",
+    settingsKey: "__elevenlabsEchoSettings",
+  });
+  const phrase = "We should meet tomorrow at noon";
+  const transcribe = (personal, shared, text) => {
+    setSettings({
+      cloudTranscriptionProvider: "elevenlabs",
+      transcriptionMode: "providers",
+      customDictionary: personal,
+      sharedDictionaryHints: { space: shared },
+    });
+    window.electronAPI.proxyElevenlabsTranscription = async ({ keyterms }) => ({
+      text,
+      acceptedKeyterms: keyterms,
+    });
+    const manager = createManager({
+      getEffectiveSttLanguage: () => "auto",
+      getTranscriptionModel: () => "scribe_v3",
+      getAPIKey: async () => "key",
+      processTranscription: async (rawText) => rawText,
+      isReasoningAvailable: async () => false,
+    });
+    return manager.processWithOpenAIAPI(new Blob(["audio"], { type: "audio/webm" }));
+  };
+
+  await t.test("a spoken six-word phrase survives when every hint was rejected", async () => {
+    assert.equal((await transcribe([phrase], [], phrase)).text, phrase);
+  });
+  await t.test("a rejected personal hint survives beside a valid shared hint", async () => {
+    assert.equal((await transcribe([phrase], ["Foobar"], phrase)).text, phrase);
+  });
+  await t.test(
+    "a recital is stripped in the order that personal and shared terms were sent",
+    async () => {
+      const result = await transcribe(
+        ["OpenWhispr", "Tailscale"],
+        ["Anthropic", "Stripe"],
+        "We finished early. OpenWhispr, Tailscale."
+      );
+      assert.equal(result.text, "We finished early.");
+    }
+  );
+});
+
+// The no-speech filter runs first, and must not cut the last word off a recital
+// that the echo checks only recognize whole (#3876).
+test("a recital ending in a low-confidence segment is still caught", async (t) => {
+  const { setSettings, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-segmented-dictionary-echo-test-",
+    settingsKey: "__segmentedDictionaryEchoSettings",
+  });
+  const transcribe = (t, customDictionary, spoken, tail) => {
+    setSettings({
+      useLocalWhisper: false,
+      allowLocalFallback: false,
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionProvider: "groq",
+      cloudTranscriptionModel: "whisper-large-v3",
+      customDictionary,
+    });
+    const segments = [
+      { text: spoken, start: 0, end: 29, no_speech_prob: 0.2, avg_logprob: -0.5 },
+      {
+        text: tail,
+        start: 30,
+        end: 30.5,
+        no_speech_prob: 0.4,
+        avg_logprob: -1.2,
+        compression_ratio: 0.43,
+      },
+    ];
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ text: spoken + tail, segments })
+    );
+    return createManager({
+      getEffectiveSttLanguage: () => "auto",
+      getTranscriptionModel: () => "whisper-large-v3",
+      getAPIKey: async () => "test-key",
+      processTranscription: async (text) => text,
+      isReasoningAvailable: async () => false,
+    }).processWithOpenAIAPI(new Blob(["x"], { type: "audio/webm" }), {});
+  };
+
+  await t.test("a whole-response recital is discarded", async (t) => {
+    await assert.rejects(
+      transcribe(t, ["OpenWhispr", "Notion", "Groq"], " OpenWhispr, Notion,", " Groq."),
+      { code: "DICTIONARY_ECHO" }
+    );
+  });
+
+  await t.test("a recital after speech is stripped whole", async (t) => {
+    const result = await transcribe(t, ["OpenWhispr", "Groq"], " Send it. OpenWhispr,", " Groq.");
+    assert.equal(result.rawText.trim(), "Send it.");
+  });
+
+  await t.test("a stray tail that isn't in the dictionary is dropped", async (t) => {
+    const result = await transcribe(t, ["OpenWhispr", "Groq"], " Send it.", " S.");
+    assert.equal(result.rawText, "Send it.");
+  });
+});

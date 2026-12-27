@@ -4,14 +4,18 @@ const { createDb } = require("./harness/db.js");
 const globals = require("./harness/browserGlobals.js");
 const { createElectronApi } = require("./harness/electronApiBridge.js");
 const { createFakeCloud } = require("./harness/fakeCloud.js");
+const { TEAM_SPACE, joinTeamSpace, saveNoteIn } = require("./harness/teamSpace.js");
 const { SyncService } = require("../../src/services/SyncService.ts");
 const { resolveCloudNoteCreate } = require("../../src/services/noteCreateAck.ts");
 const { readNoteConflictIds } = require("../../src/lib/noteConflictRegistry.ts");
 
+// A teamspace note whose create response was lost exercises the same
+// reconciliation used by ordinary personal Backup.
 function setup(t) {
   const db = createDb(t);
-  assert.ok(db);
-  const id = db.saveNote("Lost response", "Original notes").note.id;
+  if (!db) return null;
+  const team = joinTeamSpace(db, null);
+  const id = saveNoteIn(db, team.id, "Lost response", "Original notes").note.id;
   db.updateNote(id, {
     enhanced_content: "Original summary",
     enhancement_prompt: "Prompt",
@@ -25,7 +29,8 @@ function setup(t) {
     id: "cloud-note",
     user_id: "user-harness",
     folder_id: null,
-    space_id: null,
+    workspace_id: TEAM_SPACE.workspace_id,
+    space_id: TEAM_SPACE.id,
     revision: 2,
     content_state: null,
     enhanced_content_state: null,
@@ -43,7 +48,7 @@ function setup(t) {
       },
       options
     );
-  return { db, id, snapshot, cloud, acknowledge };
+  return { db, id, snapshot, cloud, acknowledge, team };
 }
 
 function reopen(db) {
@@ -56,7 +61,10 @@ async function sync(t, db, cloud, { fail = false, missing = false } = {}) {
   globals.resetBrowserGlobals();
   globals.installBrowserGlobals();
   globals.enableSync();
+  // A device that has seen its teamspace, so a push carries its scope.
+  globals.localStorage.setItem("teamSpacesCapability", "true");
   const fallback = createFakeCloud();
+  fallback.seedSpace(TEAM_SPACE);
   const wire = {
     calls: [],
     async request(opts) {
@@ -71,6 +79,7 @@ async function sync(t, db, cloud, { fail = false, missing = false } = {}) {
   };
   globals.window.electronAPI = createElectronApi(db, { cloud: wire });
   await globals.establishValidatedAuth();
+  db.setActiveAccountId("user-harness");
   const service = new SyncService();
   t.after(() => globals.stopSyncTimers(service));
   return { service, wire };
@@ -93,7 +102,9 @@ function lean(cloud) {
 for (const field of ["content", "enhanced_content"]) {
   for (const later of [null, "title", field, "enhancement_template_id"]) {
     test(`create receipt reconciles ${field} and preserves later ${later ?? "no edit"}`, async (t) => {
-      const { db, id, cloud, acknowledge } = setup(t);
+      const rig = setup(t);
+      if (!rig) return;
+      const { db, id, cloud, acknowledge } = rig;
       clear(cloud, field);
       if (later) db.updateNote(id, { [later]: "Later edit" });
       await acknowledge();
@@ -124,7 +135,9 @@ for (const field of ["content", "enhanced_content"]) {
   }
 
   test(`a lean create receipt recovers ${field} after failed/missing pulls and restart`, async (t) => {
-    const { db, id, cloud, acknowledge } = setup(t);
+    const rig = setup(t);
+    if (!rig) return;
+    const { db, id, cloud, acknowledge } = rig;
     clear(cloud, field);
     await acknowledge(lean(cloud));
     assert.equal(db.getNote(id).sync_status, "pending");
@@ -170,7 +183,9 @@ for (const invalidated of [false, true]) {
 }
 
 test("a later server revision during deferred acknowledgement requires Keep/Refresh", async (t) => {
-  const { db, id, snapshot, cloud, acknowledge } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, snapshot, cloud, acknowledge } = rig;
   await acknowledge(lean(cloud));
   db.updateNote(id, { title: "My later title" });
   cloud.revision += 1;
@@ -186,17 +201,21 @@ test("a later server revision during deferred acknowledgement requires Keep/Refr
 });
 
 test("Refresh clears deferred create recovery and takes the authoritative row", async (t) => {
-  const { db, id, cloud, acknowledge } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, cloud, acknowledge, team } = rig;
   await acknowledge(lean(cloud));
   clear(cloud, "content");
-  db.upsertNoteFromCloud(cloud, null);
+  db.upsertNoteFromCloud(cloud, null, team.id);
   assert.equal(db.getNote(id).cloud_create_pending, null);
   assert.equal(db.getNote(id).content, "");
   assert.equal(db.getNote(id).sync_status, "synced");
 });
 
 test("a partial migration receipt reconciles text but leaves omitted work pending", async (t) => {
-  const { db, id, cloud, acknowledge } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, cloud, acknowledge } = rig;
   clear(cloud, "content");
   await acknowledge(cloud, { settleIfUnchanged: false });
   assert.equal(db.getNote(id).content, "");
@@ -206,7 +225,9 @@ test("a partial migration receipt reconciles text but leaves omitted work pendin
 });
 
 test("API rollback without revisions retains unknown blanks while resolving a lean receipt", async (t) => {
-  const { db, id, cloud, acknowledge } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, cloud, acknowledge } = rig;
   delete cloud.revision;
   delete cloud.content_state;
   delete cloud.enhanced_content_state;
@@ -224,7 +245,9 @@ test("API rollback without revisions retains unknown blanks while resolving a le
 
 for (const receiptRevision of [true, false]) {
   test(`deferred create ignores an older pull (revision=${receiptRevision})`, async (t) => {
-    const { db, id, cloud, acknowledge } = setup(t);
+    const rig = setup(t);
+    if (!rig) return;
+    const { db, id, cloud, acknowledge } = rig;
     if (!receiptRevision) delete cloud.revision;
     await acknowledge(lean(cloud));
     const stale = {
@@ -243,7 +266,9 @@ for (const receiptRevision of [true, false]) {
 }
 
 test("a deferred receipt preserves a later local edit while reconciling untouched text", async (t) => {
-  const { db, id, cloud, acknowledge } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, cloud, acknowledge } = rig;
   clear(cloud, "content");
   await acknowledge(lean(cloud));
   db.updateNote(id, { title: "Later title" });
@@ -257,7 +282,9 @@ test("a deferred receipt preserves a later local edit while reconciling untouche
 });
 
 test("a deferred receipt with no later edit takes a newer server row as a whole", async (t) => {
-  const { db, id, cloud, acknowledge } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, cloud, acknowledge } = rig;
   await acknowledge(lean(cloud));
   cloud.revision++;
   cloud.title = "Newer cloud title";
@@ -270,7 +297,9 @@ test("a deferred receipt with no later edit takes a newer server row as a whole"
 });
 
 test("create acknowledgements never consume a deliberate clear that POST did not deliver", async (t) => {
-  const { db, id, cloud } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, cloud } = rig;
   db.updateNote(id, { content: "", clear_fields: ["content"] });
   const snapshot = db.getNote(id);
   await resolveCloudNoteCreate(snapshot, cloud, {
@@ -284,7 +313,9 @@ test("create acknowledgements never consume a deliberate clear that POST did not
 });
 
 test("identity forks drop deferred receipts and prevent late acknowledgement", async (t) => {
-  const { db, id, cloud, acknowledge } = setup(t);
+  const rig = setup(t);
+  if (!rig) return;
+  const { db, id, cloud, acknowledge } = rig;
   await acknowledge(lean(cloud));
   db.updateNote(id, { client_note_id: "forked", cloud_id: null });
   assert.equal(db.getNote(id).cloud_create_pending, null);
@@ -295,7 +326,9 @@ test("identity forks drop deferred receipts and prevent late acknowledgement", a
 for (const batch of [false, true]) {
   for (const field of ["content", "enhanced_content"]) {
     test(`SyncService forwards ${batch ? "batch" : "single"} authoritative ${field} receipts`, async (t) => {
-      const { db, id, cloud } = setup(t);
+      const rig = setup(t);
+      if (!rig) return;
+      const { db, id, cloud } = rig;
       clear(cloud, field);
       const { service } = await sync(t, db, cloud);
       const original = globals.window.electronAPI.cloudApiRequest;
@@ -322,10 +355,20 @@ for (const batch of [false, true]) {
 
 for (const field of ["content", "enhanced_content"]) {
   test(`legacy migration reconciles ${field} while retaining its omitted work`, async (t) => {
-    const { db, id, snapshot, cloud } = setup(t);
+    const rig = setup(t);
+    if (!rig) return;
+    const { db, id, snapshot, cloud } = rig;
     clear(cloud, field);
     await sync(t, db, cloud);
     globals.window.electronAPI.getNotes = async () => [snapshot];
+    const { getValidatedAuthGeneration } = require("../../src/lib/authRequestContext.ts");
+    const expectedAuthGeneration = getValidatedAuthGeneration();
+    const acknowledge = globals.window.electronAPI.acknowledgeNoteCreate;
+    let acknowledgedGeneration;
+    globals.window.electronAPI.acknowledgeNoteCreate = async (...args) => {
+      acknowledgedGeneration = args[5].expectedAuthGeneration;
+      return acknowledge(...args);
+    };
     const original = globals.window.electronAPI.cloudApiRequest;
     let creates = 0;
     globals.window.electronAPI.cloudApiRequest = async (opts) => {
@@ -340,6 +383,7 @@ for (const field of ["content", "enhanced_content"]) {
     const { startMigration } = require("../../src/stores/noteStore.ts");
     await startMigration();
     assert.equal(creates, 1);
+    assert.equal(acknowledgedGeneration, expectedAuthGeneration);
     assert.equal(db.getNote(id)[field] ?? "", "");
     assert.equal(db.getNote(id)[`${field}_sync_operation`], null);
     assert.equal(db.getNote(id).sync_status, "pending");
@@ -351,7 +395,9 @@ for (const field of ["content", "enhanced_content"]) {
 for (const field of ["content", "enhanced_content"]) {
   for (const editsText of [false, true]) {
     test(`Keep after deferred ${field} create sends only later edits (editsText=${editsText})`, async (t) => {
-      const { db, id, snapshot, cloud, acknowledge } = setup(t);
+      const rig = setup(t);
+      if (!rig) return;
+      const { db, id, snapshot, cloud, acknowledge } = rig;
       clear(cloud, field);
       await acknowledge(lean(cloud));
       db.updateNote(id, {

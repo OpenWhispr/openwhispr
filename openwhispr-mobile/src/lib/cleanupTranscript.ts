@@ -1,18 +1,36 @@
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
+import {
+  capDictionaryForLocalGguf,
+  isLocalCleanupOptionKey,
+  LOCAL_CLEANUP_MODEL_SPECS,
+  type LocalCleanupOptionKey,
+} from '@/lib/localCleanupCatalog';
+import {
+  LocalCleanupModelService,
+  resolveLocalCleanupChoice,
+} from '@/services/reasoning/LocalCleanupModelService';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { requiresRealAccount } from './accountAccess';
-import type { KeyboardTone, ReasoningRequest, TextInferenceSnapshot } from '@/types';
+import type {
+  KeyboardTone,
+  LocalReasoningReadiness,
+  ReasoningRequest,
+  TextInferenceSnapshot,
+} from '@/types';
 import { getDictationAgentName } from './dictationAgent';
-import { buildDictationHints } from './dictationHints';
+import { buildDictationHintTiers } from './dictationHints';
+import { splitLlmDictionary, type LlmDictionary } from './snippets';
+import { fitDictionaryOnDevice } from './onDeviceDictionary';
+import { CleanupOutputInvalidError } from './cleanupOutput';
+import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import {
   LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS,
   countLocalReasoningTokens,
   estimateLocalTokens,
-  getLocalReasoningReadiness,
   getLocalReasoningUnavailableMessage,
   LocalReasoningError,
   UNSUPPORTED_LANGUAGE_MESSAGE,
@@ -29,6 +47,10 @@ interface CleanupOptions
   requireProvider?: boolean;
   onSkipped?: (reason: string) => void;
   tone?: KeyboardTone;
+  customStyle?: string;
+  fromStyleRule?: boolean;
+  /** Optional language override from an active style rule; null forces auto-detect. */
+  language?: string | null;
   includeSnippetTriggers?: boolean;
   context?: CleanupContext;
 }
@@ -37,12 +59,30 @@ export const CLEANUP_TIMEOUT_MS = 12_000;
 export const CLEANUP_MAX_RETRIES = 1;
 export const CLEANUP_INITIAL_RETRY_DELAY_MS = 750;
 
-function createTimeoutSignal(timeoutMs: number): { signal: AbortSignal; cancel: () => void } {
+const CANCEL_POLL_MS = 250;
+
+// Aborts after `timeoutMs`, or once `shouldCancel` reports the dictation was cancelled (the
+// keyboard's cancel is a flag the app polls, not an event).
+export function createTimeoutSignal(
+  timeoutMs: number,
+  shouldCancel?: () => boolean,
+): {
+  signal: AbortSignal;
+  cancel: () => void;
+} {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const poll = shouldCancel
+    ? setInterval(() => {
+        if (shouldCancel()) controller.abort();
+      }, CANCEL_POLL_MS)
+    : undefined;
   return {
     signal: controller.signal,
-    cancel: () => clearTimeout(timeout),
+    cancel: () => {
+      clearTimeout(timeout);
+      if (poll) clearInterval(poll);
+    },
   };
 }
 
@@ -53,7 +93,7 @@ function createTimeoutSignal(timeoutMs: number): { signal: AbortSignal; cancel: 
 const LOCAL_CLEANUP_TOKENS_PER_SECOND = 25;
 const LOCAL_CLEANUP_STARTUP_MS = 5_000;
 
-function localCleanupTimeoutMs(transcriptTokens: number): number {
+export function localCleanupTimeoutMs(transcriptTokens: number): number {
   return Math.max(
     CLEANUP_TIMEOUT_MS,
     LOCAL_CLEANUP_STARTUP_MS + (transcriptTokens / LOCAL_CLEANUP_TOKENS_PER_SECOND) * 1000,
@@ -62,23 +102,54 @@ function localCleanupTimeoutMs(transcriptTokens: number): number {
 
 const TOO_LONG_FOR_ON_DEVICE = 'This transcript is too long for On-Device cleanup.';
 
-// Why an on-device pass can't run, or the transcript's length in tokens.
-async function prepareLocalRun(text: string): Promise<{ skipReason: string } | { tokens: number }> {
-  let readiness = await getLocalReasoningReadiness();
-  // The cached answer outlives a fix in iOS Settings, so check again before refusing.
-  if (readiness.status !== 'ready') readiness = await getLocalReasoningReadiness({ refresh: true });
-  if (readiness.status !== 'ready') {
-    return { skipReason: getLocalReasoningUnavailableMessage(readiness) };
+// Why an on-device pass can't run, or the resolved engine and timeout budget.
+async function prepareLocalRun(
+  text: string,
+  pickedModel?: LocalCleanupOptionKey,
+): Promise<
+  | { skipReason: string }
+  | { engine: 'openwhispr-gguf'; timeoutMs: number }
+  | { engine: 'apple-fm'; tokens: number; readiness: LocalReasoningReadiness }
+> {
+  let { choice, appleReadiness } = await resolveLocalCleanupChoice(pickedModel);
+  // Refresh Apple Intelligence readiness once if nothing is currently ready, since a change in
+  // iOS Settings outlives the cached promise.
+  if (choice.engine === 'none' && appleReadiness.status !== 'ready') {
+    ({ choice, appleReadiness } = await resolveLocalCleanupChoice(pickedModel, {
+      refreshAppleReadiness: true,
+    }));
   }
-  const tokens = (await countLocalReasoningTokens({ prompt: text })) ?? estimateLocalTokens(text);
-  return tokens > LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS
-    ? { skipReason: TOO_LONG_FOR_ON_DEVICE }
-    : { tokens };
+
+  if (choice.engine === 'openwhispr-gguf') {
+    // OpenWhispr Text Edit chunks long transcripts in 600-word parts; scale timeout generously
+    // using both word count and character length so unspaced CJK/Thai dictations and background
+    // CPU fallback complete without false timeouts.
+    const trimmed = text.trim();
+    const words = trimmed.split(/\s+/u).filter(Boolean).length;
+    const effectiveUnits = Math.max(words, Math.ceil(trimmed.length / 4));
+    const timeoutMs = Math.max(CLEANUP_TIMEOUT_MS, 10_000 + (effectiveUnits / 10) * 1000);
+    return { engine: 'openwhispr-gguf', timeoutMs };
+  }
+
+  if (choice.engine === 'apple-fm') {
+    const tokens = (await countLocalReasoningTokens({ prompt: text })) ?? estimateLocalTokens(text);
+    return tokens > LOCAL_CLEANUP_MAX_TRANSCRIPT_TOKENS
+      ? { skipReason: TOO_LONG_FOR_ON_DEVICE }
+      : { engine: 'apple-fm', tokens, readiness: appleReadiness };
+  }
+
+  if (LocalCleanupModelService.isAvailable()) {
+    const preferredTitle = LOCAL_CLEANUP_MODEL_SPECS[choice.preferred].title;
+    return {
+      skipReason: `Download "${preferredTitle}" in Settings → AI Models → Text Cleanup or enable Apple Intelligence to run On-Device cleanup.`,
+    };
+  }
+  return { skipReason: getLocalReasoningUnavailableMessage(appleReadiness) };
 }
 
-// Apple Intelligence's common failures say what happened. The only signal a cleanup run gets is
-// its timeout, so a cancelled one took too long.
-function cleanupFailureReason(error: unknown): string {
+// Apple Intelligence and local cleanup failures say what happened. The only signal a cleanup run
+// gets is its timeout, so a cancelled one took too long.
+function cleanupFailureReason(error: unknown, isLocal: boolean): string {
   if (error instanceof LocalReasoningError) {
     if (error.code === 'APPLE_LLM_CANCELLED') return 'Apple Intelligence took too long.';
     if (error.code === 'APPLE_LLM_RATE_LIMITED') return 'Apple Intelligence was busy.';
@@ -86,6 +157,21 @@ function cleanupFailureReason(error: unknown): string {
     if (error.code === 'LOCAL_CONTEXT_LIMIT' || error.code === 'APPLE_LLM_CONTEXT_LIMIT') {
       return TOO_LONG_FOR_ON_DEVICE;
     }
+  }
+  if (error instanceof CleanupOutputInvalidError) {
+    if (error.reason === 'empty_output') return 'Cleanup returned no text.';
+    if (error.reason === 'duplicated_transcript') return 'AI cleanup repeated the transcript.';
+    return 'AI cleanup returned far more text than was dictated.';
+  }
+  if (isLocal && error instanceof Error && error.name === 'AbortError') {
+    return 'On-device cleanup took too long.';
+  }
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  if (code === 'OUTPUT_TRUNCATED') {
+    return 'On-device cleanup output was truncated.';
   }
   return 'Cleanup failed.';
 }
@@ -112,10 +198,11 @@ export async function cleanupTranscript(
   // which would then be inserted as a phantom transcript.
   if (!rawText.trim()) return rawText;
 
-  const preferred = cfg?.preferredLanguage;
+  const preferred =
+    options.language !== undefined ? (options.language ?? undefined) : cfg?.preferredLanguage;
   const lang = preferred && preferred !== 'auto' ? preferred : undefined;
-  const hintWords = buildDictationHints(options.includeSnippetTriggers ?? false);
-  const customDictionary = hintWords.length > 0 ? hintWords : undefined;
+  const hintTiers = buildDictationHintTiers(options.includeSnippetTriggers ?? false);
+  let dictionary = splitLlmDictionary(hintTiers);
 
   const activeMode = useProcessingModeStore.getState().activeMode;
   // The cleanup prompt keeps the assistant's name as dictated words. Saying it gives no command:
@@ -155,15 +242,6 @@ export async function cleanupTranscript(
     return rawText;
   }
   const inferenceRoute = resolved.route;
-  // Say why an on-device pass can't run, rather than retrying into a generic failure.
-  if (inferenceRoute.mode === 'local') {
-    const localRun = await prepareLocalRun(rawText);
-    if ('skipReason' in localRun) {
-      options.onSkipped?.(`${localRun.skipReason} Your raw transcript is saved.`);
-      return rawText;
-    }
-    timeoutMs = localCleanupTimeoutMs(localRun.tokens);
-  }
   // A cleanup provider route only ever comes from the provider the user saved for cleanup, so it is
   // sent there even in On-Device mode. An on-device route takes the privacy hint. A Cloud route is
   // either the user's choice or a Cloud fallback they just consented to while still in private
@@ -174,37 +252,84 @@ export async function cleanupTranscript(
       : inferenceRoute.mode === 'local'
         ? { isPrivateNote: useProcessingModeStore.getState().activeMode === 'private' }
         : undefined;
-  const customPrompt = getActiveCustomCleanupPrompt();
+  // One request for the on-device budget and the call itself, so the two can't drift.
+  const request: ReasoningRequest = {
+    text: rawText,
+    inferenceRoute,
+    inferenceScope: 'cleanup',
+    ...(routing ? { routing } : {}),
+    // Pass spoken language only; omit locale (UI language, not dictation language)
+    // so openwhispr-api uses the default English base prompt.
+    language: lang,
+    tone: options.tone,
+    ...(options.customStyle ? { customStyle: options.customStyle } : {}),
+    ...(options.fromStyleRule ? { fromStyleRule: true } : {}),
+    agentName,
+    customPrompt: getActiveCustomCleanupPrompt(),
+  };
+  const withDictionary = ({ personal, shared }: LlmDictionary): ReasoningRequest => ({
+    ...request,
+    customDictionary: personal.length > 0 ? personal : undefined,
+    ...(shared.length > 0 ? { sharedDictionary: shared } : {}),
+  });
+  // Say why an on-device pass can't run, rather than retrying into a generic failure.
+  if (inferenceRoute.mode === 'local') {
+    const pickedCleanupModel = isLocalCleanupOptionKey(configuredRoute?.modelId)
+      ? configuredRoute.modelId
+      : undefined;
+    const localRun = await prepareLocalRun(rawText, pickedCleanupModel);
+    if ('skipReason' in localRun) {
+      options.onSkipped?.(`${localRun.skipReason} Your raw transcript is saved.`);
+      return rawText;
+    }
+    if (localRun.engine === 'openwhispr-gguf') {
+      timeoutMs = localRun.timeoutMs;
+      dictionary = capDictionaryForLocalGguf(dictionary);
+    } else {
+      timeoutMs = localCleanupTimeoutMs(localRun.tokens);
+      // Built as ReasoningService builds the on-device cleanup prompt.
+      dictionary = await fitDictionaryOnDevice(
+        hintTiers,
+        (candidate) => {
+          const prompt = buildProviderPrompt(withDictionary(candidate));
+          return { instructions: prompt.systemPrompt, prompt: prompt.text };
+        },
+        localRun.readiness,
+      );
+    }
+  }
+  const finalRequest = withDictionary(dictionary);
 
   try {
     const startedAt = Date.now();
     let retryCount = 0;
+    const retryStrategy = createApiRetryStrategy();
     const result = await withRetry(
       async () => {
         const { signal, cancel } = createTimeoutSignal(timeoutMs);
         try {
-          return await ReasoningService.processText({
-            text: rawText,
-            inferenceRoute,
-            inferenceScope: 'cleanup',
-            ...(routing ? { routing } : {}),
-            language: lang,
-            locale: lang,
-            customDictionary,
-            signal,
-            timeoutMs,
-            tone: options.tone,
-            agentName,
-            customPrompt,
-          });
+          return await ReasoningService.processText({ ...finalRequest, signal, timeoutMs });
         } finally {
           cancel();
         }
       },
       {
-        ...createApiRetryStrategy(),
+        ...retryStrategy,
         maxRetries: CLEANUP_MAX_RETRIES,
         initialDelay: CLEANUP_INITIAL_RETRY_DELAY_MS,
+        shouldRetry: (error) => {
+          if (error instanceof CleanupOutputInvalidError) return false;
+          if (error instanceof Error && error.name === 'AbortError') return false;
+          if (
+            typeof error === 'object' &&
+            error !== null &&
+            'code' in error &&
+            (error as { code?: unknown }).code === 'OUTPUT_TRUNCATED'
+          ) {
+            return false;
+          }
+          return retryStrategy.shouldRetry?.(error) ?? true;
+        },
         onRetry: (attempt, error, delayMs) => {
           retryCount = attempt;
           if (__DEV__) {
@@ -232,7 +357,9 @@ export async function cleanupTranscript(
     }
     return result.text;
   } catch (err) {
-    options.onSkipped?.(`${cleanupFailureReason(err)} Your raw transcript is saved.`);
+    options.onSkipped?.(
+      `${cleanupFailureReason(err, inferenceRoute.mode === 'local')} Your raw transcript is saved.`,
+    );
     if (configuredRoute?.mode !== 'providers')
       console.warn('Reasoning failed after retries, using original transcription:', err);
     return rawText;

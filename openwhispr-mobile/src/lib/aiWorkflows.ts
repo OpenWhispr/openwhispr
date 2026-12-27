@@ -3,6 +3,12 @@ import { isDictationAgentEnabled, isNoteChatEnabled } from '@/lib/dictationAgent
 import type { InferenceSelection } from '@/lib/mobileProviders';
 import { localModeDefault, MODE_LABELS, type CloudAccess } from '@/lib/inferenceModes';
 import { isLocalModelKey, LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
+import {
+  isLocalCleanupGgufEnabled,
+  isLocalCleanupOptionKey,
+  LOCAL_CLEANUP_MODEL_TITLES,
+  type LocalCleanupChoice,
+} from '@/lib/localCleanupCatalog';
 import { providerDisplayName, type MobileInferenceScope } from '@/lib/mobileProviders';
 import type { ProcessingMode, UserConfig } from '@/types';
 
@@ -11,7 +17,7 @@ export const WORKFLOW_LABELS: Record<MobileInferenceScope, string> = {
   upload: 'Uploads',
   cleanup: 'Text Cleanup',
   notes: 'Note Formatting & Titles',
-  noteChat: 'Note Chat',
+  noteChat: 'Chat',
   agent: 'Voice Assistant',
 };
 
@@ -30,13 +36,13 @@ export const ON_DEVICE_CLEANUP_UNSUPPORTED_NOTE =
 // Dictation owns Local Mode: On-Device dictation turns it on, and the other modes turn it off. Note
 // formatting and the voice assistant keep their own choices; notes made in Local Mode are private.
 export const LOCAL_MODE_DICTATION_NOTES = {
-  on: 'Local Mode is on: dictation stays on this iPhone, notes you make stay private, and note chat asks before leaving it. Choose OpenWhispr Cloud or Bring Your Own Key to turn it off.',
-  off: 'On-Device turns on Local Mode: dictation stays on this iPhone, notes you make stay private, and note chat asks before leaving it.',
+  on: 'Local Mode is on: dictation stays on this iPhone, notes you make stay private, and chat asks before leaving it. Choose OpenWhispr Cloud or Bring Your Own Key to turn it off.',
+  off: 'On-Device turns on Local Mode: dictation stays on this iPhone, notes you make stay private, and chat asks before leaving it.',
 };
 
-// What Local Mode means for note chat.
+// What Local Mode means for chat.
 export const ON_DEVICE_MODE_NOTES: Partial<Record<MobileInferenceScope, string>> = {
-  noteChat: 'In Local Mode note chat asks before sending a note off this iPhone.',
+  noteChat: 'In Local Mode chat asks before sending notes off this iPhone.',
 };
 
 // Outside Cloud dictation, cleaning with OpenWhispr Cloud is a separate Cloud pass, which needs a
@@ -146,21 +152,38 @@ export function workflowSummary(
   {
     keyMissing = false,
     onDeviceUnavailable,
+    localCleanupChoice,
     cloudAccess = 'none',
   }: {
     keyMissing?: boolean;
     // Why Apple Intelligence can't run right now, when it can't.
     onDeviceUnavailable?: string;
+    // Resolved on-device cleanup engine when checked asynchronously by the UI.
+    localCleanupChoice?: LocalCleanupChoice | null;
     cloudAccess?: CloudAccess;
   } = {},
 ): string {
   if (workflowSwitchedOff(config, scope)) return 'Off';
+  const selection = workflowSelection(config, scope, activeMode, cloudAccess);
   if (scope === 'cleanup') {
-    if (cleanupRunsOnDevice(config, activeMode, cloudAccess) && onDeviceUnavailable)
-      return `Skipped · ${onDeviceUnavailable}`;
+    if (cleanupRunsOnDevice(config, activeMode, cloudAccess)) {
+      if (localCleanupChoice) {
+        if (localCleanupChoice.engine === 'openwhispr-gguf') {
+          return LOCAL_CLEANUP_MODEL_TITLES[localCleanupChoice.modelId];
+        }
+        if (localCleanupChoice.engine === 'apple-fm') {
+          return isLocalCleanupOptionKey(selection.modelId) &&
+            (isLocalCleanupGgufEnabled() || selection.modelId === 'apple-fm')
+            ? LOCAL_CLEANUP_MODEL_TITLES['apple-fm']
+            : MODE_LABELS.local;
+        }
+        if (onDeviceUnavailable) return `Skipped · ${onDeviceUnavailable}`;
+        return MODE_LABELS.local;
+      }
+      if (onDeviceUnavailable) return `Skipped · ${onDeviceUnavailable}`;
+    }
     if (cloudCleanupNeedsAccount(config, activeMode, cloudAccess)) return 'Skipped · Sign in';
   }
-  const selection = workflowSelection(config, scope, activeMode, cloudAccess);
   // Local Mode runs dictation and provider note chat on this phone first, whatever is saved; note
   // chat set to OpenWhispr, or not set, goes straight to Cloud. The other workflows run what is
   // saved for them.
@@ -168,6 +191,13 @@ export function workflowSummary(
     return MODE_LABELS.openwhispr;
   if (selection.mode === 'local' && isLocalModelKey(selection.modelId))
     return LOCAL_MODEL_TITLES[selection.modelId];
+  if (
+    scope === 'cleanup' &&
+    selection.mode === 'local' &&
+    isLocalCleanupOptionKey(selection.modelId) &&
+    (isLocalCleanupGgufEnabled() || selection.modelId === 'apple-fm')
+  )
+    return LOCAL_CLEANUP_MODEL_TITLES[selection.modelId];
   if (activeMode === 'private' && (scope === 'dictation' || scope === 'noteChat'))
     return MODE_LABELS.local;
   if (selection.mode !== 'providers') return MODE_LABELS[selection.mode];

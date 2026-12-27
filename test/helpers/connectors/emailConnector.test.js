@@ -278,6 +278,23 @@ test("a name instead of an address is refused before anything opens", async () =
   assert.equal(calls.opened.length, 0);
 });
 
+test("a right-to-left local part opens a compose draft, which has no card to misdraw it", async () => {
+  const { createEmailConnector } = await load();
+  const { calls, deps } = fakes();
+  const connector = createEmailConnector(deps);
+  const address = "\u05E9\u05DC\u05D5\u05DD@example.com";
+
+  const result = await connector.runDirect(
+    "draft",
+    { target: "gmail", to: [address], cc: [], subject: "Hi", body: "" },
+    { webContents: "sender" }
+  );
+
+  assert.equal(result.state, "sent");
+  assert.equal(calls.opened.length, 1);
+  assert.ok(calls.opened[0].includes(`to=${encodeURIComponent(address).replaceAll("%40", "@")}&`));
+});
+
 test("an unknown target falls back to the default mail app", async () => {
   const { createEmailConnector } = await load();
   const { calls, deps } = fakes();

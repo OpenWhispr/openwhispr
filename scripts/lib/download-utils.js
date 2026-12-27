@@ -1,7 +1,7 @@
 const https = require("https");
 const fs = require("fs");
 const path = require("path");
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 
 const REQUEST_TIMEOUT = 30000;
 const MAX_RETRIES = 3;
@@ -46,41 +46,64 @@ function fetchJsonResponse(url, redirectCount = 0) {
       timeout: REQUEST_TIMEOUT,
     };
 
+    let settled = false;
+    let redirected = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(value);
+    };
+
     https
       .get(url, options, (res) => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+          redirected = true;
+          res.on("error", () => {});
           discardBody(res);
           const location = res.headers.location;
           if (!location) {
-            reject(new Error("Redirect without location header"));
+            finish(new Error("Redirect without location header"));
             return;
           }
           const redirectUrl = location.startsWith("/") ? new URL(location, url).href : location;
-          fetchJsonResponse(redirectUrl, redirectCount + 1)
-            .then(resolve)
-            .catch(reject);
+          fetchJsonResponse(redirectUrl, redirectCount + 1).then(
+            (value) => finish(null, value),
+            (err) => finish(err)
+          );
           return;
         }
 
         if (res.statusCode !== 200) {
+          res.on("error", () => {});
           discardBody(res);
-          reject(new Error(`HTTP ${res.statusCode}`));
+          finish(new Error(`HTTP ${res.statusCode}`));
           return;
         }
 
-        let data = "";
-        res.on("data", (chunk) => (data += chunk));
+        const chunks = [];
+        res.on("data", (chunk) =>
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        );
         res.on("end", () => {
+          if (settled) return;
+          const data = Buffer.concat(chunks).toString("utf8");
           try {
-            resolve({ json: JSON.parse(data), headers: res.headers });
+            finish(null, { json: JSON.parse(data), headers: res.headers });
           } catch (e) {
-            reject(new Error(`Failed to parse JSON: ${e.message}`));
+            finish(new Error(`Failed to parse JSON: ${e.message}`));
           }
         });
-        res.on("error", reject);
+        res.on("error", (err) => finish(err));
+        res.on("close", () => {
+          if (!res.complete) finish(new Error("Response closed prematurely"));
+        });
       })
-      .on("error", reject)
+      .on("error", (err) => {
+        if (!redirected) finish(err);
+      })
       .on("timeout", function onTimeout() {
+        if (redirected) return;
         // Destroying rejects through the "error" handler and frees the stalled socket.
         this.destroy(new Error("Request timeout"));
       });
@@ -318,12 +341,23 @@ async function extractZip(zipPath, destDir) {
       .pipe(unzipper.Extract({ path: destDir }))
       .promise();
   } else {
-    execSync(`unzip -o "${zipPath}" -d "${destDir}"`, { stdio: "inherit" });
+    execFileSync("unzip", ["-o", zipPath, "-d", destDir], { stdio: "inherit" });
   }
 }
 
 function extractTarGz(tarPath, destDir) {
-  execSync(`tar -xzf "${tarPath}" -C "${destDir}"`, { stdio: "inherit" });
+  if (process.platform === "win32") {
+    const { resolveSystemTarExecutable } = require("../../src/helpers/systemTar");
+    const cwd = path.win32.dirname(tarPath);
+    const archiveArg = path.win32.basename(tarPath);
+    const destArg = path.win32.relative(cwd, destDir) || ".";
+    execFileSync(resolveSystemTarExecutable(), ["-xzf", archiveArg, "-C", destArg], {
+      cwd,
+      stdio: "inherit",
+    });
+    return;
+  }
+  execFileSync("tar", ["-xzf", tarPath, "-C", destDir], { stdio: "inherit" });
 }
 
 async function extractArchive(archivePath, destDir) {
@@ -426,15 +460,39 @@ function findLibrariesInDir(dir, pattern, options = {}, currentDepth = 0) {
   return results;
 }
 
-function copyLibraries(extractDir, destDir, pattern) {
+function copyLibraries(extractDir, destDir, pattern, { filter = null } = {}) {
   const copied = [];
+  const symlinks = [];
+
   for (const libPath of findLibrariesInDir(extractDir, pattern)) {
     const libName = path.basename(libPath);
+    if (filter && !filter(libName)) continue;
+
+    if (fs.lstatSync(libPath).isSymbolicLink()) {
+      symlinks.push({ libPath, libName });
+      continue;
+    }
+
     const destPath = path.join(destDir, libName);
+    fs.rmSync(destPath, { force: true });
     fs.copyFileSync(libPath, destPath);
     setExecutable(destPath);
     copied.push(libName);
   }
+
+  for (const { libPath, libName } of symlinks) {
+    const target = fs.readlinkSync(libPath);
+    const destPath = path.join(destDir, libName);
+    fs.rmSync(destPath, { force: true });
+    if (!path.isAbsolute(target) && path.dirname(target) === ".") {
+      fs.symlinkSync(target, destPath);
+    } else {
+      fs.copyFileSync(libPath, destPath);
+      setExecutable(destPath);
+    }
+    copied.push(libName);
+  }
+
   return copied;
 }
 

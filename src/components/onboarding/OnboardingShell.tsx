@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { getPlatform } from "../../utils/platform";
 import { useWindowControls } from "../../hooks/useWindowControls";
 import { DitheredHero } from "./DitheredHero";
+import { OnboardingLanguageSwitcher } from "./OnboardingLanguageSwitcher";
 // Imported (not referenced by path) so Vite fingerprints it and it resolves
 // under the packaged app's file:// origin. See .onboarding-canvas.
 import onboardingBackgroundLight from "@/assets/onboarding-bg-light.svg";
@@ -17,6 +18,7 @@ interface OnboardingShellProps {
   compact?: boolean;
   children: ReactNode;
   onBack?: () => void;
+  backDisabled?: boolean;
   onContinue?: () => void;
   onSkip?: () => void;
   continueLabel?: string;
@@ -60,10 +62,7 @@ function OnboardingWindowControls() {
     "inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 text-[var(--onboarding-text-secondary)] hover:bg-[var(--onboarding-surface-tertiary)] focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_30%,transparent)]";
 
   return (
-    <div
-      className="absolute right-3 top-3 z-[60] flex items-center gap-1"
-      style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
-    >
+    <div className="flex items-center gap-1">
       <button
         type="button"
         onClick={minimize}
@@ -190,6 +189,7 @@ export default function OnboardingShell({
   compact = false,
   children,
   onBack,
+  backDisabled = false,
   onContinue,
   onSkip,
   continueLabel,
@@ -246,17 +246,28 @@ export default function OnboardingShell({
           aria-hidden="true"
         />
       )}
-      {getPlatform() !== "darwin" && <OnboardingWindowControls />}
+      {/* Physical top-right chrome (dir="ltr") keeps window controls pinned to
+          the corner in OS order and keeps the switcher opposite macOS traffic
+          lights even when Arabic (RTL) is active. */}
+      <div
+        dir="ltr"
+        className="absolute right-3 top-3 z-[60] flex items-center gap-1.5"
+        style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
+        data-no-window-drag=""
+      >
+        <OnboardingLanguageSwitcher compact={compact} />
+        {getPlatform() !== "darwin" && <OnboardingWindowControls />}
+      </div>
 
       <div
         // Normally nothing scrolls here: each step sizes itself to the window and
         // anything long (e.g. the language list) scrolls inside its own container.
         // auto rather than hidden is the short-display fallback — the expanded
-        // window wants 910px of work area and centeredBounds clamps below that on
-        // a 1366x768-class screen, where a step built from fixed heights would
-        // otherwise clip with its controls unreachable. The bar itself is hidden
-        // (.onboarding-shell-scroll), so on a tall display this is invisible and
-        // cannot double up with an inner scroller.
+        // window wants 740px of work area (local setup's 880px) and centeredBounds
+        // clamps below that on a short screen, where a step built from fixed
+        // heights would otherwise clip with its controls unreachable. The bar
+        // itself is hidden (.onboarding-shell-scroll), so on a tall display this is
+        // invisible and cannot double up with an inner scroller.
         className={`onboarding-shell-scroll min-h-0 flex-1 overflow-y-auto ${compact ? "px-0 pb-0" : "px-5 pb-5 pt-8 md:px-8"}`}
       >
         <div
@@ -287,6 +298,7 @@ export default function OnboardingShell({
                   // box, which would leave nothing for the collapse to animate.
                   size="default"
                   onClick={onBack}
+                  disabled={backDisabled}
                   // One duration and curve for the pill and the label, so the
                   // min-width/padding collapse and the label collapse read as a
                   // single motion instead of two.

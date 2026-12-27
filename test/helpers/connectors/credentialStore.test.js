@@ -136,7 +136,7 @@ test("a failed rename keeps the previous credential and removes the temp file", 
 
 test(
   "the credentials directory is private to the user",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "Windows has no POSIX file modes" },
   async () => {
     const { createCredentialStore } = await load();
     const dir = path.join(tempDir(), "connectors");

@@ -108,6 +108,42 @@ test("per-provider transcription model memory", async (t) => {
     assert.equal(state().cloudTranscriptionModel, before.cloudTranscriptionModel);
   });
 
+  await t.test("OpenRouter remembers ids outside the shipped shortlist", () => {
+    state().switchCloudTranscriptionProvider("dictation", "openrouter");
+    assert.equal(state().cloudTranscriptionModel, "mistralai/voxtral-mini-transcribe-3-0");
+
+    // The registry lists a handful of OpenRouter models; the catalog holds far
+    // more. A vendor-prefixed id the user reached must survive a tab round-trip
+    // instead of being swapped back to our default.
+    state().setCloudTranscriptionModel("qwen/qwen3-asr-flash-2026-02-10");
+    state().switchCloudTranscriptionProvider("dictation", "groq");
+    state().switchCloudTranscriptionProvider("dictation", "openrouter");
+    assert.equal(state().cloudTranscriptionModel, "qwen/qwen3-asr-flash-2026-02-10");
+
+    // A bare id is another provider's leftover — OpenRouter rejects those.
+    state().setCloudTranscriptionModel("whisper-large-v3-turbo");
+    state().switchCloudTranscriptionProvider("dictation", "groq");
+    state().switchCloudTranscriptionProvider("dictation", "openrouter");
+    assert.equal(state().cloudTranscriptionModel, "mistralai/voxtral-mini-transcribe-3-0");
+  });
+
+  await t.test(
+    "a reconciled dictation provider preserves an explicit meeting provider's inherited model",
+    () => {
+      state().setCloudTranscriptionProvider("openai");
+      state().setCloudTranscriptionModel("gpt-4o-transcribe");
+      state().setMeetingCloudTranscriptionProvider("openai");
+      state().setMeetingCloudTranscriptionModel("");
+
+      // The picker reconciles via the individual setters when the saved choice is unavailable.
+      state().setCloudTranscriptionProvider("groq");
+      state().setCloudTranscriptionModel("whisper-large-v3-turbo");
+
+      assert.equal(state().meetingCloudTranscriptionProvider, "openai");
+      assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-transcribe");
+    }
+  );
+
   await t.test("setCloudTranscriptionForAllScopes seeds memory in every scope", () => {
     state().setCloudTranscriptionForAllScopes({
       useLocalWhisper: false,
@@ -120,6 +156,87 @@ test("per-provider transcription model memory", async (t) => {
       assert.equal(memory[`${context}:corti`], "corti-transcribe");
     }
   });
+
+  await t.test("setCloudTranscriptionForAllScopes keeps the model for OpenWhispr Cloud", () => {
+    state().setCloudTranscriptionProvider("openai");
+    state().setCloudTranscriptionModel("gpt-4o-transcribe");
+
+    state().setCloudTranscriptionForAllScopes({
+      useLocalWhisper: false,
+      cloudTranscriptionMode: "openwhispr",
+      cloudTranscriptionProvider: "openwhispr",
+    });
+
+    assert.equal(state().cloudTranscriptionProvider, "openwhispr");
+    assert.equal(state().cloudTranscriptionModel, "gpt-4o-transcribe");
+    assert.equal(state().meetingCloudTranscriptionModel, "gpt-4o-transcribe");
+    assert.equal(state().uploadCloudTranscriptionModel, "gpt-4o-transcribe");
+    assert.equal(state().transcriptionModelByProvider["dictation:openai"], "gpt-4o-transcribe");
+  });
+
+  await t.test("onboarding assigns GPT-Live-Transcribe to dictation and note recording", () => {
+    state().setCloudTranscriptionForAllScopes({
+      useLocalWhisper: false,
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionProvider: "openai",
+      cloudTranscriptionModel: "gpt-live-transcribe",
+    });
+
+    assert.equal(state().cloudTranscriptionModel, "gpt-live-transcribe");
+    assert.equal(state().meetingCloudTranscriptionModel, "gpt-live-transcribe");
+    assert.equal(state().uploadCloudTranscriptionModel, "gpt-transcribe");
+    const memory = state().transcriptionModelByProvider;
+    assert.equal(memory["dictation:openai"], "gpt-live-transcribe");
+    assert.equal(memory["meeting:openai"], "gpt-live-transcribe");
+    assert.equal(memory["upload:openai"], "gpt-transcribe");
+  });
+
+  await t.test(
+    "onboarding assigns Scribe v3 Live to dictation and meeting and Scribe v3 to upload",
+    () => {
+      state().setCloudTranscriptionForAllScopes({
+        useLocalWhisper: false,
+        cloudTranscriptionMode: "byok",
+        cloudTranscriptionProvider: "elevenlabs",
+        cloudTranscriptionModel: "scribe_v3_live",
+      });
+
+      assert.equal(state().cloudTranscriptionModel, "scribe_v3_live");
+      assert.equal(state().meetingCloudTranscriptionModel, "scribe_v3_live");
+      assert.equal(state().uploadCloudTranscriptionModel, "scribe_v3");
+      const memory = state().transcriptionModelByProvider;
+      assert.equal(memory["dictation:elevenlabs"], "scribe_v3_live");
+      assert.equal(memory["meeting:elevenlabs"], "scribe_v3_live");
+      assert.equal(memory["upload:elevenlabs"], "scribe_v3");
+    }
+  );
+});
+
+test("an explicitly saved GPT-Live Note Recording model survives a provider switch and return", async (t) => {
+  installBrowserGlobals(t, {
+    initialStorage: {
+      _providerSettingsMigrated: "1",
+      uploadTranscriptionMigrated: "true",
+      meetingFollowsTranscription: "false",
+      cloudTranscriptionProvider: "openai",
+      cloudTranscriptionModel: "gpt-transcribe",
+      meetingTranscriptionMode: "providers",
+      meetingCloudTranscriptionMode: "byok",
+      meetingCloudTranscriptionProvider: "openai",
+      meetingCloudTranscriptionModel: "gpt-live-transcribe",
+    },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-meeting-model-memory-test-",
+  });
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const state = () => useSettingsStore.getState();
+
+  assert.equal(state().meetingCloudTranscriptionModel, "gpt-live-transcribe");
+  state().switchCloudTranscriptionProvider("meeting", "assemblyai");
+  state().switchCloudTranscriptionProvider("meeting", "openai");
+  assert.equal(state().meetingCloudTranscriptionModel, "gpt-live-transcribe");
+  assert.equal(state().cloudTranscriptionModel, "gpt-transcribe");
 });
 
 test("unset upload/meeting local providers inherit dictation, and onboarding mirrors them", async (t) => {
@@ -204,6 +321,38 @@ test("explicit model click commits the clicked model, not the remembered one", a
     "the custom URL slot must never be touched by the commit sequence (#1459/#1463)"
   );
 });
+
+// The rule goes by capability, not by provider: Groq and Mistral have no streaming
+// Note Recording models, so switching dictation to them preserves Note Recording's
+// inherited provider.
+for (const batchOnly of ["groq", "mistral"]) {
+  test(`dictation moving to ${batchOnly} leaves Note Recording on the provider it inherited`, async (t) => {
+    installBrowserGlobals(t, {
+      initialStorage: {
+        _providerSettingsMigrated: "1",
+        uploadTranscriptionMigrated: "true",
+        meetingFollowsTranscription: "false",
+        cloudTranscriptionProvider: "deepgram",
+        cloudTranscriptionModel: "nova-3",
+        meetingTranscriptionMode: "providers",
+      },
+    });
+    const vite = await createRendererServer(t, {
+      cachePrefix: "openwhispr-meeting-inherit-test-",
+    });
+    const { useSettingsStore, selectResolvedMeetingTranscription } = await vite.ssrLoadModule(
+      "/stores/settingsStore.ts"
+    );
+    const state = () => useSettingsStore.getState();
+    assert.equal(state().meetingCloudTranscriptionProvider, "");
+
+    state().switchCloudTranscriptionProvider("dictation", batchOnly);
+
+    const meeting = selectResolvedMeetingTranscription(state());
+    assert.equal(meeting.cloudTranscriptionProvider, "deepgram");
+    assert.equal(meeting.cloudTranscriptionModel, "nova-3");
+  });
+}
 
 test("corrupt persisted model memory hydrates as empty, not a crash", async (t) => {
   installBrowserGlobals(t, {

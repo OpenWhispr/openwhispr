@@ -33,6 +33,8 @@ export interface RawGoogleCalendarEvent {
   location?: string;
   status?: string;
   visibility?: string;
+  eventType?: string;
+  transparency?: string;
   start?: { date?: string; dateTime?: string; timeZone?: string };
   end?: { date?: string; dateTime?: string; timeZone?: string };
   organizer?: { email?: string; displayName?: string; self?: boolean };

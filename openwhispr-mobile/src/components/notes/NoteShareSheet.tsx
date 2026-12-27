@@ -11,10 +11,11 @@ import {
 } from 'react-native';
 import { MenuView, type MenuAction } from '@react-native-menu/menu';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { INVALID_EMAIL_ERROR, useNoteSharing } from '@/hooks/useNoteSharing';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
@@ -192,6 +193,7 @@ export function NoteShareSheet({ noteId, onClose, onFlushDraft, onExport }: Note
   const linkManaged = Boolean(visibility && shared && canManage && allowed(visibility));
   const canAddPeople = canManage && !backupOff && allowed('invited');
   const scrollContentStyle = { paddingHorizontal: 24, paddingBottom: insets.bottom + 24, gap: 18 };
+  const { palette } = useThemePalette();
   // Hex literal: the native menu can't serialize PlatformColor.
   const menuIconColor = scheme === 'dark' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(0, 0, 0, 0.85)';
   // Waiting for the upload can be abandoned; a sharing change in flight must finish to keep its link.
@@ -350,7 +352,7 @@ export function NoteShareSheet({ noteId, onClose, onFlushDraft, onExport }: Note
       id: DISABLE_SHARING_ID,
       title: 'Disable external sharing',
       image: 'lock',
-      imageColor: '#FF3B30',
+      imageColor: palette.redSolid,
       attributes: { destructive: true, disabled: sharing.busy },
     });
   }
@@ -523,7 +525,7 @@ export function NoteShareSheet({ noteId, onClose, onFlushDraft, onExport }: Note
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
-      <View className="flex-1 bg-systemBackground">
+      <SafeAreaView edges={['left', 'right']} className="flex-1 bg-systemBackground">
         <View className="flex-row items-center justify-between px-6 pb-4 pt-8">
           <Text accessibilityRole="header" className="text-[22px] font-bold text-label">
             Share note
@@ -700,7 +702,7 @@ export function NoteShareSheet({ noteId, onClose, onFlushDraft, onExport }: Note
             </GroupedList>
           </View>
         </ScrollView>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

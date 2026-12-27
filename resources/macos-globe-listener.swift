@@ -194,6 +194,8 @@ if launchOptions.restoreLeftoverPreferenceOnly {
     exit(0)
 }
 
+let fnKeyCode: UInt16 = 63
+
 let rightModifiers: [(UInt16, NSEvent.ModifierFlags, String)] = [
     (61, .option, "RightOption"),
     (54, .command, "RightCommand"),
@@ -288,8 +290,11 @@ func updateMouseEventTap() {
 guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { event in
     let flags = event.modifierFlags
     let containsFn = flags.contains(.function)
+    let keyCode = event.keyCode
 
-    if containsFn && !fnIsDown {
+    // Arrow/navigation and remote-injected modifier events can carry `.function`
+    // on non-Fn keys; only the Fn key itself may start a press.
+    if containsFn && !fnIsDown && keyCode == fnKeyCode {
         fnIsDown = true
         fnInterrupted = false
         emit("FN_DOWN")
@@ -299,7 +304,6 @@ guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, h
         emit("FN_UP")
     }
 
-    let keyCode = event.keyCode
     for (code, flag, name) in rightModifiers {
         if keyCode == code {
             emit(flags.contains(flag) ? "RIGHT_MOD_DOWN:\(name)" : "RIGHT_MOD_UP:\(name)")
@@ -323,12 +327,24 @@ guard let monitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, h
     exit(1)
 }
 
+let injectedEventTag: Int64 = 0x4F574650
+let escapeKeyCode: UInt16 = 53
+
 // Detect another key pressed while Fn is held (e.g. Fn+Arrow → Home) so the
-// JS side can cancel an in-progress bare-Fn push-to-talk instead of transcribing noise.
-let keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { _ in
+// JS side can cancel an in-progress bare-Fn push-to-talk instead of transcribing noise,
+// and forward physical non-repeat Escape presses for the double-Escape killswitch.
+let keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+    guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != injectedEventTag else {
+        return
+    }
     if fnIsDown && !fnInterrupted {
         fnInterrupted = true
         emit("FN_INTERRUPTED")
+    }
+    if event.keyCode == escapeKeyCode &&
+       !event.isARepeat &&
+       event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+        emit("ESCAPE_DOWN")
     }
 }
 

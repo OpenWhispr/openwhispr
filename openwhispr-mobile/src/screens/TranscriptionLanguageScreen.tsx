@@ -1,10 +1,12 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { View, FlatList, TextInput, Pressable, type ListRenderItem } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useHeaderHeight } from '@react-navigation/elements';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { router } from 'expo-router';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 import { safeHaptics } from '@/lib/utils';
 import { LANGUAGES, DEFAULT_LANGUAGE, type Language } from '@/lib/languages';
@@ -42,6 +44,7 @@ function LanguageRow({ language, isSelected, onPress }: LanguageRowProps) {
 }
 
 export default function TranscriptionLanguageScreen() {
+  const { palette } = useThemePalette();
   const config = useConfigStore((s) => s.config);
   const updateConfig = useConfigStore((s) => s.updateConfig);
   const selected = config?.preferredLanguage ?? DEFAULT_LANGUAGE;
@@ -80,7 +83,7 @@ export default function TranscriptionLanguageScreen() {
     <View className="flex-1 bg-systemBackground" style={{ paddingTop: headerHeight }}>
       <View className="border-b border-separator px-4 py-2">
         <View
-          style={{ borderCurve: 'continuous' }}
+          style={[readableColumn, { borderCurve: 'continuous' }]}
           className="flex-row items-center gap-2 rounded-[10px] bg-secondarySystemBackground px-3 py-2"
         >
           <SystemIcon name="magnifyingglass" mdName="Search" size={15} color="secondaryLabel" />
@@ -88,7 +91,7 @@ export default function TranscriptionLanguageScreen() {
             value={query}
             onChangeText={setQuery}
             placeholder="Search languages"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor={palette.textTertiary}
             autoCorrect={false}
             autoCapitalize="none"
             className="flex-1 text-[16px] text-label"
@@ -114,7 +117,7 @@ export default function TranscriptionLanguageScreen() {
         contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        contentContainerStyle={{ paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { paddingBottom: 40 }]}
         getItemLayout={(_, index) => ({
           length: ROW_HEIGHT,
           offset: ROW_HEIGHT * index,

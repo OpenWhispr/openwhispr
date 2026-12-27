@@ -5,9 +5,11 @@ const {
   buildAnalyticsActivityDays,
   calculateStreaks,
   countSpokenWords,
+  estimateMinutesSaved,
   inferHistoricalAnalyticsMode,
   resolveAnalyticsMode,
   summarizeAnalyticsDays,
+  TYPING_WORDS_PER_MINUTE,
 } = require("../../src/helpers/analytics.js");
 
 test("analytics activity covers this month and the previous five calendar months", () => {
@@ -39,6 +41,22 @@ test("analytics segments Chinese and Japanese speech without requiring spaces", 
   assert.equal(countSpokenWords("今天我们测试语音输入"), 5);
   assert.equal(countSpokenWords("今日は良い天気です"), 5);
   assert.equal(countSpokenWords("OpenWhisprで音声入力を試します"), 7);
+});
+
+// The same fixture is asserted against the API's countAnalyticsWords and the
+// mobile app's countSpokenWords, so every client and the server count a
+// Chinese, Japanese or Korean dictation alike.
+test("analytics counts the word fixture the API and the mobile app share", () => {
+  for (const [text, words] of [
+    ["Send the report to Dana by Friday.", 7],
+    ["我今天很高兴", 4],
+    ["東京タワーに行きました。", 5],
+    ["안녕하세요 반갑습니다", 2],
+    ["OpenWhispr 很好用", 3],
+    ["   ", 0],
+  ]) {
+    assert.equal(countSpokenWords(text), words, text);
+  }
 });
 
 test("analytics resolves local, cloud, and BYOK modes", () => {
@@ -118,4 +136,13 @@ test("analytics expires a stale current streak", () => {
     currentStreakDays: 0,
     longestStreakDays: 2,
   });
+});
+
+test("time saved is typing time at the baseline pace less speaking time", () => {
+  assert.equal(TYPING_WORDS_PER_MINUTE, 40);
+  // 12,000 words: 300 minutes to type, 80 to say at 150 WPM.
+  assert.equal(estimateMinutesSaved(12_000, 150), 220);
+  assert.equal(estimateMinutesSaved(0, 150), 0);
+  assert.equal(estimateMinutesSaved(1_000, 30), 0, "a pace slower than typing saves nothing");
+  assert.equal(estimateMinutesSaved(1_000, null), null, "no measured pace, no estimate");
 });

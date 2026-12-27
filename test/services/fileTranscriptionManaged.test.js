@@ -140,3 +140,100 @@ test("managed transcription outranks OpenWhispr Cloud and local Whisper on the u
   assert.equal(calls.local, 0);
   assert.equal(calls.byok.length, 3);
 });
+
+test("an upload waits for a stale personal route and respects cancellation during that wait", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { transcribeFileWithSpeakers } = await vite.ssrLoadModule("/services/fileTranscription.ts");
+  const scope = { accountId: "account-a", workspaceId: "workspace-a", authGeneration: 1 };
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  usePolicyStore.setState({ status: "unmanaged" });
+  window.electronAPI.getManagedEnterpriseConfig = async () => ({
+    ...scope,
+    success: false,
+    code: "ENTERPRISE_REQUIRED",
+  });
+  await useEnterpriseIdentityStore
+    .getState()
+    .refresh(scope.accountId, scope.workspaceId, scope.authGeneration);
+  now += 5 * 60_000;
+  const reply = Promise.withResolvers();
+  const recheck = t.mock.fn(() => reply.promise);
+  window.electronAPI.getManagedEnterpriseConfig = recheck;
+  const upload = t.mock.fn(async () => ({ success: true, text: "managed" }));
+  window.electronAPI.transcribeAudioFileByok = upload;
+  let cancelled = false;
+  const send = (isCancelled) =>
+    transcribeFileWithSpeakers(
+      "/tmp/a.wav",
+      cfg({ isOpenWhisprCloud: true }),
+      { enabled: false },
+      null,
+      { isCancelled }
+    );
+  const first = send(() => cancelled);
+  const second = send(() => false);
+  assert.equal(recheck.mock.callCount(), 1);
+  assert.equal(upload.mock.callCount(), 0);
+  cancelled = true;
+  reply.resolve({ ...scope, success: true, config: sttDefault });
+  assert.equal((await first).code, "AUDIO_OPERATION_CANCELLED");
+  assert.equal((await second).text, "managed");
+  assert.equal(upload.mock.callCount(), 1);
+  assert.equal(upload.mock.calls[0].arguments[0].managed.provider, "azure");
+});
+
+test("managed STT does not treat stale isOpenWhisprCloud flag as cloud segment-only formatting", async (t) => {
+  const { window } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-file-managed-diarize-",
+    mockModules: { "/lib/auth": "export const withSessionRefresh = (fn) => fn();" },
+  });
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const { transcribeFileWithSpeakers } = await vite.ssrLoadModule("/services/fileTranscription.ts");
+  usePolicyStore.setState({ status: "managed", appVersion: "1.10.0", policy });
+  useEnterpriseIdentityStore.setState({
+    accountId: "account-a",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    config: sttDefault,
+    error: null,
+    managedScopes: ["transcription"],
+    enforcedScopes: [],
+  });
+
+  let mergeCalls = 0;
+  window.electronAPI.transcribeAudioFileByok = async () => ({
+    success: true,
+    provider: "azure",
+    text: "Managed enterprise transcript.",
+    segments: [{ text: "Managed enterprise transcript.", start: 0, end: 5 }],
+  });
+  window.electronAPI.diarizeAudioFile = async () => ({
+    success: true,
+    durationSeconds: 5,
+    segments: [{ start: 0, end: 5, speaker: "speaker_0" }],
+  });
+  window.electronAPI.mergeSpeakerText = async (_spans, text) => {
+    mergeCalls += 1;
+    return { success: true, text: `[Speaker 1] 0:00 - 0:05\n${text}` };
+  };
+
+  const result = await transcribeFileWithSpeakers(
+    "/tmp/a.wav",
+    cfg({ isOpenWhisprCloud: true }),
+    { enabled: true, localModelsReady: true, numSpeakers: null },
+    5
+  );
+  assert.equal(mergeCalls, 1);
+  assert.equal(result.text, "[Speaker 1] 0:00 - 0:05\nManaged enterprise transcript.");
+});

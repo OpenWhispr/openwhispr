@@ -49,7 +49,8 @@ function findElement(node, predicate) {
   return findElement(node.props?.children, predicate);
 }
 
-const isFailedCard = (node) => String(node.props?.className ?? "").includes("border-warning/40");
+const isFailedCard = (node) =>
+  String(node.props?.className ?? "").includes("border-amber-solid/40");
 const hasText = (text) => (node) => node.props?.children === text;
 // The shared warning row renders its buttons from these props, and this
 // element tree never expands components, so its buttons are read off the row
@@ -82,7 +83,7 @@ function settle() {
   });
 }
 
-async function mountPicker(t, vulkanStatus, cudaStatus = cudaPack(), gpuAccelerated = false) {
+async function mountPicker(t, vulkanStatus, cudaStatus = cudaPack(), gpuBackend = null) {
   installBrowserGlobals(t, {
     window: { location: { search: "" }, electronAPI: { getPlatform: () => "win32" } },
   });
@@ -95,7 +96,7 @@ async function mountPicker(t, vulkanStatus, cudaStatus = cudaPack(), gpuAccelera
   const pack = {
     status: vulkanStatus,
     cuda: cudaStatus,
-    gpuAccelerated,
+    gpuBackend,
     failReads: false,
   };
   const calls = [];
@@ -120,7 +121,10 @@ async function mountPicker(t, vulkanStatus, cudaStatus = cudaPack(), gpuAccelera
     onParakeetDownloadProgress: () => noop,
     getCudaWhisperStatus: read(() => pack.cuda),
     getVulkanWhisperStatus: read(() => pack.status),
-    whisperServerStatus: async () => ({ gpuAccelerated: pack.gpuAccelerated }),
+    whisperServerStatus: async () => ({
+      gpuAccelerated: pack.gpuBackend !== null,
+      gpuBackend: pack.gpuBackend,
+    }),
     onCudaFallbackNotification: listen(listeners.cuda),
     onGpuFallbackNotification: listen(listeners.vulkan),
     onWhisperGpuStatusChanged: listen(listeners.changed),
@@ -154,7 +158,7 @@ async function mountPicker(t, vulkanStatus, cudaStatus = cudaPack(), gpuAccelera
   });
   await settle();
   // Main has already saved the change when it sends any of these events.
-  // `next` replaces what the status IPCs answer: { status, cuda, gpuAccelerated }.
+  // `next` replaces what the status IPCs answer: { status, cuda, gpuBackend }.
   const fire = async (event, next = {}) => {
     Object.assign(pack, next);
     await React.act(async () => {
@@ -259,7 +263,8 @@ for (const [name, packs, reason, removes] of [
     const picker = await mountPicker(t, packs.vulkan, packs.cuda);
     try {
       assert.equal(picker.shows(isFailedCard), !!reason);
-      assert.ok(picker.shows(hasText(reason ?? "GPU acceleration ready")));
+      const ready = `${removes === "delete-cuda" ? "CUDA" : "Vulkan"} acceleration ready`;
+      assert.ok(picker.shows(hasText(reason ?? ready)));
       assert.deepEqual(await picker.click("Remove"), [removes]);
     } finally {
       await picker.unmount();
@@ -267,14 +272,14 @@ for (const [name, packs, reason, removes] of [
   });
 }
 
-for (const [name, gpuInfo, downloads] of [
-  ["an NVIDIA GPU", NVIDIA, "download-cuda"],
-  ["another GPU", { hasNvidiaGpu: false }, "download-vulkan"],
+for (const [name, gpuInfo, label, downloads] of [
+  ["an NVIDIA GPU", NVIDIA, "Enable CUDA", "download-cuda"],
+  ["another GPU", { hasNvidiaGpu: false }, "Enable Vulkan", "download-vulkan"],
 ]) {
   test(`no pack on ${name}: the card offers the pack that GPU can run`, async (t) => {
     const picker = await mountPicker(t, vulkanPack({ downloaded: false }), cudaPack({ gpuInfo }));
     try {
-      assert.deepEqual(await picker.click("Enable GPU"), [downloads]);
+      assert.deepEqual(await picker.click(label), [downloads]);
     } finally {
       await picker.unmount();
     }
@@ -313,7 +318,8 @@ for (const [name, packs, reason, removes] of [
     const picker = await mountPicker(t, packs.vulkan, packs.cuda);
     try {
       assert.equal(picker.shows(isFailedCard), !!reason);
-      assert.ok(picker.shows(hasText(reason ?? "GPU acceleration ready")));
+      const ready = `${removes === "delete-cuda" ? "CUDA" : "Vulkan"} acceleration ready`;
+      assert.ok(picker.shows(hasText(reason ?? ready)));
       for (const other of [KERNEL_IMAGE, DEVICE_LOST].filter((line) => line !== reason)) {
         assert.equal(picker.shows(hasText(other)), false, "no other pack's reason");
       }
@@ -352,7 +358,24 @@ test("both packs: after a CUDA fallback the card follows main to the Vulkan pack
     await picker.fire("cuda", { status: after.vulkan, cuda: after.cuda });
 
     assert.equal(picker.shows(isFailedCard), false);
-    assert.ok(picker.shows(hasText("GPU acceleration ready")));
+    assert.ok(picker.shows(hasText("Vulkan acceleration ready")));
+    assert.deepEqual(await picker.click("Remove"), ["delete-vulkan"]);
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("a failed pack keeps its card while a bundled GPU build of whisper-server runs (#2168)", async (t) => {
+  // The Vulkan pack failed, and the bundled server it fell back to is a distro CUDA build
+  const picker = await mountPicker(
+    t,
+    vulkanPack({ inUse: true, ...failedWith(DEVICE_LOST) }),
+    cudaPack({ gpuInfo: NVIDIA }),
+    "cuda"
+  );
+  try {
+    assert.ok(picker.shows(isFailedCard));
+    assert.ok(picker.shows(hasText(DEVICE_LOST)));
     assert.deepEqual(await picker.click("Remove"), ["delete-vulkan"]);
   } finally {
     await picker.unmount();
@@ -385,7 +408,7 @@ test("the card re-reads when main says the GPU state changed, without remounting
 
     assert.equal(picker.shows(isFailedCard), false);
     assert.equal(picker.shows(hasText(DEVICE_LOST)), false, "the old reason is gone");
-    assert.ok(picker.shows(hasText("GPU acceleration ready")));
+    assert.ok(picker.shows(hasText("Vulkan acceleration ready")));
   } finally {
     await picker.unmount();
   }
@@ -393,19 +416,19 @@ test("the card re-reads when main says the GPU state changed, without remounting
 
 test("a card that switches packs reads the server again, not the old pack's state", async (t) => {
   const vulkanRunning = bothPacks({ inUse: "vulkan" });
-  const picker = await mountPicker(t, vulkanRunning.vulkan, vulkanRunning.cuda, true);
+  const picker = await mountPicker(t, vulkanRunning.vulkan, vulkanRunning.cuda, "vulkan");
   try {
-    assert.ok(picker.shows(hasText("GPU acceleration active")));
+    assert.ok(picker.shows(hasText("Vulkan acceleration active")));
 
     // CUDA is opted out: Remove on another tab deleted Vulkan, so the server restarts on CPU
     const cudaLeft = onlyCuda({ inUse: false });
     await picker.fire("changed", {
       status: cudaLeft.vulkan,
       cuda: cudaLeft.cuda,
-      gpuAccelerated: false,
+      gpuBackend: null,
     });
 
-    assert.ok(picker.shows(hasText("GPU acceleration ready")), "without waiting for the 5 s poll");
+    assert.ok(picker.shows(hasText("CUDA acceleration ready")), "without waiting for the 5 s poll");
   } finally {
     await picker.unmount();
   }
@@ -445,6 +468,140 @@ test("a card left with no pack to show or offer hides, not the deleted pack", as
     assert.equal(picker.shows(isFailedCard), false);
     assert.equal(picker.shows(hasText(KERNEL_IMAGE)), false, "the deleted pack's reason is gone");
     assert.equal(picker.shows(isButton("Remove")), false, "no Remove for a deleted pack");
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: a Windows blocked launch shows the Smart App Control hint on the failed card", async (t) => {
+  const blockedReason = "could not launch (UNKNOWN)";
+  const packs = onlyCuda(failedWith(blockedReason));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  try {
+    assert.ok(picker.shows(hasText(blockedReason)));
+    assert.ok(
+      picker.shows((node) =>
+        String(node.props?.children ?? "").includes("Windows blocked this file.")
+      )
+    );
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: a failed Remove keeps showing the folder path even when no GPU pack is offered afterward", async (t) => {
+  const noVulkan = vulkanPack({
+    downloaded: false,
+    hasNvidiaGpu: true,
+    vulkan: { available: false },
+  });
+  const packs = onlyCuda({ gpuInfo: OLD_NVIDIA, ...failedWith("could not launch (UNKNOWN)") });
+  const picker = await mountPicker(t, noVulkan, packs.cuda);
+  const lockedDir = "C:\\Users\\test\\AppData\\Roaming\\open-whispr\\bin\\whisper-cuda";
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => ({
+    success: false,
+    error: "EBUSY: resource busy",
+    path: lockedDir,
+  });
+  try {
+    await picker.click("Remove");
+    // Main switched CUDA off and broadcast a re-read where no GPU pack is eligible
+    await picker.fire("changed", { cuda: cudaPack({ gpuInfo: OLD_NVIDIA }) });
+
+    assert.ok(picker.shows(hasText(lockedDir)), "the folder to delete manually stays visible");
+    assert.ok(
+      picker.shows((node) =>
+        String(node.props?.children ?? "").includes("CUDA acceleration is now off")
+      )
+    );
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: Remove disables actions while delete is in flight and prevents concurrent calls", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  let resolveDelete;
+  let deleteCalls = 0;
+  let retryCalls = 0;
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = () => {
+    deleteCalls++;
+    return new Promise((resolve) => {
+      resolveDelete = resolve;
+    });
+  };
+  globalThis.window.electronAPI.whisperGpuRetry = async () => {
+    retryCalls++;
+    return { willRestart: false };
+  };
+  try {
+    const removeBtn = picker.find(isButton("Remove"));
+    const retryBtn = picker.find(isButton("Retry GPU acceleration"));
+    await React.act(async () => {
+      onClickOf(removeBtn, "Remove")();
+      // Second Remove and Retry while the first delete is still awaiting retries
+      onClickOf(removeBtn, "Remove")();
+      onClickOf(retryBtn, "Retry GPU acceleration")();
+    });
+    assert.equal(deleteCalls, 1);
+    assert.equal(retryCalls, 0);
+    assert.equal(picker.find(isButton("Remove")).props.disabled, true);
+
+    await React.act(async () => {
+      resolveDelete({ success: true });
+    });
+    await settle();
+    assert.equal(picker.shows(isFailedCard), false, "failed card cleared once Remove resolved");
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: re-enabling CUDA from another tab clears a stale CUDA remove-failure notice", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  const lockedDir = "C:\\Users\\test\\AppData\\Roaming\\open-whispr\\bin\\whisper-cuda";
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => ({
+    success: false,
+    error: "EBUSY: resource busy",
+    path: lockedDir,
+  });
+  try {
+    await picker.click("Remove");
+    assert.ok(picker.shows(hasText(lockedDir)));
+
+    // Another Settings tab re-enabled CUDA and main broadcast the status change
+    const enabled = onlyCuda({ inUse: true });
+    await picker.fire("changed", { cuda: enabled.cuda, status: enabled.vulkan });
+
+    assert.equal(
+      picker.shows(hasText(lockedDir)),
+      false,
+      "stale remove-failure notice is cleared once the same backend is downloaded again"
+    );
+  } finally {
+    await picker.unmount();
+  }
+});
+
+test("#3511: an IPC rejection during Remove does not falsely claim acceleration is off", async (t) => {
+  const packs = onlyCuda(failedWith("could not launch (UNKNOWN)"));
+  const picker = await mountPicker(t, packs.vulkan, packs.cuda);
+  globalThis.window.electronAPI.deleteCudaWhisperBinary = async () => {
+    throw new Error("IPC channel closed");
+  };
+  try {
+    await picker.click("Remove");
+
+    assert.equal(
+      picker.shows((node) =>
+        String(node.props?.children ?? "").includes("CUDA acceleration is now off")
+      ),
+      false
+    );
+    assert.equal(picker.shows(isFailedCard), true, "pack state stays unchanged on raw IPC error");
+    assert.equal(picker.find(isButton("Remove")).props.disabled, false, "buttons re-enabled");
   } finally {
     await picker.unmount();
   }

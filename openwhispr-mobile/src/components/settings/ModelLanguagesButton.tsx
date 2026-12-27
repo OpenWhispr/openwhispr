@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { GroupedList } from '@/components/notes/GroupedList';
 import { GlassIconButton } from '@/components/ui/GlassIconButton';
 import { SearchField } from '@/components/ui/SearchField';
@@ -48,7 +49,7 @@ function ModelLanguagesSheet({
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View className="flex-1 bg-systemBackground">
+      <SafeAreaView edges={['left', 'right']} className="flex-1 bg-systemBackground">
         <View className="flex-row items-center justify-between px-6 pb-4 pt-8">
           <Text
             accessibilityRole="header"
@@ -125,7 +126,7 @@ function ModelLanguagesSheet({
             ) : null}
           </View>
         </ScrollView>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

@@ -3,6 +3,7 @@ const test = require("node:test");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+const { installHappyDom } = require("../lib/happyDomDialog");
 
 const noop = () => {};
 
@@ -14,6 +15,7 @@ test("returning-user authentication renders the complete compact onboarding surf
     cachePrefix: "openwhispr-compact-reauthentication-",
     noExternal: ["react-i18next"],
     mockModules: {
+      "/stores/affiliateStore": `export function useAffiliateStore() { return { enabled: false }; }`,
       "react-i18next": `
         export function useTranslation() {
           return { t(key) { return key; } };
@@ -74,6 +76,7 @@ test("verification success completes auth and backing out signs out before retur
     cachePrefix: "openwhispr-compact-authentication-state-",
     noExternal: ["react"],
     mockModules: {
+      "/stores/affiliateStore": `export function useAffiliateStore() { return { enabled: false }; }`,
       react: `
         export function useState(initialValue) {
           const state = globalThis.__compactAuthTestState;
@@ -145,6 +148,7 @@ test("a restored verification screen offers its recovery actions immediately", a
     cachePrefix: "openwhispr-email-verification-resumed-",
     noExternal: ["react-i18next"],
     mockModules: {
+      "/stores/affiliateStore": `export function useAffiliateStore() { return { enabled: false }; }`,
       "react-i18next": `
         export function useTranslation() {
           return { t(key) { return key; } };
@@ -192,6 +196,7 @@ test("only an address restored from a saved session opens verification as resume
     cachePrefix: "openwhispr-compact-authentication-resume-",
     noExternal: ["react"],
     mockModules: {
+      "/stores/affiliateStore": `export function useAffiliateStore() { return { enabled: false }; }`,
       react: `
         export function useState(initialValue) {
           const harness = globalThis.__compactAuthResumeState;
@@ -253,4 +258,64 @@ test("only an address restored from a saved session opens verification as resume
   assert.equal(resent.props.resumed, false);
   // The address has to reach the session, or the next launch cannot restore it.
   assert.deepEqual(harness.drafts.at(-1), { pendingVerificationEmail: "other@example.com" });
+});
+
+test("a verified email refetches the session, so the app stops treating the account as unverified", async (t) => {
+  const { happyWindow, createRoot } = await installHappyDom();
+  const state = { refreshes: 0, verified: false };
+  globalThis.__emailVerificationRefreshState = state;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ verified: state.verified }),
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-email-verification-refresh-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      // A stable t, as i18next gives: the poll restarts whenever t changes.
+      "react-i18next": `
+        const t = (key) => key;
+        export function useTranslation() {
+          return { t };
+        }
+      `,
+      "/config/constants": `export const OPENWHISPR_API_URL = "https://api.openwhispr.test";`,
+      "/lib/auth": `
+        export const authClient = {};
+        export function refreshSession() {
+          globalThis.__emailVerificationRefreshState.refreshes += 1;
+        }
+      `,
+      "/onboarding/OnboardingShell": `
+        export function CompactOnboardingFrame({ children }) { return children; }
+      `,
+    },
+  });
+  const { default: EmailVerificationStep } = await vite.ssrLoadModule(
+    "/components/EmailVerificationStep.tsx"
+  );
+  const container = happyWindow.document.createElement("div");
+  happyWindow.document.body.appendChild(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    await happyWindow.happyDOM.close();
+    globalThis.fetch = realFetch;
+    delete globalThis.__emailVerificationRefreshState;
+  });
+  const element = (email) =>
+    React.createElement(EmailVerificationStep, { email, onVerified: noop, onBack: noop });
+  const settle = () => React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  await React.act(async () => root.render(element("person@example.com")));
+  await settle();
+  assert.equal(state.refreshes, 0);
+
+  // A new address restarts the poll, and this time the link has been opened.
+  state.verified = true;
+  await React.act(async () => root.render(element("other@example.com")));
+  await settle();
+  assert.equal(state.refreshes, 1);
 });

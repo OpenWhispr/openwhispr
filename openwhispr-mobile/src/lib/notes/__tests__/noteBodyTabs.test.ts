@@ -7,6 +7,7 @@ import {
 } from '@/lib/notes/noteBodyTabs';
 
 const tabInput = (overrides: Partial<NoteBodyTabInput> = {}): NoteBodyTabInput => ({
+  isUpload: false,
   usesSegmentTranscript: false,
   transcriptPending: false,
   contentIsTranscript: false,
@@ -30,6 +31,24 @@ describe('getNoteBodyTabs', () => {
     expect(getNoteBodyTabs(tabInput({ hasEnhanced: true }))).toEqual(['enhanced', 'notes']);
   });
 
+  it('adds an Enhanced tab for a summary status and keeps the transcript beside it', () => {
+    expect(
+      getNoteBodyTabs(tabInput({ usesSegmentTranscript: true, summaryPending: true })),
+    ).toEqual(['enhanced', 'transcript', 'notes']);
+    expect(getNoteBodyTabs(tabInput({ summaryPending: true }))).toEqual(['enhanced', 'notes']);
+  });
+
+  it('keeps the transcript pick while the summary is written and moves to it once it lands', () => {
+    const writing = tabInput({ usesSegmentTranscript: true, summaryPending: true });
+    expect(resolveNoteBodyView('transcript', writing)).toBe('transcript');
+    expect(
+      resolveNoteBodyView(
+        'transcript',
+        tabInput({ usesSegmentTranscript: true, hasEnhanced: true }),
+      ),
+    ).toBe('enhanced');
+  });
+
   it('offers only My notes on a plain note without generated notes', () => {
     expect(getNoteBodyTabs(tabInput())).toEqual(['notes']);
   });
@@ -44,7 +63,7 @@ describe('getNoteBodyTabs', () => {
   });
 
   it('never shows an upload body beside its transcript', () => {
-    const upload = { contentIsTranscript: true };
+    const upload = { isUpload: true, contentIsTranscript: true };
     expect(getNoteBodyTabs(tabInput({ ...upload, usesSegmentTranscript: true }))).toEqual([
       'transcript',
     ]);
@@ -54,6 +73,15 @@ describe('getNoteBodyTabs', () => {
     expect(getNoteBodyTabs(tabInput({ ...upload, transcriptPending: true }))).toEqual([
       'transcript',
     ]);
+  });
+
+  it('keeps an upload transcript beside its own notes before and after generation', () => {
+    const upload = tabInput({ isUpload: true, usesSegmentTranscript: true });
+    expect(getNoteBodyTabs(upload)).toEqual(['transcript', 'notes']);
+    const generated = { ...upload, hasEnhanced: true };
+    expect(getNoteBodyTabs(generated)).toEqual(['enhanced', 'transcript', 'notes']);
+    expect(resolveNoteBodyView('transcript', generated)).toBe('transcript');
+    expect(resolveNoteBodyView('notes', generated)).toBe('notes');
   });
 
   it('shows an upload without segments as its editable body', () => {

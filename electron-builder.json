@@ -1,6 +1,7 @@
 {
   "appId": "com.gizmolabs.openwhispr",
   "afterPack": "scripts/afterPack.js",
+  "afterSign": "scripts/afterSign.js",
   "extraMetadata": {
     "windowsTrayIdentity": true
   },
@@ -18,6 +19,8 @@
     "main.js",
     "preload.js",
     "package.json",
+    "model-registry/lib/cohereOnnxManifest.cjs",
+    "model-registry/lib/qwen3AsrManifest.cjs",
     "node_modules/**/*",
     "src/dist/**/*",
     "src/helpers/**/*",
@@ -83,6 +86,12 @@
     "!**/node_modules/cross-env/**",
     "!**/node_modules/@electron/notarize/**",
 
+    "!**/node_modules/onnxruntime-web/{lib,docs}/**",
+    "!**/node_modules/onnxruntime-web/dist/*.{jsep,asyncify,jspi}.*",
+    "!**/node_modules/onnxruntime-web/dist/ort.{all,bundle,jspi,min,wasm,webgl,webgpu}.*",
+    "!**/node_modules/onnxruntime-web/dist/ort.{js,mjs}",
+    "!**/node_modules/onnxruntime-web/dist/ort.node.min.mjs",
+
     "!**/node_modules/**/test/**",
     "!**/node_modules/**/tests/**",
     "!**/node_modules/**/*.ts",
@@ -95,6 +104,7 @@
     "**/node_modules/ps-list/**/*",
     "**/node_modules/better-sqlite3/**/*",
     "**/node_modules/onnxruntime-node/**/*",
+    "**/node_modules/onnxruntime-web/**/*",
     "**/node_modules/@napi-rs/keyring/**/*",
     "src/workers/**/*"
   ],
@@ -111,20 +121,26 @@
       "filter": [
         "whisper-cpp-*",
         "whisper-server-*",
-        "llama-server-*",
+        "llama/**",
         "sherpa-onnx-*",
+        "parakeet-coreml-*",
         "yt-dlp-*",
         "qdrant-*",
         "macos-audio-tap",
         "macos-globe-listener",
         "macos-fast-paste",
         "macos-mic-listener",
+        "macos-managed-policy",
         "macos-calendar-listener",
         "macos-text-monitor",
+        "macos-meeting-chat",
         "macos-window-bounds",
+        "macos-app-launcher",
+        "macos-desktop-agent",
         "macos-media-remote",
         "MediaRemoteAdapter.framework/**",
         "linux-fast-paste",
+        "linux-desktop-agent",
         "linux-system-audio-helper",
         "linux-text-monitor",
         "linux-key-listener*",
@@ -133,6 +149,9 @@
         "windows-mic-listener*",
         "windows-system-audio-helper*",
         "windows-text-monitor*",
+        "windows-meeting-chat*",
+        "windows-app-launcher*",
+        "windows-desktop-agent*",
         "windows-fast-paste*",
         "all-MiniLM-L6-v2/**/*",
         "diarization-models/**/*",
@@ -149,6 +168,11 @@
     {
       "from": "resources/mediaremote-adapter/LICENSE",
       "to": "bin/mediaremote-adapter.LICENSE"
+    },
+    {
+      "from": "agent-skills",
+      "to": "agent-skills",
+      "filter": ["*/SKILL.md"]
     }
   ],
   "mac": {
@@ -174,7 +198,8 @@
       "NSAudioCaptureUsageDescription": "OpenWhispr uses system audio to capture other participants' audio from calls and meetings.",
       "NSAccessibilityUsageDescription": "OpenWhispr needs accessibility permissions to paste transcribed text into other applications.",
       "NSCalendarsUsageDescription": "OpenWhispr reads your calendar to detect upcoming meetings and link meeting notes to events.",
-      "NSCalendarsFullAccessUsageDescription": "OpenWhispr reads your calendar to detect upcoming meetings and link meeting notes to events."
+      "NSCalendarsFullAccessUsageDescription": "OpenWhispr reads your calendar to detect upcoming meetings and link meeting notes to events.",
+      "NSAppleEventsUsageDescription": "OpenWhispr uses Apple Events to import your notes from Apple Notes when you request a quick import."
     }
   },
   "win": {
@@ -186,13 +211,7 @@
       "certificateProfileName": "openwhispr-release",
       "codeSigningAccountName": "OpenWhispr",
       "publisherName": "CN=Gizmo Labs Inc., O=Gizmo Labs Inc., L=Wilmington, S=Delaware, C=US"
-    },
-    "extraResources": [
-      {
-        "from": "resources/bin/nircmd.exe",
-        "to": "bin/nircmd.exe"
-      }
-    ]
+    }
   },
   "linux": {
     "target": ["AppImage", "deb", "rpm", "tar.gz"],
@@ -216,14 +235,17 @@
       "--filesystem=xdg-documents",
       "--filesystem=xdg-download",
       "--talk-name=org.freedesktop.Notifications",
-      "--talk-name=org.freedesktop.portal.Desktop"
+      "--talk-name=org.freedesktop.portal.Desktop",
+      "--own-name=com.openwhispr.App"
     ]
   },
   "deb": {
     "afterInstall": "resources/linux/after-install.sh",
     "afterRemove": "resources/linux/after-remove.sh",
-    "depends": ["ydotool", "libpipewire-0.3-0"],
+    "depends": ["libpipewire-0.3-0", "libxtst6"],
     "fpm": [
+      "--deb-recommends",
+      "ydotool",
       "--deb-recommends",
       "ydotoold",
       "--deb-suggests",
@@ -247,7 +269,11 @@
       "--rpm-tag",
       "Recommends: ydotool",
       "--rpm-tag",
+      "Recommends: dbus-tools",
+      "--rpm-tag",
       "Requires: libpipewire-0.3.so.0()(64bit)",
+      "--rpm-tag",
+      "Requires: libXtst.so.6()(64bit)",
       "--rpm-tag",
       "Suggests: xdotool",
       "--rpm-tag",
@@ -270,10 +296,26 @@
   "dmg": {
     "title": "OpenWhispr",
     "icon": "src/assets/icon.icns",
+    "background": "resources/mac/dmg-background.png",
+    "iconSize": 112,
+    "iconTextSize": 13,
     "window": {
       "width": 540,
       "height": 380
-    }
+    },
+    "contents": [
+      {
+        "x": 148,
+        "y": 216,
+        "type": "file"
+      },
+      {
+        "x": 392,
+        "y": 216,
+        "type": "link",
+        "path": "/Applications"
+      }
+    ]
   },
   "publish": {
     "provider": "github",

@@ -402,3 +402,32 @@ it('sends a custom cleanup prompt to On-Device cleanup', async () => {
   expect(req.customPrompt).toBe('Always use bullet points.');
   expect(req.inferenceRoute).toEqual({ mode: 'local', scope: 'cleanup' });
 });
+
+it('runs OpenWhispr Text Edit cleanup in Local Mode even when Apple Intelligence is unsupported and no explicit cleanup route was saved', async () => {
+  const { LocalCleanupModelService } =
+    require('@/services/reasoning/LocalCleanupModelService') as typeof import('@/services/reasoning/LocalCleanupModelService');
+  const availSpy = jest.spyOn(LocalCleanupModelService, 'isAvailable').mockReturnValue(true);
+  const downloadedSpy = jest.spyOn(LocalCleanupModelService, 'getDownloadedMap').mockResolvedValue({
+    'openwhispr-text-edit-0.8b-v1-q8_0': true,
+    'openwhispr-text-edit-2b-v1-q4_k_m': false,
+    'openwhispr-text-edit-4b-v1-q4_k_m': false,
+  });
+  try {
+    mockUser = { id: 'a', isAnonymous: true };
+    mockConfig = {
+      cleanupEnabled: true,
+      defaultMode: 'private',
+      inference: { dictation: { mode: 'local' } },
+    };
+    mockReadiness.mockResolvedValue({ status: 'unsupportedDevice', tokenCounting: false });
+
+    const result = await transcribeOnDevice();
+
+    expect(mockReason).toHaveBeenCalledTimes(1);
+    expect(result.text).toBe('cleaned:um hello there');
+    expect(result.cleanupApplied).toBe(true);
+  } finally {
+    availSpy.mockRestore();
+    downloadedSpy.mockRestore();
+  }
+});

@@ -5,6 +5,7 @@ jest.mock('expo-file-system/legacy', () => ({
   makeDirectoryAsync: jest.fn(async () => undefined),
   moveAsync: jest.fn(async () => undefined),
   readAsStringAsync: jest.fn(),
+  readDirectoryAsync: jest.fn(async () => []),
   writeAsStringAsync: jest.fn(async () => undefined),
 }));
 jest.mock('../../../../modules/parakeet-asr/src', () => ({
@@ -12,15 +13,17 @@ jest.mock('../../../../modules/parakeet-asr/src', () => ({
     isAvailable: jest.fn(() => true),
     modelSpec: jest.fn(async () => ({
       repo: 'FluidInference/parakeet-tdt-0.6b-v2-coreml',
-      directory: '/AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2-coreml',
-      stagingDirectory: '/AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2-coreml.downloading',
+      directory: '/AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2',
+      stagingDirectory: '/AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2.downloading',
       entries: ['Decoder.mlmodelc', 'parakeet_vocab.json'],
     })),
+    installZipArchive: jest.fn(async () => undefined),
+    deleteModel: jest.fn(async () => undefined),
   },
 }));
 
 import * as FileSystem from 'expo-file-system/legacy';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { ParakeetASR } from '../../../../modules/parakeet-asr/src';
 import {
   MAX_STALL_KICKS,
@@ -30,11 +33,12 @@ import {
   listParakeetRemoteFiles,
   stagedParakeetBytes,
 } from '../parakeetModelDownloader';
+import { readStagedPartialBytes } from '../resumableModelDownloader';
 
 const REPO = 'FluidInference/parakeet-tdt-0.6b-v2-coreml';
 /** The repo's current commit, pinned for the whole run so listing, transfers and staging agree. */
 const REVISION = 'ee09c569f73759e6d44c9bd16766f477b2b36d39';
-const INSTALL = 'file:///AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2-coreml';
+const INSTALL = 'file:///AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2';
 const STAGING = `${INSTALL}.downloading`;
 /** Records which revision the staged files were fetched from. */
 const MARKER = `${STAGING}/.revision`;
@@ -103,6 +107,9 @@ const mockDeleteAsync = FileSystem.deleteAsync as jest.MockedFunction<
 const mockMoveAsync = FileSystem.moveAsync as jest.MockedFunction<typeof FileSystem.moveAsync>;
 const mockReadAsStringAsync = FileSystem.readAsStringAsync as jest.MockedFunction<
   typeof FileSystem.readAsStringAsync
+>;
+const mockReadDirectoryAsync = FileSystem.readDirectoryAsync as jest.MockedFunction<
+  typeof FileSystem.readDirectoryAsync
 >;
 const mockWriteAsStringAsync = FileSystem.writeAsStringAsync as jest.MockedFunction<
   typeof FileSystem.writeAsStringAsync
@@ -1008,15 +1015,29 @@ describe('stagedParakeetBytes', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockParakeetASR.isAvailable.mockReturnValue(true);
+    mockReadDirectoryAsync.mockResolvedValue([]);
   });
 
   it('reports what an interrupted attempt left in staging, without the revision marker', async () => {
+    mockReadDirectoryAsync.mockImplementation(async (dir: string) => {
+      if (dir === STAGING) return ['.revision', 'Decoder.mlmodelc'];
+      if (dir === `${STAGING}/Decoder.mlmodelc`) return ['weights'];
+      if (dir === `${STAGING}/Decoder.mlmodelc/weights`) return ['weight.bin'];
+      return [];
+    });
     mockGetInfoAsync.mockImplementation(async (uri: string) => {
-      if (uri === STAGING) {
-        return { exists: true, uri, size: 445 + 40, isDirectory: true, modificationTime: 0 };
+      if (
+        uri === STAGING ||
+        uri === `${STAGING}/Decoder.mlmodelc` ||
+        uri === `${STAGING}/Decoder.mlmodelc/weights`
+      ) {
+        return { exists: true, uri, size: 0, isDirectory: true, modificationTime: 0 };
       }
       if (uri === MARKER) {
         return { exists: true, uri, size: 40, isDirectory: false, modificationTime: 0 };
+      }
+      if (uri === WEIGHT) {
+        return { exists: true, uri, size: 445, isDirectory: false, modificationTime: 0 };
       }
       return { exists: false, uri, isDirectory: false };
     });
@@ -1025,9 +1046,65 @@ describe('stagedParakeetBytes', () => {
     expect(mockGetInfoAsync).toHaveBeenCalledWith(STAGING);
   });
 
+  it('ignores sparse ftruncate .partial st_size and counts committed checkpoint bytes instead', async () => {
+    const partialUri = `${WEIGHT}.partial`;
+    const checkpointUri = `${WEIGHT}.partial.parts`;
+    const checkpointJson = JSON.stringify({
+      url: 'https://huggingface.co/test/weight.bin',
+      totalBytes: 500_000_000,
+      parts: [
+        { start: 0, end: 249_999_999, cursor: 100_000_000 },
+        { start: 250_000_000, end: 499_999_999, cursor: 275_000_000 },
+      ],
+    });
+
+    mockReadDirectoryAsync.mockImplementation(async (dir: string) => {
+      if (dir === STAGING) return ['.revision', 'Decoder.mlmodelc', 'parakeet_vocab.json'];
+      if (dir === `${STAGING}/Decoder.mlmodelc`) return ['weights'];
+      if (dir === `${STAGING}/Decoder.mlmodelc/weights`) {
+        return ['weight.bin.partial', 'weight.bin.partial.parts'];
+      }
+      return [];
+    });
+    mockGetInfoAsync.mockImplementation(async (uri: string) => {
+      if (
+        uri === STAGING ||
+        uri === `${STAGING}/Decoder.mlmodelc` ||
+        uri === `${STAGING}/Decoder.mlmodelc/weights`
+      ) {
+        return { exists: true, uri, size: 0, isDirectory: true, modificationTime: 0 };
+      }
+      if (uri === `${STAGING}/parakeet_vocab.json`) {
+        return { exists: true, uri, size: 50, isDirectory: false, modificationTime: 0 };
+      }
+      if (uri === partialUri) {
+        // Sparse ftruncate pre-allocated full 500 MB st_size on disk!
+        return { exists: true, uri, size: 500_000_000, isDirectory: false, modificationTime: 0 };
+      }
+      if (uri === checkpointUri) {
+        return {
+          exists: true,
+          uri,
+          size: checkpointJson.length,
+          isDirectory: false,
+          modificationTime: 0,
+        };
+      }
+      return { exists: false, uri, isDirectory: false };
+    });
+    mockReadAsStringAsync.mockImplementation(async (uri: string) => {
+      if (uri === checkpointUri) return checkpointJson;
+      return '';
+    });
+
+    // 50 (vocab) + 100_000_000 (part 0) + 25_000_000 (part 1) — NOT 500_000_050!
+    await expect(stagedParakeetBytes('v2')).resolves.toBe(125_000_050);
+  });
+
   it('reports 0 when staging holds nothing but the revision marker', async () => {
     // A run interrupted right after pinning the revision left no transfer progress to reuse, so
     // Settings must not offer to "clear" 40 bytes.
+    mockReadDirectoryAsync.mockResolvedValue(['.revision']);
     mockGetInfoAsync.mockImplementation(
       async (uri: string) =>
         ({
@@ -1053,5 +1130,546 @@ describe('stagedParakeetBytes', () => {
 
     await expect(stagedParakeetBytes('v2')).resolves.toBe(0);
     expect(mockParakeetASR.modelSpec).not.toHaveBeenCalled();
+  });
+});
+
+describe('readStagedPartialBytes', () => {
+  const TARGET = 'file:///AppSupport/CleanupModels/model.gguf';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('returns the complete file size when the target file exists', async () => {
+    mockGetInfoAsync.mockResolvedValueOnce({
+      exists: true,
+      uri: TARGET,
+      size: 123_456,
+      isDirectory: false,
+      modificationTime: 0,
+    });
+
+    await expect(readStagedPartialBytes(TARGET)).resolves.toBe(123_456);
+  });
+
+  it('sums valid checkpoint cursors and ignores sparse .partial file size', async () => {
+    const cp = JSON.stringify({
+      totalBytes: 1_000_000,
+      parts: [
+        { start: 0, end: 499_999, cursor: 500_000 },
+        { start: 500_000, end: 999_999, cursor: 620_000 },
+      ],
+    });
+    mockGetInfoAsync.mockImplementation(async (uri: string) => {
+      if (uri === `${TARGET}.partial`) {
+        return { exists: true, uri, size: 1_000_000, isDirectory: false, modificationTime: 0 };
+      }
+      if (uri === `${TARGET}.partial.parts`) {
+        return { exists: true, uri, size: cp.length, isDirectory: false, modificationTime: 0 };
+      }
+      return { exists: false, uri, isDirectory: false };
+    });
+    mockReadAsStringAsync.mockResolvedValueOnce(cp);
+
+    await expect(readStagedPartialBytes(TARGET)).resolves.toBe(620_000);
+  });
+
+  it('returns 0 when .partial.parts has overlapping or invalid ranges', async () => {
+    const corrupt = JSON.stringify({
+      totalBytes: 1000,
+      parts: [
+        { start: 0, end: 600, cursor: 500 },
+        { start: 500, end: 999, cursor: 900 },
+      ],
+    });
+    mockGetInfoAsync.mockImplementation(async (uri: string) => {
+      if (uri === `${TARGET}.partial` || uri === `${TARGET}.partial.parts`) {
+        return { exists: true, uri, size: 1000, isDirectory: false, modificationTime: 0 };
+      }
+      return { exists: false, uri, isDirectory: false };
+    });
+    mockReadAsStringAsync.mockResolvedValueOnce(corrupt);
+
+    await expect(readStagedPartialBytes(TARGET)).resolves.toBe(0);
+  });
+
+  it('returns 0 when .partial exists without a .partial.parts checkpoint', async () => {
+    mockGetInfoAsync.mockImplementation(async (uri: string) => {
+      if (uri === `${TARGET}.partial`) {
+        return { exists: true, uri, size: 500_000, isDirectory: false, modificationTime: 0 };
+      }
+      return { exists: false, uri, isDirectory: false };
+    });
+
+    await expect(readStagedPartialBytes(TARGET)).resolves.toBe(0);
+  });
+});
+
+describe('native FastModelDownloader integration', () => {
+  const originalPlatformOS = Platform.OS;
+  const originalAppState = AppState.currentState;
+  const mockDownloadFile = jest.fn();
+  const mockCancelDownload = jest.fn(async () => undefined);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useRealTimers();
+    written.clear();
+    markerContent = REVISION;
+    appStateListeners = [];
+    appStateRemove = jest.fn();
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((
+      _event: string,
+      handler: (state: string) => void,
+    ) => {
+      appStateListeners.push(handler);
+      return { remove: appStateRemove };
+    }) as never);
+
+    mockParakeetASR.isAvailable.mockReturnValue(true);
+    mockParakeetASR.modelSpec.mockResolvedValue({
+      repo: REPO,
+      directory: '/AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2',
+      stagingDirectory: '/AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2.downloading',
+      entries: ['Decoder.mlmodelc', 'parakeet_vocab.json'],
+    });
+    (ParakeetASR as Record<string, unknown>).downloadFile = mockDownloadFile;
+    (ParakeetASR as Record<string, unknown>).cancelDownload = mockCancelDownload;
+
+    mockGetInfoAsync.mockImplementation(async (uri: string) => fakeFileInfo(uri));
+    mockReadAsStringAsync.mockImplementation(async () => markerContent ?? '');
+    mockWriteAsStringAsync.mockImplementation(async (uri: string, contents: string) => {
+      if (uri === MARKER) markerContent = contents;
+    });
+    mockDeleteAsync.mockImplementation(async (uri: string) => {
+      if (uri === STAGING) {
+        markerContent = null;
+        written.clear();
+      } else {
+        written.delete(uri);
+      }
+    });
+  });
+
+  afterEach(() => {
+    delete (ParakeetASR as Record<string, unknown>).downloadFile;
+    delete (ParakeetASR as Record<string, unknown>).cancelDownload;
+    Object.defineProperty(Platform, 'OS', { value: originalPlatformOS, configurable: true });
+    Object.defineProperty(AppState, 'currentState', {
+      value: originalAppState,
+      configurable: true,
+    });
+  });
+
+  it('uses native downloadFile and keeps progress monotonic across BACKGROUND_PAUSED retries', async () => {
+    jest.useFakeTimers();
+    let weightAttempts = 0;
+
+    mockDownloadFile.mockImplementation(
+      async (
+        _id: string,
+        _url: string,
+        destination: string,
+        expectedBytes: number,
+        onProgress?: (written: number, total: number) => void,
+      ) => {
+        if (destination === WEIGHT) {
+          weightAttempts += 1;
+          if (weightAttempts === 1) {
+            onProgress?.(600, expectedBytes);
+            Object.defineProperty(AppState, 'currentState', {
+              value: 'background',
+              configurable: true,
+            });
+            throw Object.assign(new Error('Download paused in background.'), {
+              code: 'BACKGROUND_PAUSED',
+            });
+          }
+          // Simulate a lower initial byte report on retry — UI progress must never jump backwards.
+          jest.advanceTimersByTime(200);
+          onProgress?.(400, expectedBytes);
+          jest.advanceTimersByTime(200);
+          onProgress?.(900, expectedBytes);
+        } else {
+          jest.advanceTimersByTime(200);
+          onProgress?.(expectedBytes, expectedBytes);
+        }
+        written.set(destination, expectedBytes);
+      },
+    );
+
+    const progressValues: number[] = [];
+    const download = downloadParakeetModel('v2', {
+      httpClient: fakeFetch(),
+      onProgress: (p) => progressValues.push(p),
+    });
+    await flush();
+
+    // Suspended waiting for foreground: second attempt has not started yet.
+    expect(weightAttempts).toBe(1);
+
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+    appStateListeners.forEach((fn) => fn('active'));
+    await flush();
+
+    await download;
+    expect(weightAttempts).toBe(2);
+    expect(progressValues).toEqual([...progressValues].sort((a, b) => a - b));
+    expect(progressValues[progressValues.length - 1]).toBe(1);
+    expect(mockMoveAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not immediately spin when BACKGROUND_PAUSED arrives before AppState leaves active', async () => {
+    jest.useFakeTimers();
+    let weightAttempts = 0;
+
+    mockDownloadFile.mockImplementation(
+      async (_id: string, _url: string, destination: string, expectedBytes: number) => {
+        if (destination === WEIGHT) {
+          weightAttempts += 1;
+          if (weightAttempts === 1) {
+            // AppState.currentState is STILL 'active' when BACKGROUND_PAUSED lands!
+            throw Object.assign(new Error('Download paused in background.'), {
+              code: 'BACKGROUND_PAUSED',
+            });
+          }
+        }
+        written.set(destination, expectedBytes);
+      },
+    );
+
+    const download = downloadParakeetModel('v2', { httpClient: fakeFetch() });
+    await flush();
+    expect(weightAttempts).toBe(1);
+
+    // Bridge delivers 'background' 50ms later; grace timer at 1000ms must NOT resume while backgrounded.
+    await jest.advanceTimersByTimeAsync(50);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true });
+    appStateListeners.forEach((fn) => fn('background'));
+    await jest.advanceTimersByTimeAsync(2000);
+    await flush();
+    expect(weightAttempts).toBe(1);
+
+    // Returning to foreground wakes waitForForegroundOrCancel and finishes.
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+    appStateListeners.forEach((fn) => fn('active'));
+    await flush();
+    await download;
+    expect(weightAttempts).toBe(2);
+  });
+
+  it('wakes immediately on cancel while paused in background with zero poll lag', async () => {
+    jest.useFakeTimers();
+
+    mockDownloadFile.mockImplementation(
+      async (_id: string, _url: string, destination: string, expectedBytes: number) => {
+        if (destination === WEIGHT) {
+          Object.defineProperty(AppState, 'currentState', {
+            value: 'background',
+            configurable: true,
+          });
+          throw Object.assign(new Error('Download paused in background.'), {
+            code: 'BACKGROUND_PAUSED',
+          });
+        }
+        written.set(destination, expectedBytes);
+      },
+    );
+
+    const download = downloadParakeetModel('v2', { httpClient: fakeFetch() });
+    download.catch(() => undefined);
+    await flush();
+
+    // Without advancing fake timers at all (0ms), cancel must immediately wake and reject!
+    await cancelParakeetDownload('v2');
+    await expect(download).rejects.toThrow(/cancelled/i);
+  });
+
+  it('maps native IO_ERROR to a storage error instead of a connection error', async () => {
+    mockDownloadFile.mockRejectedValueOnce(
+      Object.assign(new Error("Couldn't write downloaded model file: No space left on device"), {
+        code: 'IO_ERROR',
+      }),
+    );
+
+    const download = downloadParakeetModel('v2', { httpClient: fakeFetch() });
+    await expect(download).rejects.toThrow(/No space left on device/);
+    await expect(download).rejects.not.toThrow(/Check your connection/);
+  });
+
+  it('maps native IO_ERROR without message to the fallback storage error', async () => {
+    mockDownloadFile.mockRejectedValueOnce({ code: 'IO_ERROR' });
+
+    const download = downloadParakeetModel('v2', { httpClient: fakeFetch() });
+    await expect(download).rejects.toThrow(/device storage/i);
+    await expect(download).rejects.not.toThrow(/Check your connection/);
+  });
+
+  it('maps native RATE_LIMITED and STALLED error codes accurately', async () => {
+    mockDownloadFile.mockRejectedValueOnce(
+      Object.assign(new Error('rate limited'), { code: 'RATE_LIMITED' }),
+    );
+    await expect(downloadParakeetModel('v2', { httpClient: fakeFetch() })).rejects.toThrow(
+      /rate-limiting/,
+    );
+
+    mockDownloadFile.mockRejectedValueOnce(
+      Object.assign(new Error('stalled'), { code: 'STALLED' }),
+    );
+    await expect(downloadParakeetModel('v2', { httpClient: fakeFetch() })).rejects.toThrow(
+      /stalled/,
+    );
+  });
+
+  it('does not bypass progress throttling when totalBytesExpectedToWrite is -1', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(10_000);
+    // Disable native path to exercise throttleProgress with Expo's unknown-size (-1) callbacks.
+    delete (ParakeetASR as Record<string, unknown>).downloadFile;
+
+    mockCreateDownloadResumable.mockImplementationOnce(
+      (_url, destination, _opts, callback) =>
+        ({
+          downloadAsync: jest.fn(async () => {
+            callback?.({ totalBytesWritten: 10, totalBytesExpectedToWrite: -1 });
+            callback?.({ totalBytesWritten: 20, totalBytesExpectedToWrite: -1 });
+            callback?.({ totalBytesWritten: 30, totalBytesExpectedToWrite: -1 });
+            written.set(destination, 100);
+            return { status: 200, uri: destination };
+          }),
+          pauseAsync: jest.fn(async () => undefined),
+          resumeAsync: jest.fn(async () => ({ status: 200, uri: destination })),
+          cancelAsync: jest.fn(async () => undefined),
+        }) as unknown as ReturnType<typeof FileSystem.createDownloadResumable>,
+    );
+    mockCreateDownloadResumable.mockImplementation((_url, destination) => {
+      const size = REMOTE_SIZES[remotePathOf(destination)] ?? 0;
+      return {
+        downloadAsync: jest.fn(async () => {
+          written.set(destination, size);
+          return { status: 200, uri: destination };
+        }),
+        pauseAsync: jest.fn(async () => undefined),
+        resumeAsync: jest.fn(async () => ({ status: 200, uri: destination })),
+        cancelAsync: jest.fn(async () => undefined),
+      } as unknown as ReturnType<typeof FileSystem.createDownloadResumable>;
+    });
+
+    const onProgress = jest.fn();
+    await downloadParakeetModel('v2', { httpClient: fakeFetch(), onProgress });
+
+    // Only the first of the 3 same-ms callbacks for coremldata.bin (10/1050) should emit;
+    // 20/1050 and 30/1050 must be throttled despite totalBytesExpectedToWrite === -1.
+    const emitted = onProgress.mock.calls.map((c) => c[0] as number);
+    expect(emitted).toContain(10 / 1050);
+    expect(emitted).not.toContain(20 / 1050);
+    expect(emitted).not.toContain(30 / 1050);
+  });
+
+  it('falls back to expo-file-system when isFastDownloaderAvailable() is false on older iOS binaries', async () => {
+    const parakeetObj = ParakeetASR as Record<string, unknown>;
+    parakeetObj.isFastDownloaderAvailable = () => false;
+    try {
+      mockCreateDownloadResumable.mockImplementation((_url, destination) => {
+        const size = REMOTE_SIZES[remotePathOf(destination)] ?? 0;
+        return {
+          downloadAsync: jest.fn(async () => {
+            written.set(destination, size);
+            return { status: 200, uri: destination };
+          }),
+          pauseAsync: jest.fn(async () => undefined),
+          resumeAsync: jest.fn(async () => ({ status: 200, uri: destination })),
+          cancelAsync: jest.fn(async () => undefined),
+        } as unknown as ReturnType<typeof FileSystem.createDownloadResumable>;
+      });
+
+      await downloadParakeetModel('v2', { httpClient: fakeFetch() });
+      expect(mockDownloadFile).not.toHaveBeenCalled();
+      expect(mockCreateDownloadResumable).toHaveBeenCalled();
+    } finally {
+      delete parakeetObj.isFastDownloaderAvailable;
+    }
+  });
+
+  it('preserves the incomplete-file error when native downloadFile lands a mismatched size', async () => {
+    mockDownloadFile.mockImplementationOnce(async (_id, _url, destination: string) => {
+      // Write wrong byte count (5 bytes instead of expected size).
+      written.set(destination, 5);
+    });
+
+    await expect(downloadParakeetModel('v2', { httpClient: fakeFetch() })).rejects.toThrow(
+      'The downloaded model file was incomplete. Please try again.',
+    );
+  });
+});
+
+describe('parakeetModelDownloader zip archives (Ribbon 1)', () => {
+  const RIBBON_INSTALL = '/AppSupport/FluidAudio/Models/openwhispr-ribbon-1-coreml';
+  const RIBBON_STAGING = `${RIBBON_INSTALL}.downloading`;
+  const RIBBON_STAGING_URI = `file://${RIBBON_STAGING}`;
+  const RIBBON_ARCHIVE_URI = `${RIBBON_STAGING_URI}/archive.zip`;
+  const RIBBON_SHA = 'e'.repeat(64);
+  const RIBBON_SIZE = 2000;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    written.clear();
+    markerContent = null;
+    mockParakeetASR.isAvailable.mockReturnValue(true);
+    mockParakeetASR.installZipArchive.mockResolvedValue(undefined);
+    mockParakeetASR.deleteModel.mockResolvedValue(undefined);
+    mockParakeetASR.modelSpec.mockResolvedValue({
+      kind: 'zip',
+      repo: 'OpenWhispr/openwhispr-ribbon-1-coreml',
+      directory: RIBBON_INSTALL,
+      stagingDirectory: RIBBON_STAGING,
+      entries: ['Encoder.mlmodelc', 'parakeet_vocab.json'],
+      url: 'https://huggingface.co/OpenWhispr/openwhispr-ribbon-1-coreml/resolve/main/ribbon.zip',
+      sha256: RIBBON_SHA,
+      archiveRoot: 'openwhispr-ribbon-1-coreml',
+      expectedSizeBytes: RIBBON_SIZE,
+    });
+    mockGetInfoAsync.mockImplementation(async (uri: string) => {
+      if (uri === `${RIBBON_STAGING_URI}/.revision`) {
+        return (
+          markerContent === null
+            ? { exists: false, uri, isDirectory: false }
+            : { exists: true, uri, size: markerContent.length, isDirectory: false }
+        ) as never;
+      }
+      const size = written.get(uri);
+      return size !== undefined
+        ? ({ exists: true, uri, size, isDirectory: false } as never)
+        : ({ exists: false, uri, isDirectory: false } as never);
+    });
+    mockReadAsStringAsync.mockImplementation(async () => markerContent ?? '');
+    mockWriteAsStringAsync.mockImplementation(async (uri: string, contents: string) => {
+      if (uri === `${RIBBON_STAGING_URI}/.revision`) {
+        markerContent = contents;
+      }
+    });
+    mockDeleteAsync.mockImplementation(async (uri: string) => {
+      if (uri === RIBBON_STAGING_URI) {
+        markerContent = null;
+        written.clear();
+      } else {
+        written.delete(uri);
+      }
+    });
+    mockCreateDownloadResumable.mockImplementation((_url, destination, _opts, callback) => {
+      return {
+        downloadAsync: jest.fn(async () => {
+          callback?.({
+            totalBytesWritten: RIBBON_SIZE / 2,
+            totalBytesExpectedToWrite: RIBBON_SIZE,
+          });
+          callback?.({ totalBytesWritten: RIBBON_SIZE, totalBytesExpectedToWrite: RIBBON_SIZE });
+          written.set(destination, RIBBON_SIZE);
+          return { status: 200, uri: destination };
+        }),
+        pauseAsync: jest.fn(async () => undefined),
+        resumeAsync: jest.fn(async () => ({ status: 200, uri: destination })),
+        cancelAsync: jest.fn(async () => undefined),
+      } as unknown as ReturnType<typeof FileSystem.createDownloadResumable>;
+    });
+  });
+
+  it('downloads zip, reserves 5% for installZipArchive, and finishes at 1', async () => {
+    const progressValues: number[] = [];
+    await downloadParakeetModel('ribbon-1', { onProgress: (p) => progressValues.push(p) });
+
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledWith(
+      RIBBON_ARCHIVE_URI,
+      'ribbon-1',
+      RIBBON_SHA,
+      'openwhispr-ribbon-1-coreml',
+    );
+    expect(progressValues).toContain(0.95);
+    expect(progressValues[progressValues.length - 1]).toBe(1);
+  });
+
+  it('deletes a corrupt staged archive when installZipArchive fails so retry redownloads', async () => {
+    mockParakeetASR.installZipArchive.mockRejectedValueOnce(
+      Object.assign(new Error('Archive SHA-256 mismatch'), { code: 'ARCHIVE_CORRUPT' }),
+    );
+
+    await expect(downloadParakeetModel('ribbon-1')).rejects.toThrow(/SHA-256 mismatch/);
+
+    expect(mockDeleteAsync).toHaveBeenCalledWith(RIBBON_ARCHIVE_URI, { idempotent: true });
+    expect(written.has(RIBBON_ARCHIVE_URI)).toBe(false);
+
+    // Retry downloads fresh archive instead of reusing the deleted corrupt one.
+    await downloadParakeetModel('ribbon-1');
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+  });
+
+  it('deletes the installed model if cancelled while installZipArchive is running', async () => {
+    const installRelease: { current: (() => void) | null } = { current: null };
+    mockParakeetASR.installZipArchive.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          installRelease.current = resolve;
+        }),
+    );
+
+    const download = downloadParakeetModel('ribbon-1');
+    await flush();
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(1);
+
+    await cancelParakeetDownload('ribbon-1');
+    installRelease.current?.();
+
+    await expect(download).rejects.toThrow(/cancelled/i);
+    expect(mockParakeetASR.deleteModel).toHaveBeenCalledWith('ribbon-1');
+  });
+
+  it('keeps the staged archive when the install fails for a reason other than a bad archive', async () => {
+    mockParakeetASR.installZipArchive.mockRejectedValueOnce(
+      new Error('The file couldn’t be saved because there isn’t enough space.'),
+    );
+
+    await expect(downloadParakeetModel('ribbon-1')).rejects.toThrow(/enough space/);
+
+    expect(written.get(RIBBON_ARCHIVE_URI)).toBe(RIBBON_SIZE);
+
+    // The retry installs from the staged archive without transferring it again.
+    await downloadParakeetModel('ribbon-1');
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(1);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a restart until the cancelled run has left the native install', async () => {
+    const installRelease: { current: (() => void) | null } = { current: null };
+    mockParakeetASR.installZipArchive.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          installRelease.current = resolve;
+        }),
+    );
+
+    const cancelled = downloadParakeetModel('ribbon-1');
+    await flush();
+    await cancelParakeetDownload('ribbon-1');
+
+    const restart = downloadParakeetModel('ribbon-1');
+    await flush();
+    // Nothing is staged while the first run's install, and the delete that follows it, can still
+    // remove the staging directory.
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(1);
+    expect(mockParakeetASR.deleteModel).not.toHaveBeenCalled();
+
+    installRelease.current?.();
+    await expect(cancelled).rejects.toThrow(/cancelled/i);
+    await restart;
+
+    expect(mockParakeetASR.deleteModel).toHaveBeenCalledTimes(1);
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.deleteModel.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCreateDownloadResumable.mock.invocationCallOrder[1],
+    );
   });
 });

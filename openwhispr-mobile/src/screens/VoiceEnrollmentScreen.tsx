@@ -3,6 +3,7 @@ import { Alert, ScrollView, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { VoiceEnrollmentRecorder } from '@/components/notes/VoiceEnrollmentRecorder';
 import { useNotesStore } from '@/store/useNotesStore';
 import { notesRepository } from '@/data';
@@ -109,11 +110,13 @@ export default function VoiceEnrollmentScreen() {
     // Profiles load in the first effect; after that a missing one was deleted.
     if (!profilesLoaded) return <View className="flex-1 bg-systemBackground" />;
     return (
-      <View className="flex-1 gap-4 bg-systemBackground p-4" testID="voice-enrollment-missing">
-        <Text className="text-[15px] leading-5 text-secondaryLabel">
-          This voice profile no longer exists.
-        </Text>
-        <Button onPress={leave}>Back</Button>
+      <View className="flex-1 bg-systemBackground">
+        <View className="flex-1 gap-4 p-4" style={readableColumn} testID="voice-enrollment-missing">
+          <Text className="text-[15px] leading-5 text-secondaryLabel">
+            This voice profile no longer exists.
+          </Text>
+          <Button onPress={leave}>Back</Button>
+        </View>
       </View>
     );
   }
@@ -123,7 +126,7 @@ export default function VoiceEnrollmentScreen() {
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 40 }]}
       >
         <Text accessibilityRole="header" className="mb-5 text-2xl font-bold text-label">
           {title}

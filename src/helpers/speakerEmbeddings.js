@@ -2,10 +2,14 @@ const fs = require("fs");
 const path = require("path");
 const debugLogger = require("./debugLogger");
 const { getModelsDirForService } = require("./modelDirUtils");
+const { hasCompleteDiarizationModels } = require("./diarizationModelsDir");
 const onnxWorkerClient = require("./onnxWorkerClient");
+const {
+  EMBEDDING_DIM,
+  EMBEDDING_MODEL_FILE: MODEL_FILE,
+} = require("../constants/speakerDetection.json");
 
 const SAMPLE_RATE = 16000;
-const EMBEDDING_DIM = 512;
 const MIN_SEGMENT_SECONDS = 1.5;
 const MIN_SEGMENT_SAMPLES = SAMPLE_RATE * MIN_SEGMENT_SECONDS;
 const MAX_EMBEDDING_SECONDS = 8;
@@ -15,7 +19,6 @@ const BYTES_PER_SAMPLE = 2;
 const CENTROID_SEGMENTS_PER_CLUSTER = 3;
 // Enough for the RIFF, fmt and metadata chunks ffmpeg writes before "data".
 const WAV_HEADER_READ_BYTES = 64 * 1024;
-const MODEL_FILE = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx";
 // Live meetings extract during remote speech, so this normally fires once a meeting and its
 // post-meeting diarization are done (a longer silence mid-meeting costs one reload). The
 // unload lets the idle ONNX worker exit.
@@ -29,12 +32,22 @@ class SpeakerEmbeddings {
     this.idleTimer = null;
   }
 
+  getDevModelsDir() {
+    if (typeof __dirname !== "string") return null;
+    return path.resolve(__dirname, "..", "..", "resources", "bin", "diarization-models");
+  }
+
   getModelPath() {
     if (process.resourcesPath) {
       const bundledPath = path.join(process.resourcesPath, "bin", "diarization-models", MODEL_FILE);
       if (fs.existsSync(bundledPath)) {
         return bundledPath;
       }
+    }
+
+    const devModelsDir = this.getDevModelsDir();
+    if (hasCompleteDiarizationModels(devModelsDir, fs)) {
+      return path.join(devModelsDir, MODEL_FILE);
     }
 
     return path.join(getModelsDirForService("diarization"), MODEL_FILE);
@@ -125,8 +138,9 @@ class SpeakerEmbeddings {
     });
   }
 
-  async extractEmbeddingFromSamples(samples) {
-    if (samples.length < MIN_SEGMENT_SAMPLES) return null;
+  async extractEmbeddingFromSamples(samples, { minSeconds = MIN_SEGMENT_SECONDS } = {}) {
+    const minSamples = SAMPLE_RATE * minSeconds;
+    if (samples.length < minSamples) return null;
     const capped =
       samples.length > MAX_EMBEDDING_SAMPLES
         ? samples.subarray(samples.length - MAX_EMBEDDING_SAMPLES)
@@ -134,27 +148,52 @@ class SpeakerEmbeddings {
     return this._extractEmbeddingFromSamples(capped);
   }
 
-  async extractEmbedding(wavPath, startSec, endSec) {
-    if (endSec - startSec < MIN_SEGMENT_SECONDS) return null;
-
-    const buf = fs.readFileSync(wavPath);
-    const { byteOffset, numSamples } = this._embeddingWindow(
-      this._parseWavHeader(buf),
-      startSec,
-      endSec
-    );
-    return this._extractEmbeddingFromSamples(this._decodePcm16(buf, byteOffset, numSamples));
+  // Subtracts intervals overlapped by any other speaker so cluster centroids are
+  // extracted from clean solo speech whenever possible.
+  _subtractOtherSpeakerOverlaps(segment, allSegments) {
+    let intervals = [{ start: segment.start, end: segment.end }];
+    for (const other of allSegments) {
+      if (other.speaker === segment.speaker) continue;
+      if (other.end <= segment.start || other.start >= segment.end) continue;
+      const next = [];
+      for (const cur of intervals) {
+        if (other.end <= cur.start || other.start >= cur.end) {
+          next.push(cur);
+          continue;
+        }
+        if (other.start > cur.start) next.push({ start: cur.start, end: other.start });
+        if (other.end < cur.end) next.push({ start: other.end, end: cur.end });
+      }
+      intervals = next;
+      if (intervals.length === 0) break;
+    }
+    return intervals.filter((iv) => iv.end - iv.start >= MIN_SEGMENT_SECONDS);
   }
 
   // One voice per diarized cluster, from its longest segments. Reads only the
   // audio each embedding uses: an upload's WAV runs about 115 MB an hour. A
   // cluster whose extraction fails goes without a voice; the others keep theirs.
   async extractClusterCentroids(wavPath, segments, { signal = null } = {}) {
-    const bySpeaker = new Map();
+    const soloBySpeaker = new Map();
+    const rawBySpeaker = new Map();
     for (const segment of segments) {
       if (segment.end - segment.start < MIN_SEGMENT_SECONDS) continue;
-      if (!bySpeaker.has(segment.speaker)) bySpeaker.set(segment.speaker, []);
-      bySpeaker.get(segment.speaker).push(segment);
+      if (!rawBySpeaker.has(segment.speaker)) rawBySpeaker.set(segment.speaker, []);
+      rawBySpeaker.get(segment.speaker).push(segment);
+
+      const soloSpans = this._subtractOtherSpeakerOverlaps(segment, segments);
+      if (soloSpans.length > 0) {
+        if (!soloBySpeaker.has(segment.speaker)) soloBySpeaker.set(segment.speaker, []);
+        for (const span of soloSpans) {
+          soloBySpeaker.get(segment.speaker).push({ ...segment, start: span.start, end: span.end });
+        }
+      }
+    }
+
+    const bySpeaker = new Map();
+    for (const [speaker, rawSegments] of rawBySpeaker) {
+      const soloSegments = soloBySpeaker.get(speaker);
+      bySpeaker.set(speaker, soloSegments?.length ? soloSegments : rawSegments);
     }
 
     const centroids = new Map();
@@ -235,7 +274,7 @@ class SpeakerEmbeddings {
         break;
       }
 
-      offset += 8 + chunkSize;
+      offset += 8 + chunkSize + (chunkSize & 1);
     }
 
     return { sampleRate, dataOffset };
@@ -257,6 +296,9 @@ class SpeakerEmbeddings {
   }
 
   cosineSimilarity(a, b) {
+    // Vectors from different embedding models (e.g. a profile stored before a model
+    // change) are not comparable; treat them as unrelated instead of reading past the end.
+    if (a.length !== b.length) return 0;
     let dot = 0;
     let normA = 0;
     let normB = 0;
@@ -270,7 +312,43 @@ class SpeakerEmbeddings {
   }
 }
 
+const MIN_EMBEDDING_NORM = 1e-8;
+
+function bufferToFloat32(buf) {
+  if (!buf) return null;
+  if (buf instanceof Float32Array) {
+    return buf.length > 0 ? buf : null;
+  }
+  if (!ArrayBuffer.isView(buf) || buf.BYTES_PER_ELEMENT !== 1) return null;
+  if (buf.byteLength === 0 || buf.byteLength % 4 !== 0) return null;
+  if (buf.byteOffset % 4 === 0) {
+    return new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+  }
+  const aligned = new Uint8Array(buf.byteLength);
+  aligned.set(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+  return new Float32Array(aligned.buffer);
+}
+
+function normalizeEmbedding(vec) {
+  if (!vec || typeof vec.length !== "number" || vec.length === 0) return null;
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i += 1) {
+    const value = vec[i];
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
+    sumSq += value * value;
+  }
+  const norm = Math.sqrt(sumSq);
+  if (!Number.isFinite(norm) || norm <= MIN_EMBEDDING_NORM) return null;
+  const unit = new Float32Array(vec.length);
+  for (let i = 0; i < vec.length; i += 1) {
+    unit[i] = vec[i] / norm;
+  }
+  return unit;
+}
+
 const instance = new SpeakerEmbeddings();
 module.exports = instance;
 module.exports.SpeakerEmbeddings = SpeakerEmbeddings;
 module.exports.MAX_EMBEDDING_SECONDS = MAX_EMBEDDING_SECONDS;
+module.exports.bufferToFloat32 = bufferToFloat32;
+module.exports.normalizeEmbedding = normalizeEmbedding;

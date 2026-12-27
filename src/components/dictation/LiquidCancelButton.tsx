@@ -58,38 +58,83 @@ function useCancelEmergence(visible: boolean): number {
   return t;
 }
 
+interface FootprintTween {
+  fromW: number;
+  fromH: number;
+  toW: number;
+  toH: number;
+  startedAt: number;
+}
+
+function sampleFootprintTween(tween: FootprintTween, now: number) {
+  if (tween.startedAt === 0 || (tween.fromW === tween.toW && tween.fromH === tween.toH)) {
+    return { w: tween.toW, h: tween.toH, done: true };
+  }
+  const p = Math.min(
+    1,
+    Math.max(0, (now - tween.startedAt) / LISTENING_ENTRANCE_TIMING.expansionMs)
+  );
+  const e = houseEase(p);
+  return {
+    w: tween.fromW + (tween.toW - tween.fromW) * e,
+    h: tween.fromH + (tween.toH - tween.fromH) * e,
+    done: p >= 1,
+  };
+}
+
 /** Chases the pill footprint contract with the pill's own width/height
  *  transition (VOICE_PILL_GROW_TRANSITION: expansionMs on the house curve),
  *  so the skin never snaps while the real pill is mid-flight between
  *  footprints — the entrance's logo hold → compact expansion and the
- *  compact → thinking collapse at stop. It keeps chasing even while the skin
- *  is hidden so an emergence that starts mid-flight picks up the pill's
- *  current in-between size. Reduced motion snaps: the global reduced-motion
- *  rule drops width/height from transition-property, so the pill snaps too. */
-function usePillFootprintTween(width: number, height: number): { w: number; h: number } {
+ *  compact → thinking collapse at stop. The tween timestamps are always
+ *  recorded, while the rAF React-state loop only runs when `active` so normal
+ *  unhovered hotkey recordings pay zero extra renders while still picking up
+ *  the exact in-between size if the user hovers mid-flight. */
+function usePillFootprintTween(
+  width: number,
+  height: number,
+  active: boolean
+): { w: number; h: number } {
   const [size, setSize] = useState({ w: width, h: height });
   const raf = useRef(0);
-  const sizeRef = useRef(size);
-  sizeRef.current = size;
+  const tweenRef = useRef<FootprintTween>({
+    fromW: width,
+    fromH: height,
+    toW: width,
+    toH: height,
+    startedAt: 0,
+  });
 
   useEffect(() => {
-    const from = sizeRef.current;
-    if (from.w === width && from.h === height) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
-      setSize({ w: width, h: height });
-      return;
+    const now = performance.now();
+    const current = sampleFootprintTween(tweenRef.current, now);
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    if (tweenRef.current.toW !== width || tweenRef.current.toH !== height) {
+      tweenRef.current = {
+        fromW: current.w,
+        fromH: current.h,
+        toW: width,
+        toH: height,
+        startedAt: reduced ? 0 : now,
+      };
     }
-    let start = 0;
-    const step = (now: number) => {
-      if (!start) start = now;
-      const p = Math.min(1, (now - start) / LISTENING_ENTRANCE_TIMING.expansionMs);
-      const e = houseEase(p);
-      setSize({ w: from.w + (width - from.w) * e, h: from.h + (height - from.h) * e });
-      if (p < 1) raf.current = requestAnimationFrame(step);
+
+    if (!active) return undefined;
+
+    const initial = sampleFootprintTween(tweenRef.current, now);
+    setSize((prev) =>
+      prev.w === initial.w && prev.h === initial.h ? prev : { w: initial.w, h: initial.h }
+    );
+    if (initial.done) return undefined;
+
+    const step = (frameNow: number) => {
+      const next = sampleFootprintTween(tweenRef.current, frameNow);
+      setSize({ w: next.w, h: next.h });
+      if (!next.done) raf.current = requestAnimationFrame(step);
     };
     raf.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf.current);
-  }, [width, height]);
+  }, [width, height, active]);
 
   return size;
 }
@@ -126,9 +171,13 @@ export function LiquidCancelButton({
 }: LiquidCancelButtonProps) {
   // The 60fps emergence lives here so only this leaf re-renders per frame.
   const t = useCancelEmergence(visible);
-  const pillSize = usePillFootprintTween(pillWidth, pillHeight);
   const skinActive = fused && t > 0;
   const [skinLingers, setSkinLingers] = useState(false);
+  const pillSize = usePillFootprintTween(
+    pillWidth,
+    pillHeight,
+    fused && (visible || skinActive || skinLingers)
+  );
   const notifyRef = useRef(onFusedSkinChange);
   notifyRef.current = onFusedSkinChange;
   const skinWasActiveRef = useRef(false);
@@ -208,8 +257,9 @@ export function LiquidCancelButton({
           onCancel();
         }}
         className={cn(
-          "absolute right-0 top-0 flex items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-          !fused && "border border-border/55 bg-surface-2 shadow-sm hover:bg-surface-3",
+          "absolute right-0 top-0 flex items-center justify-center rounded-full text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40",
+          !fused &&
+            "border border-default/55 bg-surface-secondary shadow-sm hover:bg-surface-tertiary",
           !buttonInteractive && "pointer-events-none"
         )}
         style={{

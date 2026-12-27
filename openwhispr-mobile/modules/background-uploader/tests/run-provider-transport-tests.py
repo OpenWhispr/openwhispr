@@ -70,6 +70,33 @@ def main():
                     self.send_response(401)
                     self.end_headers()
                     self.wfile.write(b"synthetic-sensitive-provider-error")
+                elif self.path == "/error-prompt-400":
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        b'{"error":{"message":"Parakeet TDT does not take a text prompt or hotwords.","type":"BadRequestError","code":400}}'
+                    )
+                elif self.path == "/error-prompt-422":
+                    self.send_response(422)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        b'{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted"}]}'
+                    )
+                elif self.path == "/error-unrelated-400":
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"Invalid audio file"}}')
+                elif self.path == "/error-prompt-400-large-utf8":
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    prefix = b'{"error":{"message":"Parakeet TDT does not take a text prompt or hotwords.","pad":"'
+                    # Place a 4-byte UTF-8 emoji straddling the 4096-byte truncation boundary.
+                    pad = b"a" * (4094 - len(prefix)) + "\U0001F600".encode("utf-8") + b"tail\"}}"
+                    self.wfile.write(prefix + pad)
                 else:
                     self.send_response(200)
                     self.end_headers()

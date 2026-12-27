@@ -23,10 +23,24 @@ describe('toFriendlyTranscriptionErrorMessage', () => {
     );
   });
 
-  it('maps unreadable-audio module codes to a format hint', () => {
+  it('maps unreadable-audio and disk-full module codes to user-facing hints', () => {
     const error = Object.assign(new Error('transcode failed'), { code: 'AUDIO_TRANSCODE_ERROR' });
     expect(toFriendlyTranscriptionErrorMessage(error)).toBe(
-      "Couldn't read this audio file. Please try a WAV, MP3, or M4A file.",
+      "Couldn't read this audio file. Please try a WAV, MP3, M4A, or OPUS file.",
+    );
+
+    const diskFull = Object.assign(new Error('No space left on device'), {
+      code: 'AUDIO_DISK_FULL_ERROR',
+    });
+    expect(toFriendlyTranscriptionErrorMessage(diskFull)).toBe(
+      'Not enough storage space to process this audio file. Free up space and try again.',
+    );
+
+    const vorbisOgg = Object.assign(new Error('Only Opus audio inside Ogg containers'), {
+      code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
+    });
+    expect(toFriendlyTranscriptionErrorMessage(vorbisOgg)).toMatch(
+      /isn't Opus-encoded.*OpenWhispr Cloud/i,
     );
   });
 

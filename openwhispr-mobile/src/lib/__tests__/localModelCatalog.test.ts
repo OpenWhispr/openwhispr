@@ -13,14 +13,16 @@ describe('localModelLanguages', () => {
     expect(labels('parakeet-v3')).not.toContain('Hebrew');
   });
 
-  it('lists only English for Parakeet v2', () => {
+  it('lists only English for Parakeet v2 and 110M', () => {
     expect(labels('parakeet-v2')).toEqual(['English (UK)', 'English (US)']);
+    expect(labels('parakeet-110m')).toEqual(['English (UK)', 'English (US)']);
   });
 
   it('lists every language the app offers for Whisper base, without Auto-detect', () => {
+    expect(labels('whisper-base')).toContain('Basque');
     expect(labels('whisper-base')).toContain('Hebrew');
     expect(labels('whisper-base')).not.toContain('Auto-detect');
-    expect(localModelLanguages('whisper-base')).toHaveLength(59);
+    expect(localModelLanguages('whisper-base')).toHaveLength(60);
   });
 
   it('sorts languages by name', () => {

@@ -5,6 +5,7 @@ const { parse: parseDotenv } = require("dotenv");
 
 const {
   extractWhisperGpuFailureReason: extractReason,
+  isWindowsCodeIntegrityExitCode,
 } = require("../../src/helpers/whisperGpuFailureReason");
 const {
   VULKAN_DEVICE_LOST_STDERR,
@@ -217,4 +218,22 @@ test("the reason never closes a quote that an earlier .env line left open", () =
     assert.equal(env.WHISPER_GPU_FAILED, "vulkan", quote);
     assert.equal(env.WHISPER_GPU_FAILED_REASON_VULKAN, reason, quote);
   }
+});
+
+test("#3822: Windows Code Integrity exit codes are recognized and beat noisy stderr lines", () => {
+  assert.equal(isWindowsCodeIntegrityExitCode(0xc0e90002), true);
+  assert.equal(isWindowsCodeIntegrityExitCode(0xc0000428), true);
+  assert.equal(isWindowsCodeIntegrityExitCode(0xc0000005), false);
+  assert.equal(isWindowsCodeIntegrityExitCode(1), false);
+  assert.equal(isWindowsCodeIntegrityExitCode(null), false);
+
+  const noisyStderr = "ggml_backend_load: error loading optional plugin\n";
+  assert.equal(
+    extractReason({ stderr: noisyStderr, exitCode: 0xc0e90002 }),
+    "exit code 0xC0E90002"
+  );
+  assert.equal(
+    extractReason({ stderr: noisyStderr, exitCode: 0xc0000428 }),
+    "exit code 0xC0000428"
+  );
 });

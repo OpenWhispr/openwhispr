@@ -1,28 +1,44 @@
 import { isBuiltInMicrophone } from "../utils/audioDeviceUtils";
-import { resolveMicDeviceSelection } from "./micDeviceSelection";
+import { CHROMIUM_ALIAS_DEVICE_IDS, resolveMicDeviceSelection } from "./micDeviceSelection";
+
+export { CHROMIUM_ALIAS_DEVICE_IDS };
 
 export const MICROPHONE_SELECTION_MODES = ["system", "built-in", "specific"];
+
+// Every browser audio processing step off for recordings that are transcribed.
+// AGC off: Chromium's AGC on Windows mutates the system mic volume via WASAPI (#476).
+// Echo cancellation and noise suppression off to avoid latency and speech distortion.
+// Stereo recording required — mono WebM breaks silence detection on Linux/PipeWire (#472).
+export const TRANSCRIPTION_AUDIO_CONSTRAINTS = Object.freeze({
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+  channelCount: 2,
+});
 
 // Chromium lists the Windows default input twice ("default" and the
 // "communications" role alias) under the device's own label. They are aliases,
 // not candidates: matching them makes every Windows mic tie with itself.
-const CHROMIUM_ALIAS_DEVICE_IDS = new Set(["default", "communications"]);
 
 export function getMicrophoneSelectionMode(settings = {}) {
+  const hasSpecificDevice =
+    Boolean(settings.selectedMicDeviceId) &&
+    !CHROMIUM_ALIAS_DEVICE_IDS.has(settings.selectedMicDeviceId);
   if (MICROPHONE_SELECTION_MODES.includes(settings.microphoneSelectionMode)) {
+    if (settings.microphoneSelectionMode === "specific" && !hasSpecificDevice) {
+      return "system";
+    }
     return settings.microphoneSelectionMode;
   }
   if (settings.preferBuiltInMic) return "built-in";
-  return settings.selectedMicDeviceId && settings.selectedMicDeviceId !== "default"
-    ? "specific"
-    : "system";
+  return hasSpecificDevice ? "specific" : "system";
 }
 
 export function normalizeMicrophoneLabel(label = "") {
   return String(label)
     .normalize("NFKC")
     .replace(/^\s*(?:default|communications)\s*-\s*/i, "")
-    .replace(/\s*\((?:built[ -]?in|default)\)\s*$/i, "")
+    .replace(/\s*\((?:built[ -]?in|default|bluetooth)\)\s*$/i, "")
     .replace(/\s+/g, " ")
     .trim()
     .toLocaleLowerCase();
@@ -109,6 +125,7 @@ export async function resolvePreferredMicrophone({
   mediaDevices = navigator.mediaDevices,
   forceSystemDefault = false,
   refreshSystemDefault = false,
+  waitForSystemDefault = true,
   getSystemDefault = (options) => window.electronAPI?.getSystemDefaultMicrophone?.(options),
 }) {
   const effectiveSettings = forceSystemDefault
@@ -120,7 +137,9 @@ export async function resolvePreferredMicrophone({
 
   if (mode === "system") {
     try {
-      systemDefault = (await getSystemDefault?.({ refresh: refreshSystemDefault })) || null;
+      systemDefault =
+        (await getSystemDefault?.({ refresh: refreshSystemDefault, wait: waitForSystemDefault })) ||
+        null;
     } catch {
       // The explicit Chromium "default" device below remains the safe fallback.
     }

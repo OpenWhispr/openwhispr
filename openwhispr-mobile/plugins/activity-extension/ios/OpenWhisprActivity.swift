@@ -3,8 +3,9 @@ import AppIntents
 import WidgetKit
 import SwiftUI
 
-private let recordingRed = Color(red: 1.0, green: 0.27, blue: 0.23)
-private let brandBlue = Color(red: 0.141, green: 0.341, blue: 0.839)
+// Matches design/tokens/colors.json (red/solid #DE3B3D, brand/solid #4577E9).
+private let recordingRed = Color(red: 0.871, green: 0.231, blue: 0.239)
+private let brandBlue = Color(red: 0.271, green: 0.467, blue: 0.914)
 // Timer text reserves the width of the widest value in its range, and a meeting
 // activity never outlives ActivityKit's cap, so it never needs "23:59:59".
 private let meetingTimerSpan = RecordingActivityContentState.maxActivityDuration
@@ -41,8 +42,8 @@ struct BrandBadge: View {
         .fill(
           LinearGradient(
             colors: [
-              Color(red: 0.141, green: 0.341, blue: 0.839),
-              Color(red: 0.055, green: 0.212, blue: 0.565),
+              Color(red: 0.333, green: 0.533, blue: 0.941),
+              Color(red: 0.204, green: 0.400, blue: 0.886),
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -171,7 +172,7 @@ struct MeetingLockScreenView: View {
         MeetingSubtitle(state: state, size: 13)
       }
       Spacer(minLength: 8)
-      if state.phase == .recording {
+      if state.phase == .recording || state.phase == .paused {
         EndButton()
       }
     }
@@ -189,6 +190,17 @@ struct MeetingSubtitle: View {
       Text("Recorded \(state.recordedDurationLabel)")
         .font(.system(size: size))
         .foregroundColor(.white.opacity(0.6))
+    } else if state.phase == .paused {
+      // No live timer: the mic isn't capturing, so the clock holds at the captured time.
+      HStack(spacing: 5) {
+        Circle()
+          .fill(Color.white.opacity(0.45))
+          .frame(width: size * 0.54, height: size * 0.54)
+        Text("Paused · \(state.recordedDurationLabel)")
+          .monospacedDigit()
+          .font(.system(size: size))
+          .foregroundColor(.white.opacity(0.6))
+      }
     } else {
       HStack(spacing: 5) {
         RecordingDot(size: size * 0.54)
@@ -289,7 +301,7 @@ struct RecordingLiveActivity: Widget {
         }
       }
       DynamicIslandExpandedRegion(.trailing) {
-        if state.phase == .recording {
+        if state.phase == .recording || state.phase == .paused {
           EndButton()
         }
       }
@@ -299,6 +311,14 @@ struct RecordingLiveActivity: Widget {
       if state.phase == .recording {
         // Meetings run past an hour, and "1:02:03" is wider than the 44 pt slot.
         ElapsedText(startedAt: state.startedAt, color: recordingRed, span: meetingTimerSpan)
+          .lineLimit(1)
+          .minimumScaleFactor(0.6)
+          .frame(maxWidth: 44)
+      } else if state.phase == .paused {
+        Text(state.recordedDurationLabel)
+          .monospacedDigit()
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundColor(.white.opacity(0.6))
           .lineLimit(1)
           .minimumScaleFactor(0.6)
           .frame(maxWidth: 44)

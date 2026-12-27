@@ -25,18 +25,37 @@ require.cache[require.resolve("electron")] = {
 };
 
 const HotkeyManager = require("../../src/helpers/hotkeyManager.js");
-const hyprlandTest = process.platform === "linux" ? test : test.skip;
+const HyprlandShortcutManager = require("../../src/helpers/hyprlandShortcut.js");
+
+test("Hyprland persistence failures remain visible until a successful retry", (context) => {
+  context.mock.method(HyprlandShortcutManager, "getHyprlandConfigStatus", () => ({
+    path: "/config/hyprland.lua",
+    canWrite: true,
+  }));
+  const manager = new HotkeyManager();
+  manager.hyprlandManager = { persistencePending: true };
+
+  assert.deepEqual(manager.getHyprlandConfigStatus(), {
+    path: "/config/hyprland.lua",
+    canWrite: false,
+  });
+  manager.hyprlandManager.persistencePending = false;
+  assert.equal(manager.getHyprlandConfigStatus().canWrite, true);
+});
 
 async function withHyprland(fn) {
   const saved = {
     XDG_SESSION_TYPE: process.env.XDG_SESSION_TYPE,
     HYPRLAND_INSTANCE_SIGNATURE: process.env.HYPRLAND_INSTANCE_SIGNATURE,
   };
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
   process.env.XDG_SESSION_TYPE = "wayland";
   process.env.HYPRLAND_INSTANCE_SIGNATURE = "test";
   try {
     await fn();
   } finally {
+    Object.defineProperty(process, "platform", platform);
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -45,7 +64,7 @@ async function withHyprland(fn) {
   }
 }
 
-hyprlandTest("Hyprland optional slots do not fall back when registration fails", async () => {
+test("Hyprland optional slots do not fall back when registration fails", async () => {
   await withHyprland(async () => {
     const calls = [];
     const manager = new HotkeyManager();
@@ -65,7 +84,7 @@ hyprlandTest("Hyprland optional slots do not fall back when registration fails",
   });
 });
 
-hyprlandTest("Hyprland slots reject equivalent modifier aliases and ordering", async () => {
+test("Hyprland slots reject equivalent modifier aliases and ordering", async () => {
   await withHyprland(async () => {
     const calls = [];
     let releaseRemoval;
@@ -101,7 +120,7 @@ hyprlandTest("Hyprland slots reject equivalent modifier aliases and ordering", a
   });
 });
 
-hyprlandTest("Hyprland slots reject reversed modifier-only chords", async () => {
+test("Hyprland slots reject reversed modifier-only chords", async () => {
   await withHyprland(async () => {
     const calls = [];
     const manager = new HotkeyManager();
@@ -122,7 +141,7 @@ hyprlandTest("Hyprland slots reject reversed modifier-only chords", async () => 
   });
 });
 
-hyprlandTest("failed Hyprland initialization does not fall back to globalShortcut", async () => {
+test("failed Hyprland initialization does not fall back to globalShortcut", async () => {
   await withHyprland(async () => {
     const manager = new HotkeyManager();
     manager.hyprlandInitializationAttempted = true;

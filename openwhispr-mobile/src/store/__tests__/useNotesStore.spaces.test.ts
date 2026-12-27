@@ -10,10 +10,15 @@ jest.mock('@/data/remote/notesApi', () => ({
 jest.mock('@/lib/uuid', () => ({
   randomUUID: () => 'test-uuid',
 }));
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   notesRepository: {
     getFolders: jest.fn(() => []),
     getPrivateFolders: jest.fn(() => []),
+    // No Private placement recorded: only the default's Private exists.
+    getSyncState: jest.fn(() => null),
     getFolderCounts: jest.fn(() => ({})),
     getNotesByFolder: jest.fn(() => []),
     getNotesBySpace: jest.fn(() => []),
