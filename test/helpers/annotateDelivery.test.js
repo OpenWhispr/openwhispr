@@ -572,6 +572,45 @@ test("deliverAnnotation sends newChat shortcut for Claude Desktop and passes onP
   fs.rmSync(result.filePath, { force: true });
 });
 
+test("an explicit text-only handoff can request a new chat and leave the prompt unsent", async () => {
+  const actions = [];
+  let frontmost = 99;
+  const result = await deliverTextToApp({
+    transcript: "Start a new cloud chat",
+    target: { id: "chatgpt", label: "Codex", variant: "desktop", pid: 42 },
+    newChat: true,
+    autoSubmit: false,
+    platform: "darwin",
+    textEditMonitor: {
+      activatePid: async (pid) => {
+        actions.push(["activate", pid]);
+        frontmost = pid;
+        return true;
+      },
+      _readFrontmostPid: async () => frontmost,
+    },
+    clipboardManager: {
+      pressShortcut: async (key, options) => {
+        actions.push(["shortcut", key, await options.confirmTarget()]);
+        return true;
+      },
+      pasteText: async (text, options) => {
+        actions.push(["paste", text, await options.validateTarget()]);
+        return { pasted: true };
+      },
+      pressEnter: async () => actions.push(["submit"]),
+    },
+    notify: () => {},
+  });
+  assert.equal(result.delivered, true);
+  assert.equal(result.autoSubmitted, false);
+  assert.deepEqual(actions, [
+    ["activate", 42],
+    ["shortcut", "n", true],
+    ["paste", "Start a new cloud chat", true],
+  ]);
+});
+
 test("deliverTextToApp pastes text-only without touching images, retries on PASTE_NOT_READ, and opens closed web agents", async () => {
   const calls = [];
   let pasteAttempts = 0;

@@ -41,6 +41,7 @@ function orgPolicyKeyPaths() {
 test("merging keeps every OrgPolicy field", () => {
   const policy = JSON.parse(require("./fixtures/admin-mdm-device-values.json").Policy);
   policy.features.memoryEnabled = true;
+  policy.features.desktopControlEnabled = true;
   for (const key of orgPolicyKeyPaths())
     assert.ok(
       key.reduce((value, part) => value?.[part], policy) !== undefined,

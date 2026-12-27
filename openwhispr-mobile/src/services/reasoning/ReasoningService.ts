@@ -59,8 +59,9 @@ interface CallApiOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   /**
-   * Cleanup keeps the dictated text when the server returns none. A chat answer must not, or the
-   * whole prompt, notes included, would show as the answer.
+   * Cleanup keeps the dictated text when the server returns none. A chat answer or generated notes
+   * must not, or the whole prompt, notes included, would show as the answer or be saved as the
+   * summary.
    */
   keepTextOnEmptyReply?: boolean;
 }
@@ -343,6 +344,8 @@ export class ReasoningService {
       fromStyleRule,
       agentName,
       purpose,
+      // Notes and titles are written from the reply alone: the input is never a stand-in for it.
+      keepTextOnEmptyReply: scope !== 'notes',
     });
   }
 

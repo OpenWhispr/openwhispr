@@ -170,6 +170,7 @@ function getOAuthProtocol() {
 const OAUTH_PROTOCOL = getOAuthProtocol();
 
 const { registerLinuxUrlSchemeHandler } = require("./src/helpers/linuxUrlSchemeHandler");
+const { createQuitSave } = require("./src/helpers/quitSave");
 const { resolveProtocolAppPath } = require("./src/helpers/protocolAppPath");
 
 function shouldRegisterProtocolWithAppArg() {
@@ -286,6 +287,17 @@ if (!gotSingleInstanceLock) {
 }
 
 const isLiveWindow = (window) => window && !window.isDestroyed();
+
+const quitSave = createQuitSave({
+  getPage: () =>
+    isLiveWindow(windowManager?.controlPanelWindow) ? windowManager.controlPanelWindow : null,
+  // Reset app data closes the database before it restarts the app.
+  canSave: () =>
+    ipcHandlers?.isAppResetting !== true && ipcHandlers?.databaseManager?.db?.open !== false,
+  showMessageBox: (...args) => dialog.showMessageBox(...args),
+  t: (key) => i18nMain.t(key),
+  onStay: () => void windowManager.showControlPanel(),
+});
 
 // Ensure macOS menus use the proper casing for the app name
 if (process.platform === "darwin" && app.getName() !== "OpenWhispr") {
@@ -795,6 +807,7 @@ function initializeCoreManagers() {
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
   updateManager = new UpdateManager({
     getPolicy: (options) => ipcHandlers?.getUpdatePolicy?.(options) ?? { success: false },
+    saveBeforeInstall: quitSave.leave,
   });
   updateManager.setWindowManager(windowManager);
   windowsKeyManager = new WindowsKeyManager();
@@ -888,6 +901,7 @@ function initializeCoreManagers() {
     oauthProtocolRegistered: protocolRegistered,
     oauthProtocol: OAUTH_PROTOCOL,
   });
+  ipcHandlers.saveBeforeRelaunch = quitSave.leave;
 }
 
 function registerSidecars() {
@@ -902,6 +916,7 @@ function registerSidecars() {
   sidecarRegistry.register("onnx", () => onnxWorkerClient.stop());
   const voiceWorkerClient = require("./src/helpers/voiceWorkerClient");
   sidecarRegistry.register("voice", () => voiceWorkerClient.stop());
+  sidecarRegistry.register("desktopAgent", () => ipcHandlers?.desktopAgent?.observer?.stop());
 }
 
 // Phase 2: Non-critical setup after windows are visible
@@ -921,6 +936,7 @@ function initializeDeferredManagers() {
     // Lets the listener put the user's macOS Globe action back after a crash.
     preferenceStatePath: path.join(app.getPath("userData"), "globe-preference-state.json"),
   });
+  ipcHandlers?.attachGlobeKeyManager?.(globeKeyManager);
 
   if (process.platform === "darwin") {
     globeKeyManager.on("error", (error) => {
@@ -1218,7 +1234,7 @@ async function exchangeSignedTokenForRawBearer(signedToken) {
 // to the normal sign-in flow.
 async function migrateCookieToBearerToken() {
   const tokenStore = require("./src/helpers/tokenStore");
-  if (tokenStore.get()) return;
+  if (tokenStore.get() || tokenStore.getState?.().locked) return;
 
   const cookieName = getOauthCookieName();
   const authUrl = resolveAuthUrl();
@@ -1462,23 +1478,40 @@ function handleUpgradeDeepLink() {
 
 function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = "";
+    const chunks = [];
+    let receivedBytes = 0;
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(value);
+    };
     req.on("data", (chunk) => {
-      raw += chunk;
-      if (raw.length > 32 * 1024) {
-        reject(new Error("Request body too large"));
+      if (settled) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      receivedBytes += buffer.length;
+      if (receivedBytes > 32 * 1024) {
+        finish(new Error("Request body too large"));
         req.destroy();
+        return;
       }
+      chunks.push(buffer);
     });
     req.on("end", () => {
-      if (!raw) return resolve({});
+      if (settled) return;
+      const raw = Buffer.concat(chunks, receivedBytes).toString("utf8");
+      if (!raw) return finish(null, {});
       try {
-        resolve(JSON.parse(raw));
+        finish(null, JSON.parse(raw));
       } catch {
-        reject(new Error("Invalid JSON payload"));
+        finish(new Error("Invalid JSON payload"));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => finish(err));
+    req.on("close", () => {
+      if (!settled && !req.complete) finish(new Error("Request aborted"));
+    });
   });
 }
 
@@ -2711,9 +2744,10 @@ async function startApp() {
     if (isWindows) {
       nativeKeyManager.once("startup-failed", async () => {
         if (windowManager.isQuitting || !isLiveWindow(windowManager.mainWindow)) return;
-        try {
+        const recover = async () => {
           await dropUnsupportedStartupHold();
           const hotkey = hotkeyManager.useWindowsDictationTapFallback();
+          hotkeyManager.dropUnavailableWindowsListenerSlots();
           const notice = {
             reason: "startup_failed",
             hotkey,
@@ -2727,6 +2761,9 @@ async function startApp() {
               browserWindow.webContents.send("windows-ptt-unavailable", notice);
             }
           }
+        };
+        try {
+          await (hotkeyManager.runExclusive ? hotkeyManager.runExclusive(recover) : recover());
         } catch (error) {
           debugLogger.warn("[Push-to-Talk] Windows hotkey fallback failed", {
             error: error.message,
@@ -2957,6 +2994,14 @@ if (gotSingleInstanceLock) {
       return;
     }
 
+    const url = commandLine.find(
+      (arg) => typeof arg === "string" && arg.toLowerCase().startsWith(`${OAUTH_PROTOCOL}://`)
+    );
+    // A second login launch shouldn't raise a window in the running instance.
+    if (!url && autoStart.wasSecondInstanceLaunchedHidden(commandLine)) {
+      return;
+    }
+
     if (isLiveWindow(windowManager.controlPanelWindow)) {
       windowManager.showControlPanel();
       if (windowManager.controlPanelWindow.webContents.isCrashed()) {
@@ -2972,8 +3017,6 @@ if (gotSingleInstanceLock) {
       windowManager.createMainWindow();
     }
 
-    // Check for OAuth protocol URL in command line arguments (Windows/Linux)
-    const url = commandLine.find((arg) => arg.startsWith(`${OAUTH_PROTOCOL}://`));
     if (url) {
       if (handleAffiliateDeepLink(url)) return;
       if (handleEnterpriseAudioLink(url)) return;
@@ -3063,16 +3106,31 @@ if (gotSingleInstanceLock) {
         windowManager.createControlPanelWindow();
       }
 
-      // Ensure dictation panel maintains its always-on-top status
+      // Ensure dictation panel exists and maintains its always-on-top status
       if (windowManager && isLiveWindow(windowManager.mainWindow)) {
         windowManager.enforceMainWindowOnTop();
+      } else if (windowManager) {
+        windowManager.createMainWindow();
       }
     }
   });
 
   let isShuttingDown = false;
+  // Only while the exit is sure to come, so a shutdown that fails can still be quit again.
+  let exitPending = false;
   app.on("before-quit", (event) => {
-    if (isShuttingDown) return;
+    if (isShuttingDown) {
+      // Letting a second quit through would close the windows while the first still waits on them.
+      if (exitPending && !updateManager?.isQuittingForUpdate) event.preventDefault();
+      return;
+    }
+    // Nothing is shut down until the pages' work is saved, so the user can still stay.
+    if (!updateManager?.isQuittingForUpdate && quitSave.needed()) {
+      event.preventDefault();
+      void quitSave.leave(() => app.quit());
+      return;
+    }
+    const lossAccepted = quitSave.lossAccepted();
     isShuttingDown = true;
     managedDevicePolicy?.stop();
     if (updateManager && updateManager.isQuittingForUpdate) {
@@ -3116,11 +3174,15 @@ if (gotSingleInstanceLock) {
           : undefined,
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
-    ]).finally(() => {
-      ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
-      ipcHandlers?._noteFilesSync?.flushSync();
-      app.exit(0);
-    });
+    ])
+      .then(() => quitSave.finish(lossAccepted))
+      .finally(() => {
+        exitPending = false;
+        ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
+        ipcHandlers?._noteFilesSync?.flushSync();
+        app.exit(0);
+      });
+    exitPending = true;
   });
 }
 
@@ -3162,7 +3224,10 @@ function performSyncTeardown() {
   if (windowsLoopbackAudioManager) windowsLoopbackAudioManager.stop().catch(() => {});
   if (meetingAecManager) meetingAecManager.stop().catch(() => {});
   require("./src/helpers/mediaPlayer").close();
-  if (ipcHandlers) ipcHandlers._cleanupTextEditMonitor();
+  if (ipcHandlers) {
+    ipcHandlers._cleanupTextEditMonitor();
+    ipcHandlers.desktopAgent?.dispose?.();
+  }
   if (textEditMonitor) textEditMonitor.stopMonitoring();
   if (updateManager) updateManager.cleanup();
 }

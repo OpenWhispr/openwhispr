@@ -15,6 +15,7 @@ static int failures = 0;
 static void ResetListenerState(void) {
     g_targetVk = 0;
     g_isKeyDown = FALSE;
+    g_isEscapeDown = FALSE;
     g_requireCtrl = FALSE;
     g_requireAlt = FALSE;
     g_requireShift = FALSE;
@@ -132,6 +133,31 @@ int main(void) {
     EXPECT(!g_isKeyDown);
     EXPECT(g_outputHead == 2);
     EXPECT(g_outputQueue[1] == EVENT_KEY_UP);
+
+    // Passive Escape reporting emits EVENT_ESCAPE_DOWN once per physical press
+    // (ignoring key auto-repeat and OpenWhispr-tagged synthetic Escape events).
+    ResetListenerState();
+    g_targetVk = ParseCompoundHotkey("F8");
+    DispatchKeyEventEx(
+        WM_KEYDOWN, VK_ESCAPE, 0x01, LLKHF_INJECTED, OPENWHISPR_INJECTED_EXTRA_INFO
+    );
+    EXPECT(!g_isEscapeDown);
+    EXPECT(g_outputHead == 0);
+    DispatchKeyEvent(WM_KEYDOWN, VK_ESCAPE, 0x01, 0);
+    DispatchKeyEvent(WM_KEYDOWN, VK_ESCAPE, 0x01, 0);
+    EXPECT(g_isEscapeDown);
+    EXPECT(g_outputHead == 1);
+    EXPECT(g_outputQueue[0] == EVENT_ESCAPE_DOWN);
+    DispatchKeyEvent(WM_KEYUP, VK_ESCAPE, 0x01, 0);
+    EXPECT(!g_isEscapeDown);
+    DispatchKeyEvent(WM_KEYDOWN, VK_LCONTROL, 0x1D, 0);
+    DispatchKeyEvent(WM_KEYDOWN, VK_ESCAPE, 0x01, 0);
+    EXPECT(!g_isEscapeDown);
+    EXPECT(g_outputHead == 1);
+    DispatchKeyEvent(WM_KEYUP, VK_LCONTROL, 0x1D, 0);
+    DispatchKeyEvent(WM_KEYDOWN, VK_ESCAPE, 0x01, 0);
+    EXPECT(g_outputHead == 2);
+    EXPECT(g_outputQueue[1] == EVENT_ESCAPE_DOWN);
 
     // The app reads exit code 2 as an unsupported key, not a blocked listener.
     char* invalidKeyArgs[] = {"windows-key-listener", "num0", NULL};

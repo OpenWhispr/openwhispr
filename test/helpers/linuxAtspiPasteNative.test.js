@@ -72,19 +72,19 @@ function runNativePasteTest(t, run = spawnSync) {
 
 test(
   "native paste detection skips missing state, preserves classifications, and releases references",
-  { skip: process.platform !== "linux", timeout: 30_000 },
+  { skip: process.platform !== "linux" && "compiles a Linux helper", timeout: 30_000 },
   runNativePasteTest
 );
 
 test(
   "native text monitor starts AT-SPI with direct application connections disabled",
-  { skip: process.platform !== "linux", timeout: 30_000 },
+  { skip: process.platform !== "linux" && "compiles a Linux helper", timeout: 30_000 },
   (t) => runNativeFixture(t, TEXT_MONITOR_FIXTURE, spawnSync)
 );
 
 test(
   "native text monitor reads the active window's field and expands rich-text paragraphs",
-  { skip: process.platform !== "linux", timeout: 30_000 },
+  { skip: process.platform !== "linux" && "compiles a Linux helper", timeout: 30_000 },
   (t) => runNativeFixture(t, TEXT_MONITOR_FOCUS_FIXTURE, spawnSync)
 );
 

@@ -66,7 +66,11 @@ jest.mock('@/services/storage/StorageService', () => ({
   },
 }));
 
-import { useTranscriptStore } from '../useTranscriptStore';
+import {
+  getPendingTranscriptReconcile,
+  registerPendingTranscriptReconcile,
+  useTranscriptStore,
+} from '../useTranscriptStore';
 import type { RemoteTranscription } from '@/data/remote/transcriptionsApi';
 
 function remoteRow(overrides: Partial<RemoteTranscription> = {}): RemoteTranscription {
@@ -341,5 +345,32 @@ describe('useTranscriptStore sync actions', () => {
     expect(transcribeAndCleanup).toHaveBeenCalledWith(
       expect.objectContaining({ clientTranscriptionId: 'kb-job-uuid-42' }),
     );
+  });
+
+  it('tracks overlapping and rejecting transcript reconciles until all settle', async () => {
+    expect(getPendingTranscriptReconcile()).toBeNull();
+    let resolveFirst!: () => void;
+    let rejectSecond!: (err: Error) => void;
+    const first = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const second = new Promise<void>((_resolve, reject) => {
+      rejectSecond = reject;
+    });
+
+    registerPendingTranscriptReconcile(first);
+    registerPendingTranscriptReconcile(second);
+    const pending = getPendingTranscriptReconcile();
+    expect(pending).not.toBeNull();
+
+    // Even if the second promise rejects first, the tracker stays active until the first finishes.
+    rejectSecond(new Error('reconcile failed'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(getPendingTranscriptReconcile()).not.toBeNull();
+
+    resolveFirst();
+    await expect(pending).resolves.toBeUndefined();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(getPendingTranscriptReconcile()).toBeNull();
   });
 });

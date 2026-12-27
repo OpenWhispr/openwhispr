@@ -936,6 +936,15 @@ test("closing hides instead of destroying, tells the renderer, and the next show
   assert.equal(manager.window, win);
 });
 
+test("closing the control panel during quit does not request renderer cleanup over disposed IPC", async () => {
+  const windowManager = createWindowManager();
+  const { manager, win } = await openedManager({ windowManager });
+  win.sent.length = 0;
+  windowManager.isQuitting = true;
+  manager.dismiss();
+  assert.deepEqual(win.sent, []);
+});
+
 test("onboarding refuses the hotkey and dismisses an open window", async () => {
   const windowManager = createWindowManager();
   const { manager, win } = await openedManager({ windowManager });

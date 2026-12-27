@@ -109,7 +109,7 @@ export const SpeakerCountPrompt = ({
   countHintKey = null,
 }: SpeakerCountPromptProps): React.JSX.Element => {
   const [count, setCount] = useState(DEFAULT_COUNT);
-  const [autoDetect, setAutoDetect] = useState(false);
+  const [autoDetect, setAutoDetect] = useState(true);
   const [adjusting, setAdjusting] = useState(false);
   const appliedHintKeyRef = useRef<string | number | null>(null);
   const headerHeight = useHeaderHeight();
@@ -125,10 +125,10 @@ export const SpeakerCountPrompt = ({
     appliedHintKeyRef.current = countHintKey;
   }, [countHint, countHintKey]);
 
-  // Collapse transient overrides (Adjust / auto-detect) whenever the selected event changes.
+  // Collapse transient overrides (Adjust / a manual count) whenever the selected event changes.
   useEffect(() => {
     setAdjusting(false);
-    setAutoDetect(false);
+    setAutoDetect(true);
   }, [countHintKey]);
 
   const decrement = (): void => setCount((current) => Math.max(MIN_COUNT, current - 1));
@@ -138,8 +138,9 @@ export const SpeakerCountPrompt = ({
   const hasEvent = !!selectedEventTitle;
   const derivedCount = hasEvent && countHint != null ? clampCount(countHint) : null;
 
-  // A count derived from the event shows a read-only summary; otherwise we ask with the stepper,
-  // where auto-detect can replace the manual count. Adjusting reopens the stepper over a derived count.
+  // A count derived from the event shows a read-only summary and caps the speakers found;
+  // otherwise speakers are auto-detected unless the user sets a number with the stepper.
+  // Adjusting reopens the stepper over a derived count.
   const showDerivedSummary = derivedCount != null && !adjusting;
   const showAutoDetect = autoDetect && derivedCount == null;
   const showStepper = !showDerivedSummary && !showAutoDetect;
@@ -168,7 +169,7 @@ export const SpeakerCountPrompt = ({
         <Text className="mt-2 text-base leading-5 text-secondaryLabel">
           {hasEventList
             ? 'Pick a meeting to label speakers automatically — or just record.'
-            : "A count sharpens speaker labels — or skip and we'll auto-detect."}
+            : "We'll detect who's speaking — or set a number if you know it."}
         </Text>
 
         {hasEventList ? <View className="mt-5">{eventSlot}</View> : null}

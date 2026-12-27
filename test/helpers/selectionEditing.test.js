@@ -212,8 +212,10 @@ test("both edit prompts tell the model to hand a question about the selection ba
   for (const prompt of [cloud, local]) {
     assert.ok(prompt.includes(SELECTION_QUESTION_MARKER));
     assert.match(prompt, /explain/);
+    assert.match(prompt, /does not ask to edit or transform/);
   }
   assert.ok(local.includes(JSON.stringify({ replacement: SELECTION_QUESTION_MARKER })));
+  assert.doesNotMatch(local, /If no change is requested, keep the document exactly/);
 });
 
 test("a question verdict is recognised in every shape the edit paths return it", async () => {

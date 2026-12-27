@@ -51,8 +51,7 @@ test("hotkey inputs keep native listeners, validation, capture variants and roll
   const { HotkeyInput } = await vite.ssrLoadModule("/components/ui/HotkeyInput.tsx");
   const container = dom.document.createElement("div");
   dom.document.body.appendChild(container);
-  // One non-darwin run covers linux/win32: identical chords, no Meta/Alt, no autoFocus; darwin keeps its GLOBE tail.
-  for (const platform of ["linux", "darwin"]) {
+  for (const platform of ["win32", "linux", "darwin"]) {
     await t.test(`${platform}`, async () => {
       globalThis.__capturePlatform = platform;
       const values = [];
@@ -86,8 +85,109 @@ test("hotkey inputs keep native listeners, validation, capture variants and roll
       await key("keydown", { key: "F8", code: "F8", ctrlKey: true, shiftKey: true });
       assert.equal(values.at(-1), "Control+Shift+F8");
       await focus();
+      await key("keydown", {
+        key: "A",
+        code: "KeyQ",
+        keyCode: 65,
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      assert.equal(values.at(-1), platform === "linux" ? "Control+Shift+Q" : "Control+Shift+A");
+      if (platform !== "darwin") {
+        const altGr = { key: "AltGraph", code: "AltRight" };
+        // Windows reports AltGr as its own modifier, never as Ctrl or Alt, after a
+        // Left Control it adds itself. Linux sends AltGr alone.
+        const pressAltGr = async (repeat = false) => {
+          if (platform === "win32") {
+            await key("keydown", { key: "Control", code: "ControlLeft", ctrlKey: true, repeat });
+          }
+          await key("keydown", { ...altGr, modifierAltGraph: true, repeat });
+        };
+        const captureAltGr = async (run) => {
+          await focus();
+          const count = values.length;
+          await run();
+          return values.slice(count);
+        };
+
+        assert.deepEqual(
+          await captureAltGr(async () => {
+            await pressAltGr();
+            await pressAltGr(true);
+            if (platform === "win32") {
+              await key("keyup", { key: "Control", code: "ControlLeft" });
+            }
+            await key("keyup", altGr);
+          }),
+          ["RightAlt"]
+        );
+
+        const chordErrors = errors.length;
+        assert.deepEqual(
+          await captureAltGr(async () => {
+            await pressAltGr();
+            await key("keydown", {
+              key: "€",
+              code: "KeyE",
+              keyCode: 69,
+              modifierAltGraph: true,
+            });
+            await key("keydown", {
+              key: "j",
+              code: "KeyJ",
+              keyCode: 74,
+              modifierAltGraph: true,
+            });
+            await key("keyup", altGr);
+          }),
+          [],
+          "AltGr plus a key is refused for as long as AltGr is held"
+        );
+        assert.deepEqual(errors.slice(chordErrors).filter(Boolean), [
+          "hotkeyInput.altGrNeedsNoOtherKey",
+          "hotkeyInput.altGrNeedsNoOtherKey",
+        ]);
+        assert.deepEqual(
+          await captureAltGr(() =>
+            key("keydown", { key: "j", code: "KeyJ", keyCode: 74, ctrlKey: true })
+          ),
+          ["Control+J"],
+          "releasing AltGr allows the next chord"
+        );
+
+        // AltGr + Shift needs the hold threshold, and never gains the added Control.
+        const held = [];
+        await render({ onHeldModifiersChange: (value) => held.push(value) });
+        await focus();
+        await pressAltGr();
+        held.length = 0;
+        await pressAltGr(true);
+        assert.deepEqual(held, [], "holding AltGr leaves the shown keys alone");
+        await key("keydown", {
+          key: "Shift",
+          code: "ShiftLeft",
+          shiftKey: true,
+          modifierAltGraph: true,
+        });
+        assert.doesNotMatch(held.at(-1), /Control/);
+        assert.match(held.at(-1), /Alt.*Shift/);
+        await React.act(async () => surface().blur());
+
+        // A Control the user holds stays: Right Control on Windows, either on Linux.
+        await focus();
+        await key("keydown", {
+          key: "Control",
+          code: platform === "win32" ? "ControlRight" : "ControlLeft",
+          ctrlKey: true,
+        });
+        await pressAltGr();
+        assert.match(held.at(-1), /Control.*Alt/);
+        await React.act(async () => surface().blur());
+        await render();
+      }
+      await focus();
       await key("keydown", { key: "Super", code: "MetaLeft", metaKey: false });
-      await key("keydown", { key: "<", code: "IntlBackslash", metaKey: false });
+      await key("keydown", { key: "<", code: "IntlBackslash", keyCode: 226 });
       assert.equal(values.at(-1), platform === "darwin" ? "Command+<" : "Super+<");
       await render({ validate: () => "blocked" });
       await focus();

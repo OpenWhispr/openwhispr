@@ -3,6 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { TranscriptionResponse } from '../../types';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 import { LocalAsrResidency } from './localAsrResidency';
+import { markWordStarts } from './whisperTokens';
 
 // whisper.rn skips an empty language and whisper.cpp then decodes as English; 'auto' is the
 // only value that turns language detection on.
@@ -213,7 +214,7 @@ export class LocalWhisperService {
           processingMs: Date.now() - startTime,
           ...(opts.wordTimestamps || opts.segmentTimestamps
             ? {
-                segments: result.segments,
+                segments: opts.wordTimestamps ? markWordStarts(result.segments) : result.segments,
                 segmentGranularity: opts.wordTimestamps
                   ? ('word' as const)
                   : ('utterance' as const),

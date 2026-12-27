@@ -161,6 +161,11 @@ describing the deployment's data boundary.
   (macOS System Settings, Windows Internet Options / WPAD, GNOME proxy) and
   PAC scripts on all platforms. Enterprise audio has the scoped Node transport
   described above; other Node/provider paths must be checked separately.
+- Live transcription WebSockets (OpenWhispr Cloud and personal provider keys, except
+  Tinfoil) follow the same system proxy and PAC settings over HTTP, HTTPS, SOCKS4a and
+  SOCKS5 proxies. They can't sign in to a proxy (Basic, NTLM or Kerberos), and connect
+  directly when no listed proxy works, even if the PAC script lists no `DIRECT`. A network
+  that blocks direct connections must let these hosts through the proxy without a sign-in.
 - Connections fail with `ENOTFOUND` if DNS is filtered, `ECONNREFUSED` /
   `ETIMEDOUT` if a firewall blocks the host, and `CERT_HAS_EXPIRED` /
   `UNABLE_TO_VERIFY_LEAF_SIGNATURE` if a TLS-intercepting proxy is in the

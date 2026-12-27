@@ -84,7 +84,14 @@ test("a spoken request is answered for speech in its language, without snippet e
     voice: { ...voice, replyLanguage: null },
   });
 
-  const [typed, spoken, auto] = requests;
+  await fixture.engine.send("Draft a thank-you note", [], { voice });
+
+  const [typed, spoken, auto, draft] = requests;
+  assert.match(spoken.systemPrompt, /Never write out an email/);
+  assert.doesNotMatch(
+    draft.systemPrompt,
+    /Never write out an email|will be inserted|CARET DELIVERY/
+  );
   assert.doesNotMatch(typed.systemPrompt, /read aloud/);
   assert.match(spoken.systemPrompt, /read aloud.*Reply in Spanish\.$/s);
   assert.match(auto.systemPrompt, /Reply in the language the user spoke\.$/);

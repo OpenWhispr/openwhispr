@@ -10,6 +10,7 @@ async function editor(t, settings = {}) {
   usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
     useDictationAgent: true,
+    voiceAgentScreenContext: true,
     dictationAgentMode: "providers",
     dictationAgentProvider: "openai",
     dictationAgentModel: "gpt-4.1-mini",
@@ -318,8 +319,37 @@ for (const mode of ["providers", "local", "openwhispr"]) {
     });
     assert.match(prompt, /user's personal message style/);
     assert.match(prompt, /all lowercase/);
+    assert.match(
+      prompt,
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+    );
     assert.match(prompt, /code and commands.*never restyled/);
     assert.match(prompt, /Use British spelling/);
     assert.match(prompt, /ZephyrWidget/);
   });
 }
+
+test("selectionEditToneSentence preserves form of address unless asked for preset tones and custom styles", async () => {
+  const { selectionEditToneSentence } = await import("../../src/config/prompts/toneStyle.ts");
+  const custom = selectionEditToneSentence({
+    appCategory: "email",
+    tone: "formal",
+    customStyle: "Always address as formal Sie",
+  });
+  assert.match(custom, /follow this style: Always address as formal Sie\./);
+  assert.match(
+    custom,
+    /unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it\./
+  );
+
+  const whitespaceFallback = selectionEditToneSentence({
+    appCategory: "email",
+    tone: "formal",
+    customStyle: "   ",
+  });
+  assert.match(whitespaceFallback, /write it in the user's email style: formal and polished\./);
+  assert.match(
+    whitespaceFallback,
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+  );
+});

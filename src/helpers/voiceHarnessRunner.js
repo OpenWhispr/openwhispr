@@ -119,6 +119,7 @@ async function runVoiceHarness({ voiceWorker, conversationEvents, getSession, se
     return null;
   }
   const session = getSession();
+  const startedAt = new Date().toISOString();
   debugLogger.info("voice harness: session started, synthesizing scenarios");
   await delay(WARM_UP_MS);
 
@@ -163,27 +164,31 @@ async function runVoiceHarness({ voiceWorker, conversationEvents, getSession, se
       );
       const bargeInSince = Date.now();
       const followUp = (async () => {
-        await report;
-        return waitFor(
+        // A spoken stop terminates the original turn without starting another.
+        if ((await report)?.outcome === "stopped") return;
+        const reply = await waitFor(
           conversationEvents,
           "turn-report",
           TURN_TIMEOUT_MS,
           turnReportSince(bargeInSince)
         );
+        return toResult(
+          { id: `${scenario.id}-followup`, say: scenario.bargeIn.say, expectTools: [] },
+          reply
+        );
       })();
       const { speechStartedAt } = await playIntoVad(voiceWorker, audio[index].bargeIn);
       const flush = await flushed;
+      const interrupted = await report;
       results.push(
-        toResult(scenario, await report, {
+        toResult(scenario, interrupted, {
+          expectBargeIn: true,
+          expectStop: scenario.bargeIn.expectStop,
           bargeInMs: flush ? flush.at - speechStartedAt : null,
         })
       );
-      results.push(
-        toResult(
-          { id: `${scenario.id}-followup`, say: scenario.bargeIn.say, expectTools: [] },
-          await followUp
-        )
-      );
+      const nextTurn = await followUp;
+      if (nextTurn) results.push(nextTurn);
     }
     await delay(BETWEEN_TURNS_MS);
   }
@@ -193,8 +198,9 @@ async function runVoiceHarness({ voiceWorker, conversationEvents, getSession, se
     machine: os.cpus()?.[0]?.model || os.arch(),
     memoryGb: Math.round(os.totalmem() / 1024 ** 3),
     brain: session.brainModel || "unknown",
+    recognizer: session.recognizer?.model || "unknown",
     tts: "supertonic",
-    startedAt: new Date().toISOString(),
+    startedAt,
   };
   const dir = path.join(app.getPath("userData"), "voice-harness");
   fs.mkdirSync(dir, { recursive: true });

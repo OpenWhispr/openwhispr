@@ -10,7 +10,7 @@
  *   INITIAL_VALUE_B64:<base64> - Initial text field value (multiline)
  *   CHANGED:<text>        - Text field value after a change
  *   CHANGED_B64:<base64>  - Text field value after a change (multiline)
- *   EDITABLE              - Focused element is writable with no live selection (--probe-editable)
+ *   EDITABLE:<runtime-id> - Focused element is writable with no live selection (--probe-editable)
  *   NOT_EDITABLE          - Focused element is not safely writable
  *   NO_ELEMENT            - Could not get focused element
  *   NO_VALUE              - Focused element has no text value
@@ -442,6 +442,26 @@ static int print_window_url_host(HWND window) {
     return printed;
 }
 
+/* A window can own more than one edit control. UI Automation's runtime
+ * ID distinguishes them without exposing their values. */
+static void print_editable_field(IUIAutomationElement *focused, int editable) {
+    SAFEARRAY *id = NULL;
+    int *parts = NULL;
+    if (editable && SUCCEEDED(IUIAutomationElement_GetRuntimeId(focused, &id)) &&
+        id && SafeArrayGetDim(id) == 1 && id->rgsabound[0].cElements > 0 &&
+        SafeArrayGetElemsize(id) == sizeof(int) &&
+        SUCCEEDED(SafeArrayAccessData(id, (void **)&parts))) {
+        printf("EDITABLE:");
+        for (ULONG i = 0; i < id->rgsabound[0].cElements; i++)
+            printf("%s%d", i ? "." : "", parts[i]);
+        printf("\n");
+        SafeArrayUnaccessData(id);
+    } else {
+        printf("NOT_EDITABLE\n");
+    }
+    if (id) SafeArrayDestroy(id);
+}
+
 int main(int argc, char **argv) {
     signal(SIGTERM, signal_handler);
     signal(SIGINT, signal_handler);
@@ -526,7 +546,7 @@ int main(int argc, char **argv) {
         int editable = isEnabled && isKeyboardFocusable && !isPassword &&
             SUCCEEDED(readOnlyResult) && !isReadOnly &&
             !focused_has_selection(focused);
-        printf("%s\n", editable ? "EDITABLE" : "NOT_EDITABLE");
+        print_editable_field(focused, editable);
         fflush(stdout);
         IUIAutomationValuePattern_Release(valuePattern);
         IUIAutomationElement_Release(focused);
@@ -566,7 +586,7 @@ int main(int argc, char **argv) {
                     !text_pattern_has_selection(textPattern) &&
                     (controlType == UIA_EditControlTypeId ||
                      controlType == UIA_DocumentControlTypeId);
-                printf("%s\n", editable ? "EDITABLE" : "NOT_EDITABLE");
+                print_editable_field(focused, editable);
                 fflush(stdout);
                 IUIAutomationTextPattern_Release(textPattern);
                 IUIAutomationElement_Release(focused);

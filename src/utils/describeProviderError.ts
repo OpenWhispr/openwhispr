@@ -3,7 +3,13 @@ import type { TechnicalErrorDetailsData, ToastActionConfig } from "../components
 import { SELF_HOSTED_NAME, isProviderSettingsTarget } from "../helpers/providerHttpErrors.js";
 
 export type ProviderSettingsTarget =
-  "speechToText" | "llms" | "dictationCleanup" | "noteFormatting" | "noteRecording";
+  | "speechToText"
+  | "llms"
+  | "dictationCleanup"
+  | "dictationAgent"
+  | "agentMode"
+  | "noteFormatting"
+  | "noteRecording";
 
 interface DescribableError {
   message?: string;

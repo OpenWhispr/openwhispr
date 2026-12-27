@@ -101,6 +101,12 @@ export function suppressThinking(
 
   if (providerKey === "local") {
     requestBody.think = false;
+    // GPT-OSS reads reasoning_effort from the llama.cpp template. The
+    // enable_thinking flag alone leaves every tool step at medium effort.
+    if (family?.family === "gpt-oss" && family.reasoningEffort) {
+      requestBody.chat_template_kwargs = { reasoning_effort: family.reasoningEffort.suppressValue };
+      return;
+    }
   } else if (providerKey === "lan") {
     // `lan` always talks to an OpenAI-compat /v1 endpoint: the `reasoning` object
     // disables Ollama thinking; other backends drop it (flat reasoning_effort trips vLLM).

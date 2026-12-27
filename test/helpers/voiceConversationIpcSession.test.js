@@ -347,6 +347,23 @@ test("a transcription that fails is reported, not sent as silence", async () => 
   assert.equal(sentOfType(webContents, "error")[0].stage, "stt");
 });
 
+test("a truncated command never reaches the assistant as a complete request", async () => {
+  const webContents = await startSession();
+  speak();
+  await settle();
+  transcriptions[0].resolve({ success: true, text: "Send it", warning: "truncated" });
+  await settle();
+  assert.deepEqual(sentOfType(webContents, "transcript"), []);
+  const [failure] = sentOfType(webContents, "error");
+  assert.equal(failure.stage, "stt");
+  assert.equal(typeof failure.endedAt, "number");
+  speak();
+  await settle();
+  transcriptions[1].resolve({ success: true, text: "Send it tomorrow" });
+  await settle();
+  assert.equal(sentOfType(webContents, "transcript")[0].text, "Send it tomorrow");
+});
+
 test("speech that transcribes to nothing is an empty transcript, not an error", async () => {
   const webContents = await startSession();
   speak();
@@ -502,6 +519,41 @@ test("paused input never becomes a turn, and the pause resets turn detection", a
   assert.equal(hearsMic(webContents), true);
   await stop();
 });
+
+for (const stale of [
+  { success: true, text: "Yes" },
+  { success: false, error: "invalid_response" },
+]) {
+  test(`mute and reopen discard stale ${stale.success ? "speech" : "errors"} and queued segments`, async () => {
+    const webContents = await startSession();
+    const sessionId = voiceWorker.turnSessionId;
+    const pause = (paused) =>
+      handlers.get("voice-conversation:pause-input")({ sender: webContents }, sessionId, paused);
+    speak();
+    speak();
+    await settle();
+    assert.equal(transcriptions.length, 1);
+    await pause(true);
+    await pause(false);
+    voiceWorker.emit("speech-start", { sessionId });
+    speak(sessionId);
+    transcriptions[0].resolve(stale);
+    await settle();
+    assert.equal(transcriptions.length, 1);
+    assert.deepEqual(webContents.sent, []);
+    voiceWorker.emit("speech-start", { sessionId: voiceWorker.turnSessionId });
+    speak();
+    await settle();
+    transcriptions[1].resolve({ success: true, text: "No" });
+    await settle();
+    assert.deepEqual(
+      sentOfType(webContents, "transcript").map(({ text, sessionId }) => [text, sessionId]),
+      [["No", sessionId]]
+    );
+    assert.equal(sentOfType(webContents, "speech-start")[0].sessionId, sessionId);
+    await stop();
+  });
+}
 
 test("a meeting recording that starts ends the voice session and tells the renderer why", async () => {
   const webContents = await startSession();

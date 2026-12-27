@@ -92,6 +92,7 @@ extension DirectDictationTests {
       assistant, tone: "formal", customStyle: "Keep it ultra short", field: .empty
     )
     expect(composePrompt.contains("Apply this style: Keep it ultra short."), true, "assistant compose applies custom style")
+    expect(composePrompt.contains(DirectStyleRule.keepAddressInstruction), true, "assistant compose keeps the you form")
     expect(composePrompt.contains("TONE_FORMAL"), false, "assistant custom style overrides tone")
 
     let rewritePrompt = DirectAssistantRequests.systemPrompt(
@@ -99,6 +100,7 @@ extension DirectDictationTests {
       field: DirectAssistantField(selectedText: "Old text")
     )
     expect(rewritePrompt.contains("Apply this style to the full rewritten text"), true, "assistant rewrite applies custom style")
+    expect(rewritePrompt.contains(DirectStyleRule.keepAddressInstruction), true, "assistant rewrite keeps the you form")
 
     // 7. Regional language override splits base ISO-639-1 for STT and full regional tag for cleanup
     let regionalRule = DirectStyleRule(

@@ -109,15 +109,19 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
   const selectTab = useStore(navigation, (state) => state.selectLlmTab);
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<LlmTab>>(() => new Set([tab]));
   if (!visitedTabs.has(tab)) setVisitedTabs(new Set(visitedTabs).add(tab));
+  const openHotkeys = useCallback(
+    () => navigation.getState().openSettings("hotkeys"),
+    [navigation]
+  );
   const content = useMemo(
     () => ({
       dictationCleanup: <CleanupSettings />,
-      dictationAgent: <DictationAgentSettings />,
+      dictationAgent: <DictationAgentSettings onOpenHotkeys={openHotkeys} />,
       dictationTranslation: <DictationTranslationSettings />,
       noteFormatting: <NoteFormattingSettings />,
       chatIntelligence: <ChatAgentSettings />,
     }),
-    []
+    [openHotkeys]
   );
 
   const rootRef = useRef<HTMLDivElement>(null);

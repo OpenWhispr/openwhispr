@@ -5,6 +5,7 @@ import { getLanguageInstruction } from "../../utils/languageSupport";
 import { splitSharedDictionaryWords } from "../../utils/snippets";
 import type { ChineseScriptTarget } from "../../utils/chineseScript";
 import type { EnglishVariantTarget } from "../../utils/englishSpelling";
+import { wrapCleanupTranscript } from "../cleanupPromptProfiles";
 import {
   PROMPT_KINDS,
   plainTextResponseSuffix,
@@ -13,6 +14,7 @@ import {
 } from "./registry";
 
 export { PROMPT_KINDS, PROMPT_KIND_LIST, type PromptKind } from "./registry";
+export { wrapCleanupTranscript };
 
 export interface ResolvePromptOptions {
   agentName: string | null;
@@ -38,14 +40,6 @@ export function getDefaultPromptText(kind: PromptKind, uiLanguage?: string): str
   const locale = normalizeUiLanguage(uiLanguage || "en");
   const t = i18n.getFixedT(locale, "prompts");
   return t(def.i18nKey, { defaultValue: def.fallback });
-}
-
-// The cleanup prompt tells the model its input arrives between <transcript>
-// tags; the trailing line re-anchors the output contract right after the
-// transcript, where models weight instructions most. Mirrors api/reason.ts
-// in openwhispr-api.
-export function wrapCleanupTranscript(text: string): string {
-  return `<transcript>\n${text}\n</transcript>\n\nOutput only the cleaned transcript.`;
 }
 
 // Appended to the dictation-agent prompt only when a screenshot is attached.

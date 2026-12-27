@@ -141,8 +141,9 @@ Enterprise HTTP and `ws` sockets use Node TLS with packaged/default plus availab
 system roots, and any selected workspace bundle. Electron resolves system/PAC
 proxy candidates for both operations; Node performs the connection. Fixed
 HTTP/HTTPS proxies use CONNECT. Both proxy TLS and destination TLS must validate.
-Additional roots are scoped to the enterprise transport; unrelated providers and
-their transports retain their current trust/proxy handling. OpenWhispr
+Additional roots are scoped to the enterprise transport. Other live transcription
+WebSockets follow the system proxy separately, with a direct connection as the last
+resort (see the [network allowlist](network-allowlist.md#notes)). OpenWhispr
 control-plane requests retain their existing Electron network path.
 
 Supported proxy modes are `system` (default), `fixed` and `direct`. Fixed profiles

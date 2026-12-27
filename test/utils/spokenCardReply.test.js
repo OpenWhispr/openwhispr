@@ -2,14 +2,45 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 let spokenCardReply;
+let ambiguousOverlappingAnswer;
 
 test.before(async () => {
   const path = require("node:path");
   const { pathToFileURL } = require("node:url");
   const root = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
-  ({ spokenCardReply } = await import(
+  ({ spokenCardReply, ambiguousOverlappingAnswer } = await import(
     pathToFileURL(path.join(root, "src/utils/spokenCardReply.ts"))
   ));
+});
+
+test("a single word during question playback needs a repeat unless it is a clear choice", () => {
+  const question = { kind: "text", id: "q", prompt: "Which one?" };
+  for (const word of ["Sam.", "Glow", "Hmm.", "Mm-hmm.", "Uh huh", "…", "हाँ?", "शुक्रवार।"]) {
+    assert.equal(ambiguousOverlappingAnswer(word, question), true, word);
+  }
+  for (const answer of [
+    "Yes.",
+    "No",
+    "Cancel.",
+    "हाँ।",
+    "हां",
+    "नहीं।",
+    "My favorite color is blue.",
+    "我喜欢蓝色。",
+  ]) {
+    assert.equal(ambiguousOverlappingAnswer(answer, question), false, answer);
+  }
+  assert.equal(spokenCardReply("हाँ।"), null, "a question answer does not grant approval");
+  const choice = { ...question, kind: "single", options: [{ id: "1", label: "Blue" }] };
+  assert.equal(ambiguousOverlappingAnswer("blue.", choice), false);
+  assert.equal(ambiguousOverlappingAnswer("Glow.", choice), true);
+  assert.equal(
+    ambiguousOverlappingAnswer("Uh-huh.", {
+      ...choice,
+      options: [{ id: "1", label: "Uh-huh" }],
+    }),
+    false
+  );
 });
 
 const cases = (expected, replies) => {

@@ -1,7 +1,15 @@
+import { UNSPACED_SCRIPT } from '@/lib/unspacedScripts';
+import { endsWithSentence } from './sentenceBoundaries';
+
 export interface Word {
   text: string;
   startMs: number;
   endMs: number;
+  /**
+   * False for a token that continues the word before it (a word piece, punctuation, or any
+   * token of a script written without spaces): it joins that word with no space.
+   */
+  startsWord?: boolean;
 }
 
 export interface SpeakerTurn {
@@ -21,6 +29,8 @@ interface LabeledWord extends Word {
   speakerLabel: string;
 }
 
+const ENDS_WITH_QUESTION = /[?？؟]["'”’)\]）」』】]*$/u;
+
 const overlapMs = (aStart: number, aEnd: number, bStart: number, bEnd: number): number =>
   Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
 
@@ -37,55 +47,51 @@ const bestTurnLabel = (word: Word, turns: SpeakerTurn[]): string | null => {
   return best;
 };
 
-const groupConsecutive = (words: LabeledWord[]): MergedSegment[] => {
-  const segments: MergedSegment[] = [];
+const joinTexts = (before: string, word: Word): string =>
+  word.startsWord === false ? `${before}${word.text}` : `${before} ${word.text}`;
+
+const groupConsecutive = (words: LabeledWord[]): LabeledWord[] => {
+  const segments: LabeledWord[] = [];
   for (const word of words) {
     const last = segments[segments.length - 1];
     if (last && last.speakerLabel === word.speakerLabel) {
-      last.text = `${last.text} ${word.text}`;
+      last.text = joinTexts(last.text, word);
       last.endMs = word.endMs;
     } else {
-      segments.push({
-        text: word.text,
-        startMs: word.startMs,
-        endMs: word.endMs,
-        speakerLabel: word.speakerLabel,
-      });
+      segments.push({ ...word });
     }
   }
   return segments;
 };
 
-// Relabel sub-minimum-duration segments to their previous neighbor so brief
-// interjections ("yeah") don't spawn phantom speakers. Iterates to convergence:
-// each effective pass merges at least one blip (reducing segment count by ≥1),
-// so the loop is bounded by initial.length and cannot infinite-loop.
-// Leading segments (no previous neighbor) are never absorbed.
-const absorbShortBlips = (initial: MergedSegment[], minSegmentMs: number): MergedSegment[] => {
+// A segment under the minimum between two segments of one other speaker is diarizer noise
+// inside that speaker's sentence, so it takes their label: desktop's rule for an isolated
+// flip. A reply is never noise: the last segment, one that ends a sentence ("Yes."), and one
+// that answers a question all keep their speaker. Iterates to convergence, since joining
+// A-b-A gives the segments around it new neighbours; each effective pass removes segments, so
+// the loop is bounded by initial.length.
+const absorbShortBlips = (initial: LabeledWord[], minSegmentMs: number): LabeledWord[] => {
   if (minSegmentMs === 0) return initial;
 
   let segments = initial;
   for (let pass = 0; pass < initial.length; pass++) {
-    if (segments.length <= 1) break;
+    if (segments.length <= 2) break;
 
     let changed = false;
     const relabeled = segments.map((seg, i) => {
-      if (i === 0) return seg; // never absorb a leading segment
-      const dur = seg.endMs - seg.startMs;
-      if (dur >= minSegmentMs) return seg;
-      const prevLabel = segments[i - 1].speakerLabel;
+      const prev = segments[i - 1];
+      const next = segments[i + 1];
+      if (!prev || !next) return seg;
+      if (prev.speakerLabel !== next.speakerLabel || prev.speakerLabel === seg.speakerLabel) {
+        return seg;
+      }
+      if (seg.endMs - seg.startMs >= minSegmentMs) return seg;
+      if (endsWithSentence(seg.text) || ENDS_WITH_QUESTION.test(prev.text)) return seg;
       changed = true;
-      return { ...seg, speakerLabel: prevLabel };
+      return { ...seg, speakerLabel: prev.speakerLabel };
     });
-
-    const asWords: LabeledWord[] = relabeled.map((s) => ({
-      text: s.text,
-      startMs: s.startMs,
-      endMs: s.endMs,
-      speakerLabel: s.speakerLabel,
-    }));
-    segments = groupConsecutive(asWords);
     if (!changed) break;
+    segments = groupConsecutive(relabeled);
   }
   return segments;
 };
@@ -93,17 +99,12 @@ const absorbShortBlips = (initial: MergedSegment[], minSegmentMs: number): Merge
 /**
  * Align time-stamped words to diarizer speaker turns and return merged segments.
  *
- * **Blip absorption is OPT-IN.** With the default `minSegmentMs = 0` no
- * merging occurs — output mirrors diarizer turns literally. Pass
- * `minSegmentMs > 0` (e.g. 1500) to absorb short blips; M2 should set and
- * tune this value against real audio.
+ * Each word takes the speaker whose turn overlaps it most. A token that continues a word (a
+ * word piece or punctuation) stays with that word's speaker, except in scripts written without
+ * spaces, where every token is its own word.
  *
- * **Known limitations deferred to M2:**
- * (a) A short *leading* segment (index 0) is never absorbed — no previous
- *     neighbor exists to absorb it into.
- * (b) Word `text` is joined with single spaces and NOT trimmed, so
- *     empty/whitespace-only word tokens produce stray or double spaces —
- *     normalize tokens before calling and/or trim after.
+ * Blip absorption is opt-in: with the default `minSegmentMs = 0` the output mirrors the
+ * diarizer's turns literally.
  */
 export const mergeWordsWithSpeakers = (
   words: Word[],
@@ -114,11 +115,19 @@ export const mergeWordsWithSpeakers = (
   const minSegmentMs = opts.minSegmentMs ?? 0;
 
   let prevLabel = turns[0]?.speakerLabel ?? 'speaker_0';
-  const labeled: LabeledWord[] = words.map((word) => {
-    const label = bestTurnLabel(word, turns) ?? prevLabel;
+  const labeled: LabeledWord[] = words.map((word, index) => {
+    // In a script written without spaces any token can open a new speaker's turn.
+    const continuesWord =
+      index > 0 && word.startsWord === false && !UNSPACED_SCRIPT.test(word.text);
+    const label = continuesWord ? prevLabel : (bestTurnLabel(word, turns) ?? prevLabel);
     prevLabel = label;
     return { ...word, speakerLabel: label };
   });
 
-  return absorbShortBlips(groupConsecutive(labeled), minSegmentMs);
+  return absorbShortBlips(groupConsecutive(labeled), minSegmentMs).map((segment) => ({
+    text: segment.text,
+    startMs: segment.startMs,
+    endMs: segment.endMs,
+    speakerLabel: segment.speakerLabel,
+  }));
 };

@@ -32,6 +32,25 @@ test("a chunk is a whole sentence: none is cut at a comma or for its length", as
   );
 });
 
+test("repeated ellipses cannot crowd out the spoken answer", async () => {
+  const { createSpeechChunker } = await load();
+  const chunker = createSpeechChunker();
+  const chunks = pushAll(chunker, [
+    "Checking… ",
+    "…\u00a0… …",
+    "… ... ".repeat(24),
+    "No match. ...",
+  ]);
+  assert.deepEqual([...chunks, ...chunker.flush()], ["Checking…", "No match."]);
+});
+
+test("a numeric answer followed by whitespace survives a flush", async () => {
+  const { createSpeechChunker } = await load();
+  const chunker = createSpeechChunker();
+  assert.deepEqual([...chunker.push("56.  "), ...chunker.flush()], ["56."]);
+  assert.deepEqual(chunker.push("56. \nकल। "), ["56.", "कल।"]);
+});
+
 test("a Hindi sentence ends at its danda", async () => {
   const { createSpeechChunker } = await load();
   const chunker = createSpeechChunker();

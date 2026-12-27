@@ -3,6 +3,8 @@ jest.mock('@/lib/dictationHints', () => ({
   buildDictationHints: jest.fn((_includeSnippetTriggers: boolean): string[] => []),
 }));
 
+import { KEEP_CUSTOM_STYLE_ADDRESS } from '@/lib/keyboardStyleRules';
+
 import {
   buildComposerSystemPrompt,
   composerPromptParts,
@@ -212,6 +214,62 @@ describe('tone block', () => {
     const afterTone = prompt.slice(toneIdx + EXPECTED_TONE_SENTENCES.casual.length);
     expect(afterTone).toMatch(/voice and style only/i);
     expect(afterTone).toMatch(/greetings.*sign-offs|sign-offs.*greetings/i);
+    expect(afterTone).toMatch(
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
+    );
+  });
+
+  it('preserves grammatical form of address unless asked for preset tone rewrites and answering prompts', () => {
+    const rewrite = buildComposerSystemPrompt({
+      tone: 'formal',
+      selectedText: 'Kannst du mir das bitte schicken?',
+    });
+    expect(rewrite).toContain(EXPECTED_TONE_SENTENCES.formal);
+    expect(rewrite).toMatch(
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
+    );
+
+    const answering = buildComposerSystemPrompt({
+      allowAnswers: true,
+      tone: 'formal',
+    });
+    expect(answering).toContain(EXPECTED_TONE_SENTENCES.formal);
+    expect(answering).toMatch(
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
+    );
+  });
+
+  it('includes the form-of-address guard in composerPromptParts for all 4 preset tones, and lets customStyle override it', () => {
+    const parts = composerPromptParts({});
+    for (const tone of ['formal', 'casual', 'very_casual', 'excited']) {
+      expect(parts.tones[tone]).toMatch(
+        /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
+      );
+      expect(parts.rewriteTones[tone]).toMatch(
+        /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./,
+      );
+    }
+    expect(parts.tones.default).toBeUndefined();
+    expect(parts.rewriteTones.default).toBeUndefined();
+
+    const customCompose = buildComposerSystemPrompt({
+      tone: 'formal',
+      customStyle: 'Always address the recipient with formal Sie.',
+    });
+    expect(customCompose).toContain(
+      'Apply this style: Always address the recipient with formal Sie.',
+    );
+    expect(customCompose).toContain(KEEP_CUSTOM_STYLE_ADDRESS);
+
+    const customRewrite = buildComposerSystemPrompt({
+      tone: 'formal',
+      customStyle: 'Always address the recipient with formal Sie.',
+      selectedText: 'Kannst du mir das bitte schicken?',
+    });
+    expect(customRewrite).toContain(
+      'Apply this style: Always address the recipient with formal Sie.',
+    );
+    expect(customRewrite).toContain(KEEP_CUSTOM_STYLE_ADDRESS);
   });
 });
 

@@ -148,9 +148,9 @@ export function resolveDictationAgentVisionInference(settings, { isSignedIn = fa
  * (assistant toggled off, a BYOK mode with no model) the window falls back to
  * Chat, its previous home. Profiles from before onboarding fanned selections out
  * are seeded from Chat on upgrade (settingsStore), so the fallback is not what
- * keeps them off the cloud default. An assistant whose local model the org blocked
- * is not merely unreachable: it stays on its own scope, and is refused there,
- * since Chat (or its vision override) could carry the request to a remote model.
+ * keeps them off the cloud default. An enabled local assistant stays on its own
+ * scope when its model disappears or policy blocks it. The caller can then show
+ * the refusal without sending text or screenshots to a remote provider.
  *
  * Screenshots follow the dictation route's rules (resolveAgentImageTarget): a
  * configured vision override is trusted to see images and swapped in; an
@@ -181,13 +181,12 @@ export function resolveChatStreamingInference(
     isProviderImageWired = () => false,
   } = {}
 ) {
-  const agentPolicyBlocked =
+  const agentPolicyBlocked = settings.policyBlockedLocalScopes?.includes("dictationAgent");
+  const onAgentScope =
     inferenceScope === "dictationAgent" &&
     !!settings.useDictationAgent &&
-    !!settings.policyBlockedLocalScopes?.includes("dictationAgent");
-  const onAgentScope =
-    agentPolicyBlocked ||
-    (inferenceScope === "dictationAgent" &&
+    (settings.dictationAgentMode === "local" ||
+      agentPolicyBlocked ||
       resolveDictationAgentInference(settings, {
         isCloudAgent: selectIsCloudDictationAgentMode(settings),
       }).reachable);
@@ -195,9 +194,12 @@ export function resolveChatStreamingInference(
     settings,
     onAgentScope ? "dictationAgent" : "chatIntelligence"
   );
+  if (onAgentScope && (agentPolicyBlocked || (config.mode === "local" && !config.model.trim()))) {
+    return { config, attachScreenContext: false };
+  }
   const isCloud = !!settings.isSignedIn && config.mode === "openwhispr";
   const vision =
-    onAgentScope && !agentPolicyBlocked && hasScreenContext
+    onAgentScope && hasScreenContext
       ? resolveDictationAgentVisionInference(settings, { isSignedIn: !!settings.isSignedIn })
       : null;
 

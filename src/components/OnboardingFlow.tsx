@@ -16,6 +16,7 @@ import { ByokProviderStep } from "./onboarding/ProviderSetupStep";
 import { LocalSetupStep, LocalSetupStepPlaceholder } from "./onboarding/LocalSetupStep";
 import { planLocalSetup, proceedWithLocalSetup } from "./onboarding/localSetupFlow";
 import { useLocalSetupSpace } from "./onboarding/useLocalSetupSpace";
+import { useRecommendedDictationHotkey } from "./onboarding/useRecommendedDictationHotkey";
 import { RequiredModelDownloadStep } from "./onboarding/RequiredModelDownloadStep";
 import { AlertDialog } from "./ui/dialog";
 import { useToast } from "./ui/useToast";
@@ -198,11 +199,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const [assistantHotkey, setAssistantHotkey] = useState(() =>
     resolveOnboardingAssistantHotkey(parseHotkeyList(settings.voiceAgentKey)[0] ?? "")
   );
-  // Seeded from main rather than getDefaultHotkey(): main already knows when the
-  // platform default can't bind (GNOME/X11 reject modifier-only combos) and
-  // registered a fallback instead — recommending the unregistrable default would
-  // make every confirm of it fail.
-  const [recommendedDictationHotkey, setRecommendedDictationHotkey] = useState(getDefaultHotkey);
+  const recommendedDictationHotkey = useRecommendedDictationHotkey(setDictationHotkey);
   const dictationDemoSuccess = session.resume.dictationDemoCompleted;
   const assistantDemoSuccess = session.resume.assistantDemoCompleted;
   const [stageReady, setStageReady] = useState(false);
@@ -629,38 +626,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   useEffect(() => {
     setStageReady(false);
   }, [currentStepId]);
-
-  // Track main's actual registration: the platform default may be unregistrable
-  // (GNOME gsettings and X11 reject modifier-only combos like Control+Super), in
-  // which case main silently registered FALLBACK_HOTKEYS instead. Recommend and
-  // teach the key that really works, not the one that always errors.
-  useEffect(() => {
-    let cancelled = false;
-    void window.electronAPI
-      ?.getEffectiveDefaultHotkey?.()
-      .then((key) => {
-        const effective = key && parseHotkeyList(key)[0];
-        if (cancelled || !effective) return;
-        setRecommendedDictationHotkey(effective);
-        // finalizeOnboarding registers dictationHotkey without further input on
-        // routes that never show the hotkey step, so an unregistrable renderer
-        // default has to be replaced here, not just in the recommendation.
-        setDictationHotkey((current) => (current === getDefaultHotkey() ? effective : current));
-      })
-      .catch((error) =>
-        logger.warn("Failed to read effective default hotkey", { error }, "onboarding")
-      );
-    const unsubscribe = window.electronAPI?.onHotkeyFallbackUsed?.((data) => {
-      const fallback = parseHotkeyList(data?.fallback)[0];
-      if (!fallback) return;
-      setDictationHotkey(fallback);
-      setRecommendedDictationHotkey(fallback);
-    });
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, []);
 
   const withExtraDictationHotkeys = useCallback(
     (primary: string) =>
@@ -1194,6 +1159,8 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             />
             {assistant && <AssistantHotkeyPreview />}
             <ShortcutSetupStep
+              // Reopens on the shortcut that replaced one Windows can't watch.
+              key={recommendedDictationHotkey}
               value={assistant ? assistantHotkey : dictationHotkey}
               initiallyConfirmed={assistant ? assistantHotkeyConfirmed : dictationHotkeyConfirmed}
               onChange={(value) => {

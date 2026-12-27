@@ -1248,7 +1248,7 @@ test("looksLikeYouTubeBlock matches bot checks, 403s, and login walls but not or
 // still clears this user's leftovers there, and only this user's.
 test(
   "sweepStaleTempArtifacts cleans current and previous scratch folders and this user's legacy files",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "Windows temp is already private to the user" },
   (t) => {
     const previous = process.env.TMPDIR;
     const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-test-"));
@@ -1316,7 +1316,7 @@ test(
 
 test(
   "sweepStaleTempArtifacts removes the recordings older builds left in shared temp",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "Windows temp is already private to the user" },
   (t) => {
     const previous = process.env.TMPDIR;
     const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-legacy-"));
@@ -1397,7 +1397,7 @@ test(
 
 test(
   "sweepStaleTempArtifacts removes mkdtemp chunk folders when system temp is private",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "Windows temp is already private to the user" },
   (t) => {
     const previous = process.env.TMPDIR;
     const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-private-"));
@@ -1421,7 +1421,7 @@ test(
 
 test(
   "sweepStaleTempArtifacts leaves another account's legacy recordings alone",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "Windows has no file owner uid" },
   (t) => {
     const previous = process.env.TMPDIR;
     const systemTemp = fs.mkdtempSync(path.join(os.tmpdir(), "ow-sweep-owner-"));
@@ -1457,9 +1457,7 @@ test(
 
 test(
   "downloadDirect writes the download readable by the user only",
-  {
-    skip: process.platform === "win32",
-  },
+  { skip: process.platform === "win32" && "Windows has no POSIX file modes" },
   async () => {
     const body = "audiodata";
     let tempPath;

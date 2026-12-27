@@ -460,6 +460,7 @@ export function requireConnection(
 ): ToolDefinition {
   return {
     ...tool,
+    connectionRequired: true,
     async execute(args, context?: ToolExecutionContext) {
       if (!isReady()) {
         const refused = await connectFirst(context, target);

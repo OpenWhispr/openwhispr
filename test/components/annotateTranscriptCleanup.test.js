@@ -119,7 +119,9 @@ test("finalizeAnnotateTranscript runs dictation cleanup, fails open, respects ab
 
   // 4. Aborting cancels the active provider request and resolves to empty string.
   const controller = new AbortController();
+  const { isRequestCancelled } = await vite.ssrLoadModule("/services/ai/requestCancellation.ts");
   const cancelledProviders = [];
+  let requestId;
   let releaseCall;
   const pending = finalizeAnnotateTranscript("cancel me", {
     signal: controller.signal,
@@ -129,15 +131,19 @@ test("finalizeAnnotateTranscript runs dictation cleanup, fails open, respects ab
       cancelProvider: (provider, requestId) => {
         cancelledProviders.push({ provider, requestId });
       },
-      processText: async () =>
-        new Promise((resolve) => {
+      processText: async (_text, _model, _agentName, config) => {
+        requestId = config.requestId;
+        return new Promise((resolve) => {
           releaseCall = resolve;
-        }),
+        });
+      },
       expandSnippets: async (text) => text,
     },
   });
   await new Promise((r) => setImmediate(r));
   controller.abort();
+  // What the Cloud provider listens to; it cancels the request in main itself.
+  assert.equal(isRequestCancelled(requestId), true);
   releaseCall("late cleaned text");
   assert.equal(await pending, "");
   assert.equal(cancelledProviders.length, 1);

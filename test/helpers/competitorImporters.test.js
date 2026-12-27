@@ -384,11 +384,13 @@ test("detectInstalledApps probes candidate paths safely per platform", async () 
   const { detectInstalledApps } =
     await import("../../src/helpers/importers/detectInstalledApps.js");
 
-  const existing = new Set([
-    "/Users/test/Library/Application Support/Wispr Flow/flow.sqlite",
-    "/Users/test/Documents/superwhisper",
-    "/Users/test/Documents/superwhisper/settings/settings.json",
-  ]);
+  const existing = new Set(
+    [
+      "/Users/test/Library/Application Support/Wispr Flow/flow.sqlite",
+      "/Users/test/Documents/superwhisper",
+      "/Users/test/Documents/superwhisper/settings/settings.json",
+    ].map(path.normalize)
+  );
   const detected = await detectInstalledApps({
     platform: "darwin",
     homeDir: "/Users/test",

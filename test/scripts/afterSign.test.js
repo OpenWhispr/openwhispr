@@ -108,8 +108,12 @@ test("batchSignWithAzure chunks files by AZURE_SIGN_BATCH_SIZE with comma-separa
   await batchSignWithAzure(context, files);
 
   assert.equal(commands.length, 2);
-  assert.ok(commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
-  assert.ok(commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
+  assert.ok(
+    commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile))
+  );
+  assert.ok(
+    commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile))
+  );
   assert.doesNotMatch(commands[0], /@\(/);
   assert.doesNotMatch(commands[1], /@\(/);
 });
@@ -157,6 +161,8 @@ function packagedWindowsApp(t, { add = [], omit = [] } = {}) {
     path.join(bin, "ow-onnxrt.dll"),
     path.join(bin, "windows-key-listener.exe"),
     path.join(bin, "windows-fast-paste.exe"),
+    path.join(bin, "windows-app-launcher.exe"),
+    path.join(bin, "windows-desktop-agent.exe"),
     ...WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) => path.join(bin, "llama", library)),
     ...add,
   ].filter((file) => !omit.includes(file));

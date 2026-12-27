@@ -183,6 +183,14 @@ describe('AccountScreen referral section', () => {
     expect(mockRouterPush).toHaveBeenCalledWith('/(account)/desktop');
   });
 
+  it('opens Get Help from the Support section', () => {
+    const { getByText } = render(<AccountScreen />);
+
+    fireEvent.press(getByText('Get Help'));
+
+    expect(mockRouterPush).toHaveBeenCalledWith('/(account)/help');
+  });
+
   it('offers the shared workspace picker on Account', () => {
     const screen = render(<AccountScreen />);
     expect(screen.getByRole('button', { name: 'Workspace: Mine' })).toBeTruthy();

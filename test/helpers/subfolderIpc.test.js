@@ -68,6 +68,9 @@ Module._load = function loadWithElectronStub(request, parent, isMain) {
   if (request === "./debugLogger" || request === "../helpers/debugLogger") {
     return new Proxy({}, { get: () => () => {} });
   }
+  if (parent?.filename === handlersModulePath && request === "./annotateDelivery") {
+    return { annotateTempDirs: () => [path.join(setupUserData, "openwhispr-annotate")] };
+  }
   if (parent?.filename === handlersModulePath && request === "./tokenStore") {
     return { get: () => null, getState: () => tokenState, subscribe: () => () => {} };
   }
@@ -271,8 +274,8 @@ test("deleting a parent announces each deleted folder, subfolders first, and rem
   await settle();
   assert.ok(result.success);
   assert.deepEqual(sent, [
-    ["folder-deleted", { id: child.id, noteIds: [] }],
-    ["folder-deleted", { id: parent.id, noteIds: [] }],
+    ["folder-deleted", { id: child.id, noteIds: [], deletedHere: true }],
+    ["folder-deleted", { id: parent.id, noteIds: [], deletedHere: true }],
   ]);
   assert.ok(!fs.existsSync(path.join(privateDir, "Client A")));
   assert.ok(!fs.existsSync(path.join(privateDir, "Q1")));

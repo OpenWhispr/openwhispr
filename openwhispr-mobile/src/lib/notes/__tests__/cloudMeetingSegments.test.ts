@@ -47,7 +47,22 @@ describe('mapUtterancesToSegments', () => {
   });
 
   it('returns no segments for no utterances', () => {
-    expect(mapUtterancesToSegments([], 30)).toEqual({ segments: [], untimed: [] });
+    expect(mapUtterancesToSegments([], 30)).toEqual({ segments: [], untimed: [], measured: [] });
+  });
+
+  it("lists as measured only the turns timed by the provider's own speech start and end", () => {
+    const { measured, untimed } = mapUtterancesToSegments(
+      [
+        { itemId: 'vad', text: 'A turn.', startMs: 0, endMs: 9000 },
+        { itemId: 'commit', text: 'Cut off.', startMs: 9000, endMs: 20_000, timingEstimated: true },
+        { itemId: 'none', text: 'No times.', startMs: null, endMs: null },
+        { itemId: 'half', text: 'No end.', startMs: 21_000, endMs: null },
+      ],
+      40,
+    );
+
+    expect(measured).toEqual([{ startMs: 0, endMs: 9000 }]);
+    expect(untimed).toHaveLength(2);
   });
 
   it('saves utterances in the order spoken, not the order their transcriptions finished', () => {

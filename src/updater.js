@@ -5,16 +5,24 @@ const UpdateHttpExecutor = require("./helpers/updateHttpExecutor");
 // installs are updated by the package manager instead.
 const isUpdaterSupported = process.platform !== "linux" || Boolean(process.env.APPIMAGE);
 
+// For Squirrel.Mac to unpack a downloaded update and check its signature.
+const STAGING_LIMIT_MS = 60 * 1000;
+
 class UpdateManager {
-  constructor({ getPolicy = null } = {}) {
+  constructor({ getPolicy = null, saveBeforeInstall = null } = {}) {
+    this.saveBeforeInstall = saveBeforeInstall;
     this.updateAvailable = false;
     this.updateDownloaded = false;
     this.lastUpdateInfo = null;
     this.isInstalling = false;
+    this._installPending = false;
     this.isDownloading = false;
     this.isQuittingForUpdate = false;
     this.handleBeforeQuitForUpdate = null;
     this.handleNativeUpdateDownloaded = null;
+    this.handleNativeUpdateError = null;
+    this.stagingError = null;
+    this.rejectedStagingVersion = null;
     this.handleBeforeQuit = null;
     this.eventListeners = [];
     this.updateCheckInterval = null;
@@ -116,6 +124,7 @@ class UpdateManager {
       },
       "update-available": (info) => {
         if (!this._eventsAllowed()) return;
+        const previousVersion = this.lastUpdateInfo?.version ?? null;
         this.updateAvailable = true;
         if (info) {
           this.lastUpdateInfo = {
@@ -124,6 +133,12 @@ class UpdateManager {
             releaseNotes: info.releaseNotes,
             files: info.files,
           };
+          if (!this.updateDownloaded && info.version && info.version !== previousVersion) {
+            this.stagingError = null;
+            if (info.version !== this.rejectedStagingVersion) {
+              this.rejectedStagingVersion = null;
+            }
+          }
         }
         this.notifyRenderers("update-available", info);
         this._autoDownloadIfEnabled();
@@ -134,6 +149,8 @@ class UpdateManager {
         if (!this.updateDownloaded) {
           this.isDownloading = false;
           this.lastUpdateInfo = null;
+          this.stagingError = null;
+          this.rejectedStagingVersion = null;
         }
         this.notifyRenderers("update-not-available", info);
       },
@@ -183,12 +200,37 @@ class UpdateManager {
     const nativeUpdater = require("electron").autoUpdater;
     nativeUpdater.on("before-quit-for-update", this.handleBeforeQuitForUpdate);
     if (process.platform === "darwin") {
-      this.handleNativeUpdateDownloaded = () => this._notifyStatus();
+      this.handleNativeUpdateDownloaded = () => {
+        this.stagingError = null;
+        this.rejectedStagingVersion = null;
+        this._notifyStatus();
+      };
+      this.handleNativeUpdateError = (err) => {
+        // An error after staging leaves the staged update installable; an idle error has no
+        // download to recover.
+        if (this.hasStagedUpdate() || (!this.updateDownloaded && !this.isDownloading)) return;
+        // Offered as a download again: electron-updater keeps the file it verified, so this
+        // hands it to Squirrel.Mac again.
+        this.updateDownloaded = false;
+        if (this._eventsAllowed()) {
+          this.stagingError = err instanceof Error ? err : new Error(String(err));
+          this.rejectedStagingVersion = this.lastUpdateInfo?.version ?? null;
+        } else {
+          this.stagingError = null;
+          this.rejectedStagingVersion = null;
+        }
+        if (!this.updateAvailable) this.lastUpdateInfo = null;
+        this._notifyStatus();
+      };
       nativeUpdater.on("update-downloaded", this.handleNativeUpdateDownloaded);
+      nativeUpdater.on("error", this.handleNativeUpdateError);
     } else {
+      const { isSavingBeforeQuit } = require("./helpers/quitSave");
       // main.js ends a quit with app.exit(), which skips will-quit but not the
       // quit event NSIS and AppImage install from.
-      this.handleBeforeQuit = () => this._syncInstallOnQuit({ quitting: true });
+      this.handleBeforeQuit = () => {
+        if (!isSavingBeforeQuit()) this._syncInstallOnQuit({ quitting: true });
+      };
       require("electron").app.on("before-quit", this.handleBeforeQuit);
     }
   }
@@ -313,6 +355,7 @@ class UpdateManager {
       }
 
       this.isDownloading = true;
+      this.stagingError = null;
       started = true;
       this.httpExecutor.resumeRequests();
       const epoch = this.workEpoch;
@@ -341,6 +384,13 @@ class UpdateManager {
   }
 
   async installUpdate() {
+    if (this._installPending || this.isInstalling) {
+      return {
+        success: false,
+        message: "Update installation already in progress",
+      };
+    }
+    this._installPending = true;
     try {
       if (process.env.NODE_ENV === "development") {
         return {
@@ -359,17 +409,58 @@ class UpdateManager {
       if (failure) return failure;
 
       if (!this.updateDownloaded) {
+        if (this.stagingError) throw this.stagingError;
         return {
           success: false,
           message: "No update available to install",
         };
       }
 
-      return this._quitAndInstall();
+      await this._waitUntilStaged();
+      const postStageFailure = this._policyFailure();
+      if (postStageFailure) return postStageFailure;
+      // Installing closes the windows without waiting for them, so their work is saved first.
+      // The policy is read again: the user may have taken a while to answer.
+      const install = () => this._policyFailure() ?? this._quitAndInstall();
+      if (!this.saveBeforeInstall) return install();
+      return (
+        (await this.saveBeforeInstall(install)) || {
+          success: false,
+          cancelled: true,
+          message: "Kept open to save changes",
+        }
+      );
     } catch (error) {
       console.error("❌ Update installation error:", error);
       throw error;
+    } finally {
+      this._installPending = false;
     }
+  }
+
+  // MacUpdater reports a download before Squirrel.Mac has staged it. Asked to install before then,
+  // it quits whenever Squirrel is done, long after the save, so the save waits for that too.
+  // Only MacUpdater has this flag.
+  _waitUntilStaged() {
+    if (autoUpdater.squirrelDownloadedUpdate !== false) return undefined;
+    if (this.stagingError) return Promise.reject(this.stagingError);
+    const nativeUpdater = require("electron").autoUpdater;
+    return new Promise((resolve, reject) => {
+      const done = (settle) => (value) => {
+        clearTimeout(timer);
+        nativeUpdater.removeListener("update-downloaded", onStaged);
+        nativeUpdater.removeListener("error", onError);
+        settle(value);
+      };
+      const onStaged = done(() => resolve());
+      const onError = done(reject);
+      const timer = setTimeout(
+        () => onError(new Error("macOS has not finished preparing the update")),
+        STAGING_LIMIT_MS
+      );
+      nativeUpdater.on("update-downloaded", onStaged);
+      nativeUpdater.on("error", onError);
+    });
   }
 
   // Squirrel.Mac installs a staged update on any quit whatever the policy, so a
@@ -520,7 +611,11 @@ class UpdateManager {
       this.requestCleanup = cleanup;
     }
     this.updateAvailable = false;
-    if (!this.updateDownloaded) this.lastUpdateInfo = null;
+    if (!this.updateDownloaded) {
+      this.lastUpdateInfo = null;
+      this.stagingError = null;
+      this.rejectedStagingVersion = null;
+    }
   }
 
   // The credential or scope changed. New activity waits for its verdict, while
@@ -618,7 +713,13 @@ class UpdateManager {
   }
 
   _autoDownloadIfEnabled() {
-    if (!this._automaticUpdatesEnabled() || !this.updateAvailable || this.checkEpoch !== null)
+    if (
+      !this._automaticUpdatesEnabled() ||
+      !this.updateAvailable ||
+      this.checkEpoch !== null ||
+      (this.rejectedStagingVersion !== null &&
+        this.lastUpdateInfo?.version === this.rejectedStagingVersion)
+    )
       return;
     // downloadUpdate() is a no-op while a download is in flight or complete;
     // failures surface through the shared "error" handler and the renderers.
@@ -676,6 +777,10 @@ class UpdateManager {
         this.handleNativeUpdateDownloaded
       );
       this.handleNativeUpdateDownloaded = null;
+    }
+    if (this.handleNativeUpdateError) {
+      require("electron").autoUpdater.removeListener("error", this.handleNativeUpdateError);
+      this.handleNativeUpdateError = null;
     }
     if (this.handleBeforeQuit) {
       require("electron").app.removeListener("before-quit", this.handleBeforeQuit);

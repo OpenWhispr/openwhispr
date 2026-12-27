@@ -11,6 +11,7 @@ const {
   getUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
+  wasSecondInstanceHidden,
   getRelaunchOptions,
   getRelaunchWaiter,
 } = require("../../src/helpers/autoStartPolicy.js");
@@ -264,6 +265,46 @@ test("macOS detects a login launch from wasOpenedAtLogin, not from argv", () => 
       argv: ["OpenWhispr", HIDDEN_LAUNCH_FLAG],
       loginItemSettings: { wasOpenedAtLogin: false },
     }),
+    false
+  );
+  assert.equal(
+    wasLaunchedHidden({
+      platform: "darwin",
+      argv: ["OpenWhispr", HIDDEN_LAUNCH_FLAG],
+    }),
+    false
+  );
+});
+
+test("second-instance hidden detection applies to Windows and Linux args only", () => {
+  for (const platform of ["win32", "linux"]) {
+    assert.equal(
+      wasSecondInstanceHidden({ platform, argv: ["OpenWhispr.exe", HIDDEN_LAUNCH_FLAG] }),
+      true,
+      platform
+    );
+    assert.equal(
+      wasSecondInstanceHidden({
+        platform,
+        argv: ["open-whispr", "--no-sandbox", HIDDEN_LAUNCH_FLAG],
+      }),
+      true,
+      platform
+    );
+    assert.equal(
+      wasSecondInstanceHidden({ platform, argv: [HIDDEN_LAUNCH_FLAG] }),
+      false,
+      platform
+    );
+    assert.equal(
+      wasSecondInstanceHidden({ platform, argv: ["OpenWhispr.exe"] }),
+      false,
+      platform
+    );
+    assert.equal(wasSecondInstanceHidden({ platform, argv: null }), false, platform);
+  }
+  assert.equal(
+    wasSecondInstanceHidden({ platform: "darwin", argv: ["OpenWhispr", HIDDEN_LAUNCH_FLAG] }),
     false
   );
 });

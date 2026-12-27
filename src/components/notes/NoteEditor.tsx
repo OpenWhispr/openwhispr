@@ -1807,7 +1807,7 @@ export default function NoteEditor({
   }, [note.id, onTitleChange]);
 
   const handleTitleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       editorRef.current?.commands.focus();
     }

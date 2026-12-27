@@ -5,6 +5,7 @@ import {
   EmptyWavRangeError,
   extractWavRange,
   splitWindows,
+  splitWindowsAtSilence,
   WAV_HEADER_BYTES,
   wavByteRange,
 } from '../wavRange';
@@ -58,6 +59,19 @@ describe('splitWindows', (): void => {
   it('returns nothing for a non-positive maxMs or non-finite bounds', (): void => {
     expect(splitWindows([{ startMs: 0, endMs: 10_000 }], 0, 2000)).toEqual([]);
     expect(splitWindows([{ startMs: 0, endMs: NaN }], 120_000, 2000)).toEqual([]);
+  });
+
+  it('keeps a known unsent replay tail in both splitting paths', async () => {
+    const tail = { startMs: 3000, endMs: 3300, replayTail: true } as const;
+    const windows = [{ startMs: 0, endMs: 1500 }, tail];
+    expect(splitWindows(windows, 120_000, 2000)).toEqual([tail]);
+    (FileSystem.getInfoAsync as jest.Mock).mockResolvedValueOnce({
+      exists: true,
+      size: FILE_BYTES,
+    });
+    expect(await splitWindowsAtSilence('file:///source.wav', windows, 120_000, 2000)).toEqual([
+      tail,
+    ]);
   });
 
   it('drops pieces shorter than the minimum, remainders included', (): void => {

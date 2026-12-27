@@ -17,6 +17,8 @@ export async function generateNoteTitle(
       inferenceScope: "noteFormatting",
       temperature: 0.3,
       maxTokens: 64,
+      // The finished summary waits for its title.
+      timeoutSeconds: 30,
       disableThinking: getSettings().noteFormattingDisableThinking,
       reasoningEffort: getSettings().noteFormattingReasoningEffort,
       ...config,

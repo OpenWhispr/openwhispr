@@ -687,6 +687,10 @@ const BOOLEAN_SETTINGS = new Set([
   "gcalPrimaryOnly",
   "mcalPrimaryOnly",
   "appleCalendarConnected",
+  "remoteTranscriptionConvertToWav",
+  "customTranscriptionConvertToWav",
+  "uploadRemoteTranscriptionConvertToWav",
+  "uploadCustomTranscriptionConvertToWav",
 ]);
 
 const ARRAY_SETTINGS = new Set([
@@ -874,6 +878,7 @@ const UPLOAD_TRANSCRIPTION_PAIRS: ReadonlyArray<[string, string]> = [
   ["cloudTranscriptionProvider", "uploadCloudTranscriptionProvider"],
   ["cloudTranscriptionModel", "uploadCloudTranscriptionModel"],
   ["cloudTranscriptionBaseUrl", "uploadCloudTranscriptionBaseUrl"],
+  ["customTranscriptionConvertToWav", "uploadCustomTranscriptionConvertToWav"],
   ["cloudTranscriptionMode", "uploadCloudTranscriptionMode"],
   ["transcriptionMode", "uploadTranscriptionMode"],
 ];
@@ -1392,6 +1397,8 @@ export interface SettingsState
   remoteTranscriptionType: SelfHostedType;
   remoteTranscriptionUrl: string;
   remoteTranscriptionModel: string;
+  remoteTranscriptionConvertToWav: boolean;
+  customTranscriptionConvertToWav: boolean;
   selfHostedSttHeaders: Record<SelfHostedSttSurface, SelfHostedSttHeader[]>;
   cleanupMode: InferenceMode;
   cleanupRemoteUrl: string;
@@ -1425,6 +1432,8 @@ export interface SettingsState
   uploadCloudTranscriptionMode: string;
   uploadRemoteTranscriptionUrl: string;
   uploadRemoteTranscriptionModel: string;
+  uploadRemoteTranscriptionConvertToWav: boolean;
+  uploadCustomTranscriptionConvertToWav: boolean;
 
   /** Last model used per scope+provider (`"<context>:<providerId>"`), so switching providers restores it. */
   transcriptionModelByProvider: Record<string, string>;
@@ -1537,6 +1546,8 @@ export interface SettingsState
   setRemoteTranscriptionType: (type: SelfHostedType) => void;
   setRemoteTranscriptionUrl: (url: string) => void;
   setRemoteTranscriptionModel: (model: string) => void;
+  setRemoteTranscriptionConvertToWav: (value: boolean) => void;
+  setCustomTranscriptionConvertToWav: (value: boolean) => void;
   setSelfHostedSttHeaders: (surface: SelfHostedSttSurface, headers: SelfHostedSttHeader[]) => void;
   setCleanupMode: (mode: InferenceMode) => void;
   setCleanupRemoteUrl: (url: string) => void;
@@ -1569,6 +1580,8 @@ export interface SettingsState
   setUploadCloudTranscriptionMode: (value: string) => void;
   setUploadRemoteTranscriptionUrl: (value: string) => void;
   setUploadRemoteTranscriptionModel: (value: string) => void;
+  setUploadRemoteTranscriptionConvertToWav: (value: boolean) => void;
+  setUploadCustomTranscriptionConvertToWav: (value: boolean) => void;
 
   setNoteFormattingMode: (mode: InferenceMode) => void;
   setNoteFormattingProvider: (value: string) => void;
@@ -2124,6 +2137,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "cloudTranscriptionBaseUrl",
     API_ENDPOINTS.TRANSCRIPTION_BASE
   ),
+  customTranscriptionConvertToWav: readBoolean("customTranscriptionConvertToWav", true),
   transcriptionModelByProvider: readModelMemory("transcriptionModelByProvider"),
   reasoningModelByProvider: readModelMemory("reasoningModelByProvider"),
   // Secrets aren't hydrated yet at construction; the BYOK default is set
@@ -2332,6 +2346,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   })(),
   remoteTranscriptionUrl: readString("remoteTranscriptionUrl", ""),
   remoteTranscriptionModel: readString("remoteTranscriptionModel", ""),
+  remoteTranscriptionConvertToWav: readBoolean("remoteTranscriptionConvertToWav", false),
   selfHostedSttHeaders: { dictation: [], upload: [], meeting: [] },
   cleanupMode: (() => {
     const v = readString("cleanupMode", "openwhispr");
@@ -2387,6 +2402,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   uploadCloudTranscriptionMode: readString("uploadCloudTranscriptionMode", ""),
   uploadRemoteTranscriptionUrl: readString("uploadRemoteTranscriptionUrl", ""),
   uploadRemoteTranscriptionModel: readString("uploadRemoteTranscriptionModel", ""),
+  uploadRemoteTranscriptionConvertToWav: readBoolean(
+    "uploadRemoteTranscriptionConvertToWav",
+    false
+  ),
+  uploadCustomTranscriptionConvertToWav: readBoolean("uploadCustomTranscriptionConvertToWav", true),
 
   noteFormattingMode: (() => {
     const v = readString("noteFormattingMode", "openwhispr");
@@ -2444,6 +2464,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   ) => void,
   setRemoteTranscriptionUrl: createStringSetter("remoteTranscriptionUrl"),
   setRemoteTranscriptionModel: createStringSetter("remoteTranscriptionModel"),
+  setRemoteTranscriptionConvertToWav: createBooleanSetter("remoteTranscriptionConvertToWav"),
+  setCustomTranscriptionConvertToWav: createBooleanSetter("customTranscriptionConvertToWav"),
   setSelfHostedSttHeaders: (surface, headers) => {
     const previous = get().selfHostedSttHeaders;
     const next = { ...previous, [surface]: headers };
@@ -2496,6 +2518,12 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setUploadCloudTranscriptionMode: createStringSetter("uploadCloudTranscriptionMode"),
   setUploadRemoteTranscriptionUrl: createStringSetter("uploadRemoteTranscriptionUrl"),
   setUploadRemoteTranscriptionModel: createStringSetter("uploadRemoteTranscriptionModel"),
+  setUploadRemoteTranscriptionConvertToWav: createBooleanSetter(
+    "uploadRemoteTranscriptionConvertToWav"
+  ),
+  setUploadCustomTranscriptionConvertToWav: createBooleanSetter(
+    "uploadCustomTranscriptionConvertToWav"
+  ),
 
   setNoteFormattingMode: createStringSetter("noteFormattingMode") as (mode: InferenceMode) => void,
   setNoteFormattingProvider: createStringSetter("noteFormattingProvider"),
@@ -3409,6 +3437,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setGeminiTranscriptionMode(settings.geminiTranscriptionMode);
     if (settings.cloudTranscriptionBaseUrl !== undefined)
       s.setCloudTranscriptionBaseUrl(settings.cloudTranscriptionBaseUrl);
+    if (settings.customTranscriptionConvertToWav !== undefined)
+      s.setCustomTranscriptionConvertToWav(settings.customTranscriptionConvertToWav);
+    if (settings.remoteTranscriptionConvertToWav !== undefined)
+      s.setRemoteTranscriptionConvertToWav(settings.remoteTranscriptionConvertToWav);
     if (settings.cloudTranscriptionMode !== undefined)
       s.setCloudTranscriptionMode(settings.cloudTranscriptionMode);
     if (settings.customDictionary !== undefined) s.setCustomDictionary(settings.customDictionary);
@@ -3436,6 +3468,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       cloudTranscriptionModel,
       remoteTranscriptionUrl,
       remoteTranscriptionModel,
+      remoteTranscriptionConvertToWav,
+      customTranscriptionConvertToWav,
     } = useSettingsStore.getState();
     // Each Settings tab selects on its InferenceMode field, so set it for every
     // scope — otherwise the UI keeps showing the previous mode (e.g. OpenWhispr
@@ -3486,6 +3520,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (hasSelfHostedServer) {
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
+      s.setUploadRemoteTranscriptionConvertToWav(remoteTranscriptionConvertToWav);
+    } else if (mode === "self-hosted" && cloudTranscriptionProvider === "custom") {
+      s.setUploadCustomTranscriptionConvertToWav(customTranscriptionConvertToWav);
     }
     // Seed the per-provider model memory so a later provider switch-and-return
     // in any scope restores the model onboarding chose.
@@ -3706,6 +3743,8 @@ export interface ResolvedUploadTranscription {
   transcriptionMode: InferenceMode;
   remoteTranscriptionUrl: string;
   remoteTranscriptionModel: string;
+  remoteTranscriptionConvertToWav: boolean;
+  customTranscriptionConvertToWav: boolean;
 }
 
 // Audio upload is batch (not streaming), so unset values fall back to the base
@@ -3746,6 +3785,8 @@ export const selectResolvedUploadTranscription = (
     transcriptionMode: state.uploadTranscriptionMode,
     remoteTranscriptionUrl: state.uploadRemoteTranscriptionUrl,
     remoteTranscriptionModel: state.uploadRemoteTranscriptionModel,
+    remoteTranscriptionConvertToWav: state.uploadRemoteTranscriptionConvertToWav,
+    customTranscriptionConvertToWav: state.uploadCustomTranscriptionConvertToWav,
   };
 };
 

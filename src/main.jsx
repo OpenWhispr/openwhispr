@@ -12,10 +12,16 @@ import { I18nDirectionProvider } from "./components/I18nDirectionProvider.tsx";
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { SettingsProvider } from "./hooks/useSettings";
 import { bindDocumentLanguage } from "./utils/i18nDocument";
+import { isGuideOverlayWindow } from "./utils/windowContext.ts";
 
 import i18n from "./i18n";
 import { initializeUiLanguage } from "./locales/uiLanguageRuntime";
 import { useSettingsStore } from "./stores/settingsStore";
+
+const guideOverlayBoot = isGuideOverlayWindow();
+if (guideOverlayBoot && typeof document !== "undefined") {
+  document.documentElement.dataset.guideOverlayWindow = "true";
+}
 // Self-hosted so it works offline and makes no network call — the "opsz" build
 // carries Inter's optical-size axis, so large display text picks up the Inter
 // Display shaping automatically. Declaring the face is global; only the
@@ -37,15 +43,19 @@ void initializeUiLanguage().then(() => {
       <ErrorBoundary>
         <I18nextProvider i18n={i18n}>
           <I18nDirectionProvider>
-            <SettingsProvider>
-              <ToastProvider>
-                <RetiredModelSwitchToastListener />
-                <CleanupFailureToastListener />
-                <GpuPackMigrationToastListener />
-                <LocalDataWipeNoticeListener />
-                <AppRouter />
-              </ToastProvider>
-            </SettingsProvider>
+            {guideOverlayBoot ? (
+              <AppRouter />
+            ) : (
+              <SettingsProvider>
+                <ToastProvider>
+                  <RetiredModelSwitchToastListener />
+                  <CleanupFailureToastListener />
+                  <GpuPackMigrationToastListener />
+                  <LocalDataWipeNoticeListener />
+                  <AppRouter />
+                </ToastProvider>
+              </SettingsProvider>
+            )}
           </I18nDirectionProvider>
         </I18nextProvider>
       </ErrorBoundary>

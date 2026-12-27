@@ -213,3 +213,28 @@ export function cloudDictationPrompt(tiers: string[][]): string {
     totalTerms: PROMPT_HEAD_TERMS,
   });
 }
+
+// The initial prompt on-device Whisper gets for these tiers (dictation and meetings; Parakeet
+// has no prompt input). Shared words fill at most the decoder window, within the same caps as
+// OpenWhispr Cloud (as on desktop); personal words are never cut.
+export function localWhisperPrompt(tiers: string[][]): string {
+  return formatDictionaryPrompt(tiers, promptLimitKeepingPersonal(tiers, WHISPER_PROMPT_CHARS), {
+    sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS),
+    sharedWords: MAX_SHARED_KEYTERMS,
+    totalTerms: PROMPT_HEAD_TERMS,
+  });
+}
+
+// The speech-to-text hint a BYOK provider route gets for these tiers (TranscriptionService, and the
+// keyboard's OpenAI direct snapshot), bounded by that provider/model's prompt limit.
+export function providerDictationPrompt(
+  tiers: string[][],
+  route: PromptRoute & { modelId: string },
+): string {
+  const limit = dictionaryPromptLimit(route);
+  return formatDictionaryPrompt(tiers, limit, {
+    sharedChars: sharedDictionaryPromptChars(limit),
+    sharedWords: MAX_SHARED_KEYTERMS,
+    measure: dictionaryPromptLength(route),
+  });
+}

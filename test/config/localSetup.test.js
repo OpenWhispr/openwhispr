@@ -577,7 +577,7 @@ test("sizes match what Settings shows", async () => {
   assert.equal(await size(mac({}), ["hi"]), "650 MB");
   const p = await plan(pc({ gpu: rtx }));
   assert.equal(rowSizeLabel(row(p, "cleanup"), null), "1.3 GB");
-  assert.equal(rowSizeLabel(row(p, "assistant"), null), "2.7 GB");
+  assert.equal(rowSizeLabel(row(p, "assistant"), null), "2.8 GB");
   assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.2 GB");
   // The real pack hides in the rounding; a larger one shows it is folded in.
   const bigPack = { ...p.graphicsPack, bytes: 0.5 * 2 ** 30 };
@@ -701,7 +701,7 @@ const factors = { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 1.5 };
 const space = (gb) => ({ availableBytes: gb * GB, factors });
 const llmBytes = (id) =>
   registry.localProviders.flatMap((p) => p.models).find((m) => m.id === id).sizeBytes;
-// mac-m5-pro English: Ribbon 1 508.5 MB ×2.5, Text Edit 2B ×1.2, Qwen 4B ×1.2 ≈ 6.25 GB in all.
+// mac-m5-pro English: Ribbon 1 508.5 MB ×2.5, Text Edit 2B ×1.2, Qwen 4B ×1.2 ≈ 6.42 GB in all.
 const DICTATION_NEED = registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes * 2.5;
 const CLEANUP_NEED = llmBytes("openwhispr-text-edit-2b-v1-q4_k_m") * 1.2;
 const ASSISTANT_NEED = llmBytes("qwen3.5-4b-q4_k_m") * 1.2;
@@ -724,7 +724,7 @@ test("required bytes apply each download's reserve factor", async () => {
   const items = enabledDownloads(p, { cleanup: true, assistant: true }).flatMap((r) => r.items);
   const total = DICTATION_NEED + CLEANUP_NEED + ASSISTANT_NEED;
   assert.ok(Math.abs(localSetupRequiredBytes(items, factors) - total) < 1);
-  assert.ok(Math.abs(total / GB - 6.25) < 0.01);
+  assert.ok(Math.abs(total / GB - 6.42) < 0.01);
 
   const gpuPlan = await plan(pc({ gpu: rtx }));
   const gpuItems = enabledDownloads(gpuPlan, { cleanup: true, assistant: false }).flatMap(

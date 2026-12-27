@@ -197,6 +197,7 @@ const WINDOWS_RESERVED_SHORTCUTS = [
   "End",
   "PrintScreen",
   "Super+E",
+  "Super+H",
   "Super+R",
   "Super+L",
   "Super+D",
@@ -210,6 +211,7 @@ const WINDOWS_RESERVED_SHORTCUTS = [
   "Super+B",
   "Super+Up",
   "Super+Down",
+  "Control+Super+S",
 ] as const;
 
 const LINUX_RESERVED_SHORTCUTS = [

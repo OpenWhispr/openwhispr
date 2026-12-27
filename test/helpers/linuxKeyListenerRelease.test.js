@@ -10,7 +10,7 @@ const path = require("node:path");
 // sends no Deactivated when a modifier is released before the hotkey's own key.
 test(
   "the key listener holds a chord until the first of its keys comes up",
-  { skip: process.platform !== "linux", timeout: 60_000 },
+  { skip: process.platform !== "linux" && "compiles a Linux helper", timeout: 60_000 },
   (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "linux-key-listener-release-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

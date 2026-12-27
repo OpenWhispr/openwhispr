@@ -893,7 +893,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private enum Metrics {
-    // The toolbar: options and agent on the leading side, the trailing-pinned dictation pill.
+    // The toolbar: options and agent on one side, the pinned dictation pill on the other (mirrored in left-handed mode).
     static let dictationButtonSize: CGFloat = 40
     /// The pill as a mic button beside the suggestions: a 44pt target.
     static let compactPillWidth: CGFloat = 44
@@ -951,14 +951,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let keyCornerRadius: CGFloat
     /// Shift, delete, and the #+= / 123 key on the symbol pages, in letter keys.
     var functionKeys: CGFloat = 1.35
+    /// …plus this many key gaps (iPhone Duo: 1.3w + 0.3g).
+    var functionGaps: CGFloat = 0
     /// 123/ABC and return: 2.5w + 1.5g in portrait, so they end under Z and start under M.
     var bottomKeys: CGFloat = 2.5
     var bottomGaps: CGFloat = 1.5
+    /// Return, where it isn't as wide as that (iPhone Duo: 1.5w + 0.5g, so it starts under L).
+    var returnKeys: CGFloat?
+    var returnGaps: CGFloat?
+    /// A dictation key, one letter wide, between space and return: Apple's mic key (iPhone Duo).
+    var micKey = false
     /// The webSearch "." key, in letter keys.
     var searchShortcutKeys: CGFloat = 1
     /// Return beside it: 1.75w + 0.75g in portrait (63.33pt on the 17 Pro, 70pt on the Pro Max).
     var narrowReturnKeys: CGFloat = 1.75
     var narrowReturnGaps: CGFloat = 0.75
+    var isLandscape = false
+    /// Portrait phone keyboards grow slightly while browsing emoji to fit four rows; landscape
+    /// and wide/tablet layouts already have room or shouldn't take more of the screen.
+    var addsEmojiPortraitExtraHeight = true
     var keycaps = Keycaps.portrait
 
     var keyboardHeight: CGFloat {
@@ -1000,7 +1011,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       topPadding: 5, stripGapBelow: 5, stripSideInset: 4,
       sideMargin: 4, keyGap: 6, keyHeight: 27.33, rowGap: 8, bottomPadding: 4,
       keyCornerRadius: 8, functionKeys: 1.33, bottomKeys: 2, bottomGaps: 1,
-      searchShortcutKeys: 0.785, narrowReturnKeys: 1.435, narrowReturnGaps: 0, keycaps: .landscape
+      searchShortcutKeys: 0.785, narrowReturnKeys: 1.435, narrowReturnGaps: 0,
+      isLandscape: true, addsEmojiPortraitExtraHeight: false, keycaps: .landscape
     )
 
     // iPad, docked across the screen: Apple's iPad keyboard isn't modelled, so the phone
@@ -1008,10 +1020,37 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     static let tablet = KeyboardMetrics(
       topPadding: 7, stripGapBelow: 11, stripSideInset: 4,
       sideMargin: 6.5, keyGap: 6, keyHeight: 53, rowGap: 11, bottomPadding: 6,
-      keyCornerRadius: 8
+      keyCornerRadius: 8, addsEmojiPortraitExtraHeight: false
     )
 
+    // iPhone Duo, both screens: Apple's keyboard measured on the iOS 27.3 simulator at 3x
+    // (outer screen 466 × 678pt, inner 669 × 951pt). iOS insets the keyboard view from the
+    // screen's sides (7pt in portrait, 75pt in landscape) and bottom (32pt and 16pt), so
+    // the keys start 18.5pt (within 0.5px of Apple's 18.67pt at 3x) and 82pt from the screen's
+    // edge and end 39pt and 20pt above its bottom. Gaps are 6 × 11pt in portrait and 7 × 9pt in
+    // landscape. There is no system bar under the keys: 123, the globe and emoji are a letter
+    // key each, under Q, W and E.
+    static func duo(_ posture: DuoPosture) -> KeyboardMetrics {
+      let keyHeight: CGFloat
+      switch posture {
+      case .closedPortrait: keyHeight = 45
+      case .openPortrait: keyHeight = 48.83
+      case .closedLandscape: keyHeight = 33.25
+      case .openLandscape: keyHeight = 42.75
+      }
+      let landscape = posture == .closedLandscape || posture == .openLandscape
+      return KeyboardMetrics(
+        topPadding: landscape ? 5 : 7, stripGapBelow: landscape ? 5 : 7, stripSideInset: 4,
+        sideMargin: landscape ? 7 : 11.5, keyGap: landscape ? 7 : 6, keyHeight: keyHeight,
+        rowGap: landscape ? 9 : 11, bottomPadding: landscape ? 4 : 7,
+        keyCornerRadius: 8, functionKeys: 1.3, functionGaps: 0.3, bottomKeys: 2, bottomGaps: 1,
+        returnKeys: 1.5, returnGaps: 0.5, micKey: true, narrowReturnKeys: 1.5, narrowReturnGaps: 0.5,
+        isLandscape: landscape, addsEmojiPortraitExtraHeight: posture == .closedPortrait
+      )
+    }
+
     static func current(for inputs: LayoutInputs) -> KeyboardMetrics {
+      if let posture = inputs.duo { return .duo(posture) }
       if inputs.tablet { return .tablet }
       if inputs.landscape { return .landscape }
       let size = KeyboardSize.detect(width: inputs.width)
@@ -1105,13 +1144,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let isDisabled: Bool
   }
 
+  /// Which of iPhone Duo's screens the keyboard is on, and which way up.
+  private enum DuoPosture: Equatable {
+    case closedPortrait, closedLandscape, openPortrait, openLandscape
+  }
+
   /// What the key metrics and the built keys depend on.
   private struct LayoutInputs: Equatable {
     var width: CGFloat
     var landscape: Bool
-    /// needsInputModeSwitchKey: the globe key shows, on Home-button iPhones.
+    /// needsInputModeSwitchKey: the globe key shows, on Home-button iPhones and iPhone Duo.
     var homeButton: Bool
     var tablet: Bool
+    var duo: DuoPosture?
 
     /// Equal but for a sub-point width change, which is only pixel rounding.
     func matches(_ other: LayoutInputs) -> Bool {
@@ -1125,7 +1170,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var metrics: KeyboardMetrics = .regular
 
   private let rootStack = UIStackView()
-  // The toolbar: options and agent on the leading side, the trailing-pinned dictation pill.
+  // The toolbar: options and agent on the left with a right-pinned dictation pill (mirrored in left-handed mode).
   // The strip guide is the pill-high strip at the top of the band, where the buttons centre.
   private let topBar = ToolbarView()
   private let stripGuide = UILayoutGuide()
@@ -1135,7 +1180,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let recordButton = UIButton(type: .system)
   private let recordButtonBackground = PillBackgroundView()
   private let processingDots = ProcessingDotsView()
-  // Sits on the leading side of the processing pill ("Transcribing"/"Cleaning up"/"Writing"
+  // Sits on the inboard side of the processing pill ("Transcribing"/"Cleaning up"/"Writing"
   // or held dictation) to abandon it. Hidden in every other state and while compacted.
   private let processingCancelButton = UIButton(type: .system)
   private var wantsProcessingCancel = false
@@ -1197,16 +1242,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// for its place), not a take in progress, so suggestions may take its place while typing.
   private var isPillIdle = false
   private var pillTitle = ""
-  private var pillRuleTag: String?
   private var pillCompactWidthConstraint: NSLayoutConstraint?
   private var pillMinWidthConstraint: NSLayoutConstraint?
-  private var recordLeadingWithAgentConstraint: NSLayoutConstraint?
-  private var recordLeadingWithoutAgentConstraint: NSLayoutConstraint?
-  private var suggestionLeadingWithAgentConstraint: NSLayoutConstraint?
-  private var suggestionLeadingWithoutAgentConstraint: NSLayoutConstraint?
+  private var toolbarHorizontalConstraints: [NSLayoutConstraint] = []
+  private var recordClearanceWithAgentConstraint: NSLayoutConstraint?
+  private var recordClearanceWithoutAgentConstraint: NSLayoutConstraint?
+  private var suggestionToolbarWithAgentConstraint: NSLayoutConstraint?
+  private var suggestionToolbarWithoutAgentConstraint: NSLayoutConstraint?
   private var suggestionStripConstraints: [NSLayoutConstraint] = []
   private var suggestionRowConstraints: [NSLayoutConstraint] = []
+  private var globeButton: KeyButton?
   private var emojiButton: KeyButton?
+  /// Apple's mic key, where the metrics have one: it does what the dictation pill does.
+  private var micButton: KeyButton?
   private var letterButtonsByCode: [UInt16: KeyButton] = [:]
   private var hitTargets: HitTargetModel?
   private var swipeDecoder: SwipeDecoder?
@@ -1302,6 +1350,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var typedDocument: UUID?
   private var reportingDocument: UUID?
   private var dictationLinkHosting: UIHostingController<DictationLinkView>?
+  private var dictationWakeURL: URL?
   // Detected once at setup (the host is fixed for the extension's lifetime).
   // Avoids calling the heavy private-API host detection on every button refresh.
   private var hostIsOwnApp = false
@@ -1479,18 +1528,40 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// iPad docked, or iPhone Duo's inner display (a phone idiom with iPad's regular × regular
   /// size classes). Landscape on a Pro Max is regular wide but compact high, so it stays a phone.
   private var isTabletLayout: Bool {
-    if UIDevice.current.userInterfaceIdiom == .pad { return true }
+    if traitCollection.userInterfaceIdiom == .pad { return true }
     return traitCollection.horizontalSizeClass == .regular
       && traitCollection.verticalSizeClass == .regular
   }
 
+  /// iPhone Duo is the one phone that needs the globe key and is larger than a Home-button
+  /// phone: wider than any other iPhone in portrait (the Pro Max is 440pt), taller than any in
+  /// landscape, and regular × regular when open.
+  private func duoPosture(width: CGFloat) -> DuoPosture? {
+    guard traitCollection.userInterfaceIdiom == .phone, needsInputModeSwitchKey else { return nil }
+    if traitCollection.horizontalSizeClass == .regular, traitCollection.verticalSizeClass == .regular {
+      guard width >= 600 else { return nil }
+      return width >= 760 ? .openLandscape : .openPortrait
+    }
+    guard min(screenBounds.width, screenBounds.height) > 440 else { return nil }
+    if isLandscapeLayout { return .closedLandscape }
+    return width >= 400 ? .closedPortrait : nil
+  }
+
+  /// The screen the keyboard is on; its own window is only as large as the keyboard. On
+  /// iPhone Duo that is the screen in use, which UIScreen.main may not be.
+  private var screenBounds: CGRect {
+    view.window?.windowScene?.screen.bounds ?? UIScreen.main.bounds
+  }
+
   private func layoutInputs(width: CGFloat) -> LayoutInputs {
-    LayoutInputs(
+    let duo = duoPosture(width: width)
+    return LayoutInputs(
       width: width,
       landscape: isLandscapeLayout,
       homeButton: needsInputModeSwitchKey,
       // A floating iPad keyboard is phone-sized and takes the phone layout.
-      tablet: isTabletLayout && width >= 600
+      tablet: duo == nil && isTabletLayout && width >= 600,
+      duo: duo
     )
   }
 
@@ -2833,8 +2904,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  /// The toolbar: the options menu and agent wand on the leading side, and the dictation pill
-  /// pinned to the trailing edge so its tap target stays stationary when suggestions appear.
+  /// The toolbar: options menu and agent wand on the left with the dictation pill pinned to the
+  /// right edge (mirrored in left-handed mode) so the pill's tap target stays stationary when
+  /// suggestions appear.
   private func setupTopBar() {
     topBar.translatesAutoresizingMaskIntoConstraints = false
     topBar.addLayoutGuide(stripGuide)
@@ -2874,8 +2946,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       processingDots.heightAnchor.constraint(equalToConstant: ProcessingDotsView.preferredSize.height),
     ])
 
-    // X to cancel an in-flight transcription, pinned just ahead of the pill's
-    // leading edge; shown only in cancellable states (e.g. Transcribing/Cleaning up/Writing).
+    // X to cancel an in-flight transcription, pinned just inboard of the pill;
+    // shown only in cancellable states (e.g. Transcribing/Cleaning up/Writing).
     configureIconButton(
       processingCancelButton,
       systemImage: "xmark",
@@ -2905,7 +2977,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     ])
     refreshOptionsButton()
 
-    // Agent entry button, sitting to the trailing side of the options button. A press
+    // Agent entry button, sitting inboard of the options button. A press
     // gesture (not a tap target) so it can write the request before the Link
     // overlay fires the handoff — the same coordination the record button uses.
     configureToolbarButton(
@@ -2929,8 +3001,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stripTopConstraint = stripTop
     stripLeadingConstraint = stripLeading
     stripTrailingConstraint = stripTrailing
-    // The pill is pinned to the trailing edge in every state and sizes itself to its content
-    // at rest, capped by its leading clearance so a long label can't overlap the left buttons.
+    // The pill is pinned to the right edge (or left edge in left-handed mode) in every state
+    // and sizes itself to its content at rest, capped by its clearance so a long label can't overlap
+    // the options and assistant buttons.
     NSLayoutConstraint.activate([
       stripGuide.heightAnchor.constraint(equalToConstant: Metrics.dictationButtonSize),
       stripTop,
@@ -2938,17 +3011,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       stripLeading,
       stripTrailing,
 
-      optionsButton.leadingAnchor.constraint(equalTo: stripGuide.leadingAnchor, constant: Metrics.toolbarButtonInset),
       optionsButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       optionsButton.widthAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
       optionsButton.heightAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
 
-      agentButton.leadingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: Metrics.toolbarButtonInset),
       agentButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       agentButton.widthAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
       agentButton.heightAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
 
-      recordButton.trailingAnchor.constraint(equalTo: stripGuide.trailingAnchor, constant: -Metrics.toolbarButtonInset),
       recordButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       recordButton.heightAnchor.constraint(equalToConstant: Metrics.dictationButtonSize),
 
@@ -2958,33 +3028,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       recordButtonBackground.topAnchor.constraint(equalTo: recordButton.topAnchor),
       recordButtonBackground.bottomAnchor.constraint(equalTo: recordButton.bottomAnchor),
 
-      processingCancelButton.trailingAnchor.constraint(
-        equalTo: recordButton.leadingAnchor,
-        constant: -Metrics.toolbarButtonInset
-      ),
       processingCancelButton.centerYAnchor.constraint(equalTo: recordButton.centerYAnchor),
       processingCancelButton.widthAnchor.constraint(equalToConstant: Metrics.processingCancelSize),
       processingCancelButton.heightAnchor.constraint(equalToConstant: Metrics.processingCancelSize),
     ])
 
     let pillMinWidth = recordButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
-    // Below the leading clearance cap, which a very long title must still respect.
+    // Below the clearance cap, which a very long title must still respect.
     pillMinWidth.priority = .defaultHigh
     pillMinWidth.isActive = true
     pillMinWidthConstraint = pillMinWidth
     pillCompactWidthConstraint = recordButton.widthAnchor.constraint(equalToConstant: Metrics.compactPillWidth)
-    let recordLeadingWithAgent = recordButton.leadingAnchor.constraint(
-      greaterThanOrEqualTo: agentButton.trailingAnchor,
-      constant: Metrics.toolbarButtonInset
-    )
-    recordLeadingWithAgent.priority = UILayoutPriority(999)
-    recordLeadingWithAgentConstraint = recordLeadingWithAgent
-    let recordLeadingWithoutAgent = recordButton.leadingAnchor.constraint(
-      greaterThanOrEqualTo: optionsButton.trailingAnchor,
-      constant: Metrics.toolbarButtonInset
-    )
-    recordLeadingWithoutAgent.priority = UILayoutPriority(999)
-    recordLeadingWithoutAgentConstraint = recordLeadingWithoutAgent
+    applyToolbarHandedness()
 
     setupAgentLink()
     refreshAgentButton()
@@ -3118,8 +3173,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
-  /// Picks up a language, layout, bar style or word suggestions changed in the app (or in another keyboard
-  /// process) since this keyboard last showed.
+  /// Picks up a language, layout, bar style, word suggestions or left-handed mode changed in the
+  /// app (or in another keyboard process) since this keyboard last showed.
   private func reloadTypingSettings() {
     let next = loadTypingSettings()
     applyLearnedWordsClearIfNeeded()
@@ -3127,14 +3182,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let keysChanged = next.language != typingSettings.language || next.layout != typingSettings.layout
       || next.typingHelpEnabled != typingSettings.typingHelpEnabled
       || next.swissFrenchKeys != typingSettings.swissFrenchKeys
+    let handednessChanged = next.leftHandedMode != typingSettings.leftHandedMode
     let barChanged = next.barStyle != typingSettings.barStyle
       || next.suggestionsEnabled != typingSettings.suggestionsEnabled
+      || handednessChanged
     typingSettings = next
     if keysChanged {
       typingEngine = nil
       didLoadTypingEngine = false
       emojiPanel?.language = typingSettings.language
       if didBuildKeyboard { rebuildKeyboard() }
+    }
+    if handednessChanged {
+      clearSuggestionBarConstraints()
+      applyToolbarHandedness()
     }
     if barChanged { applySuggestionBarStyle() }
     refreshSuggestions()
@@ -3409,16 +3470,95 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let shouldHide = !wantsProcessingCancel || isStripCompact
     guard processingCancelButton.isHidden != shouldHide else { return }
     processingCancelButton.isHidden = shouldHide
-    syncToolbarLeadingConstraints()
+    syncToolbarClearanceConstraints()
   }
 
-  /// Keeps the suggestion bar and pill leading clearance aligned with whether the agent button
-  /// and processing cancel button are currently visible.
-  private func syncToolbarLeadingConstraints() {
+  /// Positions the toolbar buttons using physical left/right anchors so handedness stays
+  /// consistent regardless of system layout direction: right-handed (default: options + agent left,
+  /// pill right) or left-handed (pill left, agent + options right).
+  private func applyToolbarHandedness() {
+    NSLayoutConstraint.deactivate(toolbarHorizontalConstraints)
+    recordClearanceWithAgentConstraint?.isActive = false
+    recordClearanceWithoutAgentConstraint?.isActive = false
+    toolbarHorizontalConstraints = []
+    recordClearanceWithAgentConstraint = nil
+    recordClearanceWithoutAgentConstraint = nil
+
+    if typingSettings.leftHandedMode {
+      toolbarHorizontalConstraints = [
+        recordButton.leftAnchor.constraint(
+          equalTo: stripGuide.leftAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        processingCancelButton.leftAnchor.constraint(
+          equalTo: recordButton.rightAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        optionsButton.rightAnchor.constraint(
+          equalTo: stripGuide.rightAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+        agentButton.rightAnchor.constraint(
+          equalTo: optionsButton.leftAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+      ]
+      let withAgent = recordButton.rightAnchor.constraint(
+        lessThanOrEqualTo: agentButton.leftAnchor,
+        constant: -Metrics.toolbarButtonInset
+      )
+      withAgent.priority = UILayoutPriority(999)
+      recordClearanceWithAgentConstraint = withAgent
+      let withoutAgent = recordButton.rightAnchor.constraint(
+        lessThanOrEqualTo: optionsButton.leftAnchor,
+        constant: -Metrics.toolbarButtonInset
+      )
+      withoutAgent.priority = UILayoutPriority(999)
+      recordClearanceWithoutAgentConstraint = withoutAgent
+    } else {
+      toolbarHorizontalConstraints = [
+        optionsButton.leftAnchor.constraint(
+          equalTo: stripGuide.leftAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        agentButton.leftAnchor.constraint(
+          equalTo: optionsButton.rightAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        recordButton.rightAnchor.constraint(
+          equalTo: stripGuide.rightAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+        processingCancelButton.rightAnchor.constraint(
+          equalTo: recordButton.leftAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+      ]
+      let withAgent = recordButton.leftAnchor.constraint(
+        greaterThanOrEqualTo: agentButton.rightAnchor,
+        constant: Metrics.toolbarButtonInset
+      )
+      withAgent.priority = UILayoutPriority(999)
+      recordClearanceWithAgentConstraint = withAgent
+      let withoutAgent = recordButton.leftAnchor.constraint(
+        greaterThanOrEqualTo: optionsButton.rightAnchor,
+        constant: Metrics.toolbarButtonInset
+      )
+      withoutAgent.priority = UILayoutPriority(999)
+      recordClearanceWithoutAgentConstraint = withoutAgent
+    }
+    NSLayoutConstraint.activate(toolbarHorizontalConstraints)
+    syncToolbarClearanceConstraints()
+  }
+
+  /// Keeps the suggestion bar and pill clearance aligned with whether the agent button,
+  /// processing cancel button, and left-handed mode are currently active.
+  private func syncToolbarClearanceConstraints() {
     let showAgent = !agentButton.isHidden
     let recordClearance = processingCancelButton.isHidden
       ? Metrics.toolbarButtonInset
       : Metrics.toolbarButtonInset + Metrics.processingCancelSize + Metrics.toolbarButtonInset
+    let signedRecordClearance = typingSettings.leftHandedMode ? -recordClearance : recordClearance
 
     var changed = false
     func setActive(_ constraint: NSLayoutConstraint?, _ active: Bool) {
@@ -3426,41 +3566,32 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       constraint.isActive = active
       changed = true
     }
-    for constraint in [recordLeadingWithAgentConstraint, recordLeadingWithoutAgentConstraint] {
-      if let constraint, constraint.constant != recordClearance {
-        constraint.constant = recordClearance
+    for constraint in [recordClearanceWithAgentConstraint, recordClearanceWithoutAgentConstraint] {
+      if let constraint, constraint.constant != signedRecordClearance {
+        constraint.constant = signedRecordClearance
         changed = true
       }
     }
     if showAgent {
-      setActive(recordLeadingWithoutAgentConstraint, false)
-      setActive(recordLeadingWithAgentConstraint, true)
-      setActive(suggestionLeadingWithoutAgentConstraint, false)
-      setActive(suggestionLeadingWithAgentConstraint, true)
+      setActive(recordClearanceWithoutAgentConstraint, false)
+      setActive(recordClearanceWithAgentConstraint, true)
+      setActive(suggestionToolbarWithoutAgentConstraint, false)
+      setActive(suggestionToolbarWithAgentConstraint, true)
     } else {
-      setActive(recordLeadingWithAgentConstraint, false)
-      setActive(recordLeadingWithoutAgentConstraint, true)
-      setActive(suggestionLeadingWithAgentConstraint, false)
-      setActive(suggestionLeadingWithoutAgentConstraint, true)
+      setActive(recordClearanceWithAgentConstraint, false)
+      setActive(recordClearanceWithoutAgentConstraint, true)
+      setActive(suggestionToolbarWithAgentConstraint, false)
+      setActive(suggestionToolbarWithoutAgentConstraint, true)
     }
     if changed { topBar.setNeedsLayout() }
   }
 
-  /// Beside the suggestions the pill collapses in place at the trailing edge to a 44pt icon
+  /// Beside the suggestions the pill collapses in place at its pinned edge to a 44pt icon
   /// button. Its taps and states remain the pill's own.
   private func applyPillCompactness() {
     let compact = isStripCompact
     if var config = recordButton.configuration {
-      if compact {
-        config.attributedTitle = nil
-        config.title = nil
-      } else if let tag = pillRuleTag {
-        config.title = nil
-        config.attributedTitle = restingPillAttributedTitle(title: pillTitle, ruleTag: tag)
-      } else {
-        config.attributedTitle = nil
-        config.title = pillTitle
-      }
+      config.title = compact ? nil : pillTitle
       config.imagePadding = compact ? 0 : 7
       config.contentInsets = compact
         ? NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
@@ -3480,23 +3611,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshPillTouchReservation()
   }
 
-  private func restingPillAttributedTitle(title: String, ruleTag: String) -> AttributedString {
-    var result = AttributedString(title)
-    result.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-    var suffix = AttributedString(" \u{00B7} \(ruleTag)")
-    suffix.font = UIFont.systemFont(ofSize: 13, weight: .medium)
-    suffix.foregroundColor = (recordButton.configuration?.baseForegroundColor ?? .white).withAlphaComponent(0.75)
-    result.append(suffix)
-    return result
-  }
-
   private func fullPillWidth() -> CGFloat {
     let font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-    var titleWidth = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
-    if let tag = pillRuleTag {
-      let tagFont = UIFont.systemFont(ofSize: 13, weight: .medium)
-      titleWidth += ceil((" \u{00B7} \(tag)" as NSString).size(withAttributes: [.font: tagFont]).width)
-    }
+    let titleWidth = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
     let image = recordButton.configuration?.image.map { ceil($0.size.width) + 7 } ?? 0
     return Metrics.pillLeadingInset + image + titleWidth + 18
   }
@@ -3521,38 +3638,60 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     applySuggestionBarStyle()
   }
 
-  private func applySuggestionBarStyle() {
+  private func clearSuggestionBarConstraints() {
     NSLayoutConstraint.deactivate(suggestionStripConstraints + suggestionRowConstraints)
-    suggestionLeadingWithAgentConstraint?.isActive = false
-    suggestionLeadingWithoutAgentConstraint?.isActive = false
-    suggestionLeadingWithAgentConstraint = nil
-    suggestionLeadingWithoutAgentConstraint = nil
+    suggestionStripConstraints = []
+    suggestionRowConstraints = []
+    suggestionToolbarWithAgentConstraint?.isActive = false
+    suggestionToolbarWithoutAgentConstraint?.isActive = false
+    suggestionToolbarWithAgentConstraint = nil
+    suggestionToolbarWithoutAgentConstraint = nil
+  }
+
+  private func applySuggestionBarStyle() {
+    clearSuggestionBarConstraints()
     suggestionBar.removeFromSuperview()
     isSuggestionBarShown = false
     switch typingSettings.barStyle {
     case .strip:
       topBar.addSubview(suggestionBar)
       suggestionBar.isHidden = true
-      suggestionLeadingWithAgentConstraint = suggestionBar.leadingAnchor.constraint(
-        equalTo: agentButton.trailingAnchor,
-        constant: 6
-      )
-      suggestionLeadingWithoutAgentConstraint = suggestionBar.leadingAnchor.constraint(
-        equalTo: optionsButton.trailingAnchor,
-        constant: 6
-      )
-      let trailing = suggestionBar.trailingAnchor.constraint(
-        equalTo: stripGuide.trailingAnchor,
-        constant: -(Metrics.toolbarButtonInset + Metrics.compactPillWidth + 6)
-      )
-      trailing.priority = UILayoutPriority(999)
+      let pillEdge: NSLayoutConstraint
+      if typingSettings.leftHandedMode {
+        suggestionToolbarWithAgentConstraint = suggestionBar.rightAnchor.constraint(
+          equalTo: agentButton.leftAnchor,
+          constant: -6
+        )
+        suggestionToolbarWithoutAgentConstraint = suggestionBar.rightAnchor.constraint(
+          equalTo: optionsButton.leftAnchor,
+          constant: -6
+        )
+        pillEdge = suggestionBar.leftAnchor.constraint(
+          equalTo: stripGuide.leftAnchor,
+          constant: Metrics.toolbarButtonInset + Metrics.compactPillWidth + 6
+        )
+      } else {
+        suggestionToolbarWithAgentConstraint = suggestionBar.leftAnchor.constraint(
+          equalTo: agentButton.rightAnchor,
+          constant: 6
+        )
+        suggestionToolbarWithoutAgentConstraint = suggestionBar.leftAnchor.constraint(
+          equalTo: optionsButton.rightAnchor,
+          constant: 6
+        )
+        pillEdge = suggestionBar.rightAnchor.constraint(
+          equalTo: stripGuide.rightAnchor,
+          constant: -(Metrics.toolbarButtonInset + Metrics.compactPillWidth + 6)
+        )
+      }
+      pillEdge.priority = UILayoutPriority(999)
       suggestionStripConstraints = [
-        trailing,
+        pillEdge,
         suggestionBar.topAnchor.constraint(equalTo: stripGuide.topAnchor),
         suggestionBar.bottomAnchor.constraint(equalTo: stripGuide.bottomAnchor),
       ]
       NSLayoutConstraint.activate(suggestionStripConstraints)
-      syncToolbarLeadingConstraints()
+      syncToolbarClearanceConstraints()
     case .row:
       guard typingSettings.suggestionsEnabled else { break }
       suggestionBar.isHidden = false
@@ -3686,10 +3825,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let translation = provider.translationSection()
     let style = provider.styleSection()
     syncOptionsBadge(style: style, translation: translation)
-    let latestTag = currentRestingPillRuleTag()
-    if isRecordButtonAtRest && latestTag != pillRuleTag {
-      refreshRecordButton()
-    }
     let settings = UIAction(title: "Keyboard Settings…") { [weak self] _ in
       self?.openKeyboardSettings()
     }
@@ -3762,7 +3897,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return UIMenu(title: title, children: children)
   }
 
-  /// Selecting a style rule, tone, or translation target can change the pill tag, badge, and
+  /// Selecting a style rule, tone, or translation target can change the badge and
   /// direct path eligibility, so refresh both the options button and the resting pill.
   private func optionsSelectionDidChange() {
     refreshOptionsButton()
@@ -3846,26 +3981,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     optionsButton.accessibilityValue = a11yParts.isEmpty ? nil : a11yParts.joined(separator: ", ")
   }
 
-  private func currentRestingPillRule() -> (tag: String, fullName: String)? {
-    guard hasFullAccess else { return nil }
-    let style = KeyboardHandoffProvider.shared.styleSection()
-    guard let rule = style.effectiveActiveRule else { return nil }
-    let maxLen = (view.bounds.width > 0 && view.bounds.width < 390) ? 10 : 14
-    guard
-      let tag = KeyboardOptionsMenu.restingPillRuleTag(
-        for: rule,
-        toneApplicable: !style.toneLocked,
-        maxLength: maxLen
-      )
-    else { return nil }
-    let fullName = rule.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    return (tag: tag, fullName: fullName.isEmpty ? tag : fullName)
-  }
-
-  private func currentRestingPillRuleTag() -> String? {
-    currentRestingPillRule()?.tag
-  }
-
   private func openKeyboardSettings(screen: String? = nil) {
     let query = screen.map { "?screen=\($0)" } ?? ""
     guard let url = URL(string: "\(Self.appUrlScheme)://keyboard-settings\(query)") else { return }
@@ -3927,7 +4042,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentDrawnDirect = false
       agentDrawnHadDocumentID = false
       agentButton.isHidden = true
-      syncToolbarLeadingConstraints()
+      syncToolbarClearanceConstraints()
       agentLinkHosting?.view.isUserInteractionEnabled = false
       return
     }
@@ -3938,7 +4053,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let provider = KeyboardHandoffProvider.shared
     let enabled = provider.isAgentEnabled()
     agentButton.isHidden = !enabled
-    syncToolbarLeadingConstraints()
+    syncToolbarClearanceConstraints()
     // The SwiftUI Link handles the tap independently of our gesture recognizer.
     agentButton.isUserInteractionEnabled = !isDirectTakeActive
     guard enabled, !isDirectTakeActive else {
@@ -3971,6 +4086,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     guard let url = makeKeyboardWakeURL(intent: "dictation") else { return }
+    dictationWakeURL = url
 
     let hosting = UIHostingController(rootView: DictationLinkView(url: url) { [weak self] openURL in
       self?.openURLAction = openURL
@@ -4444,29 +4560,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func makeTypingLanguageSubmenu() -> UIMenu {
-    let icon = UIImage(systemName: "globe")
     if #available(iOS 16.0, *) {
       return UIMenu(
         title: "Language",
         subtitle: activeTypingLanguageTitle,
-        image: icon,
         children: makeTypingLanguageActions()
       )
     }
-    return UIMenu(title: "Language", image: icon, children: makeTypingLanguageActions())
+    return UIMenu(title: "Language", children: makeTypingLanguageActions())
   }
 
   private func makeTypingLayoutSubmenu() -> UIMenu {
-    let icon = UIImage(systemName: "keyboard")
     if #available(iOS 16.0, *) {
       return UIMenu(
         title: "Keyboard Layout",
         subtitle: activeTypingLayoutTitle,
-        image: icon,
         children: makeTypingLayoutActions()
       )
     }
-    return UIMenu(title: "Keyboard Layout", image: icon, children: makeTypingLayoutActions())
+    return UIMenu(title: "Keyboard Layout", children: makeTypingLayoutActions())
   }
 
   func typingLanguageMenu() -> UIMenu {
@@ -4547,7 +4659,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if isEmojiSearching {
       return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
     }
-    if isEmojiPanelShown, metrics != .landscape, metrics != .tablet {
+    if isEmojiPanelShown, metrics.addsEmojiPortraitExtraHeight {
       return max(0, EmojiPanelView.portraitExtraHeight - (showsSuggestionRow ? Metrics.suggestionRowHeight : 0))
     }
     return 0
@@ -4583,6 +4695,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keyboardRowsStack.alpha = hidesKeys ? 0 : 1
     keyboardRowsStack.isUserInteractionEnabled = !hidesKeys
     keyboardRowsStack.accessibilityElementsHidden = hidesKeys
+    refreshMicKey()
   }
 
   private func showEmojiPanel() {
@@ -4811,7 +4924,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hitTargets = nil
     swipeDecoder = nil
     geometrySize = .zero
+    globeButton = nil
     emojiButton = nil
+    micButton = nil
     shortcutButtons.removeAll()
     bottomRowConstraints = BottomRowConstraints()
     appliedBottomRowLayout = nil
@@ -4908,6 +5023,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       stripTrailingConstraint?.constant = -stripEdgeOffset
     }
 
+    fullAccessPanelGlobeButton?.isHidden = !inputs.homeButton
+
     guard didBuildKeyboard else { return }
     if metricsChanged || keysBuiltWithGlobe != inputs.homeButton {
       rebuildKeyboard()
@@ -4915,15 +5032,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // The keys were built against an estimated width (the screen's, before the first
       // layout); their touch targets reach a key's width across the gaps.
       refreshKeyTouchOutsets()
-    }
-    if metricsChanged || widthChanged {
-      if isRecordButtonAtRest {
-        let nextTag = currentRestingPillRuleTag()
-        if nextTag != pillRuleTag {
-          refreshRecordButton()
-        }
-      }
-      applyPillCompactness()
     }
   }
 
@@ -5078,6 +5186,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     let showsEmoji = layout.shortcuts.isEmpty
     emojiButton?.isHidden = !showsEmoji
+    // Fields with their own bottom-row keys give them the mic key's room too.
+    micButton?.isHidden = !showsEmoji
     NSLayoutConstraint.deactivate(showsEmoji ? emojiKeyConstraints.withoutEmoji : emojiKeyConstraints.withEmoji)
     NSLayoutConstraint.activate(showsEmoji ? emojiKeyConstraints.withEmoji : emojiKeyConstraints.withoutEmoji)
     spaceButton.isHidden = !layout.showsSpace
@@ -5213,9 +5323,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let span = isLetters ? CGFloat(keys.arrangedSubviews.count) : 7
     NSLayoutConstraint.activate([
       leadingKey.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor),
-      widthOfKeys(leadingKey, keys: metrics.functionKeys),
+      widthOfKeys(leadingKey, keys: metrics.functionKeys, gaps: metrics.functionGaps),
       backspace.trailingAnchor.constraint(equalTo: rowContainer.trailingAnchor),
-      widthOfKeys(backspace, keys: metrics.functionKeys),
+      widthOfKeys(backspace, keys: metrics.functionKeys, gaps: metrics.functionGaps),
       keys.centerXAnchor.constraint(equalTo: rowContainer.centerXAnchor),
       // The symbol pages' five keys span seven ten-key widths; letter rows match their key count.
       widthOfKeys(keys, keys: span, gaps: span - 1, letters: isLetters),
@@ -5247,6 +5357,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // After 123, as Apple's; with it showing, 123 and the globe share one 123 width.
     let globeButton = makeNextKeyboardButton()
+    self.globeButton = globeButton
 
     let emojiButton = makeEmojiButton()
     self.emojiButton = emojiButton
@@ -5281,7 +5392,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     returnButton.addTarget(self, action: #selector(handleOtherKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
     self.returnButton = returnButton
 
-    ([modeButton, globeButton, emojiButton, spaceButton] + shortcuts + [returnButton])
+    let micButton = metrics.micKey ? makeMicButton() : nil
+    self.micButton = micButton
+
+    ([modeButton, globeButton, emojiButton, spaceButton] + shortcuts + [micButton, returnButton].compactMap { $0 })
       .forEach(row.addArrangedSubview)
 
     // Keys that can hide in the stack get 999 widths, so the stack's own zero-width
@@ -5301,7 +5415,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         return constraint
       },
       returnWidth: widthOfKeys(
-        returnButton, keys: metrics.bottomKeys, gaps: metrics.bottomGaps, priority: hideable
+        returnButton, keys: metrics.returnKeys ?? metrics.bottomKeys,
+        gaps: metrics.returnGaps ?? metrics.bottomGaps, priority: hideable
       ),
       narrowReturnWidth: widthOfKeys(
         returnButton, keys: metrics.narrowReturnKeys, gaps: metrics.narrowReturnGaps, priority: hideable
@@ -5324,6 +5439,133 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       ]
     )
     halfBottomKey(globeButton).isActive = true
+    if let micButton {
+      widthOfKeys(micButton, keys: 1, priority: hideable).isActive = true
+      refreshMicKey()
+    }
+  }
+
+  private var isMicKeyDisabled: Bool {
+    if isEmojiSearching { return true }
+    if dictationLinkHosting?.view.isUserInteractionEnabled == true { return false }
+    return (recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? []).isEmpty
+  }
+
+  private func refreshMicKey() {
+    guard let micButton else { return }
+    let isDisabled = isMicKeyDisabled
+    // Keep isEnabled/isUserInteractionEnabled true so KeyboardRowsStack never leaks taps on
+    // a greyed mic key to Space or Return, matching refreshReturnKey().
+    micButton.accessibilityTraits = isDisabled ? [.button, .notEnabled] : .button
+    if isDisabled {
+      micButton.normalBackground = Palette.keyDisabledBackground
+      micButton.pressedBackground = nil
+      micButton.tintColor = Palette.keyDisabledText
+      micButton.accessibilityLabel = "Dictate"
+      micButton.accessibilityHint = nil
+    } else {
+      micButton.normalBackground = Palette.keyBackground
+      micButton.pressedBackground = Palette.keyPressedBackground
+      micButton.tintColor = Palette.keyText
+      switch pillTitle {
+      case "Insert dictation", "Turn on Full Access":
+        micButton.accessibilityLabel = pillTitle
+      default:
+        micButton.accessibilityLabel = "Dictate"
+      }
+      micButton.accessibilityHint = recordButton.accessibilityHint
+    }
+  }
+
+  private func refreshRecordButtonIfMeetingChanged() {
+    if hasFullAccess, isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
+      refreshRecordButton()
+    }
+  }
+
+  private func makeMicButton() -> KeyButton {
+    let button = makeKeyButton(display: nil, imageSystemName: "mic", role: .utility)
+    button.accessibilityLabel = "Dictate"
+    button.addTarget(self, action: #selector(handleMicKeyDown(_:)), for: .touchDown)
+    button.addTarget(self, action: #selector(handleMicKeyDragExit(_:)), for: .touchDragExit)
+    button.addTarget(self, action: #selector(handleMicKeyCancelled(_:)), for: [.touchUpOutside, .touchCancel])
+    button.addTarget(self, action: #selector(handleMicKeyTapped(_:forEvent:)), for: .touchUpInside)
+    return button
+  }
+
+  /// The mic key is the dictation pill under another finger: each touch goes to whatever the
+  /// pill would do with it now (start, insert a held dictation, ask for Full Access).
+  @objc private func handleMicKeyDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    refreshRecordButtonIfMeetingChanged()
+    guard !isMicKeyDisabled else { return }
+    handleOtherKeyDown(sender)
+    performPillActions(for: .touchDown)
+  }
+
+  /// What the pill has registered for `event` right now, dispatched directly without reflection.
+  private func performPillActions(for event: UIControl.Event) {
+    for action in recordButton.actions(forTarget: self, forControlEvent: event) ?? [] {
+      switch action {
+      case "handleFullAccessPillTapped": handleFullAccessPillTapped()
+      case "handleInsertHeldTapped": handleInsertHeldTapped()
+      case "handleMeetingRecordingTapped": handleMeetingRecordingTap(playsFeedback: false)
+      case "handleDarwinRecordTapped": handleDarwinRecordTap(playsFeedback: false)
+      case "handleDirectRecordTapped": handleDirectRecordTap(playsFeedback: false)
+      case "handleDirectRecordTouchDown": handleDirectRecordTouchDown()
+      case "handleDirectRecordTouchCancel": handleDirectRecordTouchCancel()
+      default: assertionFailure("Unhandled recordButton action: \(action)")
+      }
+    }
+  }
+
+  @objc private func handleMicKeyDragExit(_ sender: KeyButton) {
+    performPillActions(for: .touchCancel)
+  }
+
+  @objc private func handleMicKeyCancelled(_ sender: KeyButton) {
+    handleOtherKeyReleased(sender)
+    performPillActions(for: .touchCancel)
+  }
+
+  private func showMicOpenAppFallback() {
+    if isRecordButtonAtRest || pillOpensApp {
+      showIssueState(title: "Open OpenWhispr")
+    }
+  }
+
+  @objc private func handleMicKeyTapped(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    let playedOnDown = keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil
+    guard !trackpadGesture.isTracking else { return }
+    if !playedOnDown {
+      // Allow touch-free (VoiceOver/Switch Control) activation; drop physical touches whose
+      // down was suppressed by trackpad mode or a disabled mic key.
+      guard event?.allTouches?.isEmpty != false else { return }
+      refreshRecordButtonIfMeetingChanged()
+      guard !isMicKeyDisabled else { return }
+      commitPendingRollover()
+      playKeyClick()
+    } else {
+      guard !isMicKeyDisabled else { return }
+    }
+    // The pill opens the app through the link laid over it, which a key can't press.
+    guard dictationLinkHosting?.view.isUserInteractionEnabled == true else {
+      performPillActions(for: .touchUpInside)
+      return
+    }
+    if micBlockedByMeeting(playsFeedback: false) { return }
+    guard let openURLAction, let url = dictationWakeURL ?? makeKeyboardWakeURL(intent: "dictation") else {
+      logRecordMarker("handleMicKeyTapped.noOpener")
+      showMicOpenAppFallback()
+      return
+    }
+    isAgentRecordingActive = false
+    KeyboardHandoffProvider.shared.markHandoffIntent(agent: false)
+    openURLAction(url) { [weak self] accepted in
+      guard !accepted, let self else { return }
+      self.logRecordMarker("handleMicKeyTapped.refused")
+      self.showMicOpenAppFallback()
+    }
   }
 
   private func makeNextKeyboardButton() -> KeyButton {
@@ -5837,6 +6079,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(
       self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
     )
+    refreshMicKey()
   }
 
   private func refreshRecordButton() {
@@ -5872,14 +6115,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       micDrawnHadDocumentID = false
       loadedDirectDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
+      recordButton.addTarget(
+        self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
+      )
       applyRecordButtonStyle(
         title: "Turn on Full Access",
         systemImage: "exclamationmark.triangle.fill",
         solidBackground: Palette.issue,
         foreground: Palette.issueInk
-      )
-      recordButton.addTarget(
-        self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
       )
       // Unanimated before the window exists (viewDidLoad path): the panel should
       // be the first frame, not a flash of keys that then fade.
@@ -5940,7 +6183,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let containingAppForeground = KeyboardHandoffProvider.shared.isContainingAppForeground()
     let selfHosted = hostIsOwnApp || containingAppForeground
     let recordsInPlace = backgroundReady || selfHosted
-    // With the app gone, the keyboard can still record and transcribe itself for Cloud users.
+    // With the app gone, the keyboard can still record and transcribe itself.
     // An alive app keeps its own path, which runs the full pipeline.
     let recordsDirect = !recordsInPlace && (directDictation?.canRecordHere ?? false)
     // A meeting the app is recording holds the microphone: every route below would take it (the
@@ -5989,22 +6232,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The resting pill's tap while the app records a meeting. The meeting may have ended since
   /// the pill was drawn; then the pill is redrawn for the route that is open again.
   @objc private func handleMeetingRecordingTapped() {
+    handleMeetingRecordingTap(playsFeedback: true)
+  }
+
+  private func handleMeetingRecordingTap(playsFeedback: Bool) {
     guard !isDirectTakeActive, !isAgentGenerating else { return }
     logRecordMarker("handleMeetingRecordingTapped")
     guard KeyboardHandoffProvider.shared.isMeetingRecording() else {
       refreshRecordButton()
       return
     }
-    playKeyClick()
+    if playsFeedback { playKeyClick() }
     showMeetingRecordingHint()
   }
 
   /// True, after showing the hint, when a meeting the app is recording holds the microphone.
   /// Every tap that would start audio asks this first, so none posts the start notification,
   /// starts a take of its own or leaves a pending start behind.
-  private func micBlockedByMeeting() -> Bool {
+  private func micBlockedByMeeting(playsFeedback: Bool = true) -> Bool {
     guard KeyboardHandoffProvider.shared.isMeetingRecording() else { return false }
-    playKeyClick()
+    if playsFeedback { playKeyClick() }
     showMeetingRecordingHint()
     return true
   }
@@ -6122,7 +6369,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     foreground: UIColor = .white,
     // "Tap to speak" hands off to the app instead of recording here.
     opensApp: Bool = false,
-    // Shows the leading cancel X (hidden automatically while compacted beside suggestions).
+    // Shows the inboard cancel X (hidden automatically while compacted beside suggestions).
     showsProcessingCancel: Bool = false
   ) {
     pillOpensApp = opensApp
@@ -6148,18 +6395,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     config.baseForegroundColor = foreground
     config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: Metrics.pillLeadingInset, bottom: 8, trailing: 18)
     config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-    config.titleLineBreakMode = .byTruncatingTail
     config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
       var outgoing = incoming
-      if outgoing.font == nil {
-        outgoing.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-      }
+      outgoing.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
       return outgoing
     }
     recordButton.configuration = config
     pillTitle = title
-    let restingRule = (title == "Tap to speak") ? currentRestingPillRule() : nil
-    pillRuleTag = restingRule?.tag
     isPillIdle = title == "Tap to speak" || title == "Insert dictation"
     wantsProcessingCancel = showsProcessingCancel
     let wasSuggestionBarShown = isSuggestionBarShown
@@ -6189,7 +6431,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       processingDots.isHidden = true
     }
 
-    recordButton.accessibilityLabel = restingRule.map { "\(title), \($0.fullName)" } ?? title
+    recordButton.accessibilityLabel = title
     switch title {
     case _ where opensApp:
       recordButton.accessibilityHint = "Opens OpenWhispr to dictate"
@@ -6198,6 +6440,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     default:
       recordButton.accessibilityHint = "Starts dictation"
     }
+    refreshMicKey()
   }
 
   @objc private func handleRecordButtonPress(_ gesture: UILongPressGestureRecognizer) {
@@ -6206,9 +6449,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       setRecordButtonPressed(true)
       // At touch-down, before the link over the pill can open the app on touch-up: a meeting
       // that started since the pill was drawn turns the link off now rather than at the next poll.
-      if hasFullAccess, isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
-        refreshRecordButton()
-      }
+      refreshRecordButtonIfMeetingChanged()
     case .ended:
       setRecordButtonPressed(false)
       // When the pill opens the app, the tap itself is handled by the SwiftUI link
@@ -7043,7 +7284,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
     logRecordMarker("handleInsertHeldTapped")
     directDictation?.insertHeld()
-    // Finished text is typed at once; a Cloud take not yet sent shows Transcribing first.
+    // Finished text is typed at once; a take not yet sent shows Transcribing first.
     if !isDirectTakeActive { refreshRecordButton() }
   }
 
@@ -7089,13 +7330,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleDirectRecordTapped() {
+    handleDirectRecordTap(playsFeedback: true)
+  }
+
+  private func handleDirectRecordTap(playsFeedback: Bool) {
     guard !isDirectTakeActive, !isAgentGenerating else {
       loadedDirectDictation?.cancelPreparedCapture()
       return
     }
     logRecordMarker("handleDirectRecordTapped")
     // A meeting may have started since the pill was drawn.
-    if micBlockedByMeeting() {
+    if micBlockedByMeeting(playsFeedback: playsFeedback) {
       loadedDirectDictation?.cancelPreparedCapture()
       return
     }
@@ -7108,9 +7353,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleDarwinRecordTapped() {
+    handleDarwinRecordTap(playsFeedback: true)
+  }
+
+  private func handleDarwinRecordTap(playsFeedback: Bool) {
     guard !isDarwinStartPending, !isRemoteRecordingActive, !isDirectTakeActive, !isAgentGenerating else { return }
     // A meeting may have started since the pill was drawn: no start notification, no pending start.
-    if micBlockedByMeeting() {
+    if micBlockedByMeeting(playsFeedback: playsFeedback) {
       logRecordMarker("handleDarwinRecordTapped.meetingRecording")
       return
     }

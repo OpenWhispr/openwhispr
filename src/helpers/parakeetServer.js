@@ -8,6 +8,7 @@ const {
   isWavFormat,
   parseWavFormat,
   isPcm16Mono16kWav,
+  getWavDataByteLength,
   convertBufferToWav,
   wavToFloat32Samples,
   computeFloat32RMS,
@@ -28,7 +29,6 @@ const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const {
   getModelRuntime,
   getModelType,
-  isCohereModelType,
   getRequiredModelFiles,
   resolveModelLanguage,
 } = require("./parakeetModelInfo");
@@ -36,14 +36,21 @@ const { getSherpaHotwordsScore, buildSherpaHotwords } = require("../utils/sherpa
 
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 4; // float32
-const MAX_SEGMENT_SECONDS = 15;
-// Cohere Transcribe accepts clips up to ~35s; longer segments mean fewer
-// mid-word cuts at chunk boundaries.
-const COHERE_MAX_SEGMENT_SECONDS = 30;
+// Offline transducers (Parakeet, Ribbon 1, Orukeet) and Cohere Transcribe decode
+// reliably up to 30s; longer segments reduce mid-thought boundary cuts.
+const MAX_SEGMENT_SECONDS = 30;
+// Qwen3-ASR (Fourier 2B) caps output at 256 tokens and stops at its KV cache's
+// max_total_len, so segments stay at 15s to prevent silent truncation.
+const QWEN3_ASR_MAX_SEGMENT_SECONDS = 15;
+// FluidAudio's CoreML managers natively decode long audio via overlapping 15s
+// windows; the 5-minute cap stays well inside the sidecar's 128 MB body limit
+// while preserving upload progress and mid-file cancellation on long meetings.
+const COREML_MAX_SEGMENT_SECONDS = 300;
 // Cache-aware streaming models take arbitrarily long audio in one stream; the
 // bound only caps memory when transcribing very long files.
 const ONLINE_MAX_SEGMENT_SECONDS = 600;
-const SILENCE_RMS_THRESHOLD = 0.001;
+const SILENCE_RMS_THRESHOLD = 0.0001;
+const EMPTY_DECODE_RETRY_RMS_THRESHOLD = 0.001;
 // Dictionary edits arrive in bursts (imports, auto-learn), and each reload
 // costs a model load, so a running server waits for them to settle.
 const HOTWORDS_REFRESH_DELAY_MS = 2000;
@@ -245,7 +252,16 @@ class ParakeetServerManager {
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {
     // Aborting stops scheduling further segments — the in-flight one finishes server-side.
-    const { modelName = "parakeet-tdt-0.6b-v3", language, signal, onProgress } = options;
+    const {
+      modelName = "parakeet-tdt-0.6b-v3",
+      language,
+      signal,
+      onProgress,
+      includeTimings = true,
+      session,
+      closeSession = false,
+      cacheOnly = false,
+    } = options;
     let effectiveSignal = signal;
     const throwIfAborted = () => {
       if (effectiveSignal?.aborted) throw createAbortError("Parakeet transcription cancelled");
@@ -267,6 +283,10 @@ class ParakeetServerManager {
 
     const useCohereOnnx = this.shouldUseCohereOnnx(modelName);
     const useCoreMl = !useCohereOnnx && this.shouldUseCoreMl(modelName);
+    const supportsWindowReuse = useCoreMl && getCoreMlModelSpec(modelName)?.version !== "unified";
+    if (cacheOnly && (!supportsWindowReuse || this.coreMlServer.activeTranscriptions.size > 0)) {
+      return { text: "", elapsed: 0, skipped: !supportsWindowReuse };
+    }
     const activeServer = useCohereOnnx
       ? this.cohereOnnxServer
       : useCoreMl
@@ -317,6 +337,32 @@ class ParakeetServerManager {
       }
       throwIfAborted();
 
+      const attachSentenceTimings = (decoded) => {
+        if (!decoded) return decoded;
+        const { tokenTimings, ...rest } = decoded;
+        if (!includeTimings) return rest;
+        const sentenceTimings = tokenTimings
+          ? buildSentenceTimingsFromTokens(rest.text, tokenTimings)
+          : null;
+        return sentenceTimings ? { ...rest, sentenceTimings } : rest;
+      };
+
+      if (useCoreMl && typeof this.coreMlServer.transcribeWav === "function") {
+        const wavDataBytes = getWavDataByteLength(wavBuffer);
+        const maxSinglePassWavBytes = (COREML_MAX_SEGMENT_SECONDS + 0.5) * SAMPLE_RATE * 2;
+        if (wavDataBytes !== null && wavDataBytes <= maxSinglePassWavBytes) {
+          const decoded = await this.coreMlServer.transcribeWav(wavBuffer, {
+            signal: effectiveSignal,
+            language,
+            includeTimings,
+            session,
+            closeSession,
+            cacheOnly,
+          });
+          return cacheOnly ? decoded : attachSentenceTimings(decoded);
+        }
+      }
+
       const samples = wavToFloat32Samples(wavBuffer);
       const durationSeconds = samples.length / BYTES_PER_SAMPLE / SAMPLE_RATE;
 
@@ -333,27 +379,23 @@ class ParakeetServerManager {
       const maxSegmentSeconds =
         runtime === "online"
           ? ONLINE_MAX_SEGMENT_SECONDS
-          : isCohereModelType(getModelType(modelName))
-            ? COHERE_MAX_SEGMENT_SECONDS
-            : MAX_SEGMENT_SECONDS;
+          : useCoreMl
+            ? COREML_MAX_SEGMENT_SECONDS
+            : getModelType(modelName) === "qwen3-asr"
+              ? QWEN3_ASR_MAX_SEGMENT_SECONDS
+              : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
-      const transcribeOpts =
-        useCoreMl || useCohereOnnx
+      const transcribeOpts = useCoreMl
+        ? { signal: effectiveSignal, language, includeTimings, session, closeSession }
+        : useCohereOnnx
           ? { signal: effectiveSignal, language }
           : { signal: effectiveSignal };
 
-      const attachSentenceTimings = (decoded) => {
-        if (!decoded) return decoded;
-        const { tokenTimings, ...rest } = decoded;
-        const sentenceTimings = tokenTimings
-          ? buildSentenceTimingsFromTokens(rest.text, tokenTimings)
-          : null;
-        return sentenceTimings ? { ...rest, sentenceTimings } : rest;
-      };
-
       if (segments.length === 1) {
         const result = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
-        if (result.text?.trim()) return attachSentenceTimings(result);
+        if (result.text?.trim() || rms < EMPTY_DECODE_RETRY_RMS_THRESHOLD) {
+          return attachSentenceTimings(result);
+        }
         throwIfAborted();
         // The RMS gate above already established audible audio, so an empty
         // decode here loses the whole dictation — retry once before giving up.
@@ -382,7 +424,7 @@ class ParakeetServerManager {
       const decodeSegment = async (segment, segmentIndex) => {
         throwIfAborted();
         const first = await activeServer.transcribe(segment, SAMPLE_RATE, transcribeOpts);
-        if (first.text || computeFloat32RMS(segment) < SILENCE_RMS_THRESHOLD) {
+        if (first.text || computeFloat32RMS(segment) < EMPTY_DECODE_RETRY_RMS_THRESHOLD) {
           onProgress?.({ chunksCompleted: ++completedSegments, chunksTotal: segments.length });
           return first;
         }
@@ -555,6 +597,18 @@ class ParakeetServerManager {
 
   createOnlineStream(options) {
     return this.wsServer.createOnlineStream(options);
+  }
+
+  warmUp(modelName) {
+    if (
+      !modelName ||
+      !this.shouldUseCoreMl(modelName) ||
+      !this.coreMlServer.ready ||
+      this.coreMlServer.modelName !== modelName
+    ) {
+      return Promise.resolve(false);
+    }
+    return this.coreMlServer.warmUp();
   }
 }
 

@@ -53,6 +53,7 @@ interface ToolRegistrySettings {
   calendarConnected: boolean;
   /** Pins search_notes to a container (overview chat); the LLM cannot widen it. */
   searchScope?: ContainerScope;
+  preferNoteTitles?: boolean;
   /**
    * The spaces whose notes the note tools may read or change: the active workspace's Private and
    * its teamspaces in scope (resolveAssistantScopeSpaceIds). Nothing elsewhere reaches the model.
@@ -106,6 +107,7 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     createSearchNotesTool({
       useCloudSearch,
       fixedScope: settings.searchScope,
+      preferNoteTitles: settings.preferNoteTitles,
       scopeSpaceIds: noteScope.spaceIds,
       privateWorkspaceId: settings.privateWorkspaceId,
       protectNotes: settings.protectNotes,

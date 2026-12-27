@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -313,7 +314,10 @@ class OpenAIRealtimeStreaming {
     try {
       ws = createSocket
         ? await createSocketWithTimeout(createSocket, this.connectTimeoutMs, setupController)
-        : new WebSocket(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+        : new WebSocket(
+            url,
+            withSystemProxyAgent(url, { headers: { Authorization: `Bearer ${apiKey}` } })
+          );
       if (setupController.signal.aborted) {
         ws.close();
         setupController.signal.throwIfAborted();

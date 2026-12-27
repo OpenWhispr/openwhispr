@@ -29,10 +29,12 @@ interface AppGroupStorageModule {
   isHardwareKeyboardConnected(): boolean;
   markHotkeyJsReady(): void;
   setKeyboardSessionCredential?(cookie: string | null): boolean;
+  setKeyboardOpenAICredential?(credential: string | null): boolean;
   getAppGroupContainerPath?(): string | null;
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
   supportsKeyboardDirectPauseAudio?: boolean;
   supportsKeyboardAppleCleanup?: boolean;
+  supportsKeyboardLeftHandedMode?: boolean;
 }
 
 export interface SpeechActivityAnalysis {
@@ -90,8 +92,10 @@ const NativeModuleEvents = NativeModule
 
 export const AppGroupStorage = {
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
+  supportsKeyboardDirectOpenAI: typeof NativeModule?.setKeyboardOpenAICredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
   supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
+  supportsKeyboardLeftHandedMode: Boolean(NativeModule?.supportsKeyboardLeftHandedMode),
 
   setItem(key: string, value: string): boolean {
     if (!NativeModule) return false;
@@ -114,6 +118,11 @@ export const AppGroupStorage = {
    */
   setKeyboardSessionCredential(credential: string | null): boolean {
     return NativeModule?.setKeyboardSessionCredential?.(credential) ?? false;
+  },
+
+  /** The OpenAI key is shared only through a dedicated Keychain item, not defaults. */
+  setKeyboardOpenAICredential(credential: string | null): boolean {
+    return NativeModule?.setKeyboardOpenAICredential?.(credential) ?? false;
   },
 
   /** The App Group container's path, where the keyboard leaves its own dictations. */

@@ -10,6 +10,12 @@ export interface PcmFrame {
   audio: string;
   frameNumber: number;
   timestampMs: number;
+  /**
+   * The frame's RMS and peak, 0 to 1 with each sample scaled by 0x7fff (a full-scale negative
+   * sample reads a hair over 1). Absent from a native build that predates them.
+   */
+  rms?: number;
+  peak?: number;
 }
 
 /**

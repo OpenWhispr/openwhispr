@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -372,9 +373,12 @@ class DeepgramStreaming {
         resolve();
       };
 
-      const socket = new WebSocket(url, {
-        headers: { Authorization: authorizationHeader(this.mode, token) },
-      });
+      const socket = new WebSocket(
+        url,
+        withSystemProxyAgent(url, {
+          headers: { Authorization: authorizationHeader(this.mode, token) },
+        })
+      );
       this.warmConnection = socket;
 
       const warmupTimeout = setTimeout(() => {
@@ -793,9 +797,12 @@ class DeepgramStreaming {
         reject(connectTimeoutError("Deepgram WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const socket = new WebSocket(url, {
-        headers: { Authorization: authorizationHeader(this.mode, token) },
-      });
+      const socket = new WebSocket(
+        url,
+        withSystemProxyAgent(url, {
+          headers: { Authorization: authorizationHeader(this.mode, token) },
+        })
+      );
       this.ws = socket;
 
       socket.on("open", () => {

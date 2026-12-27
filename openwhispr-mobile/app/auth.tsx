@@ -13,6 +13,14 @@ export default function AuthRoute() {
     // An anonymous session is here to become an account; only a real one is
     // done and gets sent on.
     if (requiresRealAccount(user)) return;
+    if (params.returnTo === 'help') {
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/(account)/help');
+      }
+      return;
+    }
     if (params.returnTo === 'account') {
       const placement = params.superwallPlacement
         ? `?superwallPlacement=${encodeURIComponent(params.superwallPlacement)}`

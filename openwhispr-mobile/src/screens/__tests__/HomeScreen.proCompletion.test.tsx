@@ -6,6 +6,7 @@ import type { Transcript } from '@/types';
 let mockRouteParams: { proCompletion?: string } = {};
 const mockRouterSetParams = jest.fn();
 const mockRegisterSuperwallGate = jest.fn();
+let mockPaywallStatus = 'idle';
 const mockUsageStoreState = { usage: null, load: jest.fn() };
 const mockProcessingModeStoreState = {
   activeMode: 'cloud',
@@ -115,8 +116,21 @@ jest.mock('@/hooks/useUsageLimitRecovery', () => ({
   }),
 }));
 jest.mock('@/hooks/useAppInit', () => ({ useAppInit: jest.fn() }));
+jest.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
+const mockSkipReviewThisVisit = jest.fn();
+const mockUseAppReviewPrompt = jest.fn((_input: { busy: boolean; interrupted: boolean }) => ({
+  hideStarCard: false,
+  skipVisit: mockSkipReviewThisVisit,
+}));
+jest.mock('@/hooks/useAppReviewPrompt', () => ({
+  useAppReviewPrompt: (input: { busy: boolean; interrupted: boolean }) =>
+    mockUseAppReviewPrompt(input),
+}));
 jest.mock('@/hooks/useSuperwallGate', () => ({
-  useSuperwallGate: () => ({ register: mockRegisterSuperwallGate }),
+  useSuperwallGate: () => ({
+    register: mockRegisterSuperwallGate,
+    state: { status: mockPaywallStatus },
+  }),
 }));
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: (selector: (state: typeof mockTranscriptStoreState) => unknown) =>
@@ -223,6 +237,9 @@ jest.mock('@/components/features/KeyboardFullAccessBanner', () => ({
 jest.mock('@/components/features/HardwareKeyboardNudgeBanner', () => ({
   HardwareKeyboardNudgeBanner: () => null,
 }));
+jest.mock('@/components/features/GitHubStarNudgeBanner', () => ({
+  GitHubStarNudgeBanner: () => null,
+}));
 jest.mock('@/components/ui/SwipeableCard', () => ({
   SwipeableCard: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -235,6 +252,36 @@ jest.mock('@/components/ui/UsageMeter', () => ({ UsageLimitBanner: () => null })
 jest.mock('@/components/ui/GradientGlassSurface', () => ({ GradientGlassSurface: () => null }));
 
 import HomeScreen from '../HomeScreen';
+
+describe('HomeScreen rating prompt', () => {
+  afterEach(() => {
+    mockPaywallStatus = 'idle';
+    mockFileProcessing = false;
+    mockHandoffStoreState.isActive = false;
+  });
+
+  it('may ask on a quiet Home', () => {
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: false });
+  });
+
+  it('is ruled out while an upload runs', () => {
+    mockFileProcessing = true;
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+  });
+
+  it('is ruled out by a keyboard handoff and by a paywall', () => {
+    mockHandoffStoreState.isActive = true;
+    render(<HomeScreen />).unmount();
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+
+    mockHandoffStoreState.isActive = false;
+    mockPaywallStatus = 'presented';
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+  });
+});
 
 describe('HomeScreen recent transcriptions', () => {
   afterEach(() => {
@@ -441,6 +488,7 @@ describe('HomeScreen Dictation tab', () => {
       fireEvent.press(screen.getByTestId('home-upload-button'));
     });
     expect(mockPickAndTranscribeFile).toHaveBeenCalledTimes(1);
+    expect(mockSkipReviewThisVisit).toHaveBeenCalled();
   });
 
   it('says it is transcribing while a file uploads', () => {

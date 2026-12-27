@@ -27,17 +27,21 @@ import {
   KEYBOARD_TYPING_LANGUAGES,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
+  keyboardLeftHandedMode,
+  keyboardLeftHandedModeSupported,
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
   offeredKeyboardTypingLayouts,
   reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
+  setKeyboardLeftHandedMode,
   setKeyboardSuggestionsEnabled,
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
 } from '@/lib/keyboardTypingSync';
 import { safeHaptics } from '@/lib/utils';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { LiveActivity } from '../../modules/live-activity/src';
 
 const AUTOMATIC = 'automatic';
@@ -111,11 +115,17 @@ function confirmClearLearnedWords(): void {
 const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 
 function explainDirectDictation(supportsPauseAudio: boolean): void {
+  const supportsOpenAI = AppGroupStorage.supportsKeyboardDirectOpenAI;
+  const openAI = supportsOpenAI
+    ? '\n\nWith your own OpenAI key, you can dictate in the keyboard when cleanup also uses that key, uses Apple Intelligence or is off. Your custom cleanup prompt works too. The assistant, translation, custom styles and style language overrides use the app.'
+    : '';
+  const opensFor = supportsOpenAI
+    ? 'other providers, Local Mode Whisper, a custom cleanup prompt with OpenWhispr Cloud cleanup'
+    : 'Bring Your Own Key, Whisper, a custom cleanup prompt';
+  const unlessPaused = supportsPauseAudio ? ' unless Pause audio to dictate is on' : '';
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    supportsPauseAudio
-      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing unless Pause audio to dictate is on. You can’t record from the keyboard while OpenWhispr records a meeting.'
-      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
+    `When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.${openAI}\n\nThe app still opens for ${opensFor}, or when other audio is playing${unlessPaused}. You can’t record from the keyboard while OpenWhispr records a meeting.`,
   );
 }
 
@@ -330,6 +340,23 @@ export default function KeyboardSettingsScreen() {
             }
             showChevron={false}
           />
+          {keyboardLeftHandedModeSupported() ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="arrow.left.arrow.right"
+              mdIcon="ArrowLeftRight"
+              title="Left-handed mode"
+              description="Move the dictation button to the left, with assistant and settings on the right"
+              rightElement={
+                <SettingsSwitch
+                  accessibilityLabel="Left-handed mode"
+                  value={keyboardLeftHandedMode(config)}
+                  onValueChange={setKeyboardLeftHandedMode}
+                />
+              }
+              showChevron={false}
+            />
+          ) : null}
           <SettingsRow
             iconStyle="line"
             icon="trash"

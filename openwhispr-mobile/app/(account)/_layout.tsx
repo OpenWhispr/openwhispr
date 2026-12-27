@@ -123,6 +123,7 @@ export default function AccountLayout() {
         name="licenses"
         options={{ title: 'Licenses & Attribution', headerLargeTitle: false }}
       />
+      <Stack.Screen name="help" options={{ title: 'Get Help', headerLargeTitle: false }} />
     </Stack>
   );
 }

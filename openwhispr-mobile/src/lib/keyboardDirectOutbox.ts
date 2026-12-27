@@ -1,6 +1,11 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { AppState } from 'react-native';
-import { requiresRealAccount } from '@/lib/accountAccess';
+import {
+  KEYBOARD_BYOK_GUEST,
+  KEYBOARD_OPENAI_CREDENTIAL,
+  KEYBOARD_OPENAI_ENDPOINT,
+  keyboardOpenAIOwner,
+} from '@/lib/keyboardDirectOpenAI';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import {
   findActiveStyleRule,
@@ -11,8 +16,10 @@ import {
 import { translationFailureReason } from '@/lib/keyboardTranslation';
 import { countSpokenWords } from '@/lib/wordCount';
 import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
+import { CLEANUP_OFF } from '@/config/constants';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
+  getPendingTranscriptReconcile,
   useTranscriptStore,
   type AddTranscriptInput,
   type FailedTranscriptInput,
@@ -62,10 +69,13 @@ interface DirectDictationRecord {
   originalText?: string | null;
   cleanupApplied?: boolean | null;
   /**
-   * "cloud", "openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3" or "parakeet-110m"; none on records
-   * from before Local existed.
+   * "cloud", "openai", "openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3" or "parakeet-110m"; none
+   * on records from before Local existed.
    */
   engine?: string;
+  openAIModel?: string | null;
+  openAICleanupModel?: string | null;
+  openAIAppleCleanup?: boolean | null;
   /** The keyboard's target when the dictation started. */
   translationTarget?: string | null;
   /** Set only when `text` is the translation. */
@@ -86,7 +96,7 @@ export interface OutboxDeps {
   /** Null when the App Group container can't be reached. */
   files: OutboxFiles | null;
   now: () => number;
-  /** The signed-in real account; null for a guest, an anonymous session or nobody. */
+  /** `keyboardOpenAIOwner`; null for nobody, and until sign-in is restored. */
   userId: () => string | null;
   hasTranscript: (jobId: string) => Promise<boolean>;
   addTranscript: (input: AddTranscriptInput, mayWrite: () => boolean) => Promise<void>;
@@ -101,6 +111,8 @@ export interface OutboxDeps {
   wrapPcmAsWav: (pcmName: string, wavName: string) => Promise<boolean>;
   /** Looks up an enabled custom style rule by id for failed-take retry; optional in tests. */
   resolveStyleRule?: (ruleId: string) => KeyboardStyleRule | null;
+  /** Waits for any in-flight account-switch transcript wipe before importing rows. */
+  waitForAccountReconcile?: () => Promise<void> | null;
 }
 
 export interface OutboxResult {
@@ -131,7 +143,7 @@ function parseRecord(json: string | null): DirectDictationRecord | null {
 // failed row is marked localOnly: Retry then stays On-Device whatever mode is on. Only "cloud" (or
 // no engine, from before Local existed) is Cloud: an engine this build doesn't know stays local.
 function isLocalTake(record: DirectDictationRecord): boolean {
-  return record.engine != null && record.engine !== 'cloud';
+  return record.engine != null && record.engine !== 'cloud' && record.engine !== 'openai';
 }
 
 // The spoken instruction of a voice assistant request the keyboard ran itself
@@ -174,6 +186,17 @@ function styleRuleFromRecord(
   return undefined;
 }
 
+// Never translated by the keyboard, so this is the row's only warning. A raw style rule asks for
+// no cleanup.
+function openAICleanupFailed(record: DirectDictationRecord): boolean {
+  return (
+    record.engine === 'openai' &&
+    Boolean(record.openAICleanupModel || record.openAIAppleCleanup) &&
+    record.cleanupApplied === false &&
+    record.styleRule?.mode !== 'raw'
+  );
+}
+
 function durationSeconds(record: DirectDictationRecord): number | undefined {
   return record.durationMs ? record.durationMs / 1000 : undefined;
 }
@@ -194,6 +217,11 @@ export async function drainKeyboardDirectOutbox(
   if (!files || !userId) return result;
 
   const mayWrite = (): boolean => isActive() && deps.userId() === userId;
+  const pendingReconcile = deps.waitForAccountReconcile?.();
+  if (pendingReconcile) {
+    await pendingReconcile;
+    if (!mayWrite()) return result;
+  }
   const names = await files.list();
   const removeJob = (jobId: string): Promise<void> => removeOutboxJob(files, jobId);
 
@@ -202,7 +230,10 @@ export async function drainKeyboardDirectOutbox(
     if (!mayWrite()) break;
     if (!record || name !== `${record.jobId}.json`) continue;
 
-    if (record.userId !== userId) {
+    // A guest's takes join the account they sign in to, as the rest of their History does. An
+    // account's wait while a guest uses the app, since it may sign in again.
+    if (record.userId !== userId && record.userId !== KEYBOARD_BYOK_GUEST) {
+      if (userId === KEYBOARD_BYOK_GUEST) continue;
       await removeJob(record.jobId);
       result.dropped += 1;
       continue;
@@ -224,7 +255,36 @@ export async function drainKeyboardDirectOutbox(
       continue;
     }
 
-    const provider: TranscriptionProvider = isLocalTake(record) ? 'local' : 'cloud';
+    const provider: TranscriptionProvider =
+      record.engine === 'openai' ? 'byok' : isLocalTake(record) ? 'local' : 'cloud';
+    // Freeze the original provider/model for Retry. Only references, no key, in History.
+    const providerRoute = (modelId: string, scope: 'dictation' | 'cleanup') => ({
+      mode: 'providers' as const,
+      scope,
+      providerId: 'openai',
+      modelId,
+      endpoint: KEYBOARD_OPENAI_ENDPOINT,
+      credentialRef: KEYBOARD_OPENAI_CREDENTIAL,
+    });
+    const byokRoutes =
+      provider === 'byok'
+        ? {
+            ...(typeof record.openAIModel === 'string' && record.openAIModel.trim()
+              ? { inferenceRoute: providerRoute(record.openAIModel, 'dictation') }
+              : {}),
+            ...(typeof record.openAICleanupModel === 'string' && record.openAICleanupModel.trim()
+              ? { cleanupRoute: providerRoute(record.openAICleanupModel, 'cleanup') }
+              : record.openAIAppleCleanup
+                ? {
+                    cleanupRoute: {
+                      mode: 'local' as const,
+                      scope: 'cleanup' as const,
+                      modelId: 'apple-fm',
+                    },
+                  }
+                : { cleanupUnavailable: CLEANUP_OFF }),
+          }
+        : {};
     if (record.status === 'completed' && record.text) {
       const occurredAt = record.completedAtMs ?? record.startedAtMs;
       const spokenDurationMs = normalizeSpokenDurationMs(record.durationMs);
@@ -235,15 +295,17 @@ export async function drainKeyboardDirectOutbox(
           text: record.text,
           originalText: record.originalText ?? record.text,
           provider,
+          ...byokRoutes,
           ...(provider === 'local' ? { localOnly: true } : {}),
           requestContext: 'keyboard',
           keyboardTone: (record.tone ?? 'default') as KeyboardTone,
           translatedTo: record.translatedTo ?? undefined,
-          // The keyboard records no cleanup warning, so the translation's is the row's only one.
           cleanupWarning:
             record.translationFailed && record.translationTarget
               ? translationFailureReason(record.translationTarget)
-              : undefined,
+              : openAICleanupFailed(record)
+                ? 'Cleanup failed. Your raw transcript is saved.'
+                : undefined,
           duration: durationSeconds(record),
           ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
           createdAt: occurredAt,
@@ -251,12 +313,15 @@ export async function drainKeyboardDirectOutbox(
         mayWrite,
       );
       if (!mayWrite()) break;
-      deps.recordCompleted({
-        captureId: record.jobId,
-        words: countSpokenWords(record.originalText ?? record.text),
-        occurredAt,
-        provider,
-      });
+      // Words dictated as a guest before sign-up never count toward the signed-in account's funnel.
+      if (record.userId !== KEYBOARD_BYOK_GUEST) {
+        deps.recordCompleted({
+          captureId: record.jobId,
+          words: countSpokenWords(record.originalText ?? record.text),
+          occurredAt,
+          provider,
+        });
+      }
       await removeJob(record.jobId);
       result.completed += 1;
       continue;
@@ -288,6 +353,7 @@ export async function drainKeyboardDirectOutbox(
           ? { spokenDurationMs: failedSpokenDurationMs }
           : {}),
         provider,
+        ...byokRoutes,
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',
         keyboardTone:
@@ -352,10 +418,7 @@ function defaultOutboxDeps(): OutboxDeps {
   return {
     files: appGroupFiles(),
     now: () => Date.now(),
-    userId: () => {
-      const { user } = useAuthStore.getState();
-      return requiresRealAccount(user) ? null : (user?.id ?? null);
-    },
+    userId: () => keyboardOpenAIOwner(useAuthStore.getState()) ?? null,
     hasTranscript: async (jobId) => {
       const store = useTranscriptStore.getState();
       if (!store.isLoaded) await store.loadTranscripts();
@@ -378,6 +441,7 @@ function defaultOutboxDeps(): OutboxDeps {
         require('@/lib/keyboardToneSync') as typeof import('@/lib/keyboardToneSync');
       return findActiveStyleRule(readConfiguredStyleRules(), ruleId);
     },
+    waitForAccountReconcile: () => getPendingTranscriptReconcile?.() ?? null,
     recordCompleted: ({ captureId, words, occurredAt, provider }) =>
       recordDictationCompleted({
         context: captureDictationContext(),
@@ -438,10 +502,8 @@ export function startKeyboardDirectOutbox(): () => void {
   };
 
   const onAuth = (): void => {
-    const { user, isInitialized } = useAuthStore.getState();
-    if (!isInitialized) return;
-    const userId = requiresRealAccount(user) ? null : (user?.id ?? null);
-    if (userId === lastUserId) return;
+    const userId = keyboardOpenAIOwner(useAuthStore.getState());
+    if (userId === undefined || userId === lastUserId) return;
     lastUserId = userId;
     generation += 1;
     if (userId) drainOnce();

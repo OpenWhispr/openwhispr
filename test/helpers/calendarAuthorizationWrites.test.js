@@ -260,7 +260,7 @@ test("Apple cancellation stops the authorization helper and ignores its late sna
       return {
         spawn: () => {
           const child = Object.assign(new EventEmitter(), {
-            stdout: new EventEmitter(),
+            stdout: Object.assign(new EventEmitter(), { setEncoding() {} }),
             stderr: new EventEmitter(),
             kill() {
               this.killed = true;

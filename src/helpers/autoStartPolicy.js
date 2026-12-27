@@ -121,8 +121,15 @@ function getDuplicateMigratedLaunchItemNames({ beforeSettings, afterSettings, ca
 
 // Whether the session started this process rather than the user.
 function wasLaunchedHidden({ platform, argv, loginItemSettings }) {
-  if (platform === "darwin") return !!loginItemSettings.wasOpenedAtLogin;
-  return argv.includes(HIDDEN_LAUNCH_FLAG);
+  if (platform === "darwin") return !!loginItemSettings?.wasOpenedAtLogin;
+  return Array.isArray(argv) && argv.slice(1).includes(HIDDEN_LAUNCH_FLAG);
+}
+
+// Second-instance launches only expose the incoming process's argv; macOS login
+// launches use wasOpenedAtLogin on the primary process rather than a CLI flag.
+function wasSecondInstanceHidden({ platform, argv }) {
+  if (platform === "darwin" || !Array.isArray(argv)) return false;
+  return argv.slice(1).includes(HIDDEN_LAUNCH_FLAG);
 }
 
 // A relaunch must not replay how this process was launched: --hidden would put the
@@ -169,6 +176,7 @@ module.exports = {
   getNonCanonicalUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
+  wasSecondInstanceHidden,
   getRelaunchOptions,
   getRelaunchWaiter,
 };

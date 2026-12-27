@@ -1959,7 +1959,7 @@ export default function SpacesTree({
     kind: "note" | "folder",
     name: string,
     fromSpaceId: number | null,
-    refusal: { code?: MoveRefusalCode; error?: string } & FolderNameClash
+    refusal: { code?: MoveRefusalCode | "AUTH_CONTEXT_CHANGED"; error?: string } & FolderNameClash
   ): void => {
     const space = getSpacesValue().find((s) => s.id === fromSpaceId);
     if (refusal.code === "team_row_synced" && space) {

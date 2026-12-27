@@ -44,6 +44,7 @@ export const createMemoryRepository = (): { repo: LocalNotesRepository; db: Test
       push_attempts INTEGER NOT NULL DEFAULT 0,
       push_retry_at TEXT,
       recording_started_at INTEGER,
+      summary_status TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );

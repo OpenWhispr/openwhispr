@@ -10077,13 +10077,20 @@ class DatabaseManager {
     }
   }
 
-  searchNotes(query, limit = 50, spaceId = null, folderId = null, spaceIds = null) {
+  searchNotes(
+    query,
+    limit = 50,
+    spaceId = null,
+    folderId = null,
+    spaceIds = null,
+    titleOnly = false
+  ) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const ftsQuery = buildNoteSearchQuery(query);
       if (!ftsQuery) return [];
       const accountScope = this._accountScopeCondition("n");
-      const params = [ftsQuery, ...accountScope.params];
+      const params = [titleOnly ? `title: (${ftsQuery})` : ftsQuery, ...accountScope.params];
       let scopeFilter = "";
       if (spaceId != null) {
         scopeFilter += " AND n.space_id = ?";

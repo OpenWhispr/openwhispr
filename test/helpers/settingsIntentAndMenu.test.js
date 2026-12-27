@@ -75,6 +75,7 @@ function loadWindowManager() {
     },
     "./onboardingWindowBounds": {},
     "./onboardingInputPolicy": {},
+    "./quitSave": { isSavingBeforeQuit: () => false },
     "./hotkeyRepeatGate": {},
     "./transformSlots": require("../../src/helpers/transformSlots"),
     "./windowsSandboxStartup": require("../../src/helpers/windowsSandboxStartup"),

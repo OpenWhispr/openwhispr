@@ -7,7 +7,7 @@ const cp = require("child_process");
 
 const { buildLinuxWrapperScript } = require("../../scripts/lib/linux-launcher.js");
 
-const isLinux = process.platform === "linux";
+const linuxOnly = { skip: process.platform !== "linux" && "the Linux launcher is a bash script" };
 const BINARY_NAME = "open-whispr";
 const SCALE_FLAG = "--force-device-scale-factor";
 
@@ -89,7 +89,7 @@ function scaleFlags(args) {
 
 test(
   "forces the focused monitor's scale when the compositor hands XWayland raw pixels",
-  { skip: !isLinux },
+  linuxOnly,
   (t) => {
     const args = runLauncher(setupLauncher(t), { env: { LC_ALL: "de_DE.UTF-8" } });
 
@@ -97,31 +97,31 @@ test(
   }
 );
 
-test("leaves a compositor that upscales XWayland alone", { skip: !isLinux }, (t) => {
+test("leaves a compositor that upscales XWayland alone", linuxOnly, (t) => {
   const args = runLauncher(setupLauncher(t, { zeroScaling: "bool: false" }));
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("does not probe a session that is not Hyprland", { skip: !isLinux }, (t) => {
+test("does not probe a session that is not Hyprland", linuxOnly, (t) => {
   const args = runLauncher(setupLauncher(t), { env: { HYPRLAND_INSTANCE_SIGNATURE: "" } });
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("does not probe an X11 session", { skip: !isLinux }, (t) => {
+test("does not probe an X11 session", linuxOnly, (t) => {
   const args = runLauncher(setupLauncher(t), { env: { XDG_SESSION_TYPE: "x11" } });
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("survives a session with no hyprctl on PATH", { skip: !isLinux }, (t) => {
+test("survives a session with no hyprctl on PATH", linuxOnly, (t) => {
   const args = runLauncher(setupLauncher(t, { hyprctl: false }));
 
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("an unscaled or malformed display needs no flag", { skip: !isLinux }, (t) => {
+test("an unscaled or malformed display needs no flag", linuxOnly, (t) => {
   for (const scale of ["1.0", "bogus"]) {
     const monitors = ["Monitor eDP-1 (ID 0):", `\tscale: ${scale}`, "\tfocused: yes", ""].join(
       "\n"
@@ -131,7 +131,7 @@ test("an unscaled or malformed display needs no flag", { skip: !isLinux }, (t) =
   }
 });
 
-test("a user flag in flags.conf or CLI wins over the probe", { skip: !isLinux }, (t) => {
+test("a user flag in flags.conf or CLI wins over the probe", linuxOnly, (t) => {
   const ctx = setupLauncher(t);
   assert.deepEqual(scaleFlags(runLauncher(ctx, { args: [`${SCALE_FLAG}=2`] })), [
     `${SCALE_FLAG}=2`,
@@ -141,7 +141,7 @@ test("a user flag in flags.conf or CLI wins over the probe", { skip: !isLinux },
   assert.deepEqual(scaleFlags(runLauncher(ctx)), [`${SCALE_FLAG}=1.5`]);
 });
 
-test("native Wayland override skips XWayland scale forcing", { skip: !isLinux }, (t) => {
+test("native Wayland override skips XWayland scale forcing", linuxOnly, (t) => {
   const ctx = setupLauncher(t);
   assert.deepEqual(scaleFlags(runLauncher(ctx, { args: ["--ozone-platform=wayland"] })), []);
 

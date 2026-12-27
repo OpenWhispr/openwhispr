@@ -6,6 +6,7 @@ import {
   type ToneStyles,
 } from "../toneStyle";
 import type { EnglishVariantTarget } from "../../utils/englishSpelling";
+import { BRITISH_DICTATION_INSTRUCTION } from "../cleanupPromptProfiles";
 import { getDefaultPromptText } from "./index";
 
 // What each tone does. Cleanup wraps it into the exact TONE_INSTRUCTIONS
@@ -44,11 +45,19 @@ const APP_CATEGORY_INSTRUCTIONS: Partial<Record<ToneAppCategory, string>> = {
     "The text is an email. Keep a dictated greeting, paragraphs and sign-off on their own lines, and never add a greeting or sign-off that was not dictated.",
 };
 
+// A tone may set politeness (Japanese plain or です・ます), but never swaps which "you"
+// the user chose. A custom style may, when it asks to.
+const KEEP_ADDRESS_UNLESS_ASKED =
+  'Keep each "you" form already in the text (such as du/Sie, tu/vous or tú/usted) as it is unless asked to change it.';
+
+const KEEP_CUSTOM_STYLE_ADDRESS =
+  'Keep each "you" form already in the text (such as du/Sie) as it is unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it.';
+
 const TONE_PRIORITY_INSTRUCTION =
-  "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  'This tone overrides any instruction to keep the speaker\'s tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning, intent, or which "you" is used (keep each du/Sie, tu/vous, tú/usted as spoken). Every other cleanup rule still applies.';
 
 const CUSTOM_STYLE_PRIORITY_INSTRUCTION =
-  "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+  'This style overrides any instruction to keep the speaker\'s tone, voice, style, wording, formality or form of address, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent, and keeps each "you" form (such as du/Sie) as spoken unless this style asks for another. Every other cleanup rule still applies.';
 
 // Appended last, after the language and dictionary suffixes, as the server does.
 export function appendToneStyleSuffix(prompt: string, toneStyle?: DictationToneStyle | null) {
@@ -113,7 +122,7 @@ const KEEP_NAMES =
 const KEEP_CODE =
   "A tone applies to prose only: code and commands, with their strings and comments, are never restyled.";
 
-const WRITING_STYLE_RULES = `${KEEP_NAMES} ${KEEP_CODE} Never sign or add a name to a personal or work message. Never use em dashes in text written as the user's own words. A tone the user asks for always wins.`;
+const WRITING_STYLE_RULES = `${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE} Never sign or add a name to a personal or work message. Never use em dashes in text written as the user's own words. A tone the user asks for always wins.`;
 
 function writingKindList(tones: ToneStyles): string[] {
   return TONE_APP_CATEGORIES.map(
@@ -156,33 +165,27 @@ export function selectionEditToneSentence(
 ): string {
   if (!toneStyle) return "";
   if (toneStyle.customStyle?.trim()) {
-    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${asSentence(toneStyle.customStyle)} ${KEEP_NAMES} ${KEEP_CODE}`;
+    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${asSentence(toneStyle.customStyle)} ${KEEP_NAMES} ${KEEP_CUSTOM_STYLE_ADDRESS} ${KEEP_CODE}`;
   }
   if (!toneStyle.tone) return "";
-  return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
+  return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE}`;
 }
 
 // For in-place transforms that opt into Tone & Style (such as Polish): applies
 // unconditionally and takes priority over default capitalization/punctuation rules.
 export function transformToneSentence(toneStyle: DictationToneStyle | null): string {
   if (toneStyle?.customStyle?.trim()) {
-    return `Write the result in this style: ${asSentence(toneStyle.customStyle)} This style takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
+    return `Write the result in this style: ${asSentence(toneStyle.customStyle)} This style takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CUSTOM_STYLE_ADDRESS} ${KEEP_CODE}`;
   }
   if (!toneStyle?.tone) return "";
   const kind = WRITING_KINDS[toneStyle.appCategory];
-  return `Write the result in the user's ${kind.style} style: ${TONE_RULES[toneStyle.tone]} This tone takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
+  return `Write the result in the user's ${kind.style} style: ${TONE_RULES[toneStyle.tone]} This tone takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_ADDRESS_UNLESS_ASKED} ${KEEP_CODE}`;
 }
 
 interface CleanupLanguage {
   language?: string;
   cleanupEnglishVariant?: EnglishVariantTarget;
 }
-
-// British dictation habits that aren't spelling. Cleanup only, and never with a
-// custom cleanup prompt. A verbatim copy of openwhispr-api's
-// BRITISH_DICTATION_INSTRUCTION (lib/prompts.ts); change both together.
-const BRITISH_DICTATION_INSTRUCTION =
-  'In English text, write dates as 15 January 2026, write money in pounds or quid with £, and handle a dictated "full stop" as you would "period".';
 
 export function appendDefaultCleanupLines(
   prompt: string,

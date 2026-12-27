@@ -155,21 +155,5 @@ enum KeyboardOptionsMenuTests {
       KeyboardOptionsMenu.hasActiveStyleIndicator(activeRule: nil, tone: "formal", toneApplicable: true),
       true, "non-default tone shows indicator"
     )
-
-    // Resting pill tag truncation and applicability gating
-    expect(KeyboardOptionsMenu.restingPillRuleTag(for: rules[0]), "Slack Concise", "short rule name kept")
-    expect(
-      KeyboardOptionsMenu.restingPillRuleTag(for: rules[0], toneApplicable: false),
-      nil, "custom rule pill tag hidden when tone inapplicable"
-    )
-    expect(
-      KeyboardOptionsMenu.restingPillRuleTag(for: rules[1], toneApplicable: false, maxLength: 14),
-      "Raw Mode Very\u{2026}", "raw rule pill tag stays visible when tone inapplicable"
-    )
-    expect(
-      KeyboardOptionsMenu.restingPillRuleTag(for: rules[1], maxLength: 14),
-      "Raw Mode Very\u{2026}", "long rule name truncated"
-    )
-    expect(KeyboardOptionsMenu.restingPillRuleTag(for: nil), nil, "nil rule has no pill tag")
   }
 }

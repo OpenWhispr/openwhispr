@@ -4,6 +4,7 @@ const Module = require("node:module");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { readSource } = require("./harness/sourceText.js");
 const vm = require("node:vm");
 
 const { EMBEDDING_VERSION } = require("../../src/constants/speakerDetection.json");
@@ -836,10 +837,7 @@ test("mid-meeting Label Speakers toggle OFF discards active diarization spools i
 
 test("R2-H2: set-speaker-mapping falls back to linkSpeakerProfile for zero/corrupt embeddings and catches errors", async () => {
   const { bufferToFloat32, normalizeEmbedding } = require("../../src/helpers/speakerEmbeddings");
-  const source = fs.readFileSync(
-    path.resolve(__dirname, "../../src/helpers/ipcHandlers.js"),
-    "utf8"
-  );
+  const source = readSource("src/helpers/ipcHandlers.js");
   const startIdx = source.indexOf('ipcMain.handle(\n      "set-speaker-mapping"');
   const endIdx = source.indexOf('ipcMain.handle("remove-speaker-mapping"', startIdx);
   assert.ok(startIdx >= 0 && endIdx > startIdx);

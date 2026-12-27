@@ -548,7 +548,7 @@ function installMicCaptureGlobals(t) {
 
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", {
-    value: { mediaDevices },
+    value: { mediaDevices, userAgent: "Linux" },
     configurable: true,
     writable: true,
   });

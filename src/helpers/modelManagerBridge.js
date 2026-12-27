@@ -989,13 +989,26 @@ class ModelManager {
     this.serverManager.cancelInference();
   }
 
-  async prewarmServer(modelId, dictationSignal, systemPrompt) {
+  prewarmServer(modelId, dictationSignal, systemPrompt) {
+    return this._prewarmServer(
+      modelId,
+      dictationSignal ? "dictation" : "background",
+      dictationSignal,
+      systemPrompt
+    );
+  }
+
+  prewarmControl(modelId, prompt, signal) {
+    return this._prewarmServer(modelId, "control", signal, prompt);
+  }
+
+  async _prewarmServer(modelId, kind, signal, prompt) {
     try {
       return await runLocalModelOperation(
         this,
         "llm",
         modelId,
-        () => this._policyAllowedPrewarmServer(modelId, dictationSignal, systemPrompt),
+        () => this._policyAllowedPrewarmServer(modelId, kind, signal, prompt),
         {
           memoryOnly: true,
           // The pre-warm may be checking whether another model is answering, so
@@ -1010,14 +1023,13 @@ class ModelManager {
         }
       );
     } catch (error) {
-      if (error.code === "POLICY_UNRESOLVABLE" && !dictationSignal?.aborted) {
+      if (kind !== "control" && error.code === "POLICY_UNRESOLVABLE" && !signal?.aborted) {
         this.localModelPolicy?.runOnceVerdictSettles(() => {
-          if (dictationSignal?.aborted) return;
+          if (signal?.aborted) return;
           // The launch warm-up is redundant once a request starts. An active
           // recording still needs to hold a matching server through cleanup.
-          if (!dictationSignal && (this.serverManager.ready || this.serverManager.startupPromise))
-            return;
-          this.prewarmServer(modelId, dictationSignal, systemPrompt).catch((resumeError) => {
+          if (!signal && (this.serverManager.ready || this.serverManager.startupPromise)) return;
+          this.prewarmServer(modelId, signal, prompt).catch((resumeError) => {
             debugLogger.warn("Resumed llama-server pre-warm failed", {
               error: resumeError.message,
             });
@@ -1028,8 +1040,8 @@ class ModelManager {
     }
   }
 
-  async _policyAllowedPrewarmServer(modelId, dictationSignal, systemPrompt) {
-    if (!modelId || dictationSignal?.aborted) return false;
+  async _policyAllowedPrewarmServer(modelId, kind, signal, prompt) {
+    if (!modelId || signal?.aborted) return false;
     this.ensureInitialized();
 
     const modelInfo = this.findModelById(modelId);
@@ -1043,23 +1055,28 @@ class ModelManager {
     try {
       // Nobody is waiting on a pre-warm, so it never gets in an answer's way.
       const options = await this.serverStartOptions(modelInfo, { busyWaitMs: 0 });
-      if (dictationSignal?.aborted) return false;
+      if (signal?.aborted) return false;
       await this.serverManager.start(modelPath, {
         ...options,
-        prewarm: dictationSignal ? "dictation" : "background",
-        signal: dictationSignal,
+        prewarm: kind,
+        signal,
       });
+      if (kind === "control" && (signal?.aborted || this.serverManager.modelPath !== modelPath))
+        return false;
       this.currentServerModelId = modelId;
-      if (dictationSignal && !dictationSignal.aborted) {
-        this.serverManager.holdForDictation(modelPath, dictationSignal);
+      if (kind === "control") {
+        return prompt ? await this.serverManager.prewarmControl(prompt, signal) : true;
       }
-      if (systemPrompt && !dictationSignal?.aborted) {
-        await this.serverManager.prewarmPrompt(systemPrompt, dictationSignal);
+      if (signal && !signal.aborted) {
+        this.serverManager.holdForDictation(modelPath, signal);
+      }
+      if (prompt && !signal?.aborted) {
+        await this.serverManager.prewarmPrompt(prompt, signal);
       }
       debugLogger.info("llama-server pre-warmed", { modelId });
       return true;
     } catch (error) {
-      if (dictationSignal && SERVER_LEFT_ALONE_CODES.has(error.code)) return false;
+      if (signal && SERVER_LEFT_ALONE_CODES.has(error.code)) return false;
       debugLogger.warn("Failed to pre-warm llama-server", { error: error.message });
       return false;
     }

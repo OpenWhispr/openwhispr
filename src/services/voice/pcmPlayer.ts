@@ -1,7 +1,7 @@
 import { analyserRms } from "../../utils/audioLevel";
 
 export interface PcmPlayer {
-  enqueue: (samples: Float32Array) => void;
+  enqueue: (samples: Float32Array, chunkSampleRate?: number) => void;
   /** Stops everything queued or playing, immediately (barge-in), and un-pauses. */
   flush: () => void;
   /** Holds playback where it is; queued audio waits (the user may be talking over it). */
@@ -51,10 +51,10 @@ export function createPcmPlayer({ sampleRate, onStart, onIdle }: PcmPlayerOption
   };
 
   return {
-    enqueue(samples) {
+    enqueue(samples, chunkSampleRate) {
       if (samples.length === 0) return;
       if (!paused && context.state === "suspended") context.resume().catch(() => {});
-      const buffer = context.createBuffer(1, samples.length, sampleRate);
+      const buffer = context.createBuffer(1, samples.length, chunkSampleRate ?? sampleRate);
       buffer.copyToChannel(new Float32Array(samples), 0);
       const source = context.createBufferSource();
       source.buffer = buffer;

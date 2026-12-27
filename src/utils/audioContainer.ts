@@ -2,12 +2,15 @@
 // platforms we ship, so every dictation reaches the upload path as WebM. Most
 // OpenAI-compatible transcription backends accept that, but some decode the
 // bytes themselves and reject anything outside WAV/MP3/FLAC — Azure's
-// MAI-Transcribe, reached through OpenRouter, is one. Those endpoints are only
-// selectable via the Custom provider, so the conversion is scoped there and
-// every built-in provider keeps sending Opus untouched.
+// MAI-Transcribe via OpenRouter or llama.cpp's llama-server, for example.
+// WAV re-encoding is configurable per Custom (on by default) and Self-Hosted
+// (off by default) endpoint; built-in providers always send Opus untouched.
 //
 // The rejection is by content, not by labelling: renaming the part or rewriting
 // its Content-Type does not help, so the audio has to actually be re-encoded.
+//
+// Imported by both the renderer (Vite) and main process (Node erasable-TS):
+// keep this module pure, erasable TypeScript with no store or DOM imports.
 
 const WAV_HEADER_BYTES = 44;
 const BYTES_PER_SAMPLE = 2;
@@ -21,15 +24,38 @@ const TARGET_SAMPLE_RATE = 16000;
 // Containers these backends already accept. Anything else is re-encoded --
 // an allowlist rather than a list of known-bad containers, so a format we
 // have not seen yet (MP4/AAC on some platforms) converts instead of being
-// uploaded and rejected.
+// uploaded and rejected. Keep in sync with WAV_COMPATIBLE_EXTENSIONS in
+// src/helpers/providerUploadAudio.js.
 const ACCEPTED_CONTAINERS = ["wav", "x-wav", "wave", "mpeg", "mp3", "flac"];
+
+export interface WavConversionSettings {
+  remoteTranscriptionConvertToWav?: boolean;
+  customTranscriptionConvertToWav?: boolean;
+}
+
+// Custom endpoints historically opted into WAV re-encoding by default because
+// several OpenAI-compatible gateways reject WebM/Opus; Self-Hosted keeps WAV
+// conversion off by default (sending raw Opus) unless explicitly enabled.
+export function shouldConvertRouteToWav(
+  provider: string | undefined,
+  settings?: WavConversionSettings
+): boolean {
+  if (provider === "self-hosted") {
+    return settings?.remoteTranscriptionConvertToWav === true;
+  }
+  if (provider === "custom") {
+    return settings?.customTranscriptionConvertToWav !== false;
+  }
+  return false;
+}
 
 export function needsWavConversion(
   provider: string | undefined,
   mimeType: string | undefined,
-  size?: number
+  size?: number,
+  settings?: WavConversionSettings
 ): boolean {
-  if (provider !== "custom") return false;
+  if (!shouldConvertRouteToWav(provider, settings)) return false;
   // An empty recording has nothing to decode; converting it would only turn a
   // silent no-op into a spurious "re-encode failed" warning.
   if (size === 0) return false;

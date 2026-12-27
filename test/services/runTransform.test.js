@@ -15,7 +15,12 @@ const OPENAI = {
 async function mount(t, settings = {}) {
   const cancelled = [];
   installBrowserGlobals(t, {
-    window: { electronAPI: { cancelLocalReasoning: async (id) => cancelled.push(id) } },
+    window: {
+      electronAPI: {
+        cancelLocalReasoning: async (id) => cancelled.push(id),
+        cancelCloudReason: (id) => cancelled.push(id),
+      },
+    },
   });
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-run-transform-" });
   const { runTransformOnText } = await vite.ssrLoadModule("/services/runTransform.ts");
@@ -94,6 +99,26 @@ test("a cancelled transform ends its request and discards a late reply", async (
   assert.deepEqual(h.cancelled, [h.requests[0].config.requestId]);
 });
 
+test("a cancelled Cloud transform ends that request once, after the longer Cloud wait", async (t) => {
+  const h = await mount(t, {
+    cleanupMode: "openwhispr",
+    cleanupCloudMode: "openwhispr",
+    isSignedIn: true,
+  });
+  h.useRealService();
+  const controller = new AbortController();
+  let options;
+  globalThis.window.electronAPI.cloudReason = async (_text, opts) => {
+    options = opts;
+    controller.abort();
+    return { success: false, error: "Cancelled", code: "REASON_CANCELLED" };
+  };
+  await assert.rejects(h.run({ signal: controller.signal }));
+  assert.deepEqual(h.cancelled, [options.requestId]);
+  assert.equal(options.purpose, "cleanup");
+  assert.equal(options.timeoutSeconds, 100);
+});
+
 test("a policy that allows no model refuses the run before anything is sent", async (t) => {
   const h = await mount(t, OPENAI);
   h.setPolicy(managedPolicy());
@@ -147,9 +172,24 @@ test("a transform that follows Tone & Style takes the app's tone, or its rule's 
     await h.run({ transformId, target: { appCategory: "email", matchedRuleId } });
     return h.requests.at(-1).config.systemPrompt;
   };
-  assert.match(await promptFor(null), /the user's email style: upbeat/);
-  assert.match(await promptFor("preset"), /the user's email style: very casual/);
-  assert.match(await promptFor("custom"), /in this style: Talk like a pirate\./);
+  const defaultPrompt = await promptFor(null);
+  const presetPrompt = await promptFor("preset");
+  const customPrompt = await promptFor("custom");
+  assert.match(defaultPrompt, /the user's email style: upbeat/);
+  assert.match(
+    defaultPrompt,
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+  );
+  assert.match(presetPrompt, /the user's email style: very casual/);
+  assert.match(
+    presetPrompt,
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+  );
+  assert.match(customPrompt, /in this style: Talk like a pirate\./);
+  assert.match(
+    customPrompt,
+    /unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it\./
+  );
   assert.doesNotMatch(await promptFor("raw"), /Write the result in/);
   assert.doesNotMatch(await promptFor("custom", "prompt-engineer"), /Write the result in/);
 

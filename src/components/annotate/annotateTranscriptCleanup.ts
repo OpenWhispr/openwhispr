@@ -45,7 +45,6 @@ export interface AnnotateCleanupDeps {
 
 function defaultCancelProvider(provider: string, requestId: string): void {
   if (provider === "local") void window.electronAPI?.cancelLocalReasoning?.(requestId);
-  if (provider === "openwhispr") void window.electronAPI?.cancelCloudReason?.();
   if (provider === "anthropic") window.electronAPI?.cancelAnthropicReasoning?.(requestId);
 }
 

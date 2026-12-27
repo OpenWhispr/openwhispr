@@ -253,15 +253,20 @@ test("a note moved out of scope after indexing is still filtered out", async (t)
 
 test("keyword search reads nothing for a malformed scope, never everything", async () => {
   databaseCalls = { searchNotes: [], getNoteIdsInScope: [] };
-  const search = (spaceIds) =>
-    handlers.get("db-search-notes")(null, "query", 5, null, null, spaceIds);
+  const search = (spaceIds, titleOnly) =>
+    handlers.get("db-search-notes")(null, "query", 5, null, null, spaceIds, titleOnly);
   await search([1, 2]);
   await search(null);
   await search("1,2");
-  await search([1, "2"]);
+  await search([1, "2"], true);
   assert.deepEqual(
-    databaseCalls.searchNotes.map((args) => args.at(-1)),
-    [[1, 2], null, [], []]
+    databaseCalls.searchNotes.map((args) => args.slice(4)),
+    [
+      [[1, 2], false],
+      [null, false],
+      [[], false],
+      [[], true],
+    ]
   );
 });
 

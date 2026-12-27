@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const { computePcm16Rms } = require("../utils/audioUtils");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
@@ -719,7 +720,9 @@ class GeminiLiveStreaming {
         this._rejectPending(connectTimeoutError("Gemini Live connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const socket = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
+      const socket = protocols
+        ? new WebSocket(url, protocols, withSystemProxyAgent(url))
+        : new WebSocket(url, withSystemProxyAgent(url));
       this.ws = socket;
 
       socket.on("open", () => {
