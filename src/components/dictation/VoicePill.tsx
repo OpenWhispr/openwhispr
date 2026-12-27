@@ -168,10 +168,7 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
           />
         </span>
         {showWarningIcon && (
-          <AlertTriangle
-            aria-hidden="true"
-            className="absolute inset-0 m-auto size-5 text-amber-500 dark:text-amber-400"
-          />
+          <AlertTriangle aria-hidden="true" className="absolute inset-0 m-auto size-5 text-amber" />
         )}
         <ChevronUp
           className={cn(
