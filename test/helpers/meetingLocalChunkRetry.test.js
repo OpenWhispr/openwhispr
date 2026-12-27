@@ -47,17 +47,20 @@ function createRetryHarness({
   provider = "nvidia",
   model = "parakeet-tdt-0.6b-v3",
   nowFn = () => 1000,
+  onRetrySleep,
   onTranscribe,
 } = {}) {
   const rows = [];
   const errors = [];
   const stoppedForPolicy = [];
   const debugLogs = [];
+  const retryWaits = [];
   const context = {
     rows,
     errors,
     stoppedForPolicy,
     debugLogs,
+    retryWaits,
     meetingLocalBuffers: { mic: [], system: [] },
     meetingLocalTranscript: "",
     meetingLocalProvider: provider,
@@ -106,6 +109,13 @@ function createRetryHarness({
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
     LOCAL_MEETING_STOP_DRAIN_ERROR_LIMIT: 2,
     LOCAL_MEETING_RETRY_MAX_DECODE_MS: 30_000,
+    LOCAL_MEETING_STOP_RETRY_DELAY_MS: 500,
+    setTimeout: (fn, ms) => {
+      retryWaits.push(ms);
+      onRetrySleep?.(ms);
+      queueMicrotask(fn);
+      return 0;
+    },
     bufferDurationMs,
     bufferEntriesDurationMs,
     localBufferEntry,
@@ -157,6 +167,7 @@ function createRetryHarness({
     rows,
     errors,
     stoppedForPolicy,
+    retryWaits,
     nonOverlapCount: (channel = "system") =>
       context.meetingLocalBuffers[channel].filter((entry) => !entry.isOverlapPrefix).length,
     transcribeChunk: (channel = "system", opts = {}) =>
@@ -189,7 +200,7 @@ test("local invalid_response retries once and delivers transcript when retry suc
 
     h.context.meetingLocalBuffers.system.push(speechEntry(0));
 
-    assert.equal(await h.transcribeChunk("system"), "error");
+    assert.equal(await h.transcribeChunk("system"), "requeued");
     assert.deepEqual([...h.rows], []);
     assert.deepEqual([...h.errors], []);
     assert.equal(h.nonOverlapCount("system"), 1);
@@ -215,7 +226,7 @@ test("thrown engine error retries once and recovers cleanly", async () => {
 
   h.context.meetingLocalBuffers.mic.push(speechEntry(0));
 
-  assert.equal(await h.transcribeChunk("mic"), "error");
+  assert.equal(await h.transcribeChunk("mic"), "requeued");
   assert.deepEqual([...h.errors], []);
   assert.equal(h.nonOverlapCount("mic"), 1);
 
@@ -236,7 +247,7 @@ test("second failure on the same entry drops audio and reports meeting-transcrip
 
   h.context.meetingLocalBuffers.system.push(speechEntry(0));
 
-  assert.equal(await h.transcribeChunk("system"), "error");
+  assert.equal(await h.transcribeChunk("system"), "requeued");
   assert.deepEqual([...h.errors], []);
   assert.equal(h.nonOverlapCount("system"), 1);
 
@@ -280,7 +291,7 @@ test("mixed batch drops retried entry, keeps fresh entry for retry, and still re
 
   // Fail chunk A once so it gets marked in the WeakSet and requeued.
   h.context.meetingLocalBuffers.system.push(speechEntry(0, 2000));
-  assert.equal(await h.transcribeChunk("system"), "error");
+  assert.equal(await h.transcribeChunk("system"), "requeued");
   assert.equal(h.nonOverlapCount("system"), 1);
 
   // New chunk B arrives before the retry runs; both fit into the next 15s decode.
@@ -359,7 +370,7 @@ test("overlap prefix entry is not requeued when a chunk fails", async () => {
   const fresh = speechEntry(480, 2000);
   h.context.meetingLocalBuffers.system.push(overlap, fresh);
 
-  assert.equal(await h.transcribeChunk("system"), "error");
+  assert.equal(await h.transcribeChunk("system"), "requeued");
   assert.deepEqual([...h.errors], []);
   assert.equal(h.context.meetingLocalBuffers.system.length, 1);
   assert.equal(h.context.meetingLocalBuffers.system[0], fresh);
@@ -421,6 +432,81 @@ test("stop flush stops after two consecutive failures and reports error", async 
   await h.transcribeAll({ periodic: false });
 
   assert.equal(calls, 2);
+  assert.deepEqual([...h.retryWaits], [500]);
   assert.equal(h.nonOverlapCount("system"), 0);
   assert.deepEqual([...h.errors], ["Persistent failure"]);
+});
+
+test("stop flush waits 500 ms before retrying so a crashed local engine can recover", async () => {
+  let serverReady = false;
+  let calls = 0;
+  const h = createRetryHarness({
+    onRetrySleep: () => {
+      serverReady = true;
+    },
+    onTranscribe: async () => {
+      calls++;
+      if (!serverReady) {
+        throw Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8178"), {
+          code: "ECONNREFUSED",
+        });
+      }
+      return { success: true, text: "last sentence saved" };
+    },
+  });
+
+  h.context.meetingLocalBuffers.system.push(speechEntry(0, 2000));
+
+  await h.transcribeAll({ periodic: false });
+
+  assert.equal(calls, 2);
+  assert.deepEqual([...h.retryWaits], [500]);
+  assert.deepEqual([...h.errors], []);
+  assert.equal(h.nonOverlapCount("system"), 0);
+  assert.deepEqual([...h.rows], ["last sentence saved"]);
+});
+
+test("stop flush continues to later chunks after one chunk fails twice, stopping only on two consecutive failed chunks", async () => {
+  // Part 1: Chunk 1 fails both attempts, Chunk 2 still drains cleanly.
+  let part1Calls = 0;
+  const h1 = createRetryHarness({
+    onTranscribe: async () => {
+      part1Calls++;
+      if (part1Calls <= 2) {
+        return { success: false, error: "invalid_response", message: "Chunk 1 corrupted" };
+      }
+      return { success: true, text: "chunk 2 survived" };
+    },
+  });
+  h1.context.meetingLocalBuffers.system.push(
+    speechEntry(0, 10_000),
+    speechEntry(10_000, 10_000),
+    speechEntry(20_000, 10_000)
+  );
+  await h1.transcribeAll({ periodic: false });
+  assert.equal(part1Calls, 3);
+  assert.deepEqual([...h1.errors], ["Chunk 1 corrupted"]);
+  assert.deepEqual([...h1.rows], ["chunk 2 survived"]);
+  assert.equal(h1.nonOverlapCount("system"), 0);
+
+  // Part 2: Two consecutive permanently failing chunks stop before decoding Chunk 3.
+  let part2Calls = 0;
+  const h2 = createRetryHarness({
+    onTranscribe: async () => {
+      part2Calls++;
+      if (part2Calls === 3) {
+        h2.context.meetingLocalBuffers.system.push(speechEntry(30_000, 5000));
+      }
+      return { success: false, error: "invalid_response", message: "Engine broken" };
+    },
+  });
+  h2.context.meetingLocalBuffers.system.push(
+    speechEntry(0, 10_000),
+    speechEntry(10_000, 10_000),
+    speechEntry(20_000, 10_000)
+  );
+  await h2.transcribeAll({ periodic: false });
+  assert.equal(part2Calls, 4);
+  assert.deepEqual([...h2.errors], ["Engine broken", "Engine broken"]);
+  assert.equal(h2.nonOverlapCount("system"), 1);
 });

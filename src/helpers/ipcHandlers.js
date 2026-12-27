@@ -12715,6 +12715,7 @@ class IPCHandlers {
     const LOCAL_MEETING_CAUGHT_UP_MS = 10_000;
     const LOCAL_MEETING_STOP_DRAIN_ERROR_LIMIT = 2;
     const LOCAL_MEETING_RETRY_MAX_DECODE_MS = 30_000;
+    const LOCAL_MEETING_STOP_RETRY_DELAY_MS = 500;
     // Must outlast one max real-time transcription cycle (5.6 s) so a straddling
     // remote utterance's next-cycle system transcript can confirm buffered echo.
     // A backlog cycle can run longer; its late system final retracts the mic row.
@@ -16248,7 +16249,7 @@ class IPCHandlers {
             meetingLocalBuffers[source] = nextEntries;
             lostAudio = nextEntries.length - pending.length < freshConsumed.length;
           }
-          if (!lostAudio) return "error";
+          if (!lostAudio) return "requeued";
         }
         if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
           meetingLocalWin.webContents.send(
@@ -16365,6 +16366,10 @@ class IPCHandlers {
       meetingLocalTranscribePromise = (async () => {
         try {
           const errorStreak = { mic: 0, system: 0 };
+          const stopRetryDelayMs =
+            typeof LOCAL_MEETING_STOP_RETRY_DELAY_MS === "number"
+              ? LOCAL_MEETING_STOP_RETRY_DELAY_MS
+              : 500;
           // True while the channel may have more to give. The next tick retries a
           // failed channel; after Stop there is none, so the flush tries again here.
           const drainChunk = async (source) => {
@@ -16374,8 +16379,22 @@ class IPCHandlers {
             decodingLocalAudioStart[source] = meetingLocalBuffers[source][0]?.startAt ?? null;
             const result = await transcribeLocalMeetingChunk(source, { periodic });
             decodingLocalAudioStart[source] = null;
-            errorStreak[source] = result === "error" ? errorStreak[source] + 1 : 0;
-            return result === true || (result === "error" && !periodic);
+            if (result === true) {
+              errorStreak[source] = 0;
+            } else if (result === "error") {
+              errorStreak[source] += 1;
+            }
+            if (
+              !periodic &&
+              result === "requeued" &&
+              stopRetryDelayMs > 0 &&
+              !shouldStopLocalDrain() &&
+              typeof setTimeout === "function"
+            ) {
+              // Give a crashed local server a brief window to clear or restart before retrying at Stop.
+              await new Promise((resolve) => setTimeout(resolve, stopRetryDelayMs));
+            }
+            return result === true || ((result === "error" || result === "requeued") && !periodic);
           };
           do {
             const didSystem = await drainChunk("system");
