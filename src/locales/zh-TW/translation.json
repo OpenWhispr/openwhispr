@@ -2549,7 +2549,14 @@
         "pasteNeedsX11": "在 Linux 上自動貼上需要安裝 xdotool。",
         "historyDisabledWarning": "資料保留已關閉，因此聽寫內容不會儲存到歷史記錄。",
         "historyLockedByOrg": "您的組織已關閉本機聽寫歷史記錄，因此聽寫內容不會被儲存。",
-        "openPrivacyData": "開啟隱私與資料"
+        "openPrivacyData": "開啟隱私與資料",
+        "errorDuration": "聽寫錯誤顯示時間",
+        "errorDurationDescription": "聽寫錯誤提示在自動關閉前的顯示時間",
+        "errorDurationAuto": "自動（3–5 秒）",
+        "errorDuration5s": "5 秒",
+        "errorDuration10s": "10 秒",
+        "errorDuration15s": "15 秒",
+        "errorDurationUntilClosed": "直到關閉"
       },
       "audio": {
         "title": "音訊",

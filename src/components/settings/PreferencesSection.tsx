@@ -14,6 +14,7 @@ import {
 } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
 import { UI_LANGUAGE_OPTIONS } from "../../locales/uiLanguages";
+import type { DictationErrorDuration } from "../../stores/settingsStore";
 import type {
   ChineseScriptPreference,
   EnglishVariantPreference,
@@ -66,6 +67,8 @@ export interface PreferencesSectionProps {
   setFloatingIconAutoHide: (value: boolean) => void;
   panelStartPosition: "bottom-right" | "center" | "bottom-left";
   setPanelStartPosition: (value: "bottom-right" | "center" | "bottom-left") => void;
+  dictationErrorDuration: DictationErrorDuration;
+  setDictationErrorDuration: (value: DictationErrorDuration) => void;
   microphoneSelectionMode: "system" | "built-in" | "specific";
   selectedMicDeviceId: string;
   selectedMicDeviceLabel: string;
@@ -121,6 +124,8 @@ export default function PreferencesSection({
   setFloatingIconAutoHide,
   panelStartPosition,
   setPanelStartPosition,
+  dictationErrorDuration,
+  setDictationErrorDuration,
   microphoneSelectionMode,
   selectedMicDeviceId,
   selectedMicDeviceLabel,
@@ -155,6 +160,7 @@ export default function PreferencesSection({
   const regionalPanelId = `${baseId}-regional-panel`;
   const englishVariantId = `${baseId}-english-variant`;
   const chineseScriptId = `${baseId}-chinese-script`;
+  const errorDurationId = `${baseId}-dictation-error-duration`;
 
   // Auto-expand regional spelling/script on initial mount only if customized,
   // so users can collapse it or reset to defaults without it snapping shut mid-edit.
@@ -648,6 +654,34 @@ export default function PreferencesSection({
                 })}
               </div>
             </div>
+          </SettingsPanelRow>
+
+          <SettingsPanelRow>
+            <SettingsRow
+              label={t("settingsPage.general.dictation.errorDuration")}
+              htmlFor={errorDurationId}
+              description={t("settingsPage.general.dictation.errorDurationDescription")}
+            >
+              <select
+                id={errorDurationId}
+                className={`${SETTINGS_SELECT_CLASS} min-w-44 max-w-full`}
+                aria-label={t("settingsPage.general.dictation.errorDuration")}
+                value={dictationErrorDuration}
+                onChange={(event) =>
+                  setDictationErrorDuration(event.target.value as DictationErrorDuration)
+                }
+              >
+                <option value="auto">
+                  {t("settingsPage.general.dictation.errorDurationAuto")}
+                </option>
+                <option value="5s">{t("settingsPage.general.dictation.errorDuration5s")}</option>
+                <option value="10s">{t("settingsPage.general.dictation.errorDuration10s")}</option>
+                <option value="15s">{t("settingsPage.general.dictation.errorDuration15s")}</option>
+                <option value="until-closed">
+                  {t("settingsPage.general.dictation.errorDurationUntilClosed")}
+                </option>
+              </select>
+            </SettingsRow>
           </SettingsPanelRow>
         </SettingsPanel>
       </div>

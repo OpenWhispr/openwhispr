@@ -2549,7 +2549,14 @@
         "pasteNeedsX11": "Linuxでの自動貼り付けには xdotool が必要です。",
         "historyDisabledWarning": "データ保持がオフになっているため、音声入力は履歴に保存されません。",
         "historyLockedByOrg": "組織によってローカルの音声入力履歴がオフになっているため、保存されません。",
-        "openPrivacyData": "プライバシーとデータを開く"
+        "openPrivacyData": "プライバシーとデータを開く",
+        "errorDuration": "ディクテーションエラーの表示時間",
+        "errorDurationDescription": "ディクテーションのエラー通知が自動で閉じるまでの表示時間",
+        "errorDurationAuto": "自動（3〜5秒）",
+        "errorDuration5s": "5秒",
+        "errorDuration10s": "10秒",
+        "errorDuration15s": "15秒",
+        "errorDurationUntilClosed": "閉じるまで"
       },
       "audio": {
         "title": "オーディオ",

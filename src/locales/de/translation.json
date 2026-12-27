@@ -3321,7 +3321,14 @@
         "pasteNeedsX11": "Für automatisches Einfügen unter Linux ist xdotool erforderlich.",
         "historyDisabledWarning": "Die Datenaufbewahrung ist deaktiviert, daher werden Diktate nicht im Verlauf gespeichert.",
         "historyLockedByOrg": "Der lokale Diktatverlauf wurde von Ihrer Organisation deaktiviert, daher werden Diktate nicht gespeichert.",
-        "openPrivacyData": "Datenschutz & Daten öffnen"
+        "openPrivacyData": "Datenschutz & Daten öffnen",
+        "errorDuration": "Anzeigedauer für Diktierfehler",
+        "errorDurationDescription": "Wie lange Meldungen zu Diktierfehlern sichtbar bleiben, bevor sie automatisch geschlossen werden",
+        "errorDurationAuto": "Automatisch (3–5 Sekunden)",
+        "errorDuration5s": "5 Sekunden",
+        "errorDuration10s": "10 Sekunden",
+        "errorDuration15s": "15 Sekunden",
+        "errorDurationUntilClosed": "Bis zum Schließen"
       },
       "audio": {
         "title": "Audio",

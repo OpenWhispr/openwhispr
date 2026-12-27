@@ -3321,7 +3321,14 @@
         "pasteNeedsX11": "Automatic pasting on Linux requires xdotool.",
         "historyDisabledWarning": "Data retention is turned off, so dictations will not be saved to history.",
         "historyLockedByOrg": "Local dictation history is turned off by your organization, so dictations will not be saved.",
-        "openPrivacyData": "Open Privacy & Data"
+        "openPrivacyData": "Open Privacy & Data",
+        "errorDuration": "Dictation error duration",
+        "errorDurationDescription": "How long dictation error notices stay on screen before closing automatically",
+        "errorDurationAuto": "Automatic (3–5 seconds)",
+        "errorDuration5s": "5 seconds",
+        "errorDuration10s": "10 seconds",
+        "errorDuration15s": "15 seconds",
+        "errorDurationUntilClosed": "Until closed"
       },
       "audio": {
         "title": "Audio",

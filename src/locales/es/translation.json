@@ -2601,7 +2601,14 @@
         "pasteNeedsX11": "El pegado automático en Linux requiere xdotool.",
         "historyDisabledWarning": "La retención de datos está desactivada, por lo que los dictados no se guardarán en el historial.",
         "historyLockedByOrg": "Tu organización desactivó el historial local de dictado, por lo que los dictados no se guardarán.",
-        "openPrivacyData": "Abrir Privacidad y datos"
+        "openPrivacyData": "Abrir Privacidad y datos",
+        "errorDuration": "Duración de los errores de dictado",
+        "errorDurationDescription": "Cuánto tiempo se muestran los avisos de error de dictado antes de cerrarse automáticamente",
+        "errorDurationAuto": "Automática (3–5 segundos)",
+        "errorDuration5s": "5 segundos",
+        "errorDuration10s": "10 segundos",
+        "errorDuration15s": "15 segundos",
+        "errorDurationUntilClosed": "Hasta que se cierren"
       },
       "audio": {
         "title": "Audio",

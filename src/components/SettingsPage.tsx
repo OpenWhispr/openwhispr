@@ -683,6 +683,8 @@ export default function SettingsPage({
     setStartMinimized,
     panelStartPosition,
     setPanelStartPosition,
+    dictationErrorDuration,
+    setDictationErrorDuration,
     cloudBackupEnabled,
     setCloudBackupEnabled,
     insightsSyncEnabled,
@@ -735,6 +737,8 @@ export default function SettingsPage({
       setStartMinimized: settings.setStartMinimized,
       panelStartPosition: settings.panelStartPosition,
       setPanelStartPosition: settings.setPanelStartPosition,
+      dictationErrorDuration: settings.dictationErrorDuration,
+      setDictationErrorDuration: settings.setDictationErrorDuration,
       cloudBackupEnabled: settings.cloudBackupEnabled,
       setCloudBackupEnabled: settings.setCloudBackupEnabled,
       insightsSyncEnabled: settings.insightsSyncEnabled,
@@ -2005,6 +2009,8 @@ export default function SettingsPage({
             setFloatingIconAutoHide={setFloatingIconAutoHide}
             panelStartPosition={panelStartPosition}
             setPanelStartPosition={setPanelStartPosition}
+            dictationErrorDuration={dictationErrorDuration}
+            setDictationErrorDuration={setDictationErrorDuration}
             microphoneSelectionMode={microphoneSelectionMode}
             selectedMicDeviceId={selectedMicDeviceId}
             selectedMicDeviceLabel={selectedMicDeviceLabel}

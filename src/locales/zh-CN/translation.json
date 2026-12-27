@@ -2549,7 +2549,14 @@
         "pasteNeedsX11": "在 Linux 上自动粘贴需要安装 xdotool。",
         "historyDisabledWarning": "数据保留已关闭，因此听写内容不会保存到历史记录。",
         "historyLockedByOrg": "您的组织已关闭本地听写历史记录，因此听写内容不会被保存。",
-        "openPrivacyData": "打开隐私与数据"
+        "openPrivacyData": "打开隐私与数据",
+        "errorDuration": "听写错误显示时长",
+        "errorDurationDescription": "听写错误提示在自动关闭前显示的时长",
+        "errorDurationAuto": "自动（3–5 秒）",
+        "errorDuration5s": "5 秒",
+        "errorDuration10s": "10 秒",
+        "errorDuration15s": "15 秒",
+        "errorDurationUntilClosed": "直到关闭"
       },
       "audio": {
         "title": "音频",

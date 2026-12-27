@@ -6569,7 +6569,14 @@
         "pasteNeedsX11": "يتطلب اللصق التلقائي على Linux تثبيت xdotool.",
         "historyDisabledWarning": "الاحتفاظ بالبيانات متوقف، لذا لن يتم حفظ الإملاءات في السجل.",
         "historyLockedByOrg": "تم إيقاف سجل الإملاء المحلي بواسطة مؤسستك، لذا لن يتم حفظ الإملاءات.",
-        "openPrivacyData": "فتح الخصوصية والبيانات"
+        "openPrivacyData": "فتح الخصوصية والبيانات",
+        "errorDuration": "مدة عرض أخطاء الإملاء",
+        "errorDurationDescription": "مدة بقاء رسائل أخطاء الإملاء على الشاشة قبل إغلاقها تلقائيًا",
+        "errorDurationAuto": "تلقائي (3–5 ثوانٍ)",
+        "errorDuration5s": "5 ثوانٍ",
+        "errorDuration10s": "10 ثوانٍ",
+        "errorDuration15s": "15 ثانية",
+        "errorDurationUntilClosed": "حتى الإغلاق"
       },
       "audio": {
         "title": "الصوت",

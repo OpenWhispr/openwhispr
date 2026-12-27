@@ -2513,7 +2513,14 @@
         "pasteNeedsX11": "A colagem automática no Linux requer o xdotool.",
         "historyDisabledWarning": "A retenção de dados está desativada, portanto os ditados não serão salvos no histórico.",
         "historyLockedByOrg": "O histórico local de ditado foi desativado pela sua organização, portanto os ditados não serão salvos.",
-        "openPrivacyData": "Abrir Privacidade e dados"
+        "openPrivacyData": "Abrir Privacidade e dados",
+        "errorDuration": "Duração dos erros de ditado",
+        "errorDurationDescription": "Por quanto tempo os avisos de erro de ditado ficam na tela antes de fechar automaticamente",
+        "errorDurationAuto": "Automática (3–5 segundos)",
+        "errorDuration5s": "5 segundos",
+        "errorDuration10s": "10 segundos",
+        "errorDuration15s": "15 segundos",
+        "errorDurationUntilClosed": "Até fechar"
       },
       "audio": {
         "title": "Áudio",

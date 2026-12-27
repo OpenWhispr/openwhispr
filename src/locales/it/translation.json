@@ -2549,7 +2549,14 @@
         "pasteNeedsX11": "L’incollaggio automatico su Linux richiede xdotool.",
         "historyDisabledWarning": "La conservazione dei dati è disattivata, quindi le dettature non verranno salvate nella cronologia.",
         "historyLockedByOrg": "La cronologia locale delle dettature è disattivata dalla tua organizzazione, quindi le dettature non verranno salvate.",
-        "openPrivacyData": "Apri Privacy e dati"
+        "openPrivacyData": "Apri Privacy e dati",
+        "errorDuration": "Durata degli errori di dettatura",
+        "errorDurationDescription": "Per quanto tempo gli avvisi di errore della dettatura restano sullo schermo prima di chiudersi automaticamente",
+        "errorDurationAuto": "Automatica (3–5 secondi)",
+        "errorDuration5s": "5 secondi",
+        "errorDuration10s": "10 secondi",
+        "errorDuration15s": "15 secondi",
+        "errorDurationUntilClosed": "Fino alla chiusura"
       },
       "audio": {
         "title": "Audio",

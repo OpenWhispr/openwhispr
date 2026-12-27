@@ -14,6 +14,7 @@ export interface ToastCardProps {
   actions: ToastActionConfig[];
   onAction: (action: ToastActionConfig) => ReturnType<ToastActionConfig["onClick"]>;
   onDismiss?: () => void;
+  alwaysShowClose?: boolean;
   progressDuration?: number;
   progressPaused?: boolean;
   ready?: boolean;
@@ -142,6 +143,7 @@ export function ToastCard({
   actions,
   onAction,
   onDismiss,
+  alwaysShowClose = false,
   progressDuration = 0,
   progressPaused = false,
   ready = true,
@@ -255,7 +257,10 @@ export function ToastCard({
           type="button"
           onClick={onDismiss}
           aria-label={t("common.close")}
-          className="absolute -start-2 -top-2 z-20 flex size-6 items-center justify-center rounded-full border border-default/60 bg-surface-primary text-secondary opacity-0 shadow-sm transition-opacity duration-150 hover:text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40 group-hover:opacity-100"
+          className={cn(
+            "absolute -start-2 -top-2 z-20 flex size-6 items-center justify-center rounded-full border border-default/60 bg-surface-primary text-secondary shadow-sm transition-opacity duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40",
+            !alwaysShowClose && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+          )}
         >
           <X className="size-3" aria-hidden="true" />
         </button>

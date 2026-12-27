@@ -3407,7 +3407,14 @@
         "pasteNeedsX11": "Для автоматичного вставлення в Linux потрібен xdotool.",
         "historyDisabledWarning": "Збереження даних вимкнено, тому диктування не зберігатимуться в історії.",
         "historyLockedByOrg": "Локальну історію диктування вимкнено вашою організацією, тому диктування не зберігаються.",
-        "openPrivacyData": "Відкрити Приватність і дані"
+        "openPrivacyData": "Відкрити Приватність і дані",
+        "errorDuration": "Час показу помилок диктування",
+        "errorDurationDescription": "Як довго сповіщення про помилки диктування залишаються на екрані до автоматичного закриття",
+        "errorDurationAuto": "Автоматично (3–5 секунд)",
+        "errorDuration5s": "5 секунд",
+        "errorDuration10s": "10 секунд",
+        "errorDuration15s": "15 секунд",
+        "errorDurationUntilClosed": "До закриття"
       },
       "audio": {
         "title": "Аудіо",

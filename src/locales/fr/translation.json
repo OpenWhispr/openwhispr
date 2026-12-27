@@ -3327,7 +3327,14 @@
         "pasteNeedsX11": "Le collage automatique sous Linux nécessite xdotool.",
         "historyDisabledWarning": "La conservation des données est désactivée : les dictées ne seront pas enregistrées dans l’historique.",
         "historyLockedByOrg": "L’historique local de dictée est désactivé par votre organisation : les dictées ne seront pas enregistrées.",
-        "openPrivacyData": "Ouvrir Confidentialité & données"
+        "openPrivacyData": "Ouvrir Confidentialité & données",
+        "errorDuration": "Durée d’affichage des erreurs de dictée",
+        "errorDurationDescription": "Temps pendant lequel les messages d’erreur de dictée restent visibles avant de se fermer automatiquement",
+        "errorDurationAuto": "Automatique (3–5 secondes)",
+        "errorDuration5s": "5 secondes",
+        "errorDuration10s": "10 secondes",
+        "errorDuration15s": "15 secondes",
+        "errorDurationUntilClosed": "Jusqu’à la fermeture"
       },
       "audio": {
         "title": "Audio",
