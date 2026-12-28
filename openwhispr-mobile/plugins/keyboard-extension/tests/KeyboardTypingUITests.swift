@@ -58,8 +58,14 @@ private extension KeyboardViewController {
     uiTestPump()
   }
 
-  /// Lets the coalesced suggestion refresh run.
-  func uiTestPump() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+  /// Lets the coalesced suggestion refresh run: 20 ms, and longer while one is still queued,
+  /// since a busy machine may not reach it in that time.
+  func uiTestPump() {
+    let deadline = Date().addingTimeInterval(2)
+    repeat {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    } while suggestionRefreshScheduled && Date() < deadline
+  }
 
   var uiTestSuggestions: [Suggestion] { suggestionBar.suggestions }
   func uiTestChangeFieldDuringTyping() {
@@ -293,7 +299,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("Chinese doesn't start with shift on", !keyboard.touchTestShift)
     keyboard.uiTestType("nihao")
     checks.check("pinyin shows as marked text (got \(proxy.markedText))", proxy.markedText.replacingOccurrences(of: " ", with: "") == "nihao" && proxy.inserted.isEmpty)
-    checks.check("the bar offers what it may stand for", keyboard.uiTestPinyinCandidates.first == "你好" && keyboard.uiTestPinyinCandidates.contains("你"))
+    checks.check("the bar offers what it may stand for (got \(keyboard.uiTestPinyinCandidates.prefix(5)))", keyboard.uiTestPinyinCandidates.first == "你好" && keyboard.uiTestPinyinCandidates.contains("你"))
     keyboard.uiTestType(" ")
     checks.check("space takes the best candidate (got \(proxy.documentContextBeforeInput ?? "nil"))", proxy.documentContextBeforeInput == "你好" && proxy.markedText.isEmpty)
     checks.check("then the bar predicts what comes next", !keyboard.uiTestPinyinCandidates.isEmpty)
