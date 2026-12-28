@@ -1,10 +1,113 @@
 import Cocoa
 import Carbon.HIToolbox
 
-if !AXIsProcessTrusted() {
-    guard #available(macOS 27.3, *), CGPreflightPostEventAccess() else {
-        exit(2)
+let targetBundleIdentifierOptionKey = "AXTrustedCheckOptionTargetBundleIdentifier"
+
+func isTrustedForTarget(_ app: NSRunningApplication?) -> Bool {
+    guard #available(macOS 27.3, *),
+          let bundleId = app?.bundleIdentifier,
+          !bundleId.isEmpty else {
+        return false
     }
+    let options: [String: Any] = [
+        targetBundleIdentifierOptionKey: bundleId,
+        kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false,
+    ]
+    return AXIsProcessTrustedWithOptions(options as CFDictionary)
+}
+
+let frontmostApp = NSWorkspace.shared.frontmostApplication
+let hasGlobalTrust: Bool = {
+    if AXIsProcessTrusted() { return true }
+    if #available(macOS 27.3, *), CGPreflightPostEventAccess() { return true }
+    return false
+}()
+let hasPerAppTrust = !hasGlobalTrust && isTrustedForTarget(frontmostApp)
+
+if !hasGlobalTrust && !hasPerAppTrust {
+    if #available(macOS 27.3, *), let app = frontmostApp {
+        let bundleId = (app.bundleIdentifier ?? "").replacingOccurrences(of: "\t", with: " ")
+        let name = (app.localizedName ?? "").replacingOccurrences(of: "\t", with: " ")
+        FileHandle.standardError.write(Data("TARGET_NOT_TRUSTED \(bundleId)\t\(name)\n".utf8))
+    }
+    exit(2)
+}
+
+// Under a global grant, post to the session tap as before. Under a macOS 27.3
+// per-app ("Choose Apps") grant, target the authorized frontmost process directly.
+func postKeyEvent(_ event: CGEvent) {
+    if hasGlobalTrust {
+        event.post(tap: .cgSessionEventTap)
+    } else if let pid = frontmostApp?.processIdentifier {
+        event.postToPid(pid)
+    }
+}
+
+func reportPerAppTargetIfNeeded() {
+    if hasPerAppTrust, let bundleId = frontmostApp?.bundleIdentifier, !bundleId.isEmpty {
+        print("PASTE_TARGET \(bundleId)")
+        fflush(stdout)
+    }
+}
+
+// Locale-independent fallback for per-app grants: find the enabled ⌘V menu item
+// (cmdChar == "V", plain Command modifier == 0) via AX and press it.
+func findPasteMenuItem(in menu: AXUIElement, depth: Int = 0) -> AXUIElement? {
+    guard depth < 3 else { return nil }
+    var childrenRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+          let children = childrenRef as? [AXUIElement] else {
+        return nil
+    }
+    for child in children {
+        var cmdCharRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(child, kAXMenuItemCmdCharAttribute as CFString, &cmdCharRef) == .success,
+           let cmdChar = cmdCharRef as? String,
+           cmdChar.caseInsensitiveCompare("V") == .orderedSame {
+            var modifiersRef: CFTypeRef?
+            let modifiers = (AXUIElementCopyAttributeValue(
+                child,
+                kAXMenuItemCmdModifiersAttribute as CFString,
+                &modifiersRef
+            ) == .success ? (modifiersRef as? Int) : nil) ?? 0
+            if modifiers == 0 {
+                var enabledRef: CFTypeRef?
+                let enabled = (AXUIElementCopyAttributeValue(
+                    child,
+                    kAXEnabledAttribute as CFString,
+                    &enabledRef
+                ) == .success ? (enabledRef as? Bool) : nil) ?? false
+                if enabled {
+                    return child
+                }
+            }
+        }
+        var subChildrenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(child, kAXChildrenAttribute as CFString, &subChildrenRef) == .success,
+           let subChildren = subChildrenRef as? [AXUIElement] {
+            for sub in subChildren {
+                if let match = findPasteMenuItem(in: sub, depth: depth + 1) {
+                    return match
+                }
+            }
+        }
+    }
+    return nil
+}
+
+func pressPasteMenuItem(pid: pid_t) -> Bool {
+    let appElement = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(appElement, 0.4)
+    var menuBarRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+          let menuBarRef = menuBarRef else {
+        return false
+    }
+    let menuBar = menuBarRef as! AXUIElement
+    guard let pasteItem = findPasteMenuItem(in: menuBar) else {
+        return false
+    }
+    return AXUIElementPerformAction(pasteItem, kAXPressAction as CFString) == .success
 }
 
 // Selection capture sends ⌘C and reports which app received it, so the caller
@@ -135,9 +238,9 @@ if pressEnterMode {
     }
     keyDown.flags = []
     keyUp.flags = []
-    keyDown.post(tap: .cgSessionEventTap)
+    postKeyEvent(keyDown)
     usleep(8000)
-    keyUp.post(tap: .cgSessionEventTap)
+    postKeyEvent(keyUp)
     usleep(20000)
     exit(0)
 }
@@ -145,11 +248,12 @@ if pressEnterMode {
 // With a paste session the transcript comes on stdin and the pasteboard still holds
 // the user's clipboard; without one the caller has already put it on the pasteboard.
 if customShortcutChar == nil && !copyMode && !forcePasteShortcut,
-   let browser = NSWorkspace.shared.frontmostApplication,
+   let browser = frontmostApp,
    let bundleId = browser.bundleIdentifier, isTypedBrowser(bundleId),
    keyboardIsPlainLayout(),
    let text = pasteSession?.transcript ?? NSPasteboard.general.string(forType: .string),
    let chunks = typingChunks(for: text) {
+    reportPerAppTargetIfNeeded()
     reportPosted(typed: true)
     guard type(chunks, into: browser.processIdentifier) else {
         exit(1)
@@ -224,9 +328,9 @@ if customShortcutChar != nil {
     let flags: CGEventFlags = shiftModifier ? [.maskCommand, .maskShift] : [.maskCommand]
     keyDown.flags = flags
     keyUp.flags = flags
-    keyDown.post(tap: .cgSessionEventTap)
+    postKeyEvent(keyDown)
     usleep(8000)
-    keyUp.post(tap: .cgSessionEventTap)
+    postKeyEvent(keyUp)
     usleep(20000)
     exit(0)
 }
@@ -270,10 +374,22 @@ final class TranscriptPromise: NSObject, NSPasteboardItemDataProvider {
     }
 
     // Read requests arrive through the run loop, so it runs until one does.
-    func waitForRead(postedAt: TimeInterval, budgetMs: Int) -> String {
+    func waitForRead(
+        postedAt: TimeInterval,
+        budgetMs: Int,
+        fallbackAfterMs: Int? = nil,
+        onUnclaimed: (() -> Void)? = nil
+    ) -> String {
         let deadline = postedAt + Double(budgetMs) / 1000
+        let fallbackAt = fallbackAfterMs.map { postedAt + Double($0) / 1000 }
+        var ranFallback = false
         while readAt == nil, pasteboard.changeCount == changeCount,
               ProcessInfo.processInfo.systemUptime < deadline {
+            if !ranFallback, let fallbackAt = fallbackAt,
+               ProcessInfo.processInfo.systemUptime >= fallbackAt {
+                ranFallback = true
+                onUnclaimed?()
+            }
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
         }
         if let readAt = readAt {
@@ -290,7 +406,7 @@ final class TranscriptPromise: NSObject, NSPasteboardItemDataProvider {
 // End of TranscriptPromise.
 
 // Resolved before the keystroke is posted: this is the app that will receive it.
-let target = copyMode ? NSWorkspace.shared.frontmostApplication : nil
+let target = copyMode ? frontmostApp : nil
 if copyMode && target == nil {
     exit(1)
 }
@@ -310,13 +426,14 @@ if let promise = promise, !promise.write() {
 
 keyDown.flags = .maskCommand
 keyUp.flags = .maskCommand
-keyDown.post(tap: .cgSessionEventTap)
+postKeyEvent(keyDown)
 let postedAt = ProcessInfo.processInfo.systemUptime
 if !copyMode {
+    reportPerAppTargetIfNeeded()
     reportPosted(typed: false)
 }
 usleep(8000)
-keyUp.post(tap: .cgSessionEventTap)
+postKeyEvent(keyUp)
 usleep(20000)
 
 if let target = target {
@@ -324,5 +441,16 @@ if let target = target {
 }
 
 if let pasteSession = pasteSession, let promise = promise {
-    print(promise.waitForRead(postedAt: postedAt, budgetMs: pasteSession.budgetMs))
+    if hasPerAppTrust, let pid = frontmostApp?.processIdentifier {
+        print(
+            promise.waitForRead(
+                postedAt: postedAt,
+                budgetMs: pasteSession.budgetMs,
+                fallbackAfterMs: 300,
+                onUnclaimed: { _ = pressPasteMenuItem(pid: pid) }
+            )
+        )
+    } else {
+        print(promise.waitForRead(postedAt: postedAt, budgetMs: pasteSession.budgetMs))
+    }
 }

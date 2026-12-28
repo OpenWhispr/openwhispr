@@ -334,6 +334,40 @@ test("paste-text identifies a missing-Accessibility fallback without turning it 
   });
 });
 
+test("paste-text forwards targetAppName for per-app paste denials", async () => {
+  target.windowManager = { isOnboardingDemoActive: () => false };
+  target.clipboardManager = {
+    pasteText: async () => ({
+      pasted: false,
+      reason: "accessibility-missing",
+      targetAppName: "Mail",
+    }),
+  };
+  assert.deepEqual(await handlers.get("paste-text")({ sender: {} }, "synthetic text"), {
+    success: true,
+    pasted: false,
+    reason: "accessibility-missing",
+    targetAppName: "Mail",
+  });
+
+  target.clipboardManager = {
+    pasteText: async () => {
+      throw Object.assign(new Error("denied"), {
+        code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+        clipboardCopied: true,
+        targetAppName: "Mail",
+      });
+    },
+  };
+  assert.deepEqual(await handlers.get("paste-text")({ sender: {} }, "synthetic text"), {
+    success: false,
+    pasted: false,
+    code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+    clipboardCopied: true,
+    targetAppName: "Mail",
+  });
+});
+
 test("raw paste skips smart spacing and AutoLearn", async (t) => {
   const originalSetTimeout = global.setTimeout;
   t.after(() => {
@@ -614,7 +648,10 @@ test("manual Insert polls webContents.isFocused() until focus drops on darwin an
 
       assert.equal(focusedAtPaste, false, `${platform} must wait for webContents focus to settle`);
       assert.deepEqual(result, { success: true }, platform);
-      assert.ok(elapsed < 220, `${platform} must exit polling promptly once unfocused (${elapsed}ms)`);
+      assert.ok(
+        elapsed < 220,
+        `${platform} must exit polling promptly once unfocused (${elapsed}ms)`
+      );
     }
   } finally {
     Object.defineProperty(process, "platform", original);

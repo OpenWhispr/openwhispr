@@ -167,7 +167,20 @@ if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-wind
     guard let pid = Int32(CommandLine.arguments[2]), pid > 0 else {
         exit(1)
     }
-    if !AXIsProcessTrusted() {
+    let trustedForPid: Bool = {
+        if AXIsProcessTrusted() { return true }
+        if #available(macOS 27.3, *),
+           let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+           !bundleId.isEmpty {
+            let options: [String: Any] = [
+                "AXTrustedCheckOptionTargetBundleIdentifier": bundleId,
+                kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false,
+            ]
+            return AXIsProcessTrustedWithOptions(options as CFDictionary)
+        }
+        return false
+    }()
+    if !trustedForPid {
         exit(2)
     }
     let targetTitle = CommandLine.arguments[3]

@@ -738,6 +738,7 @@ export const useAudioRecording = (toast, options = {}) => {
       code,
       settingsLaunchFailed = false,
       clipboardFallback = false,
+      targetAppName,
       onRetry,
       retryable = true,
       settingsTarget,
@@ -779,6 +780,7 @@ export const useAudioRecording = (toast, options = {}) => {
                   code,
                   settingsLaunchFailed: true,
                   clipboardFallback,
+                  targetAppName,
                 });
               }
             },
@@ -817,8 +819,17 @@ export const useAudioRecording = (toast, options = {}) => {
           : t("hooks.audioRecording.pastePermission.settingsFailed");
         const guidance = appControl
           ? clipboardFallback
-            ? t("hooks.audioRecording.pastePermission.appControlCopied", { shortcut: "Cmd+V" })
-            : t("onboarding.permissionGuide.selectApp")
+            ? targetAppName
+              ? t("hooks.audioRecording.pastePermission.appControlTargetCopied", {
+                  shortcut: "Cmd+V",
+                  appName: targetAppName,
+                })
+              : t("hooks.audioRecording.pastePermission.appControlCopied", { shortcut: "Cmd+V" })
+            : targetAppName
+              ? t("hooks.audioRecording.pastePermission.appControlTargetDenied", {
+                  appName: targetAppName,
+                })
+              : t("onboarding.permissionGuide.selectApp")
           : description;
         toast({
           title,
@@ -1088,6 +1099,7 @@ export const useAudioRecording = (toast, options = {}) => {
             duration: error?.code === "AUTH_EXPIRED" ? 8000 : undefined,
             code: error?.code,
             transcript: error?.transcript,
+            targetAppName: error?.targetAppName,
             // Main's refusals name the model, not where to choose another.
             settingsTarget:
               error?.settingsTarget ??
@@ -1426,6 +1438,7 @@ export const useAudioRecording = (toast, options = {}) => {
                 transcript: result.text,
                 code: "ACCESSIBILITY_PERMISSION_REQUIRED",
                 clipboardFallback: true,
+                targetAppName: pasteOutcome.targetAppName,
               });
             } else if (pasteOutcome.reason === "modifiers-held") {
               await reportHeldBackPaste(

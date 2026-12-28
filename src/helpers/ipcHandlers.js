@@ -6504,6 +6504,7 @@ class IPCHandlers {
           pasted: false,
           code: "ACCESSIBILITY_PERMISSION_REQUIRED",
           clipboardCopied: true,
+          ...(error.targetAppName ? { targetAppName: error.targetAppName } : {}),
         };
       }
       const pasted = pasteResult?.pasted !== false;
@@ -6536,6 +6537,7 @@ class IPCHandlers {
         success: true,
         pasted,
         ...(pasteResult?.reason ? { reason: pasteResult.reason } : {}),
+        ...(pasteResult?.targetAppName ? { targetAppName: pasteResult.targetAppName } : {}),
       };
     });
 

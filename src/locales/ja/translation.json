@@ -1415,6 +1415,8 @@
       },
       "pastePermission": {
         "appControlCopied": "{{shortcut}} でコピーしたテキストを貼り付けます。自動貼り付けを使うには「System & App Protection Override」で OpenWhispr を許可してください。",
+        "appControlTargetCopied": "{{shortcut}} でコピーしたテキストを貼り付けます。{{appName}} へ自動貼り付けするには、「System & App Protection Override」で OpenWhispr にこのアプリを許可してください。",
+        "appControlTargetDenied": "{{appName}} へ自動貼り付けするには、「プライバシーとセキュリティ」→「System & App Protection Override」で OpenWhispr にこのアプリを許可してください。",
         "title": "自動貼り付けを許可",
         "description": "システム設定 → プライバシーとセキュリティ → アクセシビリティでOpenWhisprを有効にしてください。",
         "settingsFailed": "設定を開けませんでした。システム設定 → プライバシーとセキュリティ → アクセシビリティを開き、OpenWhisprを有効にしてください。",
@@ -2542,6 +2544,7 @@
         "openDictionary": "辞書を開く",
         "autoLearnRequiresPaste": "「音声入力の後」が「カーソルに貼り付け」の場合のみ有効です。",
         "pasteNeedsAccessibility": "自動貼り付けにはアクセシビリティ権限が必要です。",
+        "pasteNeedsAppControl": "自動貼り付けには「System & App Protection Override」で OpenWhispr を許可してください。",
         "pasteNeedsWtype": "このWayland環境での自動貼り付けには wtype が必要です。",
         "pasteNeedsWlCopy": "このWayland環境での自動貼り付けには wl-clipboard (wl-copy) が必要です。",
         "pasteNeedsWayland": "Waylandでの自動貼り付けには追加の設定が必要です。",

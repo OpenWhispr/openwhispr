@@ -84,6 +84,7 @@ function loadClipboardManager({
   cosmicAppId,
   accessibility = true,
   postEventAccess,
+  appControlAccess,
   realModifierWait = false,
   realUinputAccess = false,
 } = {}) {
@@ -104,8 +105,11 @@ function loadClipboardManager({
         },
       };
     }
-    if (request === "./settingsWindowState" && postEventAccess) {
-      return { queryPostEventAccess: postEventAccess };
+    if (request === "./settingsWindowState" && (postEventAccess || appControlAccess)) {
+      return {
+        ...(postEventAccess ? { queryPostEventAccess: postEventAccess } : {}),
+        ...(appControlAccess ? { queryAppControlAccess: appControlAccess } : {}),
+      };
     }
     if (request === "./cosmicToplevel" && cosmicAppId !== undefined) {
       return { getCosmicActiveAppId: async () => cosmicAppId };
@@ -3273,6 +3277,133 @@ test("a failed paste under a macOS 27.3 picker grant is not handed to osascript,
   );
   assert.equal(manager.fastPastePath, FAST_PASTE);
   assert.equal(fakeClipboard.text, "dictated text");
+});
+
+test("macOS 27.3 accepts per-app grants, remembers authorized targets, and detects revocation", async (t) => {
+  onMacOS(t, "27.3");
+  const seenTargets = [];
+  const answers = [
+    { scope: "per-app", authorizedBundleIds: ["com.microsoft.Word"] },
+    { scope: "per-app", authorizedBundleIds: ["com.microsoft.Word", "com.apple.Safari"] },
+    { scope: "none", authorizedBundleIds: [] },
+  ];
+  const TestClipboardManager = loadClipboardManager({
+    accessibility: false,
+    appControlAccess: async ({ targetBundleIds }) => {
+      seenTargets.push([...targetBundleIds]);
+      return answers.shift();
+    },
+  });
+  const manager = new TestClipboardManager();
+
+  assert.equal(await manager.checkAccessibilityPermissions(true), true);
+  assert.equal(manager.appControlScope, "per-app");
+  assert.equal(await manager.checkAccessibilityPermissions(true), true);
+  assert.equal(await manager.checkAccessibilityPermissions(true), false);
+  assert.equal(manager.appControlScope, "none");
+  assert.deepEqual(seenTargets, [
+    [],
+    ["com.microsoft.Word"],
+    ["com.microsoft.Word", "com.apple.Safari"],
+  ]);
+});
+
+test("macOS 27.3 lets macos-fast-paste verify the frontmost target even when global preflight is false", async (t) => {
+  onMacOS(t, "27.3");
+  resetClipboard({ text: "previous clipboard" });
+  const calls = [];
+  const spawn = (command, args) => {
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = {
+      on() {},
+      end() {},
+    };
+    calls.push({ command, args });
+    setImmediate(() => {
+      proc.stdout.emit("data", Buffer.from("PASTE_TARGET com.microsoft.Word\nPASTE_POSTED\n"));
+      proc.stdout.emit("data", Buffer.from("PASTE_READ 18\n"));
+      proc.emit("close", 0);
+    });
+    return proc;
+  };
+  const TestClipboardManager = loadClipboardManager({
+    accessibility: false,
+    appControlAccess: async () => ({ scope: "none", authorizedBundleIds: [] }),
+    spawn,
+  });
+  const manager = new TestClipboardManager();
+  manager.resolveFastPasteBinary = () => FAST_PASTE;
+  manager.fastPastePath = FAST_PASTE;
+
+  const result = await manager._pasteText("dictated text", {
+    restoreClipboard: true,
+    allowClipboardFallback: true,
+  });
+
+  assert.equal(result.pasted, undefined);
+  assert.equal(result.method, "cgevent");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, FAST_PASTE);
+  assert.equal(manager.appControlScope, "per-app");
+  assert.equal(manager.postEventAccess, true);
+  assert.equal(manager.authorizedTargetBundleIds.has("com.microsoft.Word"), true);
+});
+
+test("macOS 27.3 unauthorized target falls back to clipboard once with the target app name", async (t) => {
+  onMacOS(t, "27.3");
+  resetClipboard({ text: "previous clipboard" });
+  const calls = [];
+  const spawn = (command, args) => {
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = {
+      on() {},
+      end() {},
+    };
+    calls.push({ command, args });
+    setImmediate(() => {
+      proc.stderr.emit("data", Buffer.from("TARGET_NOT_TRUSTED com.apple.mail\tMail\n"));
+      proc.emit("close", 2);
+    });
+    return proc;
+  };
+  const TestClipboardManager = loadClipboardManager({
+    accessibility: false,
+    appControlAccess: async () => ({
+      scope: "per-app",
+      authorizedBundleIds: ["com.microsoft.Word"],
+    }),
+    spawn,
+  });
+  const manager = new TestClipboardManager();
+  manager.resolveFastPasteBinary = () => FAST_PASTE;
+  manager.fastPastePath = FAST_PASTE;
+
+  const fallback = await manager._pasteText("dictated text", {
+    restoreClipboard: true,
+    allowClipboardFallback: true,
+  });
+  assert.equal(fallback.pasted, false);
+  assert.equal(fallback.reason, "accessibility-missing");
+  assert.equal(fallback.targetAppName, "Mail");
+  assert.equal(calls.length, 1);
+  assert.equal(fakeClipboard.text, "dictated text");
+
+  await assert.rejects(
+    manager._pasteText("dictated text", {
+      restoreClipboard: true,
+      allowClipboardFallback: false,
+      silentAccessibilityCheck: true,
+    }),
+    (err) =>
+      err.code === "ACCESSIBILITY_PERMISSION_REQUIRED" &&
+      err.clipboardCopied === true &&
+      err.targetAppName === "Mail"
+  );
+  assert.equal(calls.length, 2);
 });
 
 test("a binary that never reports ⌘V is not retried, since its report may be unread", async (t) => {

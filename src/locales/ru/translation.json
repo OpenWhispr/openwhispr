@@ -1417,6 +1417,8 @@
       },
       "pastePermission": {
         "appControlCopied": "Нажмите {{shortcut}}, чтобы вставить скопированный текст. Для автовставки разрешите доступ OpenWhispr в разделе System & App Protection Override.",
+        "appControlTargetCopied": "Нажмите {{shortcut}}, чтобы вставить скопированный текст. Для автовставки в {{appName}} разрешите это приложение для OpenWhispr в разделе System & App Protection Override.",
+        "appControlTargetDenied": "Для автовставки в {{appName}} разрешите это приложение для OpenWhispr в разделе «Конфиденциальность и безопасность» → System & App Protection Override.",
         "title": "Разрешите автоматическую вставку",
         "description": "Включите OpenWhispr в Системных настройках → Конфиденциальность и безопасность → Универсальный доступ.",
         "settingsFailed": "Не удалось открыть настройки. Откройте Системные настройки → Конфиденциальность и безопасность → Универсальный доступ и включите OpenWhispr.",
@@ -2544,6 +2546,7 @@
         "openDictionary": "Открыть словарь",
         "autoLearnRequiresPaste": "Работает только если для «После диктовки» выбрано «Вставить в курсор».",
         "pasteNeedsAccessibility": "Для автоматической вставки требуется разрешение Универсального доступа.",
+        "pasteNeedsAppControl": "Для автоматической вставки разрешите доступ OpenWhispr в разделе System & App Protection Override.",
         "pasteNeedsWtype": "Для автоматической вставки в этой среде Wayland требуется wtype.",
         "pasteNeedsWlCopy": "Для автоматической вставки в этой среде Wayland требуется wl-clipboard (wl-copy).",
         "pasteNeedsWayland": "Для автоматической вставки в Wayland требуется дополнительная настройка.",

@@ -2249,12 +2249,14 @@ declare global {
             pasted: boolean;
             reason?:
               "modifiers-held" | "accessibility-missing" | "wl-copy-missing" | "wl-copy-failed";
+            targetAppName?: string;
           }
         | {
             success: false;
             pasted: false;
             code: "ACCESSIBILITY_PERMISSION_REQUIRED";
             clipboardCopied: true;
+            targetAppName?: string;
           }
       >;
       captureSelectedText?: (options?: {

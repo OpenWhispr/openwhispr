@@ -1415,6 +1415,8 @@
       },
       "pastePermission": {
         "appControlCopied": "Press {{shortcut}} to paste the copied text. For auto-paste, allow OpenWhispr in System & App Protection Override.",
+        "appControlTargetCopied": "Press {{shortcut}} to paste the copied text. To auto-paste into {{appName}}, allow it for OpenWhispr in System & App Protection Override.",
+        "appControlTargetDenied": "To auto-paste into {{appName}}, allow it for OpenWhispr in Privacy & Security → System & App Protection Override.",
         "title": "Allow automatic pasting",
         "description": "Enable OpenWhispr in System Settings → Privacy & Security → Accessibility.",
         "settingsFailed": "Couldn't open Settings. Open System Settings → Privacy & Security → Accessibility and enable OpenWhispr.",
@@ -3314,6 +3316,7 @@
         "openDictionary": "Open Dictionary",
         "autoLearnRequiresPaste": "Only active when After dictation is set to Paste at cursor.",
         "pasteNeedsAccessibility": "Accessibility permission is required for automatic pasting.",
+        "pasteNeedsAppControl": "Allow OpenWhispr in System & App Protection Override for automatic pasting.",
         "pasteNeedsWtype": "Automatic pasting on this Wayland desktop requires wtype.",
         "pasteNeedsWlCopy": "Automatic pasting on this Wayland desktop requires wl-clipboard (wl-copy).",
         "pasteNeedsWayland": "Automatic pasting on Wayland requires additional setup.",
