@@ -121,12 +121,21 @@ test("survives a session with no hyprctl on PATH", linuxOnly, (t) => {
   assert.deepEqual(scaleFlags(args), []);
 });
 
-test("an unscaled or malformed display needs no flag", linuxOnly, (t) => {
-  for (const scale of ["1.0", "bogus"]) {
-    const monitors = ["Monitor eDP-1 (ID 0):", `\tscale: ${scale}`, "\tfocused: yes", ""].join(
-      "\n"
-    );
-    const args = runLauncher(setupLauncher(t, { monitors }));
+function monitorAtScale(scale) {
+  return ["Monitor eDP-1 (ID 0):", `\tscale: ${scale}`, "\tfocused: yes", ""].join("\n");
+}
+
+test("an unscaled display passes 1, so GDK_SCALE cannot double the UI", linuxOnly, (t) => {
+  const args = runLauncher(setupLauncher(t, { monitors: monitorAtScale("1.00") }), {
+    env: { GDK_SCALE: "2" },
+  });
+
+  assert.deepEqual(scaleFlags(args), [`${SCALE_FLAG}=1.00`]);
+});
+
+test("a zero or malformed scale is not passed on", linuxOnly, (t) => {
+  for (const scale of ["0.00", "bogus"]) {
+    const args = runLauncher(setupLauncher(t, { monitors: monitorAtScale(scale) }));
     assert.deepEqual(scaleFlags(args), []);
   }
 });

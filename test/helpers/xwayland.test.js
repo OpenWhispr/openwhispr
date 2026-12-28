@@ -104,10 +104,10 @@ test("does not probe a compositor it cannot ask about XWayland scaling", () => {
   });
 });
 
-test("an unscaled display needs no flag", () => {
+test("an unscaled display passes 1, so GDK_SCALE cannot double the UI", () => {
   withHyprland("sig", () => {
     const run = fakeHyprctl({ monitors: [{ name: "DP-1", scale: 1, focused: true }] });
-    assert.equal(resolveXWaylandScale(run), null);
+    assert.deepEqual(xwaylandLaunchFlags([], run), [XWAYLAND_FLAG, `${SCALE_PREFIX}1`]);
   });
 });
 

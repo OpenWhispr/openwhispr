@@ -64,10 +64,9 @@ function resolveXWaylandScale(run = runHyprctl) {
   if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) return null;
   if (!forcesZeroXWaylandScaling(run)) return null;
 
-  const scale = focusedMonitorScale(run);
-  // A 1x display needs no flag, and Chromium treats the value as a float, so
-  // only a meaningful difference is worth forcing.
-  return scale !== null && Math.abs(scale - 1) > 0.01 ? scale : null;
+  // 1 is passed on too: without the flag Chromium takes GDK_SCALE instead, so a
+  // session that sets it to 2 would draw the UI at 2x on a 1x display.
+  return focusedMonitorScale(run);
 }
 
 // The flags a Wayland session has to add to reach a correctly scaled XWayland
