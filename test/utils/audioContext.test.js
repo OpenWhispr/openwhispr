@@ -27,9 +27,17 @@ test("createCaptureAudioContext renders to the silent sink, keeping the caller's
 
   createCaptureAudioContext({ sampleRate: 16000 });
   createCaptureAudioContext();
+  createCaptureAudioContext({ latencyHint: "interactive" });
 
-  assert.deepEqual(created[0].options, { sampleRate: 16000, sinkId: { type: "none" } });
-  assert.deepEqual(created[1].options, { sinkId: { type: "none" } });
+  // "playback" is only the default: a caller's own latency hint wins.
+  assert.deepEqual(
+    created.map((ctx) => ctx.options),
+    [
+      { sampleRate: 16000, latencyHint: "playback", sinkId: { type: "none" } },
+      { latencyHint: "playback", sinkId: { type: "none" } },
+      { latencyHint: "interactive", sinkId: { type: "none" } },
+    ]
+  );
 });
 
 test("createCaptureAudioContext detaches after creation when the constructor refuses the sink", async (t) => {
@@ -49,9 +57,11 @@ test("createCaptureAudioContext detaches after creation when the constructor ref
   const { createCaptureAudioContext } = await load();
 
   const ctx = createCaptureAudioContext({ sampleRate: 16000 });
+  const hinted = createCaptureAudioContext({ latencyHint: "interactive" });
 
-  assert.deepEqual(ctx.options, { sampleRate: 16000 });
-  assert.deepEqual(sinks, [{ type: "none" }]);
+  assert.deepEqual(ctx.options, { sampleRate: 16000, latencyHint: "playback" });
+  assert.deepEqual(hinted.options, { latencyHint: "interactive" });
+  assert.deepEqual(sinks, [{ type: "none" }, { type: "none" }]);
 });
 
 test("createCaptureAudioContext still returns a context when it cannot leave the default output", async (t) => {

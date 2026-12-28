@@ -237,7 +237,11 @@ test("getOrCreateAudioContext opens the streaming context on the silent sink", a
   await manager.getOrCreateAudioContext();
 
   assert.equal(created.length, 1);
-  assert.deepEqual(created[0].options, { sampleRate: 16000, sinkId: { type: "none" } });
+  assert.deepEqual(created[0].options, {
+    sampleRate: 16000,
+    latencyHint: "playback",
+    sinkId: { type: "none" },
+  });
 });
 
 test("tearing down a streaming session's audio suspends the idle persistent context", async (t) => {
@@ -338,11 +342,12 @@ test("a start racing an idle suspend waits for it, then resumes the same context
   const manager = createManager({ persistentAudioContext: ctx, workletModuleLoaded: true });
 
   manager._suspendIdlePersistentAudioContext();
-  // The context still reads "running" until the suspend lands. Returning it now
-  // would let that suspend land under the graph the start is about to wire.
+  // Only a safeguard: Chromium suspends inside suspend() itself today. This fake
+  // reads "running" until its suspend lands, as Chromium's experimental
+  // AudioContextAsyncStateTransitions does, and must not be handed over before that.
   const acquiring = manager.getOrCreateAudioContext();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(ctx.resumeCalls, 0, "must not resume before the pending suspend lands");
+  assert.equal(ctx.resumeCalls, 0, "must wait for the pending suspend");
   ctx.finishSuspend();
 
   assert.equal(await acquiring, ctx);

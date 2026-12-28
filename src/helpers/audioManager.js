@@ -6759,8 +6759,10 @@ class AudioManager {
     this._cancelIdlePersistentAudioContextSuspend();
     const idleSuspend = this._idleSuspend;
     if (idleSuspend && idleSuspend.context === this.persistentAudioContext) {
-      // suspend() settles asynchronously. Resuming before it lands would leave
-      // the context suspended under the graph the caller is about to wire.
+      // Only a safeguard: Chromium suspends inside suspend() itself today. Its
+      // experimental AudioContextAsyncStateTransitions leaves the state "running"
+      // until the suspend lands, and the early return below would then hand over
+      // a context about to stop.
       await idleSuspend.settled;
     }
     const existing = this.persistentAudioContext;

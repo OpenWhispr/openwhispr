@@ -15,10 +15,16 @@ let silentSinkFallbackLogged = false;
  * with an unconnected output keeps the device's stream started (Chromium skips
  * its silence release while such a node exists, even after it is disconnected),
  * which on Windows holds the audio driver's power request and blocks sleep (#2270).
+ *
+ * With no device to pace it, the silent sink renders on a normal-priority timer,
+ * and audio is lost for good when that timer runs a whole buffer late. "playback"
+ * lengthens the buffer from about 10 ms to 20 ms on Windows, and to 32 ms on macOS
+ * and Linux at 16 kHz, so a busy CPU rarely costs any speech.
  */
 export function createCaptureAudioContext(options: AudioContextOptions = {}): AudioContext {
+  const captureOptions: AudioContextOptions = { latencyHint: "playback", ...options };
   try {
-    return new AudioContext({ ...options, sinkId: SILENT_SINK } as CaptureContextOptions);
+    return new AudioContext({ ...captureOptions, sinkId: SILENT_SINK } as CaptureContextOptions);
   } catch (error) {
     if (!silentSinkFallbackLogged) {
       silentSinkFallbackLogged = true;
@@ -28,7 +34,7 @@ export function createCaptureAudioContext(options: AudioContextOptions = {}): Au
         "audio"
       );
     }
-    const ctx = new AudioContext(options) as SinkSettableContext;
+    const ctx = new AudioContext(captureOptions) as SinkSettableContext;
     try {
       ctx.setSinkId?.(SILENT_SINK)?.catch?.(() => {});
     } catch {

@@ -37,8 +37,10 @@ function installHappyDomAndWebAudio(t) {
   const audioStats = {
     createdContexts: 0,
     closedContexts: 0,
-    createdInteractiveContexts: 0,
-    closedInteractiveContexts: 0,
+    // A call's own contexts by latency hint: "interactive" plays the replies,
+    // "playback" is the microphone.
+    created: { interactive: 0, playback: 0 },
+    closed: { interactive: 0, playback: 0 },
     startedSources: 0,
     stoppedSources: 0,
     workletPorts: [],
@@ -49,7 +51,7 @@ function installHappyDomAndWebAudio(t) {
     constructor(options = {}) {
       const { sampleRate = 24000, latencyHint } = options;
       this.sampleRate = sampleRate;
-      this.interactive = latencyHint === "interactive";
+      this.latencyHint = latencyHint;
       this.state = "running";
       this.currentTime = 0;
       this.destination = {};
@@ -58,7 +60,7 @@ function installHappyDomAndWebAudio(t) {
         addModule: async () => {},
       };
       audioStats.createdContexts += 1;
-      if (this.interactive) audioStats.createdInteractiveContexts += 1;
+      if (latencyHint) audioStats.created[latencyHint] += 1;
     }
     resume() {
       this.state = "running";
@@ -72,7 +74,7 @@ function installHappyDomAndWebAudio(t) {
       if (!this.closed) {
         this.closed = true;
         audioStats.closedContexts += 1;
-        if (this.interactive) audioStats.closedInteractiveContexts += 1;
+        if (this.latencyHint) audioStats.closed[this.latencyHint] += 1;
       }
       this.state = "closed";
       return Promise.resolve();
@@ -371,8 +373,9 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
     await latestHook.end();
   });
   assert.equal(latestHook.session, "off");
-  assert.ok(audioStats.createdInteractiveContexts >= 2);
-  assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+  // Unmuting opened a second microphone.
+  assert.deepEqual(audioStats.created, { interactive: 1, playback: 2 });
+  assert.deepEqual(audioStats.closed, audioStats.created);
 
   // 2. Seamless fallback to local voiceConversation when startLiveSession fails
   liveSessionResult = { ok: false, reason: "live_connect_failed" };
@@ -386,7 +389,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   await act(async () => {
     await latestHook.end();
   });
-  assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+  assert.deepEqual(audioStats.closed, audioStats.created);
 
   // 3. Stale-start cancellation during openMic() closes created PcmPlayer AudioContext without leak
   liveSessionResult = { ok: true, sessionId: 88, connected: true, mode: "control" };
@@ -407,7 +410,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
     const res = await startPromise;
     assert.equal(res, false);
   });
-  assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+  assert.deepEqual(audioStats.closed, audioStats.created);
 
   // Cancel a pending handshake immediately. A late success cleans up by ID,
   // without starting a microphone or falling back to an ordinary call.
@@ -441,7 +444,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
   assert.equal(latestHook.session, "off");
   assert.equal(liveListeners.size, 0);
   assert.equal(stoppedSessions.at(-1), 94);
-  assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+  assert.deepEqual(audioStats.closed, audioStats.created);
 
   let lateFailure;
   happyWindow.electronAPI.desktopAgent.sendLiveAudio = () =>
@@ -478,7 +481,7 @@ test("useVoiceCall streams batched live multimodal PCM, handles barge-in, falls 
     assert.equal(ended.at(-1), "worker");
     assert.equal(latestHook.session, "off");
     assert.equal(liveListeners.size, 0);
-    assert.equal(audioStats.closedInteractiveContexts, audioStats.createdInteractiveContexts);
+    assert.deepEqual(audioStats.closed, audioStats.created);
   }
 
   for (const reason of [
