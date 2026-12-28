@@ -57,6 +57,8 @@ cd android
   -PreactNativeArchitectures=arm64-v8a --max-workers=4
 ```
 
+To test bubble recovery on a disposable Android 14 emulator that supports `adb root`, set `ANDROID_SERIAL` to its serial and run `adb root`. Enable the bubble and its permissions in the development app. Focus a blank text field in another app with the keyboard open. With the bubble idle, run `python3 scripts/android-smoke/bubble_restart.py`. It terminates the development app process and checks that the idle bubble returns to the same display. Android controls the restart delay. Force-stopping the app explicitly cancels the restart.
+
 The native insertion fixture is `scripts/android-smoke/run.py`. It installs only its own disposable test package and writes into two harmless unsent fields. Instrumentation restarts the target app; turn the OpenWhispr accessibility service off in Settings first, start the script, then enable it normally during the 60-second wait. Do not run UIAutomator dumps while that test is active: UIAutomator can suppress the service being tested. It checks cursor/selection preservation, empty hints, changed focus/text and password exclusion. Remove only `com.openwhispr.androidtest` after testing. The script never grants permissions through the shell.
 
 Private competitor analysis, audio, screenshots and logs are intentionally outside this public repository. Remaining account, provider and physical-device gaps are recorded in the acceptance matrix.

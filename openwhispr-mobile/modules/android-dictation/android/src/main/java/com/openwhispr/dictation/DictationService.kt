@@ -198,6 +198,12 @@ class DictationService : Service() {
     else startForeground(472, notification)
   }
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    // Android sends a null intent after reclaiming a sticky service's process. Recheck before
+    // attaching any windows. A new service starts idle, even if the old process was recording.
+    if (intent == null && !BubbleRestore.onSystemRestart(this)) {
+      stopSelf(startId)
+      return START_NOT_STICKY
+    }
     when (intent?.action) {
       "stop" -> { stopSelf(); return START_NOT_STICKY }
       "show" -> unhide()
@@ -210,10 +216,17 @@ class DictationService : Service() {
         wake()
       }
     }
-    InsertionService.instance?.refreshTyping()
-    updateVisibility()
+    if (intent == null && InsertionService.instance == null) {
+      // Accessibility reconnects separately. Its first focus check shows the bubble on the
+      // correct field. Allow the usual no-accessibility fallback if it never reconnects.
+      root?.visibility = View.GONE
+      handler.postDelayed(recheckKeyboard, 1_000L)
+    } else {
+      InsertionService.instance?.refreshTyping()
+      updateVisibility()
+    }
     emit?.invoke("onStatusChange", emptyMap())
-    return START_NOT_STICKY
+    return START_STICKY
   }
   /** The configuration the overlays were last laid out for. */
   private var shownConfig: Configuration? = null
