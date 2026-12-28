@@ -2496,3 +2496,107 @@ test("a macOS line copy in Antigravity reads as no selection", async () => {
   });
   assert.equal((await manager.captureSelectedText()).status, "none");
 });
+
+test("macOS fallbackToClipboard captures and revalidates when AX reports empty selection", async () => {
+  const { manager, setCopied } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Microsoft Word",
+    copied: "Highlighted paragraph",
+  });
+  const pastes = [];
+  manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+  manager.textEditMonitor.activatePid = async (pid) => pid === 42;
+  manager.textEditMonitor.stopMonitoring = () => {};
+  manager._readExecutablePath = async () =>
+    "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word";
+  manager.clipboardManager._pasteText = async (text, options) => {
+    pastes.push({ text, options });
+    return { restoreComplete: Promise.resolve() };
+  };
+
+  // Without fallbackToClipboard, AX none stays none without sending a copy.
+  let copyCalls = 0;
+  const runCopy = manager._runCopyHelper.bind(manager);
+  manager._runCopyHelper = async (...args) => {
+    copyCalls += 1;
+    return runCopy(...args);
+  };
+  assert.equal((await manager.captureSelectedText()).status, "none");
+  assert.equal(copyCalls, 0);
+
+  // With fallbackToClipboard, capture and replaceSelectedText both use synthetic copy.
+  const capture = await manager.captureSelectedText({ fallbackToClipboard: true });
+  assert.equal(capture.status, "selected");
+  assert.equal(capture.text, "Highlighted paragraph");
+  assert.equal(copyCalls, 1);
+
+  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "Polished paragraph"), {
+    success: true,
+  });
+  assert.equal(copyCalls, 2);
+  assert.equal(pastes.length, 1);
+  assert.equal(pastes[0].text, "Polished paragraph");
+
+  // Deselecting before replacement declines as selection_changed.
+  const capture2 = await manager.captureSelectedText({ fallbackToClipboard: true });
+  assert.equal(capture2.status, "selected");
+  setCopied(null);
+  assert.deepEqual(await manager.replaceSelectedText(capture2.sessionId, "Another edit"), {
+    success: false,
+    code: "selection_changed",
+  });
+  assert.equal(pastes.length, 1);
+});
+
+test("macOS fallbackToClipboard skips password fields, terminals, and Finder", async () => {
+  for (const [label, setup] of [
+    [
+      "secure field",
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({ state: "none", secure: true });
+        manager._readExecutablePath = async () =>
+          "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word";
+      },
+    ],
+    [
+      "Finder",
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+        manager._readExecutablePath = async () =>
+          "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder";
+      },
+    ],
+    [
+      "terminal",
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+        manager._readExecutablePath = async () =>
+          "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+      },
+    ],
+  ]) {
+    const { manager } = makeMacClipboardHarness({
+      copyOutput: "COPY_OK 42 App",
+      copied: "should never be copied",
+    });
+    setup(manager);
+    let copyCalls = 0;
+    manager._runCopyHelper = async () => {
+      copyCalls += 1;
+      return { success: true, stdout: "COPY_OK 42 App", stderr: "" };
+    };
+
+    const result = await manager.captureSelectedText({ fallbackToClipboard: true });
+    assert.equal(result.status, "none", label);
+    assert.equal(copyCalls, 0, `${label} must not send synthetic Cmd+C`);
+  }
+});
+
+test("macOS fallbackToClipboard preserves none when copy helper is unavailable", async () => {
+  const { manager } = makeMacClipboardHarness({ copied: null });
+  manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+  manager._readExecutablePath = async () =>
+    "/Applications/Microsoft PowerPoint.app/Contents/MacOS/Microsoft PowerPoint";
+  manager.clipboardManager.resolveFastPasteBinary = () => null;
+
+  assert.equal((await manager.captureSelectedText({ fallbackToClipboard: true })).status, "none");
+});

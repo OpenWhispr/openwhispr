@@ -1841,7 +1841,7 @@ export const useAudioRecording = (toast, options = {}) => {
         window.electronAPI.registerCancelHotkey?.("Escape");
         reportLifecycle("processing", run.attempt);
 
-        const capture = await window.electronAPI.captureSelectedText();
+        const capture = await window.electronAPI.captureSelectedText({ fallbackToClipboard: true });
         run.sessionId = capture?.sessionId ?? null;
         if (!isActive()) return;
         if (capture?.status !== "selected") {

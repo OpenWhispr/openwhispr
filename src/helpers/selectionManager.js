@@ -312,6 +312,7 @@ class SelectionManager {
       const capture = await this._readCurrentSelection(expectedTarget, {
         probeEditable,
         allowUnknown: options.assistant === true,
+        fallbackToClipboard: options.fallbackToClipboard === true,
       });
       if (capture.status === "editable") {
         // Older native helpers only confirmed that *some* field was editable.
@@ -368,6 +369,7 @@ class SelectionManager {
               windowTitle: await this._targetWindowTitle(capture.target),
             }
           : {}),
+        ...(capture.usedClipboardFallback ? { usedClipboardFallback: true } : {}),
         text: capture.text,
         target: capture.target,
         expiresAt: this.now() + SESSION_TTL_MS,
@@ -415,6 +417,7 @@ class SelectionManager {
       }
       const current = await this._readCurrentSelection(session.target, {
         activate: !session.assistant,
+        fallbackToClipboard: Boolean(session.usedClipboardFallback),
       });
       const windowTitle =
         session.assistant && current.status === "selected"
@@ -692,7 +695,7 @@ class SelectionManager {
 
   async _readMacSelection(
     expectedTarget,
-    { activate = false, probeEditable = false, allowUnknown = false } = {}
+    { activate = false, probeEditable = false, allowUnknown = false, fallbackToClipboard = false } = {}
   ) {
     const pid = expectedTarget?.pid || this.textEditMonitor?.lastTargetPid;
     if (!pid || !this.textEditMonitor?.getSelectedText) {
@@ -716,6 +719,27 @@ class SelectionManager {
       };
     }
     if (result.state === "none") {
+      // Explicit selection-only callers (Rewrites) can request a synthetic copy
+      // fallback when AX reports no selection, covering custom-rendered apps
+      // whose AX tree claims empty even while text is highlighted. Skip
+      // password fields, terminals, and Finder (where ⌘C copies file names).
+      if (
+        fallbackToClipboard &&
+        !probeEditable &&
+        !result.secure &&
+        !(await this._isClipboardFallbackExcludedPid(pid))
+      ) {
+        const fallback = await this._readMacSelectionViaClipboard(pid, expectedTarget, false, {
+          allowUnknown,
+        });
+        if (fallback.status === "selected") {
+          return { ...fallback, usedClipboardFallback: true };
+        }
+        if (fallback.status === "target_changed") {
+          return fallback;
+        }
+        return { status: "none", target: fallback.target || { kind: "mac-pid", pid } };
+      }
       const editable = probeEditable && result.editable && !(await this._isTerminalPid(pid));
       return {
         status: editable ? "editable" : "none",
@@ -986,6 +1010,13 @@ class SelectionManager {
     if (!this.clipboardManager.isTerminalSignature) return false;
     const names = await this._readTargetNames(pid);
     return names ? this.clipboardManager.isTerminalSignature(names) : false;
+  }
+
+  async _isClipboardFallbackExcludedPid(pid) {
+    const names = await this._readTargetNames(pid);
+    if (!names) return false;
+    if (names.split(/\s+/).includes("Finder")) return true;
+    return Boolean(this.clipboardManager.isTerminalSignature?.(names));
   }
 
   // "<bundle name> <executable name>" for a pid — "Visual Studio Code Code" on

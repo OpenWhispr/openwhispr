@@ -235,13 +235,18 @@ class TextEditMonitor extends EventEmitter {
               resolve({ state: "none", editable: true, ...identity });
               return;
             }
+            if (output === "SECURE_NONE:") {
+              resolve({ state: "none", secure: true });
+              return;
+            }
             if (output === "NONE:") {
               resolve({ state: "none" });
               return;
             }
-            // The focused element resolved but is the bare window — the
-            // dormant-Chromium signature. The selection state is unreadable,
-            // not empty; the caller's synthetic-copy fallback can still read it.
+            // Accessibility could not confirm whether text is selected (e.g.
+            // dormant Chromium AXWindow, custom Office canvases, or opaque
+            // document roles); the caller's synthetic-copy fallback can still
+            // read the real selection state.
             if (output === "UNKNOWN:") {
               resolve({ state: "unknown" });
               return;

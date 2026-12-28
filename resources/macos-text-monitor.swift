@@ -70,6 +70,88 @@ func fieldKey(_ element: AXUIElement, role: String? = nil) -> String? {
     return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
 }
 
+// Apps whose custom rendering engines frequently report empty or unsupported
+// AXSelectedText even while document or slide text is visibly highlighted.
+let unreliableEmptySelectionBundleIds: Set<String> = [
+    "com.microsoft.word",
+    "com.microsoft.powerpoint",
+    "com.microsoft.onenote.mac",
+]
+
+let opaqueSelectionRoles: Set<String> = [
+    "AXWindow",
+    "AXApplication",
+    "AXLayoutArea",
+    "AXUnknown",
+    "AXWebArea",
+]
+
+let textControlRoles: Set<String> = [
+    "AXTextField",
+    "AXTextArea",
+    "AXComboBox",
+]
+
+func isSecureTextElement(_ element: AXUIElement) -> Bool {
+    var subroleValue: AnyObject?
+    return AXUIElementCopyAttributeValue(
+        element,
+        kAXSubroleAttribute as CFString,
+        &subroleValue
+    ) == .success && subroleValue as? String == "AXSecureTextField"
+}
+
+enum ParameterizedSelectionRead {
+    case selected(String)
+    case nonEmptyUnreadable
+    case none
+}
+
+// Read-only fallback for text views that expose selection ranges or WebKit
+// text markers even when AXSelectedText is empty or unsupported.
+func readParameterizedSelection(_ element: AXUIElement) -> ParameterizedSelectionRead {
+    var hasNonEmptyRange = false
+    var rangeValue: AnyObject?
+    if AXUIElementCopyAttributeValue(
+        element,
+        kAXSelectedTextRangeAttribute as CFString,
+        &rangeValue
+    ) == .success, let axRange = rangeValue, CFGetTypeID(axRange) == AXValueGetTypeID() {
+        var range = CFRange(location: 0, length: 0)
+        if AXValueGetValue(axRange as! AXValue, .cfRange, &range), range.length > 0 {
+            hasNonEmptyRange = true
+            var textValue: AnyObject?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                kAXStringForRangeParameterizedAttribute as CFString,
+                axRange,
+                &textValue
+            ) == .success, let text = textValue as? String, !text.isEmpty {
+                return .selected(text)
+            }
+        }
+    }
+
+    var markerRangeValue: AnyObject?
+    if AXUIElementCopyAttributeValue(
+        element,
+        "AXSelectedTextMarkerRange" as CFString,
+        &markerRangeValue
+    ) == .success, let markerRange = markerRangeValue {
+        var textValue: AnyObject?
+        if AXUIElementCopyParameterizedAttributeValue(
+            element,
+            "AXStringForTextMarkerRange" as CFString,
+            markerRange,
+            &textValue
+        ) == .success, let text = textValue as? String, !text.isEmpty {
+            return .selected(text)
+        }
+    }
+
+    return hasNonEmptyRange ? .nonEmptyUnreadable : .none
+}
+
 func isEditableTextElement(_ element: AXUIElement) -> Bool {
     // A live selection means an editable verdict would let generated text
     // paste over the user's highlighted text (--editable-target mode probes
@@ -92,17 +174,12 @@ func isEditableTextElement(_ element: AXUIElement) -> Bool {
         return false
     }
 
-    var subroleValue: AnyObject?
-    if AXUIElementCopyAttributeValue(
-        element,
-        kAXSubroleAttribute as CFString,
-        &subroleValue
-    ) == .success, subroleValue as? String == "AXSecureTextField" {
+    if isSecureTextElement(element) {
         return false
     }
 
     guard let role = elementRole(element),
-          ["AXTextField", "AXTextArea", "AXComboBox"].contains(role)
+          textControlRoles.contains(role)
     else {
         return false
     }
@@ -398,9 +475,15 @@ if !selectionReadMode && !editableTargetMode, let line = readLine(strippingNewli
 // Secure input is a session-global flag set while a password field holds
 // keyboard focus, covering fields a dormant tree hides from AXSecureTextField.
 // Check it before the AX retry ladder so password fields fail closed at once.
-if editableTargetMode && IsSecureEventInputEnabled() {
-    writeOutput("NOT_EDITABLE")
-    exit(0)
+if IsSecureEventInputEnabled() {
+    if editableTargetMode {
+        writeOutput("NOT_EDITABLE")
+        exit(0)
+    }
+    if selectionReadMode {
+        writeOutput("SECURE_NONE:")
+        exit(0)
+    }
 }
 
 // Target the specific application by PID (passed from the Electron host
@@ -471,6 +554,11 @@ guard let resolvedElement = focusedElement else {
 // It deliberately uses the same AX client as the monitor so a packaged app's
 // trusted native helper does not need to rely on System Events automation.
 if selectionReadMode {
+    if IsSecureEventInputEnabled() || isSecureTextElement(resolvedElement) {
+        writeOutput("SECURE_NONE:")
+        exit(0)
+    }
+
     var selectionValue: AnyObject?
     let selectionResult = AXUIElementCopyAttributeValue(
         resolvedElement,
@@ -478,24 +566,56 @@ if selectionReadMode {
         &selectionValue
     )
 
-    if selectionResult == .success, let selection = selectionValue as? String {
-        let key = fieldKey(resolvedElement)
-        if let key { writeOutput("FIELD:\(key)") }
-        if selection.isEmpty {
-            let editable = key != nil && !IsSecureEventInputEnabled() && isEditableTextElement(resolvedElement)
-            writeOutput(editable ? "EDITABLE_NONE:" : "NONE:")
-        } else {
-            writeTextOutput("SELECTED", selection)
-        }
+    if selectionResult == .success, let selection = selectionValue as? String, !selection.isEmpty {
+        if let key = fieldKey(resolvedElement) { writeOutput("FIELD:\(key)") }
+        writeTextOutput("SELECTED", selection)
         exit(0)
     }
 
-    if selectionResult == .noValue || selectionResult == .attributeUnsupported {
-        // A dormant Chromium tree reports the window itself as the focused
-        // element; its unsupported AXSelectedText is not evidence of an empty
-        // selection, so surface it as UNKNOWN and let the synthetic-copy path
-        // read the real selection state.
-        writeOutput(elementRole(resolvedElement) == "AXWindow" ? "UNKNOWN:" : "NONE:")
+    let emptySelectedText =
+        selectionResult == .success && (selectionValue as? String)?.isEmpty == true
+    if emptySelectedText || selectionResult == .noValue || selectionResult == .attributeUnsupported {
+        switch readParameterizedSelection(resolvedElement) {
+        case .selected(let text):
+            if let key = fieldKey(resolvedElement) { writeOutput("FIELD:\(key)") }
+            writeTextOutput("SELECTED", text)
+            exit(0)
+        case .nonEmptyUnreadable:
+            writeOutput("UNKNOWN:")
+            exit(0)
+        case .none:
+            break
+        }
+
+        let bundleId = NSRunningApplication(processIdentifier: monitoredPid)?
+            .bundleIdentifier?
+            .lowercased()
+        if let bundleId, unreliableEmptySelectionBundleIds.contains(bundleId) {
+            writeOutput("UNKNOWN:")
+            exit(0)
+        }
+
+        if emptySelectedText {
+            let key = fieldKey(resolvedElement)
+            if let key { writeOutput("FIELD:\(key)") }
+            let editable = key != nil && !IsSecureEventInputEnabled() && isEditableTextElement(resolvedElement)
+            writeOutput(editable ? "EDITABLE_NONE:" : "NONE:")
+            exit(0)
+        }
+
+        // Dormant Chromium trees (AXWindow) and custom document canvases
+        // (e.g. AXLayoutArea, AXUnknown, AXWebArea, or a text control that
+        // doesn't implement AXSelectedText) can hold highlighted text without
+        // exposing AXSelectedText, so surface them as UNKNOWN for the
+        // synthetic-copy path. Keep standard non-text widgets and Finder
+        // returning NONE so empty prompts don't pay a copy timeout or copy
+        // selected file names.
+        let role = elementRole(resolvedElement)
+        let isUnknown = bundleId != "com.apple.finder" && (
+            (role.map { opaqueSelectionRoles.contains($0) } ?? false) ||
+            (selectionResult == .attributeUnsupported && (role.map { textControlRoles.contains($0) } ?? false))
+        )
+        writeOutput(isUnknown ? "UNKNOWN:" : "NONE:")
         exit(0)
     }
 
