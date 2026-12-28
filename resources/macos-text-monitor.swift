@@ -42,19 +42,29 @@ func elementRole(_ element: AXUIElement) -> String? {
     return roleValue as? String
 }
 
+func elementSubrole(_ element: AXUIElement) -> String? {
+    var subroleValue: AnyObject?
+    guard AXUIElementCopyAttributeValue(
+        element,
+        kAXSubroleAttribute as CFString,
+        &subroleValue
+    ) == .success else { return nil }
+    return subroleValue as? String
+}
+
 // An app and window can contain several writable fields. Prefer a stable AX
 // identifier when present so layout shifts or composer auto-growth do not
 // invalidate the field; fall back to AX geometry only when absent.
-func fieldKey(_ element: AXUIElement, role: String? = nil) -> String? {
+func fieldKey(_ element: AXUIElement, role: String? = nil, subrole: String? = nil) -> String? {
     func attribute(_ name: String) -> AnyObject? {
         var value: AnyObject?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
             ? value : nil
     }
     let resolvedRole = role ?? elementRole(element) ?? ""
-    let subrole = attribute(kAXSubroleAttribute) as? String ?? ""
+    let resolvedSubrole = subrole ?? elementSubrole(element) ?? ""
     if let identifier = attribute(kAXIdentifierAttribute) as? String, !identifier.isEmpty {
-        let fields = ["id", resolvedRole, subrole, identifier]
+        let fields = ["id", resolvedRole, resolvedSubrole, identifier]
         return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
     }
     var point = CGPoint.zero
@@ -66,7 +76,9 @@ func fieldKey(_ element: AXUIElement, role: String? = nil) -> String? {
           AXValueGetValue(position as! AXValue, .cgPoint, &point),
           AXValueGetValue(dimensions as! AXValue, .cgSize, &size)
     else { return nil }
-    let fields = ["geom", resolvedRole, subrole, NSStringFromPoint(point), NSStringFromSize(size)]
+    let fields = [
+        "geom", resolvedRole, resolvedSubrole, NSStringFromPoint(point), NSStringFromSize(size),
+    ]
     return Data(fields.joined(separator: "\u{0}").utf8).base64EncodedString()
 }
 
@@ -78,12 +90,20 @@ let unreliableEmptySelectionBundleIds: Set<String> = [
     "com.microsoft.onenote.mac",
 ]
 
-let opaqueSelectionRoles: Set<String> = [
-    "AXWindow",
-    "AXApplication",
+// Document and text canvas roles inside unreliable Office apps. Keeping UI
+// chrome/lists (AXButton, AXOutline, AXRow, AXTable, AXToolbar, menus) out
+// avoids sending synthetic Cmd+C to sidebars or slide thumbnails.
+let officeDocumentRoles: Set<String> = [
+    "AXTextArea",
+    "AXTextField",
+    "AXComboBox",
     "AXLayoutArea",
+    "AXGroup",
+    "AXScrollArea",
     "AXUnknown",
     "AXWebArea",
+    "AXWindow",
+    "AXStaticText",
 ]
 
 let textControlRoles: Set<String> = [
@@ -92,19 +112,11 @@ let textControlRoles: Set<String> = [
     "AXComboBox",
 ]
 
-func isSecureTextElement(_ element: AXUIElement) -> Bool {
-    var subroleValue: AnyObject?
-    return AXUIElementCopyAttributeValue(
-        element,
-        kAXSubroleAttribute as CFString,
-        &subroleValue
-    ) == .success && subroleValue as? String == "AXSecureTextField"
-}
-
-enum ParameterizedSelectionRead {
+enum ParameterizedSelectionRead: Equatable {
     case selected(String)
+    case confirmedEmpty
     case nonEmptyUnreadable
-    case none
+    case unsupported
 }
 
 // Read-only fallback for text views that expose selection ranges or WebKit
@@ -118,16 +130,27 @@ func readParameterizedSelection(_ element: AXUIElement) -> ParameterizedSelectio
         &rangeValue
     ) == .success, let axRange = rangeValue, CFGetTypeID(axRange) == AXValueGetTypeID() {
         var range = CFRange(location: 0, length: 0)
-        if AXValueGetValue(axRange as! AXValue, .cfRange, &range), range.length > 0 {
-            hasNonEmptyRange = true
-            var textValue: AnyObject?
-            if AXUIElementCopyParameterizedAttributeValue(
-                element,
-                kAXStringForRangeParameterizedAttribute as CFString,
-                axRange,
-                &textValue
-            ) == .success, let text = textValue as? String, !text.isEmpty {
-                return .selected(text)
+        if AXValueGetValue(axRange as! AXValue, .cfRange, &range), range.location >= 0 {
+            if range.length == 0 {
+                return .confirmedEmpty
+            }
+            if range.length > 0 {
+                hasNonEmptyRange = true
+                var bounded = CFRange(
+                    location: range.location,
+                    length: min(range.length, MAX_OUTPUT_BYTES + 1)
+                )
+                let queryRange: CFTypeRef =
+                    AXValueCreate(.cfRange, &bounded) ?? axRange
+                var textValue: AnyObject?
+                if AXUIElementCopyParameterizedAttributeValue(
+                    element,
+                    kAXStringForRangeParameterizedAttribute as CFString,
+                    queryRange,
+                    &textValue
+                ) == .success, let text = textValue as? String, !text.isEmpty {
+                    return .selected(text)
+                }
             }
         }
     }
@@ -144,25 +167,38 @@ func readParameterizedSelection(_ element: AXUIElement) -> ParameterizedSelectio
             "AXStringForTextMarkerRange" as CFString,
             markerRange,
             &textValue
-        ) == .success, let text = textValue as? String, !text.isEmpty {
-            return .selected(text)
+        ) == .success, let text = textValue as? String {
+            return text.isEmpty ? .confirmedEmpty : .selected(text)
         }
     }
 
-    return hasNonEmptyRange ? .nonEmptyUnreadable : .none
+    return hasNonEmptyRange ? .nonEmptyUnreadable : .unsupported
 }
 
-func isEditableTextElement(_ element: AXUIElement) -> Bool {
-    // A live selection means an editable verdict would let generated text
-    // paste over the user's highlighted text (--editable-target mode probes
-    // an element whose selection state the caller could not read itself).
-    var selectedTextValue: AnyObject?
-    if AXUIElementCopyAttributeValue(
-        element,
-        kAXSelectedTextAttribute as CFString,
-        &selectedTextValue
-    ) == .success, let selectedText = selectedTextValue as? String, !selectedText.isEmpty {
-        return false
+func isEditableTextElement(
+    _ element: AXUIElement,
+    role: String? = nil,
+    subrole: String? = nil,
+    checkSelection: Bool = true
+) -> Bool {
+    if checkSelection {
+        // A live selection means an editable verdict would let generated text
+        // paste over the user's highlighted text (--editable-target mode probes
+        // an element whose selection state the caller could not read itself).
+        var selectedTextValue: AnyObject?
+        if AXUIElementCopyAttributeValue(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            &selectedTextValue
+        ) == .success, let selectedText = selectedTextValue as? String, !selectedText.isEmpty {
+            return false
+        }
+        switch readParameterizedSelection(element) {
+        case .selected, .nonEmptyUnreadable:
+            return false
+        case .confirmedEmpty, .unsupported:
+            break
+        }
     }
 
     var enabledValue: AnyObject?
@@ -174,12 +210,13 @@ func isEditableTextElement(_ element: AXUIElement) -> Bool {
         return false
     }
 
-    if isSecureTextElement(element) {
+    let resolvedSubrole = subrole ?? elementSubrole(element)
+    if resolvedSubrole == "AXSecureTextField" {
         return false
     }
 
-    guard let role = elementRole(element),
-          textControlRoles.contains(role)
+    guard let resolvedRole = role ?? elementRole(element),
+          textControlRoles.contains(resolvedRole)
     else {
         return false
     }
@@ -537,11 +574,18 @@ if editableTargetMode {
         exit(0)
     }
     let role = elementRole(element)
-    if isEditableTextElement(element), let key = fieldKey(element, role: role) {
+    let subrole = elementSubrole(element)
+    if isEditableTextElement(element, role: role, subrole: subrole),
+       let key = fieldKey(element, role: role, subrole: subrole) {
         writeOutput("EDITABLE:\(key)")
     } else {
         writeOutput(role == "AXWindow" ? "UNKNOWN" : "NOT_EDITABLE")
     }
+    exit(0)
+}
+
+if selectionReadMode && IsSecureEventInputEnabled() {
+    writeOutput("SECURE_NONE:")
     exit(0)
 }
 
@@ -554,11 +598,13 @@ guard let resolvedElement = focusedElement else {
 // It deliberately uses the same AX client as the monitor so a packaged app's
 // trusted native helper does not need to rely on System Events automation.
 if selectionReadMode {
-    if IsSecureEventInputEnabled() || isSecureTextElement(resolvedElement) {
+    let subrole = elementSubrole(resolvedElement)
+    if IsSecureEventInputEnabled() || subrole == "AXSecureTextField" {
         writeOutput("SECURE_NONE:")
         exit(0)
     }
 
+    let role = elementRole(resolvedElement)
     var selectionValue: AnyObject?
     let selectionResult = AXUIElementCopyAttributeValue(
         resolvedElement,
@@ -567,7 +613,9 @@ if selectionReadMode {
     )
 
     if selectionResult == .success, let selection = selectionValue as? String, !selection.isEmpty {
-        if let key = fieldKey(resolvedElement) { writeOutput("FIELD:\(key)") }
+        if let key = fieldKey(resolvedElement, role: role, subrole: subrole) {
+            writeOutput("FIELD:\(key)")
+        }
         writeTextOutput("SELECTED", selection)
         exit(0)
     }
@@ -575,45 +623,60 @@ if selectionReadMode {
     let emptySelectedText =
         selectionResult == .success && (selectionValue as? String)?.isEmpty == true
     if emptySelectedText || selectionResult == .noValue || selectionResult == .attributeUnsupported {
-        switch readParameterizedSelection(resolvedElement) {
+        let parameterized = readParameterizedSelection(resolvedElement)
+        switch parameterized {
         case .selected(let text):
-            if let key = fieldKey(resolvedElement) { writeOutput("FIELD:\(key)") }
+            if let key = fieldKey(resolvedElement, role: role, subrole: subrole) {
+                writeOutput("FIELD:\(key)")
+            }
             writeTextOutput("SELECTED", text)
             exit(0)
         case .nonEmptyUnreadable:
             writeOutput("UNKNOWN:")
             exit(0)
-        case .none:
+        case .confirmedEmpty, .unsupported:
             break
         }
 
         let bundleId = NSRunningApplication(processIdentifier: monitoredPid)?
             .bundleIdentifier?
             .lowercased()
-        if let bundleId, unreliableEmptySelectionBundleIds.contains(bundleId) {
+        let inOfficeDocument =
+            (bundleId.map { unreliableEmptySelectionBundleIds.contains($0) } ?? false) &&
+            (role.map { officeDocumentRoles.contains($0) } ?? false)
+        if inOfficeDocument {
             writeOutput("UNKNOWN:")
             exit(0)
         }
 
         if emptySelectedText {
-            let key = fieldKey(resolvedElement)
-            if let key { writeOutput("FIELD:\(key)") }
-            let editable = key != nil && !IsSecureEventInputEnabled() && isEditableTextElement(resolvedElement)
-            writeOutput(editable ? "EDITABLE_NONE:" : "NONE:")
+            if IsSecureEventInputEnabled() {
+                writeOutput("SECURE_NONE:")
+                exit(0)
+            }
+            if isEditableTextElement(
+                resolvedElement,
+                role: role,
+                subrole: subrole,
+                checkSelection: false
+            ), let key = fieldKey(resolvedElement, role: role, subrole: subrole) {
+                writeOutput("FIELD:\(key)")
+                writeOutput("EDITABLE_NONE:")
+            } else {
+                writeOutput("NONE:")
+            }
             exit(0)
         }
 
-        // Dormant Chromium trees (AXWindow) and custom document canvases
-        // (e.g. AXLayoutArea, AXUnknown, AXWebArea, or a text control that
-        // doesn't implement AXSelectedText) can hold highlighted text without
-        // exposing AXSelectedText, so surface them as UNKNOWN for the
-        // synthetic-copy path. Keep standard non-text widgets and Finder
-        // returning NONE so empty prompts don't pay a copy timeout or copy
-        // selected file names.
-        let role = elementRole(resolvedElement)
+        // Dormant Chromium trees report the bare window as the focused element,
+        // and some custom text controls leave AXSelectedText unimplemented
+        // without confirming an empty range. Surface only those as UNKNOWN so
+        // Safari/WebKit, Finder, and native non-text widgets stay on fast NONE.
         let isUnknown = bundleId != "com.apple.finder" && (
-            (role.map { opaqueSelectionRoles.contains($0) } ?? false) ||
-            (selectionResult == .attributeUnsupported && (role.map { textControlRoles.contains($0) } ?? false))
+            role == "AXWindow" ||
+            (selectionResult == .attributeUnsupported &&
+             parameterized == .unsupported &&
+             (role.map { textControlRoles.contains($0) } ?? false))
         )
         writeOutput(isUnknown ? "UNKNOWN:" : "NONE:")
         exit(0)

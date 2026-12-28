@@ -59,6 +59,9 @@ const MACOS_AX_SELECTED_TEXT_SCRIPT = (pid) =>
   `\t\tset targetProc to first application process whose unix id is ${pid}\n` +
   `\t\tset focAttr to value of attribute "AXFocusedUIElement" of targetProc\n` +
   `\t\tif focAttr is missing value then return "UNAVAILABLE:"\n` +
+  `\t\ttry\n` +
+  `\t\t\tif (value of attribute "AXSubrole" of focAttr) is "AXSecureTextField" then return "SECURE_NONE:"\n` +
+  `\t\tend try\n` +
   `\t\tset selectedValue to value of attribute "AXSelectedText" of focAttr\n` +
   `\t\tif selectedValue is missing value or selectedValue is "" then return "NONE:"\n` +
   `\t\treturn "SELECTED:" & selectedValue\n` +
@@ -309,7 +312,9 @@ class TextEditMonitor extends EventEmitter {
         }
 
         const output = stdout.replace(/\n$/, "");
-        if (output === "NONE:") {
+        if (output === "SECURE_NONE:") {
+          resolve({ state: "none", secure: true });
+        } else if (output === "NONE:") {
           resolve({ state: "none" });
         } else if (output.startsWith("SELECTED:")) {
           resolve({ state: "selected", text: output.slice("SELECTED:".length) });

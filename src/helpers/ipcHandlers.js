@@ -6336,7 +6336,7 @@ class IPCHandlers {
       return this.selectionManager.captureSelectedText({
         assistant: isFromWindow(event, this.windowManager.agentWindow?.window),
         probeEditable: options.probeEditable === true,
-        fallbackToClipboard: options.fallbackToClipboard === true,
+        ...(options.fallbackToClipboard === true ? { fallbackToClipboard: true } : {}),
       });
     });
 

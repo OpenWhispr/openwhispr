@@ -289,6 +289,26 @@ final class TranscriptPromise: NSObject, NSPasteboardItemDataProvider {
 }
 // End of TranscriptPromise.
 
+// Never post synthetic ⌘C into a password field, and briefly wait out extra
+// hotkey modifiers (Shift/Option/Control) so multi-modifier Rewrite shortcuts
+// do not turn ⌘C into ⌘⇧C (Copy Formatting in Word/PowerPoint) or ⌘⌥C.
+if copyMode {
+    if IsSecureEventInputEnabled() {
+        print("COPY_SECURE")
+        exit(0)
+    }
+    let conflictingModifiers: CGEventFlags = [.maskShift, .maskAlternate, .maskControl]
+    let modifierDeadline = ProcessInfo.processInfo.systemUptime + 0.45
+    while !CGEventSource.flagsState(.combinedSessionState).intersection(conflictingModifiers).isEmpty,
+          ProcessInfo.processInfo.systemUptime < modifierDeadline {
+        usleep(15000)
+    }
+    if IsSecureEventInputEnabled() {
+        print("COPY_SECURE")
+        exit(0)
+    }
+}
+
 // Resolved before the keystroke is posted: this is the app that will receive it.
 let target = copyMode ? NSWorkspace.shared.frontmostApplication : nil
 if copyMode && target == nil {
