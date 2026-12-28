@@ -59,6 +59,9 @@ const MACOS_AX_SELECTED_TEXT_SCRIPT = (pid) =>
   `\t\tset targetProc to first application process whose unix id is ${pid}\n` +
   `\t\tset focAttr to value of attribute "AXFocusedUIElement" of targetProc\n` +
   `\t\tif focAttr is missing value then return "UNAVAILABLE:"\n` +
+  `\t\ttry\n` +
+  `\t\t\tif (value of attribute "AXSubrole" of focAttr) is "AXSecureTextField" then return "SECURE_NONE:"\n` +
+  `\t\tend try\n` +
   `\t\tset selectedValue to value of attribute "AXSelectedText" of focAttr\n` +
   `\t\tif selectedValue is missing value or selectedValue is "" then return "NONE:"\n` +
   `\t\treturn "SELECTED:" & selectedValue\n` +
@@ -235,13 +238,18 @@ class TextEditMonitor extends EventEmitter {
               resolve({ state: "none", editable: true, ...identity });
               return;
             }
+            if (output === "SECURE_NONE:") {
+              resolve({ state: "none", secure: true });
+              return;
+            }
             if (output === "NONE:") {
               resolve({ state: "none" });
               return;
             }
-            // The focused element resolved but is the bare window — the
-            // dormant-Chromium signature. The selection state is unreadable,
-            // not empty; the caller's synthetic-copy fallback can still read it.
+            // Accessibility could not confirm whether text is selected (e.g.
+            // dormant Chromium AXWindow, custom Office canvases, or opaque
+            // document roles); the caller's synthetic-copy fallback can still
+            // read the real selection state.
             if (output === "UNKNOWN:") {
               resolve({ state: "unknown" });
               return;
@@ -304,7 +312,9 @@ class TextEditMonitor extends EventEmitter {
         }
 
         const output = stdout.replace(/\n$/, "");
-        if (output === "NONE:") {
+        if (output === "SECURE_NONE:") {
+          resolve({ state: "none", secure: true });
+        } else if (output === "NONE:") {
           resolve({ state: "none" });
         } else if (output.startsWith("SELECTED:")) {
           resolve({ state: "selected", text: output.slice("SELECTED:".length) });

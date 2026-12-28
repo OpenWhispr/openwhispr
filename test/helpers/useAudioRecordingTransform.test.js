@@ -305,6 +305,10 @@ test("a token rotation leaves a transform running; another account stops it and 
 test("a press with nothing selected says so and frees the hotkeys", async (t) => {
   const h = await mount(t, { api: { captureSelectedText: { status: "none" } } });
   await h.press();
+  assert.deepEqual(
+    h.calls.filter(([name]) => name === "captureSelectedText"),
+    [["captureSelectedText", { fallbackToClipboard: true }]]
+  );
   assert.equal(h.runs.length, 0);
   assert.equal(h.toasts[0].title, "Polish didn't run");
   assert.equal(h.toasts[0].description, copy.selectTextFirst);

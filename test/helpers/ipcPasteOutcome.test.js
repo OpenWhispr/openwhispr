@@ -456,6 +456,29 @@ test("only an explicit Insert gives up panel focus, then validates the original 
   ]);
 });
 
+test("capture-selected-text forwards boolean fallbackToClipboard only when true", async () => {
+  const received = [];
+  const sender = { mainFrame: {} };
+  const event = { sender, senderFrame: sender.mainFrame };
+  target.windowManager = { agentWindow: null };
+  target.selectionManager = {
+    captureSelectedText: async (options) => {
+      received.push(options);
+      return { status: "none" };
+    },
+  };
+
+  await handlers.get("capture-selected-text")(event, { fallbackToClipboard: true });
+  await handlers.get("capture-selected-text")(event, { fallbackToClipboard: "yes" });
+  await handlers.get("capture-selected-text")(event, {});
+
+  assert.deepEqual(received, [
+    { assistant: false, probeEditable: false, fallbackToClipboard: true },
+    { assistant: false, probeEditable: false },
+    { assistant: false, probeEditable: false },
+  ]);
+});
+
 test("manual Insert waits for async panel blur before selectionManager checks webContents.isFocused()", async () => {
   const { EventEmitter } = require("events");
   const panel = new EventEmitter();
@@ -614,7 +637,10 @@ test("manual Insert polls webContents.isFocused() until focus drops on darwin an
 
       assert.equal(focusedAtPaste, false, `${platform} must wait for webContents focus to settle`);
       assert.deepEqual(result, { success: true }, platform);
-      assert.ok(elapsed < 220, `${platform} must exit polling promptly once unfocused (${elapsed}ms)`);
+      assert.ok(
+        elapsed < 220,
+        `${platform} must exit polling promptly once unfocused (${elapsed}ms)`
+      );
     }
   } finally {
     Object.defineProperty(process, "platform", original);

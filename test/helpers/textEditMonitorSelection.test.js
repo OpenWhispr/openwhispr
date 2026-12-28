@@ -316,6 +316,13 @@ test("getSelectedText surfaces the native UNKNOWN verdict", darwinOnly, async ()
   assert.deepEqual(await m.getSelectedText(42), { state: "unknown" });
 });
 
+test("getSelectedText marks native SECURE_NONE as secure", darwinOnly, async () => {
+  const m = new TextEditMonitor();
+  m.resolveBinary = () => ({ command: "/bin/sh", args: ["-c", 'echo "SECURE_NONE:"'] });
+
+  assert.deepEqual(await m.getSelectedText(42), { state: "none", secure: true });
+});
+
 test("a non--25212 native failure is not cached", darwinOnly, async () => {
   const m = new TextEditMonitor();
   m.resolveBinary = () => ({

@@ -22,7 +22,8 @@ const ATSPI_COOLDOWN_MS = 2000;
 // Windows/Linux and against the localized app name on macOS, so the JetBrains
 // IDEs need both spellings.
 const LINE_COPY_EDITOR_SIGNATURES = [
-  "code", // VS Code and forks (VSCodium, code-oss)
+  "code", // VS Code and code-oss
+  "vscodium",
   "cursor",
   "windsurf",
   "antigravity",
@@ -42,6 +43,9 @@ const LINE_COPY_EDITOR_SIGNATURES = [
   "rubymine",
   "datagrip",
   "dataspell",
+  "rustrover",
+  "fleet",
+  "aqua",
   "studio64", // Android Studio
   "devenv", // Visual Studio
 ];
@@ -66,11 +70,17 @@ function runFile(command, args, options = {}) {
 function runSpawn(command, args, options = {}) {
   return new Promise((resolve) => {
     const { timeout = COPY_TIMEOUT_MS, ...spawnOptions } = options;
-    const child = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      ...spawnOptions,
-    });
+    let child;
+    try {
+      child = spawn(command, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        ...spawnOptions,
+      });
+    } catch (error) {
+      resolve({ success: false, timedOut: false, stdout: "", stderr: error?.message || "" });
+      return;
+    }
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -312,6 +322,7 @@ class SelectionManager {
       const capture = await this._readCurrentSelection(expectedTarget, {
         probeEditable,
         allowUnknown: options.assistant === true,
+        fallbackToClipboard: options.fallbackToClipboard === true,
       });
       if (capture.status === "editable") {
         // Older native helpers only confirmed that *some* field was editable.
@@ -368,6 +379,7 @@ class SelectionManager {
               windowTitle: await this._targetWindowTitle(capture.target),
             }
           : {}),
+        ...(capture.usedClipboardFallback ? { usedClipboardFallback: true } : {}),
         text: capture.text,
         target: capture.target,
         expiresAt: this.now() + SESSION_TTL_MS,
@@ -415,6 +427,8 @@ class SelectionManager {
       }
       const current = await this._readCurrentSelection(session.target, {
         activate: !session.assistant,
+        fallbackToClipboard: Boolean(session.usedClipboardFallback),
+        revalidating: true,
       });
       const windowTitle =
         session.assistant && current.status === "selected"
@@ -692,7 +706,13 @@ class SelectionManager {
 
   async _readMacSelection(
     expectedTarget,
-    { activate = false, probeEditable = false, allowUnknown = false } = {}
+    {
+      activate = false,
+      probeEditable = false,
+      allowUnknown = false,
+      fallbackToClipboard = false,
+      revalidating = false,
+    } = {}
   ) {
     const pid = expectedTarget?.pid || this.textEditMonitor?.lastTargetPid;
     if (!pid || !this.textEditMonitor?.getSelectedText) {
@@ -716,6 +736,35 @@ class SelectionManager {
       };
     }
     if (result.state === "none") {
+      // Explicit selection-only callers (Rewrites) can fall back to a synthetic
+      // copy when AX reports a non-editable NONE (covering custom-rendered apps
+      // whose AX tree does not expose selections). Skip confirmed native
+      // EDITABLE_NONE on initial capture to avoid a 1.2s wait/beep in native
+      // apps, and always skip password fields, terminals, and Finder.
+      if (
+        fallbackToClipboard &&
+        !probeEditable &&
+        !result.secure &&
+        (!result.editable || revalidating)
+      ) {
+        const target = await this._inspectClipboardFallbackPid(pid);
+        if (!target.excluded) {
+          const fallback = await this._readMacSelectionViaClipboard(pid, expectedTarget, false, {
+            allowUnknown,
+            targetNames: target.names,
+          });
+          if (fallback.status === "selected") {
+            return { ...fallback, usedClipboardFallback: true };
+          }
+          if (
+            fallback.status === "target_changed" ||
+            (revalidating && fallback.status === "unavailable")
+          ) {
+            return fallback;
+          }
+          return { status: "none", target: fallback.target || { kind: "mac-pid", pid } };
+        }
+      }
       const editable = probeEditable && result.editable && !(await this._isTerminalPid(pid));
       return {
         status: editable ? "editable" : "none",
@@ -723,52 +772,72 @@ class SelectionManager {
         target: { kind: "mac-pid", pid },
       };
     }
+    const targetNames = await this._readTargetNames(pid);
+    if (targetNames && this.clipboardManager.isTerminalSignature?.(targetNames)) {
+      return { status: "none", target: { kind: "mac-pid", pid } };
+    }
     // Chromium browsers (and any app whose accessibility tree stays dormant)
     // never resolve a focused element — or resolve only the bare window (the
     // native read's "unknown" state) — so the read above cannot tell a
     // selection from an empty field. A synthetic copy still can — the same
     // route Windows and Linux take by default.
-    return this._readMacSelectionViaClipboard(pid, expectedTarget, probeEditable, { allowUnknown });
+    const fallback = await this._readMacSelectionViaClipboard(pid, expectedTarget, probeEditable, {
+      allowUnknown,
+      targetNames,
+    });
+    if (fallbackToClipboard && fallback.status === "selected") {
+      return { ...fallback, usedClipboardFallback: true };
+    }
+    return fallback;
   }
 
   async _readMacSelectionViaClipboard(
     pid,
     expectedTarget,
     probeEditable,
-    { allowUnknown = false } = {}
+    { allowUnknown = false, targetNames = null } = {}
   ) {
     const binary = this.clipboardManager.resolveFastPasteBinary?.();
     if (!binary) return { status: "unavailable", code: "accessibility_unavailable" };
 
-    const capture = await this._captureViaClipboard(
-      async () => {
-        const result = await this._runCopyHelper(binary, ["--copy"]);
-        const match = result.stdout.match(/COPY_OK\s+(\d+)\s*(.*)/);
-        if (!result.success || !match) return { success: false };
-        return {
-          success: true,
-          target: { kind: "mac-pid", pid: Number(match[1]), appName: match[2].trim() || null },
-        };
-      },
-      expectedTarget || { kind: "mac-pid", pid }
-    );
+    const resolvedNames = targetNames ?? (await this._readTargetNames(pid));
+    const baseTarget = expectedTarget || { kind: "mac-pid", pid };
+    const enrichedExpectedTarget =
+      resolvedNames && !baseTarget.exeName ? { ...baseTarget, exeName: resolvedNames } : baseTarget;
 
+    let blockedSecure = false;
+    const capture = await this._captureViaClipboard(async () => {
+      const result = await this._runCopyHelper(binary, ["--copy"]);
+      if (result.success && result.stdout.trim() === "COPY_SECURE") {
+        blockedSecure = true;
+        return { success: false };
+      }
+      const match = result.stdout.match(/COPY_OK\s+(\d+)\s*(.*)/);
+      if (!result.success || !match) return { success: false };
+      return {
+        success: true,
+        target: { kind: "mac-pid", pid: Number(match[1]), appName: match[2].trim() || null },
+      };
+    }, enrichedExpectedTarget);
+
+    if (blockedSecure) {
+      return { status: "none", target: baseTarget };
+    }
     // A copy that never landed leaves the selection as unknown as the
     // accessibility read did, so it gets the same non-fatal treatment.
     if (capture.status === "unavailable" && capture.code === "copy_failed") {
       return { status: "unavailable", code: "accessibility_unavailable" };
     }
     // Replacement text typed into a shell executes on its embedded newlines, so
-    // terminal selections are declined exactly as on Linux. GPU-rendered
-    // terminals (Ghostty, Alacritty, kitty) have no accessibility tree, so this
-    // path is the only way they reach selection editing at all.
+    // terminal selections are declined exactly as on Linux. Also never treat a
+    // Finder file-name copy as highlighted text.
     if (
       capture.status === "selected" &&
-      this.clipboardManager.isTerminalSignature?.(capture.target?.appName)
+      (capture.target?.appName === "Finder" || (await this._isTerminalTarget(capture.target)))
     ) {
       return { status: "none", target: capture.target };
     }
-    return this._markEditableCaret(capture, capture.target || expectedTarget, probeEditable, {
+    return this._markEditableCaret(capture, capture.target || baseTarget, probeEditable, {
       allowUnknown,
     });
   }
@@ -986,6 +1055,19 @@ class SelectionManager {
     if (!this.clipboardManager.isTerminalSignature) return false;
     const names = await this._readTargetNames(pid);
     return names ? this.clipboardManager.isTerminalSignature(names) : false;
+  }
+
+  async _inspectClipboardFallbackPid(pid) {
+    const executablePath = await this._readExecutablePath(pid);
+    // Fail closed when the target process cannot be identified so a transient
+    // lookup failure cannot send synthetic ⌘C into Finder or a terminal.
+    if (!executablePath) return { excluded: true, names: "" };
+    const bundleName = executablePath.match(/\/([^/]+)\.app\//)?.[1] ?? "";
+    const executableName = executablePath.split("/").pop() ?? "";
+    const names = `${bundleName} ${executableName}`.trim();
+    const isFinder = bundleName === "Finder" && executableName === "Finder";
+    const isTerminal = Boolean(names && this.clipboardManager.isTerminalSignature?.(names));
+    return { excluded: isFinder || isTerminal, names };
   }
 
   // "<bundle name> <executable name>" for a pid — "Visual Studio Code Code" on

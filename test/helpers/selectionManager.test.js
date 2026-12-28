@@ -2496,3 +2496,222 @@ test("a macOS line copy in Antigravity reads as no selection", async () => {
   });
   assert.equal((await manager.captureSelectedText()).status, "none");
 });
+
+test("macOS fallbackToClipboard captures and revalidates when AX reports empty selection", async () => {
+  const { manager, setCopied } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Microsoft Word",
+    copied: "Highlighted paragraph",
+  });
+  const pastes = [];
+  manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+  manager.textEditMonitor.activatePid = async (pid) => pid === 42;
+  manager.textEditMonitor.stopMonitoring = () => {};
+  manager._readExecutablePath = async () =>
+    "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word";
+  manager.clipboardManager._pasteText = async (text, options) => {
+    pastes.push({ text, options });
+    return { restoreComplete: Promise.resolve() };
+  };
+
+  // Without fallbackToClipboard, AX none stays none without sending a copy.
+  let copyCalls = 0;
+  const runCopy = manager._runCopyHelper.bind(manager);
+  manager._runCopyHelper = async (...args) => {
+    copyCalls += 1;
+    return runCopy(...args);
+  };
+  assert.equal((await manager.captureSelectedText()).status, "none");
+  assert.equal(copyCalls, 0);
+
+  // With fallbackToClipboard, capture and replaceSelectedText both use synthetic copy.
+  const capture = await manager.captureSelectedText({ fallbackToClipboard: true });
+  assert.equal(capture.status, "selected");
+  assert.equal(capture.text, "Highlighted paragraph");
+  assert.equal("usedClipboardFallback" in capture, false);
+  assert.equal(copyCalls, 1);
+
+  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "Polished paragraph"), {
+    success: true,
+  });
+  assert.equal(copyCalls, 2);
+  assert.equal(pastes.length, 1);
+  assert.equal(pastes[0].text, "Polished paragraph");
+
+  // Deselecting before replacement declines as selection_changed.
+  const capture2 = await manager.captureSelectedText({ fallbackToClipboard: true });
+  assert.equal(capture2.status, "selected");
+  setCopied(null);
+  assert.deepEqual(await manager.replaceSelectedText(capture2.sessionId, "Another edit"), {
+    success: false,
+    code: "selection_changed",
+  });
+  assert.equal(pastes.length, 1);
+});
+
+test("macOS fallbackToClipboard skips confirmed EDITABLE_NONE, probeEditable, secure fields, Finder, terminals, and unknown PIDs", async () => {
+  for (const [label, options, setup, expectedStatus] of [
+    [
+      "confirmed native editable field",
+      { fallbackToClipboard: true },
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({
+          state: "none",
+          editable: true,
+          fieldKey: "notes-field",
+        });
+        manager._readExecutablePath = async () =>
+          "/System/Applications/Notes.app/Contents/MacOS/Notes";
+      },
+      "none",
+    ],
+    [
+      "probeEditable caret capture",
+      { fallbackToClipboard: true, probeEditable: true },
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({
+          state: "none",
+          editable: true,
+          fieldKey: "notes-field",
+        });
+        manager._readExecutablePath = async () =>
+          "/System/Applications/Notes.app/Contents/MacOS/Notes";
+      },
+      "editable",
+    ],
+    [
+      "secure field",
+      { fallbackToClipboard: true },
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({ state: "none", secure: true });
+        manager._readExecutablePath = async () =>
+          "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word";
+      },
+      "none",
+    ],
+    [
+      "Finder",
+      { fallbackToClipboard: true },
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+        manager._readExecutablePath = async () =>
+          "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder";
+      },
+      "none",
+    ],
+    [
+      "terminal",
+      { fallbackToClipboard: true },
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+        manager._readExecutablePath = async () =>
+          "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+      },
+      "none",
+    ],
+    [
+      "unidentified process (fail closed)",
+      { fallbackToClipboard: true },
+      (manager) => {
+        manager.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+        manager._readExecutablePath = async () => "";
+      },
+      "none",
+    ],
+  ]) {
+    const { manager } = makeMacClipboardHarness({
+      copyOutput: "COPY_OK 42 App",
+      copied: "should never be copied",
+    });
+    setup(manager);
+    let copyCalls = 0;
+    manager._runCopyHelper = async () => {
+      copyCalls += 1;
+      return { success: true, stdout: "COPY_OK 42 App", stderr: "" };
+    };
+
+    const result = await manager.captureSelectedText(options);
+    assert.equal(result.status, expectedStatus, label);
+    assert.equal(copyCalls, 0, `${label} must not send synthetic Cmd+C`);
+  }
+});
+
+test("macOS fallbackToClipboard preserves none on unavailable copy helper, propagates target_changed, and blocks line-copy editors", async () => {
+  const { manager: noBin } = makeMacClipboardHarness({ copied: null });
+  noBin.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+  noBin._readExecutablePath = async () =>
+    "/Applications/Microsoft PowerPoint.app/Contents/MacOS/Microsoft PowerPoint";
+  noBin.clipboardManager.resolveFastPasteBinary = () => null;
+  assert.equal((await noBin.captureSelectedText({ fallbackToClipboard: true })).status, "none");
+
+  const { manager: switched } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 99 Other App",
+    copied: "wrong app text",
+  });
+  switched.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+  switched._readExecutablePath = async () =>
+    "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word";
+  assert.equal(
+    (await switched.captureSelectedText({ fallbackToClipboard: true })).status,
+    "target_changed"
+  );
+
+  // VSCodium bare-caret line copy is rejected even when COPY_OK reports generic "Electron".
+  const { manager: vscodium } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Electron",
+    copied: "const x = 1;\n",
+  });
+  vscodium.textEditMonitor.getSelectedText = async () => ({ state: "none" });
+  vscodium._readExecutablePath = async () => "/Applications/VSCodium.app/Contents/MacOS/Electron";
+  assert.equal((await vscodium.captureSelectedText({ fallbackToClipboard: true })).status, "none");
+});
+
+test("macOS UNKNOWN capture with fallbackToClipboard revalidates symmetrically if AX later reports NONE", async () => {
+  const reads = [{ state: "unknown" }, { state: "none", editable: true }, { state: "none" }];
+  const { manager } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Microsoft Word",
+    copied: "Draft sentence",
+  });
+  const pastes = [];
+  manager.textEditMonitor.getSelectedText = async () => reads.shift() ?? { state: "none" };
+  manager.textEditMonitor.activatePid = async (pid) => pid === 42;
+  manager.textEditMonitor.stopMonitoring = () => {};
+  manager._readExecutablePath = async () =>
+    "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word";
+  manager.clipboardManager._pasteText = async (text) => {
+    pastes.push(text);
+    return { restoreComplete: Promise.resolve() };
+  };
+
+  const capture = await manager.captureSelectedText({ fallbackToClipboard: true });
+  assert.equal(capture.status, "selected");
+  assert.deepEqual(await manager.replaceSelectedText(capture.sessionId, "Improved sentence"), {
+    success: true,
+  });
+  assert.deepEqual(pastes, ["Improved sentence"]);
+
+  // A copy failure during revalidation reports selection_unavailable rather than selection_changed.
+  reads.push({ state: "unknown" }, { state: "none" });
+  const capture2 = await manager.captureSelectedText({ fallbackToClipboard: true });
+  assert.equal(capture2.status, "selected");
+  manager.clipboardManager.resolveFastPasteBinary = () => null;
+  assert.deepEqual(await manager.replaceSelectedText(capture2.sessionId, "Second edit"), {
+    success: false,
+    code: "selection_unavailable",
+  });
+});
+
+test("macOS COPY_SECURE and Finder on UNAVAILABLE path fail closed to none", async () => {
+  const { manager: secureMgr } = makeMacClipboardHarness({
+    copyOutput: "COPY_SECURE\n",
+    copied: "secret",
+  });
+  secureMgr.textEditMonitor.getSelectedText = async () => ({ state: "unavailable" });
+  assert.equal((await secureMgr.captureSelectedText({ fallbackToClipboard: true })).status, "none");
+
+  const { manager: finderMgr } = makeMacClipboardHarness({
+    copyOutput: "COPY_OK 42 Finder",
+    copied: "quarterly-report.pdf",
+  });
+  finderMgr.textEditMonitor.getSelectedText = async () => ({ state: "unavailable" });
+  assert.equal((await finderMgr.captureSelectedText()).status, "none");
+});

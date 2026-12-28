@@ -2259,6 +2259,8 @@ declare global {
       >;
       captureSelectedText?: (options?: {
         probeEditable?: boolean;
+        /** Fall back to a synthetic copy on macOS when AX reports an empty selection. */
+        fallbackToClipboard?: boolean;
         /** Read the app in front now rather than the one the hotkey was pressed over. */
         refreshTarget?: boolean;
         /** Skip reading selection/caret when only refreshing the frontmost app target. */
