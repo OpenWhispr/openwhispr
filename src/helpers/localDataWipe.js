@@ -56,6 +56,7 @@ const USER_DATA_ENTRIES = [
   ".whisper-gpu-retry-version",
   ".linux-system-audio-restore-token.json",
   ".gnome-cancel-shortcut-approval",
+  "mac-app-control-targets.json",
 ];
 
 // Preserved across wipes: audit trail, wipe token/notice state, and Globe key
