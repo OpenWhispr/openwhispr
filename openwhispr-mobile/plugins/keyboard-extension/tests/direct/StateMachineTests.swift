@@ -263,6 +263,7 @@ final class Harness {
   var configJSON: String? = DirectDictationTests.validConfig
   var assistantContextJSON: String?
   var cookie: String? = "session=1"
+  var openAIKey: String?
   /// The account the shared session belongs to.
   var cookieUser = "u1"
   var documentID: UUID? = UUID()
@@ -289,6 +290,7 @@ final class Harness {
   var holdOtherAudioHook: (() -> Void)?
   var onStateChangeHook: ((DirectDictationState) -> Void)?
   var tone = "default"
+  var styleRule: DirectStyleRule?
   /// Runs after each `readTranslation`, to change the target between two reads.
   var afterTranslationRead: (() -> Void)?
   /// The App Group the capture-lease heartbeat is read from; nil reads as no meeting.
@@ -316,7 +318,9 @@ final class Harness {
       readConfigJSON: { [unowned self] in self.configJSON },
       readAssistantContextJSON: { [unowned self] in self.assistantContextJSON },
       readCookie: { [unowned self] userId in userId == self.cookieUser ? self.cookie : nil },
+      readOpenAIKey: { [unowned self] userId in userId == self.cookieUser ? self.openAIKey : nil },
       readTone: { [unowned self] in self.tone },
+      readStyleRule: { [unowned self] in self.styleRule },
       readTranslation: { [unowned self] in
         self.translationReads += 1
         defer { self.afterTranslationRead?() }
@@ -423,6 +427,8 @@ extension DirectDictationTests {
 
   static func testStateMachine() {
     machineHappyPath()
+    machineOpenAI()
+    testOpenAIMachine()
     machinePrepareCaptureAndInstantStart()
     machineStartTimeout()
     machineBluetoothStartWaitsLonger()
@@ -1300,6 +1306,25 @@ extension DirectDictationTests {
     expect(h.dictation.isEligible, false, "another account's session: not eligible")
     h.dictation.start()
     expect(h.capture.startCount, 0, "another account's session: nothing starts")
+  }
+
+  static func machineOpenAI() {
+    let h = Harness()
+    defer { h.cleanup() }
+    h.configJSON = openAIConfig
+    h.cookie = nil
+    expect(h.dictation.isEligible, false, "BYOK missing key keeps handoff")
+    h.openAIKey = "fixture-key"
+    expect(h.dictation.isEligible, true, "BYOK no session required")
+    h.record()
+    h.dictation.confirm()
+    expect(h.transport.uploads.count, 1, "BYOK direct upload")
+    h.transport.uploads.first?.complete(200, #"{"text":"hello"}"#)
+    expect(h.transport.sends.count, 1, "BYOK direct cleanup")
+    h.transport.sends.first?.complete(200, #"{"choices":[{"message":{"content":"Hello."}}]}"#)
+    expect(h.texts, ["Hello."], "BYOK result inserted")
+    expect(h.store.record(jobId: "job-1")?.engine, "openai", "BYOK record engine")
+    expect(h.store.record(jobId: "job-1")?.openAIModel, "gpt-4o-transcribe", "BYOK retry model")
   }
 
   static func machineHappyPath() {

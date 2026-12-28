@@ -93,6 +93,39 @@ test("sign-out ends a live meeting before the account scope is cleared", async (
   ]);
 });
 
+test("sign-out asks for confirmation when unsaved note edits fail to save", async () => {
+  const calls = [];
+  let confirmOptions = null;
+  const context = {
+    ...createContext(calls),
+    saveNoteEdits: async () => false,
+    showConfirmDialog: (options) => {
+      confirmOptions = options;
+      calls.push(`confirm: ${options.title}`);
+    },
+  };
+  const performSignOut = vm.runInNewContext(
+    `${extractFunction("../../src/hooks/useSignOut.ts", "performSignOut")}\nperformSignOut;`,
+    context
+  );
+
+  await performSignOut();
+
+  assert.deepEqual(calls, [
+    "chat reset",
+    "meeting stopped: account-change",
+    "confirm: dialog.unsavedChanges.message",
+  ]);
+  assert.equal(confirmOptions.confirmText, "settingsPage.account.signOut.signOutAnyway");
+  assert.equal(confirmOptions.description, "settingsPage.account.signOut.unsavedDescription");
+
+  // Confirming "Sign Out Anyway" proceeds past the failed save.
+  confirmOptions.onConfirm();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(calls.includes("signed out"));
+  assert.ok(calls.includes("reloaded"));
+});
+
 test("sign-out asks first only when it would end a meeting recording", () => {
   const requestSignOutWhile = (isRecording) => {
     const calls = [];

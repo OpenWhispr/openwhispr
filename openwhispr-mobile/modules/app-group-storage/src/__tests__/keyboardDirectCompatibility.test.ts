@@ -10,7 +10,9 @@ it('leaves the original keyboard handoff usable on native builds predating direc
   expect(AppGroupStorage.supportsKeyboardDirectDictation).toBe(false);
   expect(AppGroupStorage.supportsKeyboardDirectPauseAudio).toBe(false);
   expect(AppGroupStorage.supportsKeyboardAppleCleanup).toBe(false);
+  expect(AppGroupStorage.supportsKeyboardDirectOpenAI).toBe(false);
   expect(AppGroupStorage.setKeyboardSessionCredential(null)).toBe(false);
+  expect(AppGroupStorage.setKeyboardOpenAICredential(null)).toBe(false);
   expect(AppGroupStorage.getAppGroupContainerPath()).toBeNull();
   expect(AppGroupStorage.wrapPcmAsWav('capture.pcm', 'capture.wav')).toBe(false);
   expect(AppGroupStorage.getItem('legacy')).toBe('legacy value');

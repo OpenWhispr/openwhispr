@@ -2148,7 +2148,9 @@
         "failedDescription": "Algo salió mal al cerrar sesión. Inténtalo de nuevo.",
         "failedTitle": "No se pudo cerrar sesión",
         "signOut": "Cerrar sesión",
-        "signingOut": "Cerrando sesión..."
+        "signingOut": "Cerrando sesión...",
+        "unsavedDescription": "OpenWhispr no pudo guardar tus últimos cambios de notas ni la transcripción de la reunión. Cancela para mantener tu sesión abierta o cierra sesión y piérdelos.",
+        "signOutAnyway": "Cerrar sesión igualmente"
       },
       "title": "Cuenta",
       "toasts": {
@@ -4698,6 +4700,10 @@
       "lostNoteCopy": {
         "title": "Tus últimos cambios están en una nota nueva",
         "description": "“{{title}}” se eliminó antes de guardarlos, así que se guardaron en una nota nueva en Privado.",
+        "changedDescription": "“{{title}}” cambió en otro lugar antes de guardarlos. La nota nueva está en Privado.",
+        "failedTitle": "No se pudieron guardar algunos cambios de notas",
+        "failedDescription": "Cópialos en un lugar seguro o intenta guardarlos de nuevo.",
+        "copyText": "Copiar texto",
         "open": "Abrir nota"
       },
       "muteMic": "Silenciar micrófono",

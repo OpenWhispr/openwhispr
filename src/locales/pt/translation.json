@@ -2012,7 +2012,9 @@
         "failedDescription": "Algo deu errado ao sair. Tente novamente.",
         "failedTitle": "Não foi possível sair",
         "signOut": "Sair",
-        "signingOut": "Saindo..."
+        "signingOut": "Saindo...",
+        "unsavedDescription": "O OpenWhispr não conseguiu salvar suas últimas edições de notas ou a transcrição da reunião. Cancele para continuar conectado ou saia e perca as alterações.",
+        "signOutAnyway": "Sair mesmo assim"
       },
       "title": "Conta",
       "toasts": {
@@ -4652,6 +4654,10 @@
       "lostNoteCopy": {
         "title": "Suas últimas edições estão em uma nova nota",
         "description": "“{{title}}” foi excluída antes de elas serem salvas, então foram salvas em uma nova nota em Privado.",
+        "changedDescription": "“{{title}}” foi alterada em outro lugar antes de elas serem salvas. A nova nota está em Privado.",
+        "failedTitle": "Não foi possível salvar algumas edições de notas",
+        "failedDescription": "Copie-as para um lugar seguro ou tente salvar novamente.",
+        "copyText": "Copiar texto",
         "open": "Abrir nota"
       },
       "muteMic": "Silenciar microfone",

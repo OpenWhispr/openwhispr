@@ -76,9 +76,8 @@ test("quitSave.finish uses retryDetail copy instead of keep-open copy and tolera
 });
 
 test("holdsTranscript matches live epoch-ms against diarized relative seconds and respects multiplicity", async () => {
-  const { holdsTranscript, labelledTranscriptHolds } = await import(
-    "../../src/helpers/meetingTranscriptPersistence.ts"
-  );
+  const { holdsTranscript, labelledTranscriptHolds } =
+    await import("../../src/helpers/meetingTranscriptPersistence.ts");
 
   const live = JSON.stringify([
     { text: "Hello there", source: "mic", timestamp: 1735000001000 },
@@ -107,10 +106,7 @@ test("holdsTranscript matches live epoch-ms against diarized relative seconds an
     labelledTranscriptHolds([{ text: "another book was opened" }], shortRecorded),
     false
   );
-  assert.equal(
-    labelledTranscriptHolds([{ text: "no" }, { text: "ok" }], shortRecorded),
-    true
-  );
+  assert.equal(labelledTranscriptHolds([{ text: "no" }, { text: "ok" }], shortRecorded), true);
 });
 
 test("subscribeAccountLeft seeds baseline synchronously and prepareAuthRequest fences locked get-session", async (t) => {
@@ -245,5 +241,192 @@ test("unsavedNoteWrites resets cleanly, normalizes clear_fields in lastSaved, an
   mod.resetUnsavedNoteWrites();
   assert.equal(resetFired, 2);
   assert.equal(mod.hasFailedNoteWrite(1), false);
+  assert.equal(await mod.saveNoteEdits(), true);
+});
+
+test("an edit kept apart outlives Refresh, drops on delete, and retries on reopen or later saves", async (t) => {
+  const changed = { id: 1, title: "One", content: "newer", enhanced_content: null };
+  let storedNote = { ...changed, deleted_at: null };
+  installBrowserGlobals(t, {
+    window: { electronAPI: { getNote: async () => storedNote } },
+  });
+  const mod = await import("../../src/lib/unsavedNoteWrites.ts");
+  mod.resetUnsavedNoteWrites();
+  t.after(() => mod.resetUnsavedNoteWrites());
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  let canStore = false;
+  let copyAttempts = 0;
+  const copied = [];
+  const send = async () => ({ result: null, kept: canStore, storedOnNote: canStore });
+  const copy = async ({ updates }) => {
+    copyAttempts += 1;
+    if (canStore) copied.push(updates.content);
+    return canStore;
+  };
+  await mod.sendNoteWrite(
+    { noteId: 1, updates: { content: "typed" } },
+    { title: "One", content: "old", enhanced_content: null },
+    send,
+    copy
+  );
+  // The editor takes the newer text; the first copy attempt runs and fails.
+  assert.equal(mod.withUnsavedEdits(changed).content, "newer");
+  await settle();
+  assert.equal(copyAttempts, 1);
+  assert.deepEqual(copied, []);
+
+  // A visible failed edit on the same note is dropped by Refresh, while the apart edit survives.
+  await mod.sendNoteWrite({ noteId: 1, updates: { content: "visible" } }, changed, send, copy);
+  assert.equal(mod.hasFailedNoteWrite(1), true);
+  mod.dropUnsavedNoteWrites(1, mod.TEXT_FIELDS);
+  assert.equal(mod.hasFailedNoteWrite(1), false);
+  assert.deepEqual(copied, []);
+
+  // A save that did not store on the note (e.g. AUTH_CONTEXT_CHANGED) must not retry copies.
+  canStore = true;
+  await mod.sendNoteWrite(
+    { noteId: 2, updates: { content: "blocked" } },
+    null,
+    async () => ({ result: null, kept: true, storedOnNote: false }),
+    copy
+  );
+  await settle();
+  assert.deepEqual(copied, []);
+
+  // Reopening the note retries an already-apart failed edit.
+  assert.equal(mod.withUnsavedEdits(changed).content, "newer");
+  await settle();
+  assert.deepEqual(copied, ["typed"]);
+  assert.equal(await mod.saveNoteEdits(), true);
+  assert.deepEqual(copied, ["typed"], "copied once");
+
+  // Deleting the note (no savedFields) drops apart edits too.
+  canStore = false;
+  await mod.sendNoteWrite(
+    { noteId: 1, updates: { content: "before-delete" } },
+    { title: "One", content: "old", enhanced_content: null },
+    send,
+    copy
+  );
+  mod.withUnsavedEdits(changed);
+  await settle();
+  mod.dropUnsavedNoteWrites(1);
+  canStore = true;
+  await mod.sendNoteWrite({ noteId: 2, updates: { content: "other" } }, null, send, copy);
+  await settle();
+  assert.deepEqual(copied, ["typed"], "deleted note's apart edit is not copied");
+});
+
+test("apart edits never route back to send after remote deletion, retry marks changedSince apart, and vanished rescues retry on later saves", async (t) => {
+  const changed = { id: 1, title: "One", content: "v1", enhanced_content: null };
+  let storedNote = { ...changed, deleted_at: null };
+  installBrowserGlobals(t, {
+    window: { electronAPI: { getNote: async () => storedNote } },
+  });
+  const mod = await import("../../src/lib/unsavedNoteWrites.ts");
+  mod.resetUnsavedNoteWrites();
+  const detachedFailures = [];
+  const unregisterFailure = mod.registerDetachedSaveFailureHandler((text) =>
+    detachedFailures.push(text)
+  );
+  t.after(() => {
+    unregisterFailure();
+    mod.resetUnsavedNoteWrites();
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // 1. Apart edit + remote deletion must still call copy, never send (which could clobber a newer rescued copy).
+  let sendCalls = 0;
+  let copyCalls = 0;
+  let canCopy = false;
+  await mod.sendNoteWrite(
+    { noteId: 1, updates: { content: "edit A" } },
+    { title: "One", content: "v0", enhanced_content: null },
+    async () => {
+      sendCalls += 1;
+      return { result: null, kept: false, storedOnNote: false };
+    },
+    async () => {
+      copyCalls += 1;
+      return canCopy;
+    }
+  );
+  assert.equal(sendCalls, 1);
+  mod.withUnsavedEdits(changed);
+  await settle();
+  assert.equal(copyCalls, 1);
+
+  // While still failing at quit, the detached failure handler receives the hidden text.
+  assert.equal(await mod.saveNoteEdits(), false);
+  assert.deepEqual(detachedFailures, ["edit A"]);
+
+  // Note 1 is later deleted remotely; saving note 2 retries via copy, NOT send.
+  storedNote = null;
+  canCopy = true;
+  await mod.sendNoteWrite(
+    { noteId: 2, updates: { content: "other" } },
+    null,
+    async () => ({ result: null, kept: true, storedOnNote: true }),
+    async () => true
+  );
+  await settle();
+  assert.equal(sendCalls, 1, "apart edit must not re-enter send after remote deletion");
+  assert.equal(copyCalls, 3, "initial failed copy + quit retry + later save retry");
+  assert.equal(await mod.saveNoteEdits(), true);
+
+  // 2. retry() detecting changedSince marks the entry apart so later saves retry its copy.
+  mod.resetUnsavedNoteWrites();
+  storedNote = { ...changed, deleted_at: null };
+  let copy2 = 0;
+  let canCopy2 = false;
+  await mod.sendNoteWrite(
+    { noteId: 1, updates: { content: "local" } },
+    { title: "One", content: "v0", enhanced_content: null },
+    async () => ({ result: null, kept: false, storedOnNote: false }),
+    async () => {
+      copy2 += 1;
+      return canCopy2;
+    }
+  );
+  assert.equal(await mod.flushNoteWrites(1), true, "editor-visible writes settle once moved apart");
+  assert.equal(copy2, 1);
+  assert.equal(mod.hasActiveUnsavedWrites(1), false, "marked apart after changedSince retry");
+  canCopy2 = true;
+  await mod.sendNoteWrite(
+    { noteId: 2, updates: { content: "note2" } },
+    null,
+    async () => ({ result: null, kept: true, storedOnNote: true }),
+    async () => true
+  );
+  await settle();
+  assert.equal(copy2, 2, "later save retries copy marked apart during retry()");
+  assert.equal(await mod.saveNoteEdits(), true);
+
+  // 3. A failed vanished-note rescue is retried via send when another note saves.
+  mod.resetUnsavedNoteWrites();
+  storedNote = null;
+  let vanishAttempts = 0;
+  let canRescue = false;
+  await mod.sendNoteWrite(
+    { noteId: 1, updates: { content: "vanished edit" } },
+    { title: "One", content: "v0", enhanced_content: null },
+    async () => {
+      vanishAttempts += 1;
+      return { result: null, kept: canRescue, storedOnNote: false, vanished: !canRescue };
+    },
+    async () => false
+  );
+  assert.equal(vanishAttempts, 1);
+  assert.equal(mod.hasActiveUnsavedWrites(1), false);
+  canRescue = true;
+  await mod.sendNoteWrite(
+    { noteId: 2, updates: { content: "note2" } },
+    null,
+    async () => ({ result: null, kept: true, storedOnNote: true }),
+    async () => true
+  );
+  await settle();
+  assert.equal(vanishAttempts, 2, "later save retries failed vanished-note rescue");
   assert.equal(await mod.saveNoteEdits(), true);
 });

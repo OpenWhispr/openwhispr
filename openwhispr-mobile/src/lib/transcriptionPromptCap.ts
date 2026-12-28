@@ -224,3 +224,17 @@ export function localWhisperPrompt(tiers: string[][]): string {
     totalTerms: PROMPT_HEAD_TERMS,
   });
 }
+
+// The speech-to-text hint a BYOK provider route gets for these tiers (TranscriptionService, and the
+// keyboard's OpenAI direct snapshot), bounded by that provider/model's prompt limit.
+export function providerDictationPrompt(
+  tiers: string[][],
+  route: PromptRoute & { modelId: string },
+): string {
+  const limit = dictionaryPromptLimit(route);
+  return formatDictionaryPrompt(tiers, limit, {
+    sharedChars: sharedDictionaryPromptChars(limit),
+    sharedWords: MAX_SHARED_KEYTERMS,
+    measure: dictionaryPromptLength(route),
+  });
+}

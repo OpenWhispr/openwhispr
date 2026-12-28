@@ -8,14 +8,13 @@ export const STAR_NUDGE_DICTATIONS = 50;
 
 export type GitHubStarNudge = 'local' | 'general';
 
+export function isCompletedDictation(transcript: Transcript): boolean {
+  if (transcript.status === 'failed' || transcript.requestContext === 'file') return false;
+  return Boolean(transcript.originalText?.trim() || transcript.text?.trim());
+}
+
 export function countCompletedDictations(transcripts: readonly Transcript[]): number {
-  let count = 0;
-  for (const transcript of transcripts) {
-    if (transcript.status === 'failed' || transcript.requestContext === 'file') continue;
-    const text = transcript.originalText?.trim() || transcript.text?.trim() || '';
-    if (text.length > 0) count += 1;
-  }
-  return count;
+  return transcripts.filter(isCompletedDictation).length;
 }
 
 /** Asked once real value is clear: sooner for local dictation, which runs on our open-source code alone. */
@@ -36,7 +35,7 @@ export interface GitHubStarNudgeInput {
   hidden?: boolean;
 }
 
-function isUsageNearLimit(usage: UsageInfo | null): boolean {
+export function isUsageNearLimit(usage: UsageInfo | null): boolean {
   if (!usage || usage.isSubscribed || usage.limit <= 0 || !Number.isFinite(usage.limit)) {
     return false;
   }

@@ -391,3 +391,33 @@ test("deleting a note here tells the recording, and takes that back if the delet
     ["unmarked", NOTE.id],
   ]);
 });
+
+test("a failed edit whose note changed elsewhere names the note in its toast and respects local delete", async (t) => {
+  const view = await mountView(t, { stored: { ...NOTE, deleted_at: null } });
+  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed locally"));
+  await React.act(() => settle(1100));
+  assert.equal(kind(view.calls, "save").length, 0, "still there so no rescue copy yet");
+
+  // Note changes elsewhere while the failed edit is held: copy runs with changed-elsewhere description.
+  const updated = { ...NOTE, content: "Changed elsewhere", deleted_at: null };
+  view.state.stored = updated;
+  globalThis.__note = updated;
+  await view.render();
+  await React.act(() => settle(20));
+
+  assert.equal(kind(view.calls, "save").length, 1);
+  assert.equal(globalThis.__toasts.length, 1);
+  assert.match(globalThis.__toasts[0].description, /Standup/);
+  assert.match(globalThis.__toasts[0].description, /changed elsewhere/i);
+
+  // If the note is marked deleted here before an apart copy runs, no copy is created.
+  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed again"));
+  await React.act(() => settle(1100));
+  globalThis.__deletedHere.add(NOTE.id);
+  const updated2 = { ...NOTE, content: "Changed again", deleted_at: null };
+  view.state.stored = updated2;
+  globalThis.__note = updated2;
+  await view.render();
+  await React.act(() => settle(20));
+  assert.equal(kind(view.calls, "save").length, 1, "locally deleted note is not copied");
+});
