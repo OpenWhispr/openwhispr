@@ -365,6 +365,9 @@ const KEYBOARD_SOURCES = [
   'KeyboardParakeetTranscriber.swift',
   'KeyboardViewController.swift',
   'MeetingCaptureLease.swift',
+  'PinyinCandidateBarView.swift',
+  'PinyinDecoder.swift',
+  'PinyinSession.swift',
   'SnippetExpander.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
@@ -381,6 +384,7 @@ const KEYBOARD_RESOURCES = [
   'lexicon-en.bin',
   'lexicon-es.bin',
   'lexicon-fr.bin',
+  'lexicon-zh.bin',
 ];
 
 function expectKeyboardWiring(project: Project, keyboardTarget = KEYBOARD_TARGET) {

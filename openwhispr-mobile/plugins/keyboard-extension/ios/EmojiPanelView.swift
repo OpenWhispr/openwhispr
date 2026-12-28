@@ -339,7 +339,7 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
 
   private func sectionTitle(for section: Int) -> String {
     section == 0
-      ? text("Frequently Used", "Häufig benutzt", "Usados con frecuencia", "Fréquemment utilisés")
+      ? text("Frequently Used", "Häufig benutzt", "Usados con frecuencia", "Fréquemment utilisés", "常用")
       : EmojiCategoryID.allCases[section - 1].title(language: language)
   }
 
@@ -709,9 +709,9 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
 
   private func updateSearchField() {
     let showsQuery = isSearching && !searchText.isEmpty
-    searchLabel.text = showsQuery ? searchText : text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji")
+    searchLabel.text = showsQuery ? searchText : text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji", "搜索表情符号 (English)")
     searchLabel.textColor = showsQuery ? .label : .secondaryLabel
-    searchField.accessibilityLabel = text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji")
+    searchField.accessibilityLabel = text("Search Emoji", "Emoji suchen", "Buscar emoji", "Rechercher un emoji", "搜索表情符号")
     searchField.accessibilityValue = showsQuery ? searchText : nil
     caret.isHidden = !isSearching
     cancelSearchButton.isHidden = !isSearching
@@ -864,20 +864,21 @@ final class EmojiPanelView: UIView, WKNavigationDelegate {
     for button in tabButtons {
       button.accessibilityLabel = sectionTitle(for: button.tag)
     }
-    cancelSearchButton.accessibilityLabel = text("Cancel", "Abbrechen", "Cancelar", "Annuler")
-    lettersButton.accessibilityLabel = text("Letters", "Buchstaben", "Letras", "Lettres")
-    deleteButton.accessibilityLabel = text("Delete", "Löschen", "Eliminar", "Supprimer")
-    emptyLabel.text = text("No Emoji Found", "Keine Emojis gefunden", "No se han encontrado emojis", "Aucun emoji trouvé")
+    cancelSearchButton.accessibilityLabel = text("Cancel", "Abbrechen", "Cancelar", "Annuler", "取消")
+    lettersButton.accessibilityLabel = text("Letters", "Buchstaben", "Letras", "Lettres", "字母")
+    deleteButton.accessibilityLabel = text("Delete", "Löschen", "Eliminar", "Supprimer", "删除")
+    emptyLabel.text = text("No Emoji Found", "Keine Emojis gefunden", "No se han encontrado emojis", "Aucun emoji trouvé", "未找到表情符号")
     updateSectionHeader(animated: false)
     updateSearchField()
   }
 
-  private func text(_ english: String, _ german: String, _ spanish: String, _ french: String) -> String {
+  private func text(_ english: String, _ german: String, _ spanish: String, _ french: String, _ chinese: String) -> String {
     switch language {
     case .english: return english
     case .german: return german
     case .spanish: return spanish
     case .french: return french
+    case .chinese: return chinese
     }
   }
 

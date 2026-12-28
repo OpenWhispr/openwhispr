@@ -32,11 +32,18 @@ enum SwipeSimulator {
     for word: String, geometry: KeyGeometry, noise: Double = 0.2, folding: Bool = false,
     generator: inout SeededGenerator
   ) -> [CGPoint]? {
-    var aims: [CGPoint] = []
-    var lastKey: CGPoint?
     // `folding`: the keyboard has no accent keys, so an accented letter is swiped over its
     // plain one (`TypingLexicon.foldsAccents`).
-    for code in TypingLexicon.key(of: word, folding: folding) {
+    path(forKey: TypingLexicon.key(of: word, folding: folding), geometry: geometry, noise: noise, generator: &generator)
+  }
+
+  /// The path over the keys of `key`: a word's letters, or a Chinese word's pinyin.
+  static func path(
+    forKey key: [UInt16], geometry: KeyGeometry, noise: Double = 0.2, generator: inout SeededGenerator
+  ) -> [CGPoint]? {
+    var aims: [CGPoint] = []
+    var lastKey: CGPoint?
+    for code in key {
       guard let centre = geometry.centre(code) else { return nil }
       // A double letter is one stop on its key.
       if let lastKey, lastKey.x == centre.x, lastKey.y == centre.y { continue }

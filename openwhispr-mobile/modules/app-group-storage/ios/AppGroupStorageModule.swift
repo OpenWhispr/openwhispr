@@ -144,6 +144,7 @@ public class AppGroupStorageModule: Module {
     Constant("supportsKeyboardDirectPauseAudio") { true }
     Constant("supportsKeyboardAppleCleanup") { true }
     Constant("supportsKeyboardLeftHandedMode") { true }
+    Constant("supportsKeyboardChinesePinyin") { true }
 
     Events(
       "onRecordingStopped",

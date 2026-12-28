@@ -35,6 +35,7 @@ interface AppGroupStorageModule {
   supportsKeyboardDirectPauseAudio?: boolean;
   supportsKeyboardAppleCleanup?: boolean;
   supportsKeyboardLeftHandedMode?: boolean;
+  supportsKeyboardChinesePinyin?: boolean;
 }
 
 export interface SpeechActivityAnalysis {
@@ -96,6 +97,7 @@ export const AppGroupStorage = {
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
   supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
   supportsKeyboardLeftHandedMode: Boolean(NativeModule?.supportsKeyboardLeftHandedMode),
+  supportsKeyboardChinesePinyin: Boolean(NativeModule?.supportsKeyboardChinesePinyin),
 
   setItem(key: string, value: string): boolean {
     if (!NativeModule) return false;

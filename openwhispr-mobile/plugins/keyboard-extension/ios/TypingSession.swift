@@ -11,13 +11,25 @@ struct TextEdit: Equatable {
 
 /// What the field behind the keyboard says about itself, as far as typing help goes.
 struct FieldTraits: Equatable {
-  enum Keyboard { case standard, url, email, number, other }
+  enum Keyboard { case standard, url, email, number, ascii, other }
   var autocorrectionOff = false
   var spellCheckingOff = false
   var keyboard = Keyboard.standard
   /// UITextContentType's raw value.
   var contentType: String?
+  var isSecure = false
   var hidesText = false
+
+  fileprivate static let plainContentTypes: Set<String> = ["username", "password", "new-password", "one-time-code", "email"]
+
+  /// Whether a reading-based input method (pinyin) may compose in this field: stays on even
+  /// when a search bar turns English autocorrection off or the host lags in reporting text.
+  var allowsReadingComposition: Bool {
+    let plainContent = contentType.map { FieldTraits.plainContentTypes.contains($0) } == true
+    return !(isSecure
+      || keyboard == .url || keyboard == .email || keyboard == .number || keyboard == .ascii
+      || plainContent)
+  }
 }
 
 /// What typing help a field gets.
@@ -28,16 +40,14 @@ struct TypingFieldPolicy: Equatable {
 
   static let none = TypingFieldPolicy(autocorrects: false, suggests: false, learns: false)
 
-  private static let plainContentTypes: Set<String> = ["username", "password", "new-password", "one-time-code", "email"]
-
   /// No correcting or learning where the field asks for none (autocorrection or spell
   /// checking off), in URL and email keyboards, and for user names, passwords, one-time codes
   /// and email addresses. A field that hides its text is never learned from.
   init(traits: FieldTraits) {
     let plain =
-      traits.autocorrectionOff || traits.spellCheckingOff || traits.hidesText
+      traits.autocorrectionOff || traits.spellCheckingOff || traits.hidesText || traits.isSecure
       || traits.keyboard == .url || traits.keyboard == .email || traits.keyboard == .number
-      || traits.contentType.map { TypingFieldPolicy.plainContentTypes.contains($0) } == true
+      || traits.contentType.map { FieldTraits.plainContentTypes.contains($0) } == true
     autocorrects = !plain
     suggests = !plain
     learns = !plain

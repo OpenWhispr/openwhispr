@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compiles the keyboard's typing engines (lexicon, autocorrect, swipe, hit targets, trackpad,
-# emoji) with their tests and benchmarks on macOS. Only UIKit-free sources are listed, so they
+# emoji, pinyin) with their tests and benchmarks on macOS. Only UIKit-free sources are listed, so they
 # build with plain swiftc. With no arguments it runs the unit tests; otherwise the arguments go
 # to the benchmark tool, e.g. `sh scripts/test-keyboard-typing.sh autocorrect en dev`.
 set -eu
@@ -19,6 +19,8 @@ if [ ! -x "$OUT" ] || [ -z "${KEYBOARD_TYPING_REUSE:-}" ]; then
     "$IOS/HitTargetModel.swift" \
     "$IOS/TrackpadModel.swift" \
     "$IOS/EmojiCatalog.swift" \
+    "$IOS/PinyinDecoder.swift" \
+    "$IOS/PinyinSession.swift" \
     "$PLUGIN/tests/typing"/*.swift \
     -o "$OUT"
 fi

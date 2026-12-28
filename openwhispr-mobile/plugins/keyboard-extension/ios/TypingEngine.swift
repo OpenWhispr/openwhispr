@@ -16,7 +16,7 @@ final class TypingEngine {
   /// learned words stay; nil keeps them in memory (no Full Access, tests).
   init?(language: TypingLanguage, layout: KeyLayoutKind, resources: URL, storage: URL?) {
     let file = resources.appendingPathComponent("lexicon-\(language.rawValue).bin")
-    guard let lexicon = TypingLexicon(url: file) else { return nil }
+    guard let lexicon = TypingLexicon(url: file), !lexicon.readingKeys else { return nil }
     self.language = language
     self.lexicon = lexicon
     systemWords = SupplementaryWords(folding: lexicon.foldsAccents)
@@ -39,7 +39,7 @@ final class TypingEngine {
     var cleared = learnedWords.removeAll()
     applyLearnedWords()
     guard let storage else { return cleared }
-    for language in TypingLanguage.allCases where language != self.language {
+    for language in TypingLanguage.alphabetic where language != self.language {
       if !LearnedWordStore(url: Self.learnedWordsURL(in: storage, language: language)).removeAll() { cleared = false }
     }
     return cleared

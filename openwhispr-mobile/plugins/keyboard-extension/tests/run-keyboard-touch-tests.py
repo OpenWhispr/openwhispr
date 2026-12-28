@@ -43,8 +43,9 @@ def main():
             + "".join("\n" + located(path) + path.read_text() for path in tests)
         )
         executable = str(Path(directory) / "keyboard-touch-tests")
+        # Optimised, as the app ships: the layout sweeps take nearly twice as long without it.
         subprocess.run([
-            "xcrun", "--sdk", "macosx", "swiftc", "-swift-version", "5", "-parse-as-library",
+            "xcrun", "--sdk", "macosx", "swiftc", "-O", "-swift-version", "5", "-parse-as-library",
             "-sdk", sdk,
             "-target", f"{platform.machine()}-apple-ios{DEPLOYMENT_TARGET}-macabi",
             "-Fsystem", f"{sdk}/System/iOSSupport/System/Library/Frameworks",

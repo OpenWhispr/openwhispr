@@ -34,6 +34,7 @@ const RESOURCE_FILES = [
   'lexicon-de.bin',
   'lexicon-es.bin',
   'lexicon-fr.bin',
+  'lexicon-zh.bin',
   'emoji.bin',
 ];
 // Copied from ios/ into the generated project and wired into the keyboard target. `source`
@@ -66,6 +67,9 @@ const EXTENSION_FILES = [
   { name: 'TypingSettings.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'TypingEngine.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'SuggestionBarView.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'PinyinDecoder.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'PinyinSession.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'PinyinCandidateBarView.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardInteractions.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'HitTargetModel.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'TrackpadModel.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
