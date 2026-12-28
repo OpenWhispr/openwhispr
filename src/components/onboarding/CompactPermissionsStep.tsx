@@ -14,6 +14,7 @@ import type { SystemAudioAccessResult } from "../../types/electron";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
 import { getPlatform } from "../../utils/platform";
+import { usesAppControlPicker } from "../../utils/macAppControl";
 import {
   areRequiredPermissionsMet,
   supportsOnboardingScreenContext,
@@ -183,7 +184,11 @@ export default function CompactPermissionsStep({
             <>
               <div className="h-px bg-[var(--onboarding-surface-tertiary)]" />
               <PermissionRow
-                title={t("onboarding.permissions.accessibilityTitle")}
+                title={
+                  usesAppControlPicker()
+                    ? t("settingsPage.permissions.appControlTitle")
+                    : t("onboarding.permissions.accessibilityTitle")
+                }
                 description={t("onboarding.rehaul.permissions.accessibilityDescription")}
                 granted={permissions.accessibilityPermissionGranted}
                 busy={busyPermission === "accessibility"}

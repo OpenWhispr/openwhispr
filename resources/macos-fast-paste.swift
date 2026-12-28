@@ -24,10 +24,27 @@ let hasGlobalTrust: Bool = {
 }()
 let hasPerAppTrust = !hasGlobalTrust && isTrustedForTarget(frontmostApp)
 
+func sanitizeSingleLine(_ value: String) -> String {
+    value
+        .replacingOccurrences(of: "\t", with: " ")
+        .replacingOccurrences(of: "\r", with: " ")
+        .replacingOccurrences(of: "\n", with: " ")
+}
+
+func isOwnOrSettingsBundle(_ bundleId: String) -> Bool {
+    if bundleId.isEmpty || bundleId == "com.apple.systempreferences" { return true }
+    if let ownId = Bundle.main.bundleIdentifier, bundleId == ownId { return true }
+    if let parentId = NSRunningApplication(processIdentifier: getppid())?.bundleIdentifier,
+       bundleId == parentId {
+        return true
+    }
+    return false
+}
+
 if !hasGlobalTrust && !hasPerAppTrust {
     if #available(macOS 27.3, *), let app = frontmostApp {
-        let bundleId = (app.bundleIdentifier ?? "").replacingOccurrences(of: "\t", with: " ")
-        let name = (app.localizedName ?? "").replacingOccurrences(of: "\t", with: " ")
+        let bundleId = sanitizeSingleLine(app.bundleIdentifier ?? "")
+        let name = sanitizeSingleLine(app.localizedName ?? "")
         FileHandle.standardError.write(Data("TARGET_NOT_TRUSTED \(bundleId)\t\(name)\n".utf8))
     }
     exit(2)
@@ -44,70 +61,71 @@ func postKeyEvent(_ event: CGEvent) {
 }
 
 func reportPerAppTargetIfNeeded() {
-    if hasPerAppTrust, let bundleId = frontmostApp?.bundleIdentifier, !bundleId.isEmpty {
+    if hasPerAppTrust,
+       let bundleId = frontmostApp?.bundleIdentifier,
+       !isOwnOrSettingsBundle(bundleId) {
         print("PASTE_TARGET \(bundleId)")
         fflush(stdout)
     }
 }
 
-// Locale-independent fallback for per-app grants: find the enabled ⌘V menu item
-// (cmdChar == "V", plain Command modifier == 0) via AX and press it.
-func findPasteMenuItem(in menu: AXUIElement, depth: Int = 0) -> AXUIElement? {
-    guard depth < 3 else { return nil }
-    var childrenRef: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-          let children = childrenRef as? [AXUIElement] else {
-        return nil
-    }
-    for child in children {
-        var cmdCharRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(child, kAXMenuItemCmdCharAttribute as CFString, &cmdCharRef) == .success,
-           let cmdChar = cmdCharRef as? String,
-           cmdChar.caseInsensitiveCompare("V") == .orderedSame {
-            var modifiersRef: CFTypeRef?
-            let modifiers = (AXUIElementCopyAttributeValue(
-                child,
-                kAXMenuItemCmdModifiersAttribute as CFString,
-                &modifiersRef
-            ) == .success ? (modifiersRef as? Int) : nil) ?? 0
-            if modifiers == 0 {
-                var enabledRef: CFTypeRef?
-                let enabled = (AXUIElementCopyAttributeValue(
-                    child,
-                    kAXEnabledAttribute as CFString,
-                    &enabledRef
-                ) == .success ? (enabledRef as? Bool) : nil) ?? false
-                if enabled {
-                    return child
-                }
-            }
-        }
-        var subChildrenRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(child, kAXChildrenAttribute as CFString, &subChildrenRef) == .success,
-           let subChildren = subChildrenRef as? [AXUIElement] {
-            for sub in subChildren {
-                if let match = findPasteMenuItem(in: sub, depth: depth + 1) {
-                    return match
-                }
-            }
-        }
-    }
-    return nil
-}
-
-func pressPasteMenuItem(pid: pid_t) -> Bool {
+// Locale-independent lookup for an app's top-level Edit → Paste (⌘V) menu item
+// under a macOS 27.3 per-app grant. Only inspects depth-1 items of non-Apple
+// menus so lazy submenus (Services, Open Recent, History) are never expanded.
+func findPasteMenuItem(pid: pid_t) -> AXUIElement? {
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.4)
     let appElement = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(appElement, 0.4)
     var menuBarRef: CFTypeRef?
     guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
-          let menuBarRef = menuBarRef else {
-        return false
+          let menuBarRef = menuBarRef,
+          CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else {
+        return nil
     }
     let menuBar = menuBarRef as! AXUIElement
-    guard let pasteItem = findPasteMenuItem(in: menuBar) else {
-        return false
+    var barItemsRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(menuBar, kAXChildrenAttribute as CFString, &barItemsRef) == .success,
+          let barItems = barItemsRef as? [AXUIElement] else {
+        return nil
     }
-    return AXUIElementPerformAction(pasteItem, kAXPressAction as CFString) == .success
+
+    for barItem in barItems.dropFirst() {
+        var menusRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(barItem, kAXChildrenAttribute as CFString, &menusRef) == .success,
+              let menus = menusRef as? [AXUIElement],
+              let menu = menus.first else {
+            continue
+        }
+        var itemsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &itemsRef) == .success,
+              let items = itemsRef as? [AXUIElement] else {
+            continue
+        }
+        for item in items {
+            var cmdCharRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, kAXMenuItemCmdCharAttribute as CFString, &cmdCharRef) == .success,
+                  let cmdChar = cmdCharRef as? String,
+                  cmdChar.caseInsensitiveCompare("V") == .orderedSame else {
+                continue
+            }
+            var modifiersRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, kAXMenuItemCmdModifiersAttribute as CFString, &modifiersRef) == .success,
+                  let modifiers = modifiersRef as? Int,
+                  modifiers == 0 else {
+                continue
+            }
+            var enabledRef: CFTypeRef?
+            let enabled = AXUIElementCopyAttributeValue(
+                item,
+                kAXEnabledAttribute as CFString,
+                &enabledRef
+            ) == .success && (enabledRef as? Bool == true)
+            // Stop at the first plain ⌘V item: if Edit → Paste is disabled,
+            // do not wander into other menus.
+            return enabled ? item : nil
+        }
+    }
+    return nil
 }
 
 // Selection capture sends ⌘C and reports which app received it, so the caller
@@ -247,13 +265,12 @@ if pressEnterMode {
 
 // With a paste session the transcript comes on stdin and the pasteboard still holds
 // the user's clipboard; without one the caller has already put it on the pasteboard.
-if customShortcutChar == nil && !copyMode && !forcePasteShortcut,
+if hasGlobalTrust && customShortcutChar == nil && !copyMode && !forcePasteShortcut,
    let browser = frontmostApp,
    let bundleId = browser.bundleIdentifier, isTypedBrowser(bundleId),
    keyboardIsPlainLayout(),
    let text = pasteSession?.transcript ?? NSPasteboard.general.string(forType: .string),
    let chunks = typingChunks(for: text) {
-    reportPerAppTargetIfNeeded()
     reportPosted(typed: true)
     guard type(chunks, into: browser.processIdentifier) else {
         exit(1)
@@ -374,22 +391,10 @@ final class TranscriptPromise: NSObject, NSPasteboardItemDataProvider {
     }
 
     // Read requests arrive through the run loop, so it runs until one does.
-    func waitForRead(
-        postedAt: TimeInterval,
-        budgetMs: Int,
-        fallbackAfterMs: Int? = nil,
-        onUnclaimed: (() -> Void)? = nil
-    ) -> String {
+    func waitForRead(postedAt: TimeInterval, budgetMs: Int) -> String {
         let deadline = postedAt + Double(budgetMs) / 1000
-        let fallbackAt = fallbackAfterMs.map { postedAt + Double($0) / 1000 }
-        var ranFallback = false
         while readAt == nil, pasteboard.changeCount == changeCount,
               ProcessInfo.processInfo.systemUptime < deadline {
-            if !ranFallback, let fallbackAt = fallbackAt,
-               ProcessInfo.processInfo.systemUptime >= fallbackAt {
-                ranFallback = true
-                onUnclaimed?()
-            }
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
         }
         if let readAt = readAt {
@@ -411,12 +416,14 @@ if copyMode && target == nil {
     exit(1)
 }
 
-guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: true),
-      let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: false) else {
-    exit(1)
-}
+// Under a per-app ("Choose Apps") grant, resolve the enabled Edit → Paste menu
+// item up front so we use exactly one delivery mechanism (zero double-paste) and
+// run AXPress off the main RunLoop when serving a TranscriptPromise (zero deadlock).
+let axPasteItem: AXUIElement? = (!copyMode && hasPerAppTrust)
+    ? frontmostApp.flatMap { findPasteMenuItem(pid: $0.processIdentifier) }
+    : nil
 
-// Written right before ⌘V, so nothing else lands on the pasteboard in between.
+// Written right before paste delivery, so nothing else lands on the pasteboard in between.
 let promise = pasteSession.map {
     TranscriptPromise(pasteboard: .general, transcript: $0.transcript, session: $0.id)
 }
@@ -424,33 +431,41 @@ if let promise = promise, !promise.write() {
     exit(1)
 }
 
-keyDown.flags = .maskCommand
-keyUp.flags = .maskCommand
-postKeyEvent(keyDown)
-let postedAt = ProcessInfo.processInfo.systemUptime
-if !copyMode {
+let postedAt: TimeInterval
+if let axPasteItem = axPasteItem {
+    postedAt = ProcessInfo.processInfo.systemUptime
     reportPerAppTargetIfNeeded()
     reportPosted(typed: false)
+    if promise != nil {
+        DispatchQueue.global(qos: .userInteractive).async {
+            _ = AXUIElementPerformAction(axPasteItem, kAXPressAction as CFString)
+        }
+    } else {
+        _ = AXUIElementPerformAction(axPasteItem, kAXPressAction as CFString)
+        usleep(20000)
+    }
+} else {
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: false) else {
+        exit(1)
+    }
+    keyDown.flags = .maskCommand
+    keyUp.flags = .maskCommand
+    postKeyEvent(keyDown)
+    postedAt = ProcessInfo.processInfo.systemUptime
+    if !copyMode {
+        reportPerAppTargetIfNeeded()
+        reportPosted(typed: false)
+    }
+    usleep(8000)
+    postKeyEvent(keyUp)
+    usleep(20000)
 }
-usleep(8000)
-postKeyEvent(keyUp)
-usleep(20000)
 
 if let target = target {
     print("COPY_OK \(target.processIdentifier) \(target.localizedName ?? "")")
 }
 
 if let pasteSession = pasteSession, let promise = promise {
-    if hasPerAppTrust, let pid = frontmostApp?.processIdentifier {
-        print(
-            promise.waitForRead(
-                postedAt: postedAt,
-                budgetMs: pasteSession.budgetMs,
-                fallbackAfterMs: 300,
-                onUnclaimed: { _ = pressPasteMenuItem(pid: pid) }
-            )
-        )
-    } else {
-        print(promise.waitForRead(postedAt: postedAt, budgetMs: pasteSession.budgetMs))
-    }
+    print(promise.waitForRead(postedAt: postedAt, budgetMs: pasteSession.budgetMs))
 }

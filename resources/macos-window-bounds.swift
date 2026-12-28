@@ -62,6 +62,7 @@ private func targetBundleIdsFromArgs(_ args: ArraySlice<String>) -> [String] {
 
 private func authorizedTargetBundleIds(extraBundleIds: [String]) -> [String] {
     guard #available(macOS 27.3, *) else { return [] }
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.35
     let ownPid = ProcessInfo.processInfo.processIdentifier
     let parentPid = getppid()
     var seen: Set<String> = ["com.apple.systempreferences"]
@@ -73,19 +74,29 @@ private func authorizedTargetBundleIds(extraBundleIds: [String]) -> [String] {
             seen.insert(ownId)
         }
     }
-    var candidates: [String] = []
+    var authorized: [String] = []
     for bundleId in extraBundleIds where !bundleId.isEmpty && seen.insert(bundleId).inserted {
-        candidates.append(bundleId)
-    }
-    for app in NSWorkspace.shared.runningApplications
-        where app.activationPolicy == .regular
-        && app.processIdentifier != ownPid
-        && app.processIdentifier != parentPid {
-        if let bundleId = app.bundleIdentifier, !bundleId.isEmpty, seen.insert(bundleId).inserted {
-            candidates.append(bundleId)
+        if ProcessInfo.processInfo.systemUptime >= deadline { break }
+        if isTrustedForTargetBundle(bundleId) {
+            authorized.append(bundleId)
         }
     }
-    return candidates.filter { isTrustedForTargetBundle($0) }
+    // Check running regular apps only if we haven't already confirmed a grant
+    // from remembered targets, stopping on the first match to stay fast.
+    if authorized.isEmpty {
+        for app in NSWorkspace.shared.runningApplications
+            where app.activationPolicy == .regular
+            && app.processIdentifier != ownPid
+            && app.processIdentifier != parentPid {
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            if let bundleId = app.bundleIdentifier, !bundleId.isEmpty, seen.insert(bundleId).inserted,
+               isTrustedForTargetBundle(bundleId) {
+                authorized.append(bundleId)
+                break
+            }
+        }
+    }
+    return authorized
 }
 
 // macOS 27.3 lists input posting separately from assistive access and also allows

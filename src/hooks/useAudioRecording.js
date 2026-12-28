@@ -210,6 +210,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const wasRecordingRef = useRef(false);
   const pastesInFlightRef = useRef(0);
   const clipboardNoticeShownRef = useRef(false);
+  const notifiedUnauthorizedAppsRef = useRef(new Set());
   const wasMicUnavailableRef = useRef(false);
   const demoKindRef = useRef("dictation");
   const onDemoEventRef = useRef(options.onDemoEvent);
@@ -1423,23 +1424,35 @@ export const useAudioRecording = (toast, options = {}) => {
               pasteOutcome.reason === "accessibility-missing" &&
               generation === dictationErrorGenerationRef.current &&
               !startLockRef.current &&
-              !clipboardNoticeShownRef.current &&
               !isPastePermissionNoticeDismissed()
             ) {
-              // Once per launch: clipboard-only can be deliberate, and the card
-              // would otherwise cover the screen after every dictation.
-              clipboardNoticeShownRef.current = true;
-              window.electronAPI?.hideDictationPreview?.();
-              showDictationError({
-                title: t("hooks.audioRecording.pastePermission.copiedTitle"),
-                description: t("hooks.audioRecording.pastePermission.copiedDescription", {
-                  shortcut: "Cmd+V",
-                }),
-                transcript: result.text,
-                code: "ACCESSIBILITY_PERMISSION_REQUIRED",
-                clipboardFallback: true,
-                targetAppName: pasteOutcome.targetAppName,
-              });
+              const scopedTarget = pasteOutcome.appControlScoped
+                ? pasteOutcome.targetAppName
+                : null;
+              const alreadyShown = scopedTarget
+                ? notifiedUnauthorizedAppsRef.current.has(scopedTarget)
+                : clipboardNoticeShownRef.current;
+              if (!alreadyShown) {
+                // Once per launch (or once per unauthorized target app under per-app
+                // macOS 27.3 grants): clipboard-only can be deliberate, and the card
+                // would otherwise cover the screen after every dictation.
+                if (scopedTarget) {
+                  notifiedUnauthorizedAppsRef.current.add(scopedTarget);
+                } else {
+                  clipboardNoticeShownRef.current = true;
+                }
+                window.electronAPI?.hideDictationPreview?.();
+                showDictationError({
+                  title: t("hooks.audioRecording.pastePermission.copiedTitle"),
+                  description: t("hooks.audioRecording.pastePermission.copiedDescription", {
+                    shortcut: "Cmd+V",
+                  }),
+                  transcript: result.text,
+                  code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+                  clipboardFallback: true,
+                  targetAppName: pasteOutcome.targetAppName,
+                });
+              }
             } else if (pasteOutcome.reason === "modifiers-held") {
               await reportHeldBackPaste(
                 "modifiers-held",

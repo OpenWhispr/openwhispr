@@ -6057,6 +6057,7 @@ class AudioManager {
         pasted: result?.pasted === true,
         ...(result?.reason ? { reason: result.reason } : {}),
         ...(result?.targetAppName ? { targetAppName: result.targetAppName } : {}),
+        ...(result?.appControlScoped ? { appControlScoped: true } : {}),
       };
     } catch (error) {
       const message =

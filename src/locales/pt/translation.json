@@ -1379,8 +1379,8 @@
       },
       "pastePermission": {
         "appControlCopied": "Pressione {{shortcut}} para colar o texto copiado. Para usar a colagem automática, autorize o OpenWhispr em System & App Protection Override.",
-        "appControlTargetCopied": "Pressione {{shortcut}} para colar o texto copiado. Para colar automaticamente no {{appName}}, autorize-o para o OpenWhispr em System & App Protection Override.",
-        "appControlTargetDenied": "Para colar automaticamente no {{appName}}, autorize-o para o OpenWhispr em Privacidade e Segurança → System & App Protection Override.",
+        "appControlTargetCopied": "Pressione {{shortcut}} para colar o texto copiado. Para colar automaticamente em {{appName}}, autorize este app para o OpenWhispr em System & App Protection Override.",
+        "appControlTargetDenied": "Para colar automaticamente em {{appName}}, autorize este app para o OpenWhispr em Privacidade e Segurança → System & App Protection Override.",
         "title": "Permitir colagem automática",
         "description": "Ative o OpenWhispr em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade.",
         "settingsFailed": "Não foi possível abrir os ajustes. Abra Ajustes do Sistema → Privacidade e Segurança → Acessibilidade e ative o OpenWhispr.",

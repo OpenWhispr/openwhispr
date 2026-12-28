@@ -6538,6 +6538,7 @@ class IPCHandlers {
         pasted,
         ...(pasteResult?.reason ? { reason: pasteResult.reason } : {}),
         ...(pasteResult?.targetAppName ? { targetAppName: pasteResult.targetAppName } : {}),
+        ...(pasteResult?.appControlScoped ? { appControlScoped: true } : {}),
       };
     });
 

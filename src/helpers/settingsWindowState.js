@@ -7,6 +7,7 @@ const { resolveBundledBinary } = require("./binaryResolver");
 // The guide polls this while the overlay is open, so a hung helper must never
 // hold it up: the query is cheap enough that a short timeout is plenty.
 const TIMEOUT_MS = 400;
+const APP_CONTROL_CHECK_TIMEOUT_MS = 800;
 const PERMISSION_REQUEST_TIMEOUT_MS = 5000;
 
 // Resolved once: the resolver logs every lookup, and the guide polls twice a
@@ -62,7 +63,7 @@ function queryAppControlAccess({ request = false, targetBundleIds = [] } = {}) {
       if (seen.size >= MAX_TARGET_BUNDLE_IDS) break;
     }
   }
-  const timeout = request ? PERMISSION_REQUEST_TIMEOUT_MS : TIMEOUT_MS;
+  const timeout = request ? PERMISSION_REQUEST_TIMEOUT_MS : APP_CONTROL_CHECK_TIMEOUT_MS;
   return new Promise((resolve) => {
     execFile(binary, args, { timeout }, (error, stdout) => {
       // Older copies of the helper respond with window state, even for unknown flags.

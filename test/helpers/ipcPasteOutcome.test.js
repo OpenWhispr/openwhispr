@@ -334,13 +334,14 @@ test("paste-text identifies a missing-Accessibility fallback without turning it 
   });
 });
 
-test("paste-text forwards targetAppName for per-app paste denials", async () => {
+test("paste-text forwards targetAppName and appControlScoped for per-app paste denials", async () => {
   target.windowManager = { isOnboardingDemoActive: () => false };
   target.clipboardManager = {
     pasteText: async () => ({
       pasted: false,
       reason: "accessibility-missing",
       targetAppName: "Mail",
+      appControlScoped: true,
     }),
   };
   assert.deepEqual(await handlers.get("paste-text")({ sender: {} }, "synthetic text"), {
@@ -348,6 +349,7 @@ test("paste-text forwards targetAppName for per-app paste denials", async () => 
     pasted: false,
     reason: "accessibility-missing",
     targetAppName: "Mail",
+    appControlScoped: true,
   });
 
   target.clipboardManager = {

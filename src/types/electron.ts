@@ -2250,6 +2250,7 @@ declare global {
             reason?:
               "modifiers-held" | "accessibility-missing" | "wl-copy-missing" | "wl-copy-failed";
             targetAppName?: string;
+            appControlScoped?: boolean;
           }
         | {
             success: false;

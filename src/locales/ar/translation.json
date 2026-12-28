@@ -121,8 +121,8 @@
       },
       "pastePermission": {
         "appControlCopied": "اضغط على {{shortcut}} للصق النص المنسوخ. للصق التلقائي، امنح OpenWhispr الإذن ضمن System & App Protection Override.",
-        "appControlTargetCopied": "اضغط على {{shortcut}} للصق النص المنسوخ. للصق التلقائي في {{appName}}، اسمح به لـ OpenWhispr ضمن System & App Protection Override.",
-        "appControlTargetDenied": "للصق التلقائي في {{appName}}، اسمح به لـ OpenWhispr ضمن الخصوصية والأمان ← System & App Protection Override.",
+        "appControlTargetCopied": "اضغط على {{shortcut}} للصق النص المنسوخ. للصق التلقائي في {{appName}}، اسمح بهذا التطبيق لـ OpenWhispr ضمن System & App Protection Override.",
+        "appControlTargetDenied": "للصق التلقائي في {{appName}}، اسمح بهذا التطبيق لـ OpenWhispr ضمن «الخصوصية والأمن» ← System & App Protection Override.",
         "title": "السماح باللصق التلقائي",
         "description": "فعّل OpenWhispr في إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام.",
         "settingsFailed": "تعذّر فتح الإعدادات. افتح إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام وفعّل OpenWhispr.",
