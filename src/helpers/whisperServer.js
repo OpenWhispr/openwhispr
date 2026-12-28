@@ -207,6 +207,13 @@ function buildWhisperSpawnEnv({
     env.GGML_NO_BACKTRACE = "1";
   }
 
+  // ggml's CUDA backend overlaps GPU steps on RTX 50-series cards, and one can
+  // read data the step before is still writing: transcripts come back empty or
+  // cut off (#3215). Set for every build, since the bundled server can be a CUDA
+  // one (#2168); older cards and other backends ignore it. Remove once the builds
+  // include a fix for ggml-org/whisper.cpp#4175.
+  env.GGML_CUDA_PDL = "0";
+
   env.PATH =
     (ffmpegDir ? ffmpegDir + pathSep : "") + serverBinaryDir + pathSep + (baseEnv.PATH || "");
   if (platform === "linux" && usingCuda) {
