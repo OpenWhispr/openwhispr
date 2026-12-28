@@ -16,11 +16,25 @@ object BubbleRestore {
   private const val WANTED = "wanted"
   private const val SIZE = "size"
 
-  /** Whether the running bubble was started without the app on screen (a restart or an update). */
+  /** A background start needs a fresh start from the app when it next comes to the foreground. */
   @Volatile private var startedInBackground = false
 
   fun remember(context: Context, enabled: Boolean, size: Int) {
     preferences(context).edit().putBoolean(WANTED, enabled).putInt(SIZE, size).apply()
+  }
+
+  private fun canRestore(context: Context) = BubblePolicy.shouldRestore(
+    wanted = preferences(context).getBoolean(WANTED, false),
+    sdk = Build.VERSION.SDK_INT,
+    overlay = Settings.canDrawOverlays(context),
+    microphone = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+  )
+
+  /** Android has already recreated the service. Check the saved choice without starting it again. */
+  fun onSystemRestart(context: Context): Boolean {
+    if (!canRestore(context)) return false
+    startedInBackground = true
+    return true
   }
 
   /**
@@ -30,16 +44,9 @@ object BubbleRestore {
    */
   fun restore(context: Context, fromApp: Boolean): Boolean {
     DebugLog.init(context)
-    val preferences = preferences(context)
     val running = DictationService.instance != null
     if (running && (!fromApp || !startedInBackground)) return false
-    val start = BubblePolicy.shouldRestore(
-      wanted = preferences.getBoolean(WANTED, false),
-      sdk = Build.VERSION.SDK_INT,
-      overlay = Settings.canDrawOverlays(context),
-      microphone = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
-    )
-    if (!start) { DebugLog.event('I', "app", "bubble_restore", "result" to "not_wanted_or_blocked", "background" to !fromApp); return false }
+    if (!canRestore(context)) { DebugLog.event('I', "app", "bubble_restore", "result" to "not_wanted_or_blocked", "background" to !fromApp); return false }
     return try {
       // No size extra: the service reads the stored Size & look appearance, which a later
       // setAppearance may have changed since setEnabled saved this size.
