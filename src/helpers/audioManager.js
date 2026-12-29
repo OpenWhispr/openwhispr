@@ -2937,7 +2937,8 @@ class AudioManager {
         pipeline.resultHandled = this.saveFailedTranscription(
           "No audio detected",
           "NO_SPEECH_DETECTED",
-          metadata
+          metadata,
+          { transcript: "" }
         );
       }
       if (!this._settleProcessingPipeline(pipeline)) return;
@@ -8845,10 +8846,15 @@ class AudioManager {
       this.onError?.(failureReport);
     } else if (!finalText) {
       if (!savedNoTextFallbackAudio && !this.voiceAgentRequested && this.lastAudioBlob?.size > 0) {
-        void this.saveFailedTranscription("No audio detected", "NO_SPEECH_DETECTED", {
-          durationSeconds,
-          analyticsOccurredAt: analyticsOccurredAt.toISOString(),
-        });
+        void this.saveFailedTranscription(
+          "No audio detected",
+          "NO_SPEECH_DETECTED",
+          {
+            durationSeconds,
+            analyticsOccurredAt: analyticsOccurredAt.toISOString(),
+          },
+          { transcript: "" }
+        );
       }
       // Match the batch pipeline: settle processing first, then publish the
       // empty outcome so the warning cannot interrupt the thinking transition.
