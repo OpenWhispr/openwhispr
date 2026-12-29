@@ -126,16 +126,32 @@ function findSubstitutions(origWords, editedWords) {
     }
   }
 
-  // Consecutive [origWord, null] + [null, editedWord] = substitution
+  // Words changed between two unchanged ones form a run. A run with as many words
+  // removed as added pairs them in order ("jon smyth" -> "John Smythe"); any other
+  // run only pairs an added word with the removed word right before it.
   const subs = [];
-  for (let k = 0; k < aligned.length - 1; k++) {
-    const [origW, editW] = aligned[k];
-    const [nextOrigW, nextEditW] = aligned[k + 1];
-
-    if (origW !== null && editW === null && nextOrigW === null && nextEditW !== null) {
-      subs.push([origW, nextEditW]);
+  let removed = [];
+  let added = [];
+  let neighbours = [];
+  const closeRun = () => {
+    subs.push(
+      ...(removed.length === added.length ? removed.map((w, k) => [w, added[k]]) : neighbours)
+    );
+    removed = [];
+    added = [];
+    neighbours = [];
+  };
+  aligned.forEach(([origW, editW], k) => {
+    if (origW !== null && editW !== null) {
+      closeRun();
+    } else if (editW === null) {
+      removed.push(origW);
+    } else {
+      if (k > 0 && aligned[k - 1][1] === null) neighbours.push([aligned[k - 1][0], editW]);
+      added.push(editW);
     }
-  }
+  });
+  closeRun();
 
   return subs;
 }
