@@ -13,6 +13,7 @@ export interface ToastCardProps {
   children?: ReactNode;
   actions: ToastActionConfig[];
   onAction: (action: ToastActionConfig) => ReturnType<ToastActionConfig["onClick"]>;
+  onActionPendingChange?: (pending: boolean) => void;
   onDismiss?: () => void;
   progressDuration?: number;
   progressPaused?: boolean;
@@ -28,10 +29,12 @@ function ToastCardAction({
   action,
   primary,
   onAction,
+  onPendingChange,
 }: {
   action: ToastActionConfig;
   primary: boolean;
   onAction: ToastCardProps["onAction"];
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<boolean | undefined>();
@@ -43,18 +46,22 @@ function ToastCardAction({
     return () => {
       mountedRef.current = false;
       clearTimeout(resetTimer.current);
+      if (pendingRef.current) onPendingChange?.(false);
     };
-  }, []);
+  }, [onPendingChange]);
 
   const handleClick = async () => {
-    if (!action.feedback) {
+    if (pendingRef.current) return;
+    if (!action.feedback && !action.pendingLabel) {
       return onAction(action);
     }
-    if (pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
-    setResult(undefined);
-    clearTimeout(resetTimer.current);
+    onPendingChange?.(true);
+    if (action.feedback) {
+      setResult(undefined);
+      clearTimeout(resetTimer.current);
+    }
     let outcome: void | boolean;
     try {
       outcome = await onAction(action);
@@ -62,20 +69,23 @@ function ToastCardAction({
       outcome = false;
     } finally {
       pendingRef.current = false;
+      onPendingChange?.(false);
       if (mountedRef.current) setPending(false);
     }
-    if (!mountedRef.current || typeof outcome !== "boolean") return;
+    if (!action.feedback || !mountedRef.current || typeof outcome !== "boolean") return;
     setResult(outcome);
     resetTimer.current = setTimeout(() => setResult(undefined), 1800);
   };
 
   const Icon = result === true ? Check : action.icon ? TOAST_ACTION_ICONS[action.icon] : null;
   const label =
-    result === true
-      ? action.feedback?.successLabel
-      : result === false
-        ? action.feedback?.failureLabel
-        : action.label;
+    pending && action.pendingLabel
+      ? action.pendingLabel
+      : result === true
+        ? action.feedback?.successLabel
+        : result === false
+          ? action.feedback?.failureLabel
+          : action.label;
   return (
     <button
       type="button"
@@ -141,6 +151,7 @@ export function ToastCard({
   children,
   actions,
   onAction,
+  onActionPendingChange,
   onDismiss,
   progressDuration = 0,
   progressPaused = false,
@@ -187,6 +198,7 @@ export function ToastCard({
       action={action}
       primary={index === 0 && !action.iconOnly}
       onAction={onAction}
+      onPendingChange={onActionPendingChange}
     />
   );
 

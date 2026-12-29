@@ -1317,7 +1317,9 @@
         "viewTranscript": "查看转录",
         "openSoundSettings": "声音设置",
         "soundSettingsFailed": "无法打开设置",
-        "upgrade": "升级"
+        "upgrade": "升级",
+        "transcribeAgain": "重新转录",
+        "recordAgain": "重新录音"
       },
       "noAudio": {
         "title": "我们没听清",

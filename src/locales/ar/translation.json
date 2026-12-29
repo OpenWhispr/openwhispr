@@ -23,7 +23,9 @@
         "viewTranscript": "عرض النص المفرَّغ",
         "openSoundSettings": "إعدادات الصوت",
         "soundSettingsFailed": "تعذّر فتح الإعدادات",
-        "upgrade": "ترقية"
+        "upgrade": "ترقية",
+        "transcribeAgain": "إعادة التفريغ",
+        "recordAgain": "تسجيل مرة أخرى"
       },
       "noAudio": {
         "title": "لم نتمكن من التقاط الصوت",

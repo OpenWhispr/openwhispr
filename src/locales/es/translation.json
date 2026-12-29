@@ -1317,7 +1317,9 @@
         "viewTranscript": "Ver transcripción",
         "openSoundSettings": "Configuración de sonido",
         "soundSettingsFailed": "No se pudo abrir",
-        "upgrade": "Mejorar plan"
+        "upgrade": "Mejorar plan",
+        "transcribeAgain": "Volver a transcribir",
+        "recordAgain": "Grabar de nuevo"
       },
       "noAudio": {
         "title": "No hemos entendido eso",

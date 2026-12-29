@@ -1319,7 +1319,9 @@
         "viewTranscript": "Переглянути розшифровку",
         "openSoundSettings": "Налаштування звуку",
         "soundSettingsFailed": "Не вдалося відкрити налаштування",
-        "upgrade": "Оновити тариф"
+        "upgrade": "Оновити тариф",
+        "transcribeAgain": "Розпізнати знову",
+        "recordAgain": "Записати знову"
       },
       "noAudio": {
         "title": "Не вдалося розчути",

@@ -1317,7 +1317,9 @@
         "viewTranscript": "Visualizza trascrizione",
         "openSoundSettings": "Impostazioni audio",
         "soundSettingsFailed": "Apertura non riuscita",
-        "upgrade": "Upgrade"
+        "upgrade": "Upgrade",
+        "transcribeAgain": "Ritrascrivi",
+        "recordAgain": "Registra di nuovo"
       },
       "noAudio": {
         "title": "Non abbiamo capito",

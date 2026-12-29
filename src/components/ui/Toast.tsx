@@ -29,6 +29,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [toasts, setToasts] = React.useState<ToastState[]>([]);
   const toastsRef = React.useRef<ToastState[]>([]);
   const timersRef = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const exitTimersRef = React.useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   // A toast can start leaving twice (its timer, then a dismiss during the exit animation).
   const settledRef = React.useRef(new Set<string>());
 
@@ -51,7 +52,11 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       leaving.onSettled();
     }
     setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, isExiting: true } : t)));
-    setTimeout(() => {
+    if (exitTimersRef.current[id]) {
+      clearTimeout(exitTimersRef.current[id]);
+    }
+    exitTimersRef.current[id] = setTimeout(() => {
+      delete exitTimersRef.current[id];
       setToasts((prev) => prev.filter((t) => t.id !== id));
       settledRef.current.delete(id);
     }, 200);
@@ -163,9 +168,13 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   React.useEffect(() => {
     const timers = timersRef.current;
+    const exitTimers = exitTimersRef.current;
     return () => {
       for (const id in timers) {
         clearTimeout(timers[id]);
+      }
+      for (const id in exitTimers) {
+        clearTimeout(exitTimers[id]);
       }
     };
   }, []);
@@ -272,12 +281,15 @@ const Toast: React.FC<
   const pausedAtRef = React.useRef<number | null>(null);
   const remainingDurationRef = React.useRef(duration);
   const timerStartedAtRef = React.useRef(createdAt);
+  const hoveredRef = React.useRef(false);
+  const actionPendingRef = React.useRef(false);
   const { copied, copy } = useCopyFeedback(description ?? "", { resetMs: 2000 });
   const { copied: commandCopied, copy: copyRecoveryCommand } = useCopyFeedback(copyCommand ?? "", {
     resetMs: 2000,
   });
   const { t } = useTranslation();
   const [timerPaused, setTimerPaused] = React.useState(false);
+  const [actionPending, setActionPending] = React.useState(false);
   const [errorSurfaceReady, setErrorSurfaceReady] = React.useState(false);
   const isDestructive = variant === "destructive";
 
@@ -310,6 +322,7 @@ const Toast: React.FC<
   }, []);
 
   const handleMouseEnter = () => {
+    hoveredRef.current = true;
     if (pausedAtRef.current !== null || duration <= 0) return;
     const now = Date.now();
     remainingDurationRef.current = Math.max(
@@ -322,6 +335,8 @@ const Toast: React.FC<
   };
 
   const handleMouseLeave = () => {
+    hoveredRef.current = false;
+    if (actionPendingRef.current) return;
     if (pausedAtRef.current !== null && duration > 0) {
       const remaining = Math.max(remainingDurationRef.current, 500);
       timerStartedAtRef.current = Date.now();
@@ -330,6 +345,31 @@ const Toast: React.FC<
     }
     pausedAtRef.current = null;
   };
+
+  const handleActionPendingChange = React.useCallback(
+    (pending: boolean) => {
+      actionPendingRef.current = pending;
+      setActionPending(pending);
+      if (pending) {
+        if (pausedAtRef.current === null && duration > 0) {
+          const now = Date.now();
+          remainingDurationRef.current = Math.max(
+            0,
+            remainingDurationRef.current - (now - timerStartedAtRef.current)
+          );
+          pausedAtRef.current = now;
+          onPauseTimer();
+        }
+      } else if (!hoveredRef.current && pausedAtRef.current !== null && duration > 0) {
+        const remaining = Math.max(remainingDurationRef.current, 500);
+        timerStartedAtRef.current = Date.now();
+        setTimerPaused(false);
+        onResumeTimer(remaining);
+        pausedAtRef.current = null;
+      }
+    },
+    [duration, onPauseTimer, onResumeTimer]
+  );
 
   // Structured actions or a recovery command come with a classified error whose
   // description is a sentence to read; otherwise a destructive one is the raw error.
@@ -353,11 +393,12 @@ const Toast: React.FC<
           onDismiss={dismissible ? onClose : undefined}
           actions={actions ?? []}
           onAction={handleStructuredAction}
+          onActionPendingChange={handleActionPendingChange}
           role={isDestructive ? "alert" : "status"}
           tone={isDestructive ? "error" : undefined}
           onPreferredHeightChange={handleErrorHeightChange}
           progressDuration={!isExiting ? duration : 0}
-          progressPaused={timerPaused}
+          progressPaused={timerPaused || actionPending}
           ready={errorSurfaceReady}
         />
       </div>
@@ -385,8 +426,9 @@ const Toast: React.FC<
         onDismiss={dismissible ? onClose : undefined}
         actions={actions ?? []}
         onAction={handleStructuredAction}
+        onActionPendingChange={handleActionPendingChange}
         progressDuration={!isExiting ? duration : 0}
-        progressPaused={timerPaused}
+        progressPaused={timerPaused || actionPending}
       >
         {secondaryDescription && (
           <p className="mt-1 text-[13px] leading-snug text-secondary">{secondaryDescription}</p>

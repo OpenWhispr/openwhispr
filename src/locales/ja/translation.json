@@ -1317,7 +1317,9 @@
         "viewTranscript": "文字起こしを表示",
         "openSoundSettings": "サウンド設定",
         "soundSettingsFailed": "設定を開けませんでした",
-        "upgrade": "アップグレード"
+        "upgrade": "アップグレード",
+        "transcribeAgain": "再文字起こし",
+        "recordAgain": "録音し直す"
       },
       "noAudio": {
         "title": "聞き取れませんでした",

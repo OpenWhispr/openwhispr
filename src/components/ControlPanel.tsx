@@ -35,12 +35,7 @@ import {
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
 import { clearInsightsCache } from "../lib/insightsCache";
-import {
-  getEffectiveCleanupModel,
-  getSettings,
-  isCloudCleanupMode,
-  useSettingsStore,
-} from "../stores/settingsStore";
+import { useSettingsStore } from "../stores/settingsStore";
 import {
   startNewChat,
   subscribeChatAccountScope,
@@ -54,38 +49,12 @@ import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
 import {
-  getDictionaryHintWords,
-  getEffectiveDictionaryWords,
-  getKeytermDictionaryWords,
-  limitBatchKeyterms,
-} from "../utils/snippets";
-import { sarvamTranscriptLanguage } from "../utils/sarvam";
-import { resolveEffectiveGeminiMode } from "../utils/gemini";
-import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
-import { providerCleanupStandsIn } from "../helpers/dictationRouting";
-import {
-  applyAppRuleOverrides,
-  findAppRuleById,
-  hasEnabledAppRules,
-  resolveDictationToneStyle,
-} from "../config/toneStyle";
-import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
-import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
-import {
   isAgentAllowed,
   isAudioFeatureAllowed,
   isControlPanelViewAllowed,
   isPolicyActionAllowed,
-  isTranscriptionContextAllowed,
   isUpdateRequiredByOrg,
-  transcriptionChoiceRefusal,
 } from "../stores/policyRules";
-import {
-  allowsPersonalDictationCleanup,
-  canUseAssemblyAiRewrite,
-  canUseGeminiSmartCleanup,
-  getManagedTranscriptionResolution,
-} from "../services/managedTranscription";
 import {
   cancelPreparedTranscription,
   getActiveRecordingSessionId,
@@ -95,11 +64,9 @@ import {
   useMeetingRecordingStore,
 } from "../stores/meetingRecordingStore";
 import { extractAttendeeKeytermNames } from "../utils/noteAttendees";
-import {
-  captureInferenceOwner,
-  DICTATION_INFERENCE_SCOPES,
-  getManagedScopeResolution,
-} from "../stores/enterpriseIdentityStore";
+import { executeRetrySavedTranscription } from "../helpers/retrySavedTranscription";
+import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
+import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
 import {
@@ -141,28 +108,10 @@ import {
   retryFailedNoteCopies,
 } from "../lib/unsavedNoteWrites";
 import { fetchProviders as fetchStreamingProviders } from "../stores/streamingProvidersStore";
-import {
-  executeTranslationChain,
-  hasTextContent,
-  shouldRunTranslateStep,
-} from "../helpers/translationChain";
-import {
-  applyChineseScript,
-  applyChineseScriptAfterCleanup,
-  getCleanupLanguageContext,
-  resolveChineseScriptTarget,
-} from "../utils/chineseScript";
-import {
-  applyEnglishSpelling,
-  resolveDetectedEnglishOutputLanguage,
-  resolveEnglishVariantTarget,
-} from "../utils/englishSpelling";
-import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
 import AssistantNoteUndoListener from "./notes/AssistantNoteUndoListener";
-import { assertValidCleanupOutput } from "../utils/cleanupOutput";
-import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
+import { providerErrorToastProps } from "../utils/describeProviderError";
 import SpaceSyncToastListener from "./notes/SpaceSyncToastListener";
 import SharedDictionaryArrivalToastListener from "./SharedDictionaryArrivalToastListener";
 import { syncService } from "../services/SyncService.js";
@@ -1185,371 +1134,39 @@ export default function ControlPanel({
   const retryTranscription = useCallback(
     async (id: number, options?: { isRecover?: boolean }) => {
       try {
-        const savedSettings = getSettings();
-        // The app rule the dictation ran with applies again: its language, style
-        // and translation.
-        const saved = hasEnabledAppRules(savedSettings.appDictationRules)
-          ? await window.electronAPI.getTranscriptionById?.(id)
-          : null;
-        const rule = findAppRuleById(savedSettings.appDictationRules, saved?.app_rule_id);
-        const ruleStopsTranslation = rule?.overrides?.translationTarget === "off";
-        const withRule = (settings: typeof savedSettings) =>
-          applyAppRuleOverrides(
-            settings,
-            rule,
-            saved?.route_kind === "translation" && !rule?.overrides?.translationTarget
-          ).settings;
-        const ruleToneStyle = rule
-          ? resolveDictationToneStyle(savedSettings.toneStyles, null, rule, false)
-          : null;
-        const cleansUp = useCleanupModel && rule?.style.mode !== "raw";
-        const s = withRule(savedSettings);
-        const managed = getManagedTranscriptionResolution();
-        if (managed?.kind === "error") {
+        const outcome = await executeRetrySavedTranscription({
+          id,
+          userId: user?.id,
+          useCleanupModel,
+          t,
+          onNotice: ({ titleKey, props }) => {
+            toast({
+              title: t(titleKey),
+              ...props,
+              variant: "destructive",
+            });
+          },
+        });
+        if (outcome.status === "aborted") return;
+        if (outcome.status === "managed-error") {
           toast({
-            title: managed.messageKey ? t(managed.messageKey) : managed.message,
+            title: outcome.managed.messageKey
+              ? t(outcome.managed.messageKey)
+              : outcome.managed.message,
             variant: "destructive",
           });
           return;
         }
-        if (
-          !managed &&
-          !isTranscriptionContextAllowed(
-            usePolicyStore.getState(),
-            s,
-            "dictation",
-            allowsPersonalDictationCleanup
-          )
-        ) {
-          const refusal = transcriptionChoiceRefusal(usePolicyStore.getState(), s, "dictation");
+        if (outcome.status === "policy-refusal") {
           toast({
-            title: t(refusal?.messageKey ?? "common.managedByOrg"),
+            title: t(outcome.refusal?.messageKey ?? "common.managedByOrg"),
             variant: "default",
-            ...(refusal ? { actions: providerErrorActions(refusal, t) } : {}),
+            ...(outcome.actions ? { actions: outcome.actions } : {}),
           });
           return;
         }
-        const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
-        await refreshFourierOffer(s, user?.id);
-        const result = await window.electronAPI.retryTranscription(id, {
-          managed,
-          fourierAccount: savedAudioFourierAccount(s, user?.id),
-          useLocalWhisper: s.useLocalWhisper,
-          localTranscriptionProvider: s.localTranscriptionProvider,
-          cloudTranscriptionMode: s.cloudTranscriptionMode,
-          cloudTranscriptionProvider: s.cloudTranscriptionProvider,
-          cloudTranscriptionModel: s.cloudTranscriptionModel,
-          cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
-          sarvamMode: s.sarvamMode,
-          geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
-            providerLlmAllowed: canUseGeminiSmartCleanup(),
-            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
-            hasAppRuleStyle: Boolean(ruleToneStyle),
-          }),
-          cortiEnvironment: s.cortiEnvironment,
-          cortiTenant: s.cortiTenant,
-          parakeetModel: s.parakeetModel,
-          cohereModel: s.cohereModel,
-          whisperModel: s.whisperModel,
-          preferredLanguage: s.preferredLanguage,
-          translationSourceLanguage: ruleStopsTranslation
-            ? s.preferredLanguage
-            : s.translationSourceLanguage,
-          keyterms:
-            s.cloudTranscriptionProvider === "sarvam"
-              ? getEffectiveDictionaryWords(s)
-              : limitBatchKeyterms(getKeytermDictionaryWords(s)),
-          transcriptionMode: s.transcriptionMode,
-          remoteTranscriptionType: s.remoteTranscriptionType,
-          remoteTranscriptionUrl: s.remoteTranscriptionUrl,
-          remoteTranscriptionModel: s.remoteTranscriptionModel,
-          remoteTranscriptionConvertToWav: s.remoteTranscriptionConvertToWav,
-          customTranscriptionConvertToWav: s.customTranscriptionConvertToWav,
-        });
-        if (result.success && result.transcription) {
-          const rawText = result.transcription.text;
-          const translationRequested =
-            result.transcription.route_kind === "translation" && !ruleStopsTranslation;
-          if (!sameOwner() && (translationRequested || cleansUp)) return;
-          const requestedLanguage =
-            (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
-          const transcriptLanguage =
-            sarvamTranscriptLanguage(
-              result.transcription.provider,
-              s.sarvamMode,
-              requestedLanguage
-            ) ?? requestedLanguage;
-          let finalTranscription = result.transcription;
-
-          // A translation dictation must re-run cleanup-then-translate on retry, not plain cleanup.
-          let handledTranslation = false;
-          let outputLanguage = transcriptLanguage;
-          let scriptHandledText: string | undefined;
-          let cleanupHandledScript = false;
-          const markScriptHandled = (): void => {
-            cleanupHandledScript = true;
-          };
-          if (translationRequested && sameOwner()) {
-            handledTranslation = true;
-            try {
-              const [
-                { default: ReasoningService },
-                { resolveReasoningRoute },
-                { getEffectiveCleanupModel, getSettings: getEffectiveSettings },
-              ] = await Promise.all([
-                import("../services/ReasoningService"),
-                import("../helpers/audioManager"),
-                import("../stores/settingsStore"),
-              ]);
-              if (!sameOwner()) return;
-              const settings = withRule(getEffectiveSettings());
-              const agentName = getAgentName();
-              const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
-              if (route.kind === "translation") {
-                if (settings.useCleanupModel && !route.cleanupReachable) {
-                  const managedCleanup = getManagedScopeResolution(
-                    "dictationCleanup",
-                    settings.enterpriseSetupMode
-                  );
-                  if (managedCleanup.kind === "error") {
-                    toast({
-                      title: t("app.toasts.cleanupFailed.title"),
-                      ...providerErrorToastProps(managedCleanup, t),
-                      variant: "destructive",
-                    });
-                  }
-                }
-                const { text, translated, cleanupRetained } = await executeTranslationChain({
-                  text: rawText,
-                  cleanupReachable: route.cleanupReachable,
-                  runCleanup: (currentText: string) => {
-                    if (!sameOwner())
-                      throw new DOMException("Transcription cancelled", "AbortError");
-                    return ReasoningService.processText(
-                      currentText,
-                      getEffectiveCleanupModel(),
-                      agentName,
-                      {
-                        ...route.cleanupConfig,
-                        ...getCleanupLanguageContext(
-                          transcriptLanguage,
-                          settings.chineseScriptPreference,
-                          settings.englishVariantPreference
-                        ),
-                        toneStyle: ruleToneStyle,
-                      },
-                      markScriptHandled
-                    );
-                  },
-                  runTranslate: (currentText: string) => {
-                    if (!sameOwner())
-                      throw new DOMException("Transcription cancelled", "AbortError");
-                    return ReasoningService.processText(
-                      currentText,
-                      route.model,
-                      agentName,
-                      route.config
-                    );
-                  },
-                  shouldTranslate: shouldRunTranslateStep(
-                    transcriptLanguage,
-                    settings.translationTargetLanguage
-                  ),
-                  onCleanupError: (cleanupError: unknown) => {
-                    if (!sameOwner()) return;
-                    logger.warn(
-                      "Cleanup step failed in translation chain, translating raw transcript",
-                      { error: (cleanupError as Error).message },
-                      "transcription"
-                    );
-                    // The chain still translates the raw transcript, so say why cleanup
-                    // was dropped rather than reporting a clean success (#2091).
-                    toast({
-                      title: t("app.toasts.cleanupFailed.title"),
-                      ...providerErrorToastProps(cleanupError, t),
-                      variant: "destructive",
-                    });
-                  },
-                  onEmptyTranslate: () =>
-                    logger.warn(
-                      "Translation step returned empty text, keeping previous text",
-                      {},
-                      "transcription"
-                    ),
-                  onUnchangedTranslate: () =>
-                    logger.warn(
-                      "Translation step returned unchanged text, keeping source text",
-                      {},
-                      "transcription"
-                    ),
-                });
-                if (!sameOwner()) return;
-                if (cleanupRetained && cleanupHandledScript) scriptHandledText = text;
-                if (text !== rawText) {
-                  const updated = await window.electronAPI.updateTranscriptionText(
-                    id,
-                    text,
-                    rawText
-                  );
-                  if (updated.success && updated.transcription) {
-                    finalTranscription = updated.transcription;
-                  }
-                }
-                if (translated && finalTranscription.text === text) {
-                  outputLanguage = settings.translationTargetLanguage || "auto";
-                }
-              } else {
-                // Translation disabled/unreachable since recording — fall through to cleanup.
-                handledTranslation = false;
-              }
-            } catch (translationError) {
-              if (!sameOwner()) return;
-              // Surface managed/policy refusals rather than swallowing them silently.
-              if ((translationError as { messageKey?: string })?.messageKey) {
-                toast({
-                  title: t("hooks.audioRecording.translationFallback.failedTitle"),
-                  ...providerErrorToastProps(translationError, t),
-                  variant: "destructive",
-                });
-              }
-            }
-          }
-
-          // Apply AI reasoning if enabled
-          if (!handledTranslation && cleansUp && sameOwner()) {
-            try {
-              const [
-                { default: ReasoningService },
-                { getEffectiveCleanupModel, isCloudCleanupMode, getSettings },
-              ] = await Promise.all([
-                import("../services/ReasoningService"),
-                import("../stores/settingsStore"),
-              ]);
-              if (!sameOwner()) return;
-              const currentSettings = getSettings();
-              const managedCleanup = getManagedScopeResolution(
-                "dictationCleanup",
-                currentSettings.enterpriseSetupMode
-              );
-              if (managedCleanup.kind === "error") {
-                toast({
-                  title: t("app.toasts.cleanupFailed.title"),
-                  ...providerErrorToastProps(managedCleanup, t),
-                  variant: "destructive",
-                });
-              } else {
-                const model = getEffectiveCleanupModel();
-                const isCloud = isCloudCleanupMode();
-                // A provider's own rewrite stands in for cleanup, as on a fresh dictation.
-                const providerCleanedText =
-                  result.cleanedText?.trim() &&
-                  providerCleanupStandsIn(currentSettings, {
-                    cleanupReachable: !!model || isCloud,
-                    providerLlmAllowed: canUseAssemblyAiRewrite(),
-                    hasAppRuleStyle: Boolean(ruleToneStyle),
-                  })
-                    ? result.cleanedText.trim()
-                    : "";
-                const geminiSmartStandsIn =
-                  Boolean(result.geminiSmart) &&
-                  providerCleanupStandsIn(currentSettings, {
-                    cleanupReachable: !!model || isCloud,
-                    providerLlmAllowed: canUseGeminiSmartCleanup(),
-                    hasAppRuleStyle: Boolean(ruleToneStyle),
-                  });
-                if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
-                  const reasonedText =
-                    providerCleanedText ||
-                    (await ReasoningService.processText(
-                      rawText,
-                      model,
-                      getAgentName(),
-                      {
-                        ...getCleanupLanguageContext(
-                          transcriptLanguage,
-                          currentSettings.chineseScriptPreference,
-                          currentSettings.englishVariantPreference
-                        ),
-                        disableThinking: currentSettings.cleanupDisableThinking,
-                        reasoningEffort: currentSettings.cleanupReasoningEffort,
-                        requireCompleteOutput: true,
-                        toneStyle: ruleToneStyle,
-                      },
-                      markScriptHandled
-                    ));
-                  if (!sameOwner()) return;
-                  if (cleanupHandledScript) scriptHandledText = reasonedText;
-                  if (hasTextContent(reasonedText) && reasonedText !== rawText) {
-                    const updated = await window.electronAPI.updateTranscriptionText(
-                      id,
-                      reasonedText,
-                      rawText
-                    );
-                    if (updated.success && updated.transcription) {
-                      finalTranscription = updated.transcription;
-                    }
-                  }
-                }
-              }
-            } catch (cleanupError) {
-              if (!sameOwner()) return;
-              // The row keeps its raw transcript, so the retry must not look like it
-              // cleaned anything — report why, the way dictation does (#2091).
-              toast({
-                title: t("app.toasts.cleanupFailed.title"),
-                ...providerErrorToastProps(cleanupError, t),
-                variant: "destructive",
-              });
-            }
-          }
-
-          // An accepted cleanup reply keeps its script unless characters of the other
-          // script remain. Other text uses the same source or target fallback as live
-          // dictation, including a raw row retained after a failed write.
-          // Same rule as audioManager.getEffectiveOutputLanguage: only a completed
-          // translate step moves the text into the target language, so anything else
-          // still has to be scripted as the language that was dictated.
-          try {
-            const latestSettings = getSettings();
-            const target = resolveChineseScriptTarget(
-              outputLanguage,
-              latestSettings.chineseScriptPreference,
-              finalTranscription.text
-            );
-            const scripted =
-              finalTranscription.text === scriptHandledText
-                ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
-                : await applyChineseScript(finalTranscription.text, target);
-            const englishOutputLanguage = resolveDetectedEnglishOutputLanguage(
-              outputLanguage,
-              result.sttLanguage
-            );
-            const englishTarget = resolveEnglishVariantTarget(
-              englishOutputLanguage,
-              latestSettings.englishVariantPreference,
-              scripted
-            );
-            const normalized = englishTarget
-              ? applyEnglishSpelling(scripted, englishTarget, {
-                  preserveWords: getDictionaryHintWords(latestSettings),
-                })
-              : scripted;
-            if (normalized !== finalTranscription.text) {
-              const updated = await window.electronAPI.updateTranscriptionText(
-                id,
-                normalized,
-                rawText
-              );
-              if (updated.success && updated.transcription) {
-                finalTranscription = updated.transcription;
-              }
-            }
-          } catch {
-            // Conversion failed — keep the text as transcribed
-          }
-
-          updateInStore(finalTranscription);
+        if (outcome.status === "success") {
+          updateInStore(outcome.transcription);
           toast({
             title: t(
               options?.isRecover
@@ -1557,14 +1174,14 @@ export default function ControlPanel({
                 : "controlPanel.history.retrySuccess"
             ),
             // A partial result still replaced the row; say so, as dictation does.
-            ...(result.warning
+            ...(outcome.warning
               ? { description: t("hooks.audioRecording.partialTranscription.description") }
               : {}),
           });
         } else {
           toast({
             title: t("controlPanel.history.retryError"),
-            ...providerErrorToastProps({ ...result, message: result.error }, t),
+            ...providerErrorToastProps(outcome.failure, t),
             variant: "destructive",
           });
         }
