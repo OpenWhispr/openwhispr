@@ -827,6 +827,23 @@ test("clicking into a note that ends in a list saves nothing until the user edit
   assert.match(notes.saved(), /ZZ/);
 });
 
+test("ticking a task while the note is not focused never scrolls to the caret (#4075)", async (t) => {
+  // The click reaches the editor's wrapper, which focuses the note. Scrolling to
+  // the caret there would take a long note back to its top, away from the task.
+  const notes = await mountNotes(t, "Intro\n\n- [ ] Ana: draft the brief\n- [ ] Raj: book it");
+  await notes.act(() => notes.editor().commands.blur());
+  assert.equal(notes.editor().isFocused, false);
+  let scrolledToCaret = false;
+  notes.editor().on("transaction", ({ transaction }) => {
+    if (transaction.scrolledIntoView) scrolledToCaret = true;
+  });
+  await notes.act(() => clickButton(notes.host.querySelector('input[type="checkbox"]')));
+  assert.deepEqual(notes.errors, []);
+  assert.match(notes.saved(), /- \[x\] Ana: draft the brief/);
+  assert.equal(notes.editor().isFocused, true);
+  assert.equal(scrolledToCaret, false);
+});
+
 test("Delete table from the menu works in a note that re-renders on every change", async (t) => {
   const notes = await mountNotes(t);
   await openTableMenu(notes);

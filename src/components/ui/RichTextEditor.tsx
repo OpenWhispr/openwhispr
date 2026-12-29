@@ -158,7 +158,9 @@ export function RichTextEditor({
 
   const handleClick = useCallback(() => {
     if (editor && !editor.isFocused && !disabled) {
-      editor.commands.focus();
+      // Focus only: scrolling to the caret would move a long note away from what
+      // was clicked, such as a task checkbox far below the caret.
+      editor.commands.focus(undefined, { scrollIntoView: false });
     }
   }, [editor, disabled]);
 
