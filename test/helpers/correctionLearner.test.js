@@ -39,6 +39,21 @@ test("adjacent words fixed together are each learned", () => {
   );
 });
 
+test("a correction next to a deleted and an inserted word is still learned", () => {
+  assert.deepEqual(
+    extractCorrections(
+      "we should use the graphana service today",
+      "we should use Grafana Cloud service today",
+      []
+    ),
+    ["Grafana"]
+  );
+  assert.deepEqual(
+    extractCorrections("please ask Smyth, Jon about it", "please ask John Smythe about it", []),
+    ["John"]
+  );
+});
+
 test("a word misheard as two is still learned from its closest half", () => {
   assert.deepEqual(
     extractCorrections("we set it up with terra form", "we set it up with Terraform", []),

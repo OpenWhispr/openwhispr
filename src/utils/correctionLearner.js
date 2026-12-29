@@ -93,6 +93,13 @@ function findEditedRegion(originalText, fieldValue) {
   return fieldWords.slice(bestStart, bestStart + windowSize).join(" ");
 }
 
+// 0.65 threshold allows phonetic corrections like "Shunade" → "Sinead" (dist 4/7 = 0.57)
+// while filtering out unrelated word replacements.
+function isSimilar(origWord, correctedWord) {
+  const dist = editDistance(origWord.toLowerCase(), correctedWord.toLowerCase());
+  return dist / Math.max(origWord.length, correctedWord.length) <= 0.65;
+}
+
 /** Word-level LCS to find [originalWord, editedWord] substitution pairs. */
 function findSubstitutions(origWords, editedWords) {
   const m = origWords.length;
@@ -127,16 +134,17 @@ function findSubstitutions(origWords, editedWords) {
   }
 
   // Words changed between two unchanged ones form a run. A run with as many words
-  // removed as added pairs them in order ("jon smyth" -> "John Smythe"); any other
-  // run only pairs an added word with the removed word right before it.
+  // removed as added pairs them in order ("jon smyth" -> "John Smythe"). If no such
+  // pair looks like a correction ("the graphana" -> "Grafana Cloud"), or the numbers
+  // differ, an added word is only paired with the removed word right before it.
   const subs = [];
   let removed = [];
   let added = [];
   let neighbours = [];
   const closeRun = () => {
-    subs.push(
-      ...(removed.length === added.length ? removed.map((w, k) => [w, added[k]]) : neighbours)
-    );
+    const inOrder =
+      removed.length === added.length ? removed.map((word, k) => [word, added[k]]) : [];
+    subs.push(...(inOrder.some(([from, to]) => isSimilar(from, to)) ? inOrder : neighbours));
     removed = [];
     added = [];
     neighbours = [];
@@ -194,11 +202,7 @@ function extractCorrections(originalText, fieldValue, existingDictionary) {
     if (correctedWord.length < 3) continue;
     if (COMMON_WORDS.has(normalizedCorrected)) continue;
 
-    // 0.65 threshold allows phonetic corrections like "Shunade" → "Sinead" (dist 4/7 = 0.57)
-    // while filtering out unrelated word replacements.
-    const dist = editDistance(origWord.toLowerCase(), correctedWord.toLowerCase());
-    const maxLen = Math.max(origWord.length, correctedWord.length);
-    if (dist / maxLen > 0.65) continue;
+    if (!isSimilar(origWord, correctedWord)) continue;
 
     results.push(correctedWord);
     seenCorrections.add(normalizedCorrected);
