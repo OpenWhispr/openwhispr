@@ -203,7 +203,16 @@ test("the Dictionary says when the local model can't use its words", async (t) =
     [LOCAL_NOTICE],
     "Cohere Transcribe"
   );
-  assert.deepEqual(await notices(parakeet("parakeet-tdt-0.6b-v3")), [LOCAL_NOTICE], "Parakeet");
+  assert.deepEqual(
+    await notices(parakeet("parakeet-unified-en-0.6b")),
+    [LOCAL_NOTICE],
+    "Parakeet Unified"
+  );
+  assert.deepEqual(
+    await notices(parakeet("parakeet-tdt-0.6b-v3")),
+    [`${HOTWORDS_NOTICE}|Parakeet TDT 0.6B|100`],
+    "Parakeet TDT v3 takes hotwords"
+  );
   assert.deepEqual(
     await notices(parakeet("nemotron-speech-streaming-en-0.6b")),
     [LOCAL_NOTICE],
@@ -295,7 +304,7 @@ test("the Dictionary says when a self-hosted or custom Parakeet model can't use 
       ...localEngineOverServer,
       remoteTranscriptionModel: "whisper-1",
       localTranscriptionProvider: "nvidia",
-      parakeetModel: "parakeet-tdt-0.6b-v3",
+      parakeetModel: "parakeet-unified-en-0.6b",
     }),
     [LOCAL_NOTICE],
     "local Parakeet can't, whatever the server's model"

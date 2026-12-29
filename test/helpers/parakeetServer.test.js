@@ -375,7 +375,7 @@ test("an empty dictionary starts Orukeet without hotwords", async () => {
 });
 
 test("models without a measured hotword score never read the dictionary", async () => {
-  for (const modelName of ["parakeet-tdt-0.6b-v3", "cohere-transcribe-03-2026"]) {
+  for (const modelName of ["parakeet-unified-en-0.6b", "cohere-transcribe-03-2026"]) {
     const fake = fakeWsServer([{ text: "hello" }]);
     const startArgs = recordingStart(fake);
     const manager = managerWith(fake);
@@ -442,7 +442,7 @@ test("a dictionary change leaves a stopped server or an unbiased model alone", a
   t.mock.timers.enable({ apis: ["setTimeout"] });
   for (const running of [
     { ready: false, modelName: null },
-    { ready: true, modelName: "parakeet-tdt-0.6b-v3", modelRuntime: "offline" },
+    { ready: true, modelName: "parakeet-unified-en-0.6b", modelRuntime: "offline" },
   ]) {
     const fake = fakeWsServer([]);
     const startArgs = recordingStart(fake);

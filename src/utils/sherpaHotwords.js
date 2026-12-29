@@ -3,10 +3,11 @@
 // bonus (#3117). The bonus is measured per model, on speech with and without
 // dictionary words: past it the decoder writes dictionary words into speech
 // that has none. Orukeet fixed names at 2-3 on a short list, cut sentences at
-// 4, and inserted names at 3 once the list reached ~270 words. Other models
-// decode without the dictionary until measured (Parakeet Unified ignored a
-// bonus of 3 and collapsed at 8).
-const HOTWORDS_SCORES = { "orukeet-v0.1.0": 2 };
+// 4, and inserted names at 3 once the list reached ~270 words. Parakeet TDT v3
+// inserted names at 3 with 100 words, and none at 2. Other models decode without
+// the dictionary until measured (Parakeet Unified ignored a bonus of 3 and
+// collapsed at 8).
+const HOTWORDS_SCORES = { "orukeet-v0.1.0": 2, "parakeet-tdt-0.6b-v3": 2 };
 
 // Every extra word is one more chance to resemble ordinary speech.
 export const MAX_SHERPA_HOTWORDS = 100;
