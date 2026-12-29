@@ -108,6 +108,7 @@ import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore"
 import { isManagedTranscriptionActive } from "../../services/managedTranscription";
 import { UploadCompleteWarnings, UploadModelSettingsButton } from "./UploadAudioFeedback";
 import { isSupportedUploadFile, uploadFileUrlPattern } from "../../utils/uploadAudioFormats";
+import { formatFileSize } from "../../utils/formatBytes";
 
 type UploadState = "idle" | "selected" | "downloading" | "transcribing" | "complete" | "error";
 
@@ -119,12 +120,6 @@ const MAX_BATCH_URLS = 50;
 // Every action on this page: the brand pill for the next step, a ghost pill beside it.
 const PRIMARY_ACTION_CLASS = "rounded-full px-5 font-medium";
 const SECONDARY_ACTION_CLASS = "rounded-full px-4";
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function isYouTubeUrl(value: string): boolean {
   try {
