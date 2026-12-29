@@ -68,6 +68,13 @@
 - `SecurityPrivacyExtension` is Apple's built-in macOS extension that renders the **Privacy & Security** pane in System Settings. Some antivirus Ransomware Shields (such as Avast One protecting `~/Pictures`) can trigger a false positive against Apple's `SecurityPrivacyExtension` simply from opening **Privacy & Security**.
 - If you prefer not to change antivirus settings or grant app-control permissions, set **After dictation** to **Copy to clipboard** (or keep **Paste at cursor** without granting app control) and paste manually with **⌘V**.
 
+### A model rejects the recording format
+
+For OpenRouter and Custom dictation, OpenWhispr retries the same recording once
+if the model rejects its audio format. It remembers the format that works.
+If the model rejects both WebM/Opus and 16 kHz mono WAV, select a different
+model in **Settings → Speech to Text → Dictation** and retry from History.
+
 ### Empty Transcriptions
 
 **Symptoms:** History shows "you" or empty entries

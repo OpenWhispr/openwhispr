@@ -1288,6 +1288,10 @@
       "cleanupTitle": "Standardbereinigung für Diktate",
       "cleanupDescription": "Wird von Gemini Smart übernommen. Ein separates Bereinigungsmodell läuft nur bei eigenen Prompts, Ton & Stil oder Umformulierungen."
     },
+    "audioFormat": {
+      "rejected": "{{model}} hat sowohl WebM/Opus als auch Mono-WAV mit 16 kHz abgelehnt. Wähle ein anderes Modell und versuche es erneut.",
+      "conversionFailed": "Die Aufnahme konnte nicht in WAV umgewandelt werden."
+    },
     "convertToWav": {
       "title": "Audio in WAV (16 kHz Mono) konvertieren",
       "description": "Audio außerhalb von WAV/MP3/FLAC vor dem Hochladen neu kodieren, wenn ein Endpunkt WebM/Opus oder andere Container ablehnt."

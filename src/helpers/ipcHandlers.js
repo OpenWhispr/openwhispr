@@ -12191,6 +12191,7 @@ class IPCHandlers {
         const { resolveTranscriptionRoute, batchTranscriptionHttpError } =
           await import("./transcriptionRoute.ts");
         const { shouldConvertRouteToWav } = await import("../utils/audioContainer.ts");
+        const { postDictationAudio } = await import("./dictationAudioFormat.ts");
         assertRetryCurrent();
         const { convertBufferToWav, isWavFormat } = require("./ffmpegUtils");
         // Renderer pre-flight owns policy; retry re-routes stored audio through
@@ -12543,19 +12544,7 @@ class IPCHandlers {
             });
           }
 
-          // The renderer re-encodes WebM before uploading when WAV compatibility
-          // is enabled for Custom/Self-Hosted; retries re-upload stored audio
-          // from the main process and share the same setting.
-          const {
-            buffer: uploadBuffer,
-            contentType: uploadType,
-            fileName: uploadName,
-          } = await prepareRetryUpload();
-
-          signal?.throwIfAborted?.();
-          assertRetryCurrent();
           const formData = new FormData();
-          formData.append("file", new Blob([uploadBuffer], { type: uploadType }), uploadName);
           if (provider === "xai") {
             // xAI STT does not accept a model field; the route pre-filters language
             if (route.language) {
@@ -12579,14 +12568,29 @@ class IPCHandlers {
             }
           }
 
-          const response = await proxyFetch(endpoint, {
-            method: "POST",
-            headers,
-            body: formData,
-            signal,
+          const { response, errorText, learned } = await postDictationAudio({
+            route,
+            original: new Blob([buffer], {
+              type: isWavFormat(buffer) ? "audio/wav" : "audio/webm",
+            }),
+            settings,
+            preferred: settings?.preferredAudioFormat,
+            toWav: async () =>
+              new Blob([await convertBufferToWav(buffer, { signal })], { type: "audio/wav" }),
+            post: async (audio) => {
+              signal?.throwIfAborted?.();
+              assertRetryCurrent();
+              formData.set("file", audio, audio.type === "audio/wav" ? "audio.wav" : "audio.webm");
+              const response = await proxyFetch(endpoint, {
+                method: "POST",
+                headers,
+                body: formData,
+                signal,
+              });
+              return { response, errorText: response.ok ? "" : await response.text() };
+            },
           });
           if (!response.ok) {
-            const errorText = await response.text();
             debugLogger.warn("Retry transcription provider failed", {
               provider,
               status: response.status,
@@ -12605,6 +12609,7 @@ class IPCHandlers {
           const data = await response.json();
           result = {
             text: requestsSegments ? dropNoSpeechSegments(data) : data?.text,
+            learned,
             source: provider,
             model: route.model,
           };
@@ -12669,6 +12674,7 @@ class IPCHandlers {
         return {
           success: true,
           transcription: updated,
+          ...(result.learned ? { learnedAudioFormat: result.learned } : {}),
           ...(result.warning ? { warning: result.warning } : {}),
           ...(result.cleanedText ? { cleanedText: result.cleanedText } : {}),
           ...(result.geminiSmart ? { geminiSmart: true } : {}),

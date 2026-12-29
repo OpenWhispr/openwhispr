@@ -1,4 +1,5 @@
 import React, { Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { dictationFormatPreference } from "../helpers/dictationAudioFormat";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "zustand";
@@ -1237,7 +1238,9 @@ export default function ControlPanel({
         }
         const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
         await refreshFourierOffer(s, user?.id);
+        const preference = dictationFormatPreference(s);
         const result = await window.electronAPI.retryTranscription(id, {
+          preferredAudioFormat: preference?.preferred,
           managed,
           fourierAccount: savedAudioFourierAccount(s, user?.id),
           useLocalWhisper: s.useLocalWhisper,
@@ -1273,6 +1276,7 @@ export default function ControlPanel({
           customTranscriptionConvertToWav: s.customTranscriptionConvertToWav,
         });
         if (result.success && result.transcription) {
+          preference?.remember(result.learnedAudioFormat);
           const rawText = result.transcription.text;
           const translationRequested =
             result.transcription.route_kind === "translation" && !ruleStopsTranslation;

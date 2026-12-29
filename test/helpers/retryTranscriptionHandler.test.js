@@ -4074,3 +4074,42 @@ test("upload: transcribe-audio-file-byok forwards WAV conversion, sizeCapBytes, 
     ]
   );
 });
+
+test("History retries WebM as WAV only after a format rejection and reports the winning format", async () => {
+  const config = {
+    cloudTranscriptionProvider: "openrouter",
+    cloudTranscriptionModel: "microsoft/mai-transcribe-2.5",
+    cloudTranscriptionMode: "byok",
+    transcriptionMode: "providers",
+  };
+  const previous = fetchResponse;
+  const types = [];
+  try {
+    let rejectWav = false;
+    fetchResponse = (_, init) => {
+      const file = init.body.get("file");
+      types.push(file.type);
+      return file.type === "audio/wav" && !rejectWav
+        ? Response.json({ text: "ok" })
+        : Response.json(
+            { error: { message: "Invalid or unsupported audio format: Format not recognised." } },
+            { status: 400 }
+          );
+    };
+    const retry = await invoke(config);
+    assert.equal(retry.success, true);
+    assert.equal(retry.learnedAudioFormat, "wav");
+    assert.equal(
+      (await invoke({ ...config, preferredAudioFormat: retry.learnedAudioFormat })).success,
+      true
+    );
+    rejectWav = true;
+    const failure = await invoke(config);
+    assert.equal(failure.code, "UNSUPPORTED_AUDIO_FORMAT");
+    assert.equal(failure.messageKey, "transcription.audioFormat.rejected");
+    assert.equal(failure.messageParams.model, config.cloudTranscriptionModel);
+    assert.deepEqual(types, ["audio/webm", "audio/wav", "audio/wav", "audio/webm", "audio/wav"]);
+  } finally {
+    fetchResponse = previous;
+  }
+});
