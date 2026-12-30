@@ -4416,13 +4416,15 @@ class IPCHandlers {
       return this.databaseManager.getNote(id);
     });
 
-    ipcMain.handle("db-get-notes", async (event, noteType, limit, folderId, spaceId, spaceIds) => {
-      return this.databaseManager.getNotes(noteType, limit, folderId, spaceId, spaceIds);
-    });
+    ipcMain.handle(
+      "db-get-notes",
+      (_event, noteType, limit, folderId, spaceId, spaceIds, options) =>
+        this.databaseManager.getNotes(noteType, limit, folderId, spaceId, spaceIds, options)
+    );
 
-    ipcMain.handle("db-get-space-notes", async (event, spaceId, limit) => {
-      return this.databaseManager.getNotesForSpace(spaceId, limit);
-    });
+    ipcMain.handle("db-get-space-notes", (_event, spaceId, limit, options) =>
+      this.databaseManager.getNotesForSpace(spaceId, limit, options)
+    );
 
     ipcMain.handle("db-get-note-undos", () => this.databaseManager.getNoteUndos());
     ipcMain.handle("db-claim-note-undo", (_event, token) =>

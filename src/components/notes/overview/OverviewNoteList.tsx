@@ -7,14 +7,14 @@ import { groupItemsByDate } from "../../../utils/dateGrouping";
 import { formatRelativeTime } from "../../../utils/dateFormatting";
 import { useSpaceRoster } from "../../../hooks/useSpaceRoster";
 import { useAuth } from "../../../hooks/useAuth";
-import type { NoteItem, SpaceItem } from "../../../types/electron";
+import type { NoteListItem, SpaceItem } from "../../../types/electron";
 import { Button } from "../../ui/button";
 import ThemedEmptyIllustration from "../../ui/ThemedEmptyIllustration";
 import notesEmptyLight from "../../../assets/empty-states/notes-empty-light.svg";
 import notesEmptyDark from "../../../assets/empty-states/notes-empty-dark.svg";
 
 interface OverviewNoteListProps {
-  notes: NoteItem[];
+  notes: NoteListItem[];
   space: SpaceItem;
   onOpenNote: (noteId: number) => void;
   onNewNote: () => void;

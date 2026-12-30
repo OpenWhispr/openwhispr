@@ -38,12 +38,22 @@ async function mountDialog(
   });
   const toasts = [];
   const events = { added: 0, closed: 0 };
+  const queries = [];
   globalThis.__addNotesToasts = toasts;
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
-        getNotes: async (_type, limit, _folderId, _spaceId, spaceIds) =>
-          notes.filter((n) => !spaceIds || spaceIds.includes(n.space_id)).slice(0, limit),
+        getNotes: async (_type, limit, _folderId, _spaceId, spaceIds, options) => {
+          queries.push({ spaceIds, options });
+          const term = options.search.toLowerCase();
+          return notes
+            .filter((n) => spaceIds.includes(n.space_id))
+            .filter(
+              (n) => n.title.toLowerCase().includes(term) || n.content.toLowerCase().includes(term)
+            )
+            .slice(0, limit)
+            .map(({ content: _content, ...row }) => ({ ...row, list_only: 1 }));
+        },
         updateNote,
       },
     },
@@ -103,7 +113,7 @@ async function mountDialog(
       })
     )
   );
-  return { container, toasts, events };
+  return { container, toasts, events, queries };
 }
 
 function findButton(node, text) {
@@ -341,4 +351,55 @@ test("an add main refuses is shown, not ignored", async (t) => {
   assert.equal(toasts[0].title, "notes.addToFolder.notAdded");
   assert.equal(toasts[0].description, "notes.mutationErrors.folderNotFound");
   assert.equal(toasts[0].variant, "destructive");
+});
+
+test("picker searches scoped bodies without receiving them and keeps earlier selections", async (t) => {
+  const moves = [];
+  const { container, queries } = await mountDialog(t, {
+    spaces: [
+      { id: 1, kind: "private", workspace_id: "acme" },
+      { id: 2, kind: "private", workspace_id: "other" },
+    ],
+    folderSpaceId: 1,
+    notes: [
+      note(1, "Selected", 1),
+      { ...note(2, "Standup", 1), content: "Project Atlas" },
+      note(3, "Atlas hidden", 2),
+    ],
+    workspaceState: {
+      workspaces: acmeAndOther,
+      activeWorkspaceId: "acme",
+      defaultWorkspaceId: "acme",
+      loaded: true,
+    },
+    updateNote: async (id) => {
+      moves.push(id);
+      return { success: true };
+    },
+  });
+  await click(findButton(container, "Selected"));
+  function findInput(node) {
+    if (node.nodeName === "INPUT") return node;
+    for (const child of node.childNodes ?? []) {
+      const result = findInput(child);
+      if (result) return result;
+    }
+  }
+  const input = findInput(container);
+  const propsKey = Object.keys(input).find((key) => key.startsWith("__reactProps$"));
+  for (const value of ["A", "At", "Atlas"]) {
+    await React.act(async () => input[propsKey].onChange({ target: { value } }));
+  }
+  await React.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  assert.deepEqual(queries, [
+    { spaceIds: [1], options: { view: "list", search: "" } },
+    { spaceIds: [1], options: { view: "list", search: "Atlas" } },
+  ]);
+  assert.match(textOf(container), /Standup/);
+  assert.doesNotMatch(textOf(container), /Selected|Atlas hidden/);
+  await click(findButton(container, "Standup"));
+  await click(findButton(container, "notes.addToFolder.addCount"));
+  assert.deepEqual(moves, [1, 2]);
 });

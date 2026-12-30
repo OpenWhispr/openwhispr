@@ -75,6 +75,8 @@ import {
   revealContainer,
   createFolder,
   getNoteFromStore,
+  getNoteListItemFromStore,
+  ensureNoteLoaded,
   getSpacesValue,
   markNoteDeletedHere,
   markNoteEdited,
@@ -1244,7 +1246,7 @@ export default function PersonalNotesView({
   const handleCreateFolderAndMove = useCallback(
     async (noteId: number, folderName: string) => {
       const spaceId =
-        getNoteFromStore(noteId)?.space_id ??
+        getNoteListItemFromStore(noteId)?.space_id ??
         (await window.electronAPI.getPrivateSpaceId?.()) ??
         null;
       if (spaceId == null) return;
@@ -1667,6 +1669,9 @@ export default function PersonalNotesView({
             onQueuePendingSummary={handleQueuePendingSummary}
             onClearPendingSummary={handleClearPendingSummary}
           />
+        ) : activeNoteId != null &&
+          notes.some((row) => row.id === activeNoteId && "list_only" in row) ? (
+          <div className="flex-1" aria-busy="true" />
         ) : activeContext && overviewSpace ? (
           <ContainerOverview
             key={
@@ -1676,7 +1681,11 @@ export default function PersonalNotesView({
             }
             space={overviewSpace}
             folder={overviewFolder}
-            onOpenNote={setActiveNoteId}
+            onOpenNote={(id) => {
+              setActiveNoteId(id);
+              // A space overview also lists notes from folders not loaded in the tree.
+              void ensureNoteLoaded(id);
+            }}
             onNewNote={createNote}
             onAddExisting={activeFolderId != null ? () => setShowAddNotesDialog(true) : undefined}
             onOpenActionManager={setManagerRequest}

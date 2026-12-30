@@ -89,7 +89,7 @@ import type {
   FolderItem,
   FolderNameClash,
   MoveRefusalCode,
-  NoteItem,
+  NoteListItem,
   NoteMutationResult,
   SpaceItem,
   Workspace,
@@ -117,7 +117,7 @@ import {
   deleteFolder,
   moveFolderToSpace,
   setFolderParent,
-  getNoteFromStore,
+  getNoteListItemFromStore,
   getFoldersValue,
   getSpacesValue,
   openNote,
@@ -130,11 +130,11 @@ import { recordingNoteInFolders } from "../../stores/meetingRecordingStore";
 // Private section; see privateSectionFolders).
 function folderRowNotes(
   members: FolderItem[],
-  notesByContainer: Record<string, NoteItem[]>,
+  notesByContainer: Record<string, NoteListItem[]>,
   folderCounts: Record<number, number>,
-  activeNote: NoteItem | null
-): { notes: NoteItem[]; hiddenCount: number; total: number; count: number } {
-  const loaded = (folder: FolderItem): NoteItem[] | undefined =>
+  activeNote: NoteListItem | null
+): { notes: NoteListItem[]; hiddenCount: number; total: number; count: number } {
+  const loaded = (folder: FolderItem): NoteListItem[] | undefined =>
     notesByContainer[folderContainerKey(folder.id)];
   const notes = members.flatMap((folder) => loaded(folder) ?? []);
   const total = members.reduce(
@@ -205,7 +205,7 @@ type TreeRow =
   | { type: "more"; key: string; folder: FolderItem; parentKey: string; level: TreeLevel }
   | { type: "space"; key: string; space: SpaceItem; parentKey?: undefined }
   | { type: "folder"; key: string; folder: FolderItem; parentKey?: string; level: TreeLevel }
-  | { type: "note"; key: string; note: NoteItem; parentKey?: string; level: TreeLevel };
+  | { type: "note"; key: string; note: NoteListItem; parentKey?: string; level: TreeLevel };
 
 interface DropHandlers {
   onDragOver: (e: React.DragEvent) => void;
@@ -1023,7 +1023,7 @@ function NoteLeaf({
   a11y,
   t,
 }: {
-  note: NoteItem;
+  note: NoteListItem;
   level: TreeLevel;
   indentClassName: string;
   isActive: boolean;
@@ -1850,11 +1850,11 @@ export default function SpacesTree({
   // Without a cache entry (note never opened this session, offline) the
   // owner fallback keeps today's behavior; once the ACL loads, editors and
   // viewers lose owner-only actions. Team notes follow space roles instead.
-  const sharedNoteScope = (note: NoteItem) => ({
+  const sharedNoteScope = (note: NoteListItem) => ({
     isTeamNote: spacesById.get(note.space_id)?.kind === "team",
     hasCloudCopy: !!note.cloud_id,
   });
-  const sharedNotePermission = (note: NoteItem) => {
+  const sharedNotePermission = (note: NoteListItem) => {
     const entry = note.cloud_id ? shareByCloudId.get(note.cloud_id) : null;
     return resolveNotePermission({
       cachedPermission: entry?.access?.my_permission,
@@ -1867,19 +1867,19 @@ export default function SpacesTree({
   // rules (spacePermissions + per-note ACLs). Menus, keyboard, drag/drop,
   // and undo all route through these so no path bypasses them; the server
   // enforces regardless.
-  const canDeleteNote = (note: NoteItem): boolean => {
+  const canDeleteNote = (note: NoteListItem): boolean => {
     if (sharedNoteBlocksDelete(sharedNotePermission(note), sharedNoteScope(note))) return false;
     const space = spacesById.get(note.space_id);
     return canDeleteSpaceNote(note, space, currentUserId, workspaceFor(space));
   };
-  const canChangeNoteScope = (note: NoteItem): boolean => {
+  const canChangeNoteScope = (note: NoteListItem): boolean => {
     const space = spacesById.get(note.space_id);
     return canChangeSpaceNoteScope(note, space, currentUserId, workspaceFor(space));
   };
   // Any local re-filing (same-space folder moves included): owner-only on
   // shared personal notes — a denied folder_id PATCH would fork an
   // unexpected Personal copy.
-  const canMoveNote = (note: NoteItem): boolean =>
+  const canMoveNote = (note: NoteListItem): boolean =>
     canOrganizeSharedNote(sharedNotePermission(note), sharedNoteScope(note));
   const canManageFolderDestructive = (folder: FolderItem): boolean => {
     const space = spacesById.get(folder.space_id);
@@ -1888,14 +1888,14 @@ export default function SpacesTree({
 
   // Cross-space targets require scope-change permission; same-space folder
   // targets stay available to every member.
-  const noteMoveTargets = (note: NoteItem): SpaceItem[] => {
+  const noteMoveTargets = (note: NoteListItem): SpaceItem[] => {
     const targets = moveTargetsBySpace.get(note.space_id) ?? [];
     return canChangeNoteScope(note) ? targets : targets.filter((s) => s.id === note.space_id);
   };
 
   // The workspaces whose Private a private note can move to: every one the account is in but the
   // note's own (the pending Private's is the default) and the active one.
-  const otherWorkspacesFor = (note: NoteItem): Workspace[] => {
+  const otherWorkspacesFor = (note: NoteListItem): Workspace[] => {
     const space = spacesById.get(note.space_id);
     if (space?.kind !== "private") return [];
     const ownWorkspaceId = space.workspace_id ?? defaultWorkspaceId;
@@ -1928,7 +1928,7 @@ export default function SpacesTree({
 
   // Why a note can't go to a space, or null when it can: a move it may make, or a copy into
   // Private. Menus leave out what can't happen; drops and stale menu picks show the reason.
-  const noteTransferRefusal = (note: NoteItem, toSpaceId: number): string | null => {
+  const noteTransferRefusal = (note: NoteListItem, toSpaceId: number): string | null => {
     if (note.space_id === toSpaceId) return null;
     if (crossesUnknownWorkspace(note.space_id, toSpaceId)) {
       return t("notes.spaces.workspacesLoading");
@@ -1982,7 +1982,7 @@ export default function SpacesTree({
     });
   };
 
-  const requestDeleteNote = (note: NoteItem): void => {
+  const requestDeleteNote = (note: NoteListItem): void => {
     if (!canDeleteNote(note)) return;
     onDeleteNote(note.id);
   };
@@ -2084,7 +2084,7 @@ export default function SpacesTree({
   };
 
   const moveNoteSafely = async (noteId: number, target: NoteMoveTarget): Promise<boolean> => {
-    const note = getNoteFromStore(noteId);
+    const note = getNoteListItemFromStore(noteId);
     let result: NoteMutationResult | null;
     try {
       result = (await onMoveNote(noteId, target)) || null;
@@ -2112,7 +2112,7 @@ export default function SpacesTree({
     }
     // Undo restores across spaces outside the normal one-way policy, but it
     // must not bypass move/scope permissions after a role or ACL change.
-    const current = getNoteFromStore(noteId);
+    const current = getNoteListItemFromStore(noteId);
     // Nor make a team note private while it keeps its cloud identity (D31): back out of a
     // teamspace only while the note has no cloud copy yet. The push runs 2 s after the move, so
     // within the Undo window this is the common case, and the toast says why.
@@ -2147,7 +2147,7 @@ export default function SpacesTree({
     target: NoteMoveTarget,
     label: string = targetLabel(target)
   ): Promise<void> => {
-    const note = getNoteFromStore(noteId);
+    const note = getNoteListItemFromStore(noteId);
     // Defense in depth behind the menu/drag gating: shared personal notes
     // are re-filed by their owner only.
     if (note && !canMoveNote(note)) return;
@@ -2165,11 +2165,11 @@ export default function SpacesTree({
   // Copy to Private (D8): a new private note, while the team keeps its own. It goes to the active
   // workspace's Private, or where a drop put it there.
   const copyNoteToPrivate = async (
-    note: NoteItem,
+    note: NoteListItem,
     target: NoteMoveTarget | null = null
   ): Promise<void> => {
     const api = window.electronAPI;
-    let copy: NoteItem | null = null;
+    let copy: NoteListItem | null = null;
     try {
       await onFlushPendingSaves?.(note.id);
       const spaceId = target?.spaceId ?? (await api.getPrivateSpaceId?.()) ?? null;
@@ -2193,7 +2193,7 @@ export default function SpacesTree({
 
   // A drop that was confirmed, or one inside a space: a copy where that's what going there means.
   const commitTransfer = async (noteId: number, target: NoteMoveTarget): Promise<void> => {
-    const note = getNoteFromStore(noteId);
+    const note = getNoteListItemFromStore(noteId);
     if (note && transferBetween(note.space_id, target.spaceId)?.action === "copy") {
       await copyNoteToPrivate(note, target);
       return;
@@ -2203,7 +2203,7 @@ export default function SpacesTree({
 
   // A move picked from a note's menu. A Private section row stands for the note's own Private.
   const requestMoveNote = (noteId: number, picked: NoteMoveTarget): void => {
-    const note = getNoteFromStore(noteId);
+    const note = getNoteListItemFromStore(noteId);
     if (!note || !canMoveNote(note)) return;
     const target = privateSectionTarget(privateSpaces, folders, note.space_id, picked);
     if (note.space_id === target.spaceId) {
@@ -2223,7 +2223,7 @@ export default function SpacesTree({
   // Move to {{workspace}} › Private: to the root of another workspace's Private, on this device
   // (D8). Main makes that Private when this device has none yet.
   const moveNoteToWorkspacePrivate = async (
-    note: NoteItem,
+    note: NoteListItem,
     workspace: Workspace
   ): Promise<void> => {
     if (!canMoveNote(note)) return;
@@ -2312,11 +2312,11 @@ export default function SpacesTree({
       confirmTransfer(note.spaceId, target.spaceId, null, commit);
     },
     canCrossSpaceDrop: (note, target) => {
-      const stored = getNoteFromStore(note.id);
+      const stored = getNoteListItemFromStore(note.id);
       return !!stored && noteTransferRefusal(stored, target.spaceId) == null;
     },
     onCrossSpaceVeto: (note, target) => {
-      const stored = getNoteFromStore(note.id);
+      const stored = getNoteListItemFromStore(note.id);
       toast({
         title:
           (stored && noteTransferRefusal(stored, target.spaceId)) ??
@@ -2451,7 +2451,7 @@ export default function SpacesTree({
 
   // A folder holding the note being recorded isn't deleted: the recording would go on writing
   // into a deleted note, and its transcript would go with the folder. The user stops it first.
-  const refuseDeleteWhileRecording = (recording: NoteItem): void => {
+  const refuseDeleteWhileRecording = (recording: NoteListItem): void => {
     toast({
       title: t("notes.folders.couldNotDelete"),
       description: t("notes.folders.recordingInFolder", {
@@ -2657,7 +2657,7 @@ export default function SpacesTree({
   };
 
   const renderNote = (
-    note: NoteItem,
+    note: NoteListItem,
     level: TreeLevel,
     parentKey: string | undefined,
     indentClassName: string

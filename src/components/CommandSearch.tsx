@@ -25,7 +25,7 @@ import {
 } from "./ui/dropdown-menu";
 import type {
   ConversationPreview,
-  NoteItem,
+  CommandSearchNote,
   FolderItem,
   SpaceItem,
   TranscriptionItem,
@@ -65,7 +65,7 @@ export interface CommandSearchProps {
 
 type FlatItem =
   | { kind: "container"; target: JumpTarget }
-  | { kind: "note"; note: NoteItem }
+  | { kind: "note"; note: CommandSearchNote }
   | { kind: "transcript"; transcript: TranscriptionItem }
   | { kind: "conversation"; conversation: ConversationResult };
 
@@ -132,7 +132,7 @@ export default function CommandSearch({
   const { t } = useTranslation();
   const locale = useUiLocale();
   const [query, setQuery] = useState("");
-  const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [notes, setNotes] = useState<CommandSearchNote[]>([]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   // null until read: the note queries wait for the spaces they're scoped to.
   const [spaces, setSpaces] = useState<SpaceItem[] | null>(null);
@@ -152,14 +152,22 @@ export default function CommandSearch({
   // the workspace's list, and its notes filtered out with the hidden ones.
   useEffect(() => {
     if (!open || isConversationsMode) return;
+    let stale = false;
     window.electronAPI
       .getFolders()
-      .then(setFolders)
+      .then((items) => {
+        if (!stale) setFolders(items);
+      })
       .catch(() => {});
     window.electronAPI
       .getSpaces?.()
-      .then((items) => setSpaces(items ?? []))
+      .then((items) => {
+        if (!stale) setSpaces(items ?? []);
+      })
       .catch(() => {});
+    return () => {
+      stale = true;
+    };
   }, [open, isConversationsMode]);
 
   // Other workspaces' spaces and notes (their teamspaces and their Private) stay out of search,
@@ -191,29 +199,16 @@ export default function CommandSearch({
     setSelectedIndex(0);
   } else if (open !== prevOpen) {
     setPrevOpen(open);
+    // Reopening waits for a fresh workspace scope before requesting notes.
+    setSpaces(null);
+    setNotes([]);
+    setFolders([]);
   }
-
-  useEffect(() => {
-    if (!open) return;
-    if (isConversationsMode) {
-      conversationsInScope((scopeSpaceIds) =>
-        window.electronAPI?.getAgentConversationsWithPreview?.(20, 0, false, scopeSpaceIds)
-      )
-        .then((r) => {
-          if (r) setConversations(r);
-        })
-        .catch(() => {});
-    } else if (visibleSpaceIds) {
-      window.electronAPI
-        .getNotes(null, undefined, null, null, visibleSpaceIds)
-        .then(setNotes)
-        .catch(() => {});
-    }
-  }, [open, isConversationsMode, visibleSpaceIds]);
 
   useEffect(() => {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     const version = ++searchVersionRef.current;
+    if (!open) return;
 
     if (isConversationsMode) {
       if (!query.trim()) {
@@ -239,8 +234,10 @@ export default function CommandSearch({
     } else if (visibleSpaceIds) {
       if (!query.trim()) {
         window.electronAPI
-          .getNotes(null, undefined, null, null, visibleSpaceIds)
-          .then(setNotes)
+          .getNotes(null, undefined, null, null, visibleSpaceIds, { view: "command" })
+          .then((rows) => {
+            if (searchVersionRef.current === version) setNotes(rows);
+          })
           .catch(() => {});
         return;
       }
@@ -253,7 +250,7 @@ export default function CommandSearch({
             null,
             scopeSpaceIds ?? visibleSpaceIds
           );
-          setNotes(results);
+          if (searchVersionRef.current === version) setNotes(results);
         } catch {
           /* keep current */
         }
@@ -263,7 +260,7 @@ export default function CommandSearch({
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     };
-  }, [query, isConversationsMode, scopeSpaceIds, visibleSpaceIds]);
+  }, [open, query, isConversationsMode, scopeSpaceIds, visibleSpaceIds]);
 
   if (notes !== prevNotes || query !== prevQuery) {
     setPrevNotes(notes);
@@ -300,7 +297,7 @@ export default function CommandSearch({
   );
 
   const noteBreadcrumb = useCallback(
-    (note: NoteItem) => {
+    (note: CommandSearchNote) => {
       const space = spaceMap.get(note.space_id);
       const folder = note.folder_id != null ? folderMap.get(note.folder_id) : undefined;
       const folderLabel = folder ? folderPathLabel(folder, folders, t) : "";
@@ -734,7 +731,7 @@ function NoteRow({
   t,
   locale,
 }: {
-  note: NoteItem;
+  note: CommandSearchNote;
   breadcrumb: string;
   idx: number;
   isSelected: boolean;

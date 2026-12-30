@@ -1,4 +1,4 @@
-import type { NoteItem } from "../types/electron";
+import type { NoteItem, NoteListItem } from "../types/electron";
 import {
   addNote,
   ensureContainerLoaded,
@@ -34,7 +34,7 @@ export async function navigateAndLoadMeetingNote(
   noteId: number,
   spaceId: number | undefined,
   folderId: number | null
-): Promise<NoteItem[]> {
+): Promise<NoteListItem[]> {
   // Start the refresh first so navigation can reuse it even for a cold root.
   const loading =
     spaceId == null

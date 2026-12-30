@@ -415,6 +415,26 @@ function noteSpaceListCondition(column, spaceIds) {
   };
 }
 
+// The tree and move picker never need raw note bodies. Folder chat uses
+// only the first 600 characters of the enhanced (or original) note.
+function noteListColumns(view) {
+  // Command search previews the raw body, falling back to an upload's transcript.
+  if (view === "command")
+    return `id, title, note_type, folder_id, space_id, updated_at, content,
+      CASE WHEN note_type = 'upload' THEN transcript END AS transcript`;
+  // The backlink parser only needs text that could contain a [[link]].
+  if (view === "links")
+    return `id, title, updated_at,
+    CASE WHEN instr(content, '[') THEN content ELSE '' END AS content,
+    CASE WHEN instr(enhanced_content, '[') THEN enhanced_content END AS enhanced_content`;
+  if (view !== "list" && view !== "overview") return "*";
+  const columns = `1 AS list_only, id, title, note_type, folder_id, space_id, cloud_id, is_shared,
+    owner_user_id, created_by_user_id, updated_by_user_id, created_at, updated_at, client_note_id, sync_status`;
+  return view === "overview"
+    ? `${columns}, substr(coalesce(nullif(enhanced_content, ''), content), 1, 600) AS snippet`
+    : columns;
+}
+
 class DatabaseManager {
   constructor() {
     this.db = null;
@@ -2872,6 +2892,9 @@ class DatabaseManager {
       this.db.prepare("UPDATE notes SET space_id = ? WHERE space_id IS NULL").run(standInId);
 
       this.db.exec("CREATE INDEX IF NOT EXISTS idx_notes_folder_id ON notes(folder_id)");
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_notes_live_folder_updated ON notes(folder_id, updated_at DESC) WHERE deleted_at IS NULL"
+      );
       this.db.exec("CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at)");
       this.db.exec(
         "CREATE INDEX IF NOT EXISTS idx_notes_space_updated ON notes(space_id, updated_at)"
@@ -6432,7 +6455,14 @@ class DatabaseManager {
     }
   }
 
-  getNotes(noteType = null, limit = 100, folderId = null, spaceId = null, spaceIds = null) {
+  getNotes(
+    noteType = null,
+    limit = 100,
+    folderId = null,
+    spaceId = null,
+    spaceIds = null,
+    options
+  ) {
     try {
       if (!this.db) {
         throw new Error("Database not initialized");
@@ -6462,8 +6492,19 @@ class DatabaseManager {
         conditions.push(spaceList.sql);
         params.push(spaceList.param);
       }
+      // Both pickers must always name the spaces visible in the workspace.
+      if (!spaceList && (options?.view === "list" || options?.view === "command")) return [];
+      if (options?.view === "list" && typeof options.search === "string" && options.search) {
+        // Match the picker's literal, Unicode case-insensitive substring search.
+        const term = foldKey(options.search);
+        conditions.push("(instr(fold_key(title), ?) > 0 OR instr(fold_key(content), ?) > 0)");
+        params.push(term, term);
+      }
       const where = `WHERE ${conditions.join(" AND ")}`;
-      const stmt = this.db.prepare(`SELECT * FROM notes ${where} ORDER BY updated_at DESC LIMIT ?`);
+      const columns = noteListColumns(options?.view);
+      const stmt = this.db.prepare(
+        `SELECT ${columns} FROM notes ${where} ORDER BY updated_at DESC LIMIT ?`
+      );
       params.push(limit);
       return stmt.all(...params);
     } catch (error) {
@@ -6474,13 +6515,13 @@ class DatabaseManager {
 
   // Unlike getNotes(null, limit, null, spaceId) — which is root-only — this
   // lists every note in the space, foldered or not (space overview list).
-  getNotesForSpace(spaceId, limit = 50) {
+  getNotesForSpace(spaceId, limit = 50, options) {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const accountScope = this._accountScopeCondition("notes");
       return this.db
         .prepare(
-          `SELECT * FROM notes
+          `SELECT ${noteListColumns(options?.view)} FROM notes
            WHERE space_id = ? AND deleted_at IS NULL AND ${accountScope.sql}
            ORDER BY updated_at DESC LIMIT ?`
         )
