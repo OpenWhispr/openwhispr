@@ -41,6 +41,16 @@
     "!node_modules/.cache/**/*",
     "!src/node_modules/**/*",
 
+    "!**/node_modules/emojibase-data/**",
+    "!**/node_modules/@tiptap/**",
+    "!**/node_modules/@fontsource-variable/**",
+    "!**/node_modules/highlight.js/**",
+    "!**/node_modules/lowlight/**",
+    "!**/node_modules/katex/**",
+    "!**/node_modules/better-sqlite3/deps/**",
+    "!**/node_modules/better-sqlite3/build/Release/obj/**",
+    "!**/node_modules/better-sqlite3/build/Release/test_extension.node",
+
     "!**/node_modules/electron/**",
     "!**/node_modules/electron-builder/**",
     "!**/node_modules/app-builder-bin/**",

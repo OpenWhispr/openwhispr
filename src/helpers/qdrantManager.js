@@ -19,6 +19,11 @@ const {
 const sidecarPidFile = require("./sidecarPidFile");
 const { waitForExit } = require("./sidecarReaper");
 
+const PACKED_BINARY =
+  process.platform === "darwin" && process.resourcesPath
+    ? path.join(process.resourcesPath, "bin", `qdrant-darwin-${process.arch}`)
+    : null;
+
 const PORT_RANGE_START = 6333;
 const PORT_RANGE_END = 6350;
 const STARTUP_TIMEOUT_MS = 30000;
@@ -74,7 +79,10 @@ class QdrantManager extends EventEmitter {
   }
 
   isAvailable() {
-    return this.getBinaryPath() !== null;
+    return (
+      this.getBinaryPath() !== null ||
+      Boolean(PACKED_BINARY && fs.existsSync(`${PACKED_BINARY}.zst`))
+    );
   }
 
   async start() {
@@ -98,7 +106,11 @@ class QdrantManager extends EventEmitter {
   }
 
   async _doStart() {
-    const binaryPath = this.getBinaryPath();
+    let binaryPath = this.getBinaryPath();
+    if (!binaryPath && PACKED_BINARY && fs.existsSync(`${PACKED_BINARY}.zst`)) {
+      const { unpackQdrant } = require("./packedQdrant");
+      binaryPath = await unpackQdrant(PACKED_BINARY, path.join(STORAGE_DIR, "bin"));
+    }
     if (!binaryPath) throw new Error("qdrant binary not found");
 
     this.port = await findAvailablePort(PORT_RANGE_START, PORT_RANGE_END, {
