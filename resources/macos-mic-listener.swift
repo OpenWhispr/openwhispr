@@ -158,27 +158,19 @@ func isProcessRunningInput(_ processObject: AudioObjectID) -> Bool? {
     return status == noErr ? isRunning > 0 : nil
 }
 
-let processStateListener: AudioObjectPropertyListenerProc = {
+// A single CoreAudio change can notify both the process list and several
+// input listeners. Merge pending notifications into one main-queue snapshot.
+let processChanges = DispatchSource.makeUserDataOrSource(queue: .main)
+processChanges.setEventHandler { reconcileProcessMonitoring() }
+processChanges.resume()
+
+let processChangeListener: AudioObjectPropertyListenerProc = {
     (_: AudioObjectID,
      _: UInt32,
      _: UnsafePointer<AudioObjectPropertyAddress>,
      _: UnsafeMutableRawPointer?) -> OSStatus in
 
-    DispatchQueue.main.async {
-        reconcileProcessMonitoring()
-    }
-    return noErr
-}
-
-let processListListener: AudioObjectPropertyListenerProc = {
-    (_: AudioObjectID,
-     _: UInt32,
-     _: UnsafePointer<AudioObjectPropertyAddress>,
-     _: UnsafeMutableRawPointer?) -> OSStatus in
-
-    DispatchQueue.main.async {
-        reconcileProcessMonitoring()
-    }
+    processChanges.or(data: 1)
     return noErr
 }
 
@@ -187,14 +179,14 @@ func addProcessStateListener(_ processObject: AudioObjectID) -> Bool {
     return AudioObjectAddPropertyListener(
         processObject,
         &address,
-        processStateListener,
+        processChangeListener,
         nil
     ) == noErr
 }
 
 func removeProcessStateListener(_ processObject: AudioObjectID) {
     var address = processPropertyAddress(kAudioProcessPropertyIsRunningInput)
-    AudioObjectRemovePropertyListener(processObject, &address, processStateListener, nil)
+    AudioObjectRemovePropertyListener(processObject, &address, processChangeListener, nil)
 }
 
 func removeProcessMonitoring() {
@@ -209,7 +201,7 @@ func removeProcessMonitoring() {
         AudioObjectRemovePropertyListener(
             AudioObjectID(kAudioObjectSystemObject),
             &address,
-            processListListener,
+            processChangeListener,
             nil
         )
         processListListenerRegistered = false
@@ -261,7 +253,7 @@ func startProcessMonitoring() -> Bool {
     guard AudioObjectAddPropertyListener(
         systemObject,
         &listAddress,
-        processListListener,
+        processChangeListener,
         nil
     ) == noErr else {
         return false
@@ -627,7 +619,7 @@ if startProcessMonitoring() {
 }
 
 let heartbeatTimer = DispatchSource.makeTimerSource(queue: .main)
-heartbeatTimer.schedule(deadline: .now() + 5, repeating: 5)
+heartbeatTimer.schedule(deadline: .now() + 5, repeating: 5, leeway: .milliseconds(500))
 heartbeatTimer.setEventHandler {
     switch listenerMode {
     case .process:

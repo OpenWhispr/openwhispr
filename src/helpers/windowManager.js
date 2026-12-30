@@ -1,4 +1,4 @@
-const { app, screen, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, screen, BrowserWindow, dialog, ipcMain, powerMonitor } = require("electron");
 const debugLogger = require("./debugLogger");
 const tokenStore = require("./tokenStore");
 const accountScopeBinding = require("./accountScopeBinding");
@@ -42,6 +42,7 @@ const DRAG_MOVE_TOLERANCE_PX = 5;
 const BASE_SIZE_TOLERANCE_DIP = 2;
 const DISPLAY_EVENTS = ["display-metrics-changed", "display-removed", "display-added"];
 const IDLE_SCREEN_FOLLOW_INTERVAL_MS = 400;
+const INACTIVE_SCREEN_FOLLOW_INTERVAL_MS = 2000;
 const PARKED_CURSOR_WAKE_DISTANCE_PX = 24;
 const ERR_ABORTED = -3;
 const {
@@ -1732,6 +1733,18 @@ class WindowManager {
     // Committed main-frame documents only: will-navigate can still block a started navigation.
     // The initial load may already own a queued note; only release a replaced document's session.
     let controlPanelDocumentLoaded = false;
+    // backgroundThrottling stays off for meetings, so document.visibilityState
+    // alone cannot tell a tray-hidden renderer to suspend optional work.
+    const panel = this.controlPanelWindow;
+    const publishVisibility = () => {
+      if (!controlPanelDocumentLoaded || panel.isDestroyed() || panel.webContents.isCrashed())
+        return;
+      panel.webContents.send(
+        "control-panel-visibility-changed",
+        panel.isVisible() && !panel.isMinimized()
+      );
+    };
+    for (const event of ["hide", "minimize", "restore"]) panel.on(event, publishVisibility);
     this.controlPanelWindow.webContents.on("did-navigate", () => {
       this._settingsHost = null;
       this._settingsBlocked = false;
@@ -1742,6 +1755,7 @@ class WindowManager {
     });
     this.controlPanelWindow.webContents.on("did-finish-load", () => {
       controlPanelDocumentLoaded = true;
+      publishVisibility();
       // Every fresh document starts unresolved. AppRouter releases the gate
       // only after it commits the normal app, so OAuth/onboarding reloads cannot
       // expose the dictation pill, hotkeys, or popup surfaces in between.
@@ -1794,6 +1808,8 @@ class WindowManager {
       if (this.controlPanelWindow.webContents.isCrashed()) {
         debugLogger.error("Control panel crashed, reloading on show", undefined, "window");
         this.loadControlPanel();
+      } else {
+        publishVisibility();
       }
     });
 
@@ -2048,15 +2064,25 @@ class WindowManager {
       return;
     }
     if (this._idleScreenFollowTimer) return;
-    this._idleScreenFollowTimer = setInterval(() => {
-      void this._tickIdleScreenFollow();
-    }, IDLE_SCREEN_FOLLOW_INTERVAL_MS);
-    this._idleScreenFollowTimer.unref?.();
+    // Hotkeys resolve the active display directly. Only slow passive cursor
+    // tracking when macOS has seen no input for ten seconds.
+    const schedule = () => {
+      const inactive = process.platform === "darwin" && powerMonitor.getSystemIdleTime() >= 10;
+      this._idleScreenFollowTimer = setTimeout(
+        () => {
+          schedule();
+          void this._tickIdleScreenFollow();
+        },
+        inactive ? INACTIVE_SCREEN_FOLLOW_INTERVAL_MS : IDLE_SCREEN_FOLLOW_INTERVAL_MS
+      );
+      this._idleScreenFollowTimer.unref?.();
+    };
+    schedule();
   }
 
   _stopIdleScreenFollow() {
     if (this._idleScreenFollowTimer) {
-      clearInterval(this._idleScreenFollowTimer);
+      clearTimeout(this._idleScreenFollowTimer);
       this._idleScreenFollowTimer = null;
     }
   }
@@ -2183,7 +2209,8 @@ class WindowManager {
     this._onboardingActive = false;
     if (!this._floatingIconAutoHide) this.showDictationPanel({ reposition: true });
     this.requestCancelShortcutApproval();
-    this.agentWindow?.prewarm();
+    // The Mac assistant queues its first command while its renderer starts.
+    if (process.platform !== "darwin") this.agentWindow?.prewarm();
     if (this.hotkeyManager.getSlotHotkeys("annotate").length > 0) this.annotateWindow?.prewarm();
     return true;
   }

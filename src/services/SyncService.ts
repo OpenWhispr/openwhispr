@@ -1137,6 +1137,8 @@ export class SyncService {
   private pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private teamSpacesRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private teamSpacesRetryAttempt = 0;
+  private controlPanelVisible = true;
+  private noteOpen = false;
   private openNoteSyncTimer: ReturnType<typeof setInterval> | null = null;
   // Set by any pass that actually moves team or shared content; drives the
   // ambient team-only backoff (see shouldRunAmbientTeamOnlyPass).
@@ -1557,6 +1559,11 @@ export class SyncService {
         void this.syncSharedDictionaryNow();
       }
     });
+    window.electronAPI?.onControlPanelVisibilityChanged?.((visible) => {
+      if (this.controlPanelVisible === visible) return;
+      this.controlPanelVisible = visible;
+      this.updateOpenNoteSync();
+    });
     window.electronAPI?.onSyncEvent?.(({ name, payload }) => {
       if (name !== "local-write-sync" || !hasValidatedAuthContext()) return;
       const record = payload as
@@ -1585,7 +1592,12 @@ export class SyncService {
   // requestSyncAll, so the shared throttle and cross-window lock still bound the
   // real passes — this only adds a recurring trigger.
   setNoteOpen(open: boolean): void {
-    if (!open) {
+    this.noteOpen = open;
+    this.updateOpenNoteSync();
+  }
+
+  private updateOpenNoteSync(): void {
+    if (!this.noteOpen || !this.controlPanelVisible) {
       if (this.openNoteSyncTimer) {
         clearInterval(this.openNoteSyncTimer);
         this.openNoteSyncTimer = null;

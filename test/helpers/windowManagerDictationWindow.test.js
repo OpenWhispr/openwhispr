@@ -198,6 +198,19 @@ function makeManager(windowState) {
   return { manager, calls: fake.calls };
 }
 
+test("macOS defers the assistant renderer at startup and other platforms retain prewarming", (t) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => Object.defineProperty(process, "platform", original));
+  for (const platform of ["darwin", "win32", "linux"]) {
+    Object.defineProperty(process, "platform", { value: platform });
+    const manager = new WindowManager();
+    const prewarm = t.mock.fn();
+    manager.agentWindow = { prewarm };
+    manager.setOnboardingActive(false);
+    assert.equal(prewarm.mock.callCount(), platform === "darwin" ? 0 : 1, platform);
+  }
+});
+
 // Assistant replies can carry links an injected prompt chose, so an overlay
 // window hands them to the browser like the control panel instead of opening
 // an in-app window, and never passes a local path to the OS.

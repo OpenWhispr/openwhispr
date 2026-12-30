@@ -29,6 +29,7 @@ let cursor = { x: 0, y: 0 };
 let activeDisplays = DISPLAYS;
 let plasmaAnswered = true;
 let refreshes = 0;
+let idleSeconds = 0;
 let workAreasChanged = null;
 const screenListeners = new Map();
 
@@ -49,6 +50,7 @@ Module._load = function loadWithStubs(request, parent, isMain) {
   if (request === "electron") {
     return {
       app: { on: () => undefined },
+      powerMonitor: { getSystemIdleTime: () => idleSeconds },
       screen: {
         getAllDisplays: () => activeDisplays,
         getCursorScreenPoint: () => cursor,
@@ -365,6 +367,34 @@ test("a window created after startup reports its first failed load", async () =>
 
   await assert.rejects(manager.createMainWindow(), { startupStage: "main-window-load" });
   assert.equal(dialogs.length, 1);
+});
+
+test("macOS slows passive multi-monitor polling while idle and stops it on hide", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  t.after(() => {
+    idleSeconds = 0;
+    Object.defineProperty(process, "platform", original);
+  });
+  activeDisplays = DISPLAYS;
+  const { manager, window } = makeManager(anchoredOn(DISPLAYS[0].workArea));
+  window.isVisible = () => true;
+  manager._onboardingActive = false;
+  const tick = t.mock.method(manager, "_tickIdleScreenFollow", () => {});
+  idleSeconds = 10;
+  manager._syncIdleScreenFollow();
+  t.mock.timers.tick(1999);
+  assert.equal(tick.mock.callCount(), 0);
+  idleSeconds = 0;
+  t.mock.timers.tick(1);
+  assert.equal(tick.mock.callCount(), 1);
+  t.mock.timers.tick(400);
+  assert.equal(tick.mock.callCount(), 2);
+  window.isVisible = () => false;
+  manager._syncIdleScreenFollow();
+  t.mock.timers.tick(4000);
+  assert.equal(tick.mock.callCount(), 2);
 });
 
 test("an always-visible idle pill follows the cursor across monitors, and ignores a parked cursor after a keyboard-focused dictation until the mouse moves", async () => {

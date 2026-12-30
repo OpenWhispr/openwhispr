@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
 
-function load() {
+function load({ search = "", webFrame, platform = process.platform } = {}) {
   let api;
   const ipc = new EventEmitter();
   ipc.invoked = [];
@@ -16,8 +16,12 @@ function load() {
     require: () => ({
       contextBridge: { exposeInMainWorld: (_name, value) => (api = value) },
       ipcRenderer: ipc,
+      webFrame,
     }),
-    process,
+    process: { ...process, platform },
+    location: { search },
+    setTimeout,
+    clearTimeout,
   });
   return { api, ipc };
 }
@@ -69,6 +73,34 @@ test("every named preload listener discards native event/sender and removes only
     assert.equal(ipc.listenerCount(channel), 0, `${name} noop dispose leaves zero listeners`);
   }
   assert.equal(ipc.eventNames().length, 0);
+});
+
+test("hidden Mac panel replays visibility and only trims a large idle cache after five minutes", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const images = { size: 32 * 1024 * 1024, liveSize: 0 };
+  const webFrame = { clearCache: t.mock.fn(), getResourceUsage: () => ({ images }) };
+  const { api, ipc } = load({ search: "?panel=true", webFrame, platform: "darwin" });
+  const setVisible = (visible) => ipc.emit("control-panel-visibility-changed", {}, visible);
+  setVisible(false);
+  const states = [];
+  const dispose = api.onControlPanelVisibilityChanged((visible) => states.push(visible));
+  t.mock.timers.tick(299_999);
+  setVisible(true);
+  t.mock.timers.tick(300_000);
+  assert.equal(webFrame.clearCache.mock.callCount(), 0);
+  assert.deepEqual(states, [false, true]);
+  dispose();
+
+  images.liveSize = images.size;
+  setVisible(false);
+  t.mock.timers.tick(300_000);
+  assert.equal(webFrame.clearCache.mock.callCount(), 0);
+  setVisible(true);
+  images.liveSize = 0;
+  setVisible(false);
+  t.mock.timers.tick(600_000);
+  assert.equal(webFrame.clearCache.mock.callCount(), 1);
+  assert.deepEqual(states, [false, true]);
 });
 
 test("every BYOK manifest key ships a working get/save bridge on its own channel", () => {

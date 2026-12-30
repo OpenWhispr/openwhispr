@@ -25,8 +25,8 @@ const sameBounds = (a, b) =>
 
 /**
  * The assistant's own window (`?agent=true`): a pill, a composer above it, or
- * a modal. It is created hidden once the normal app is up and kept alive while
- * hidden, so it opens at once; a close starts a new chat in it.
+ * a modal. macOS creates it on first use. Once created it stays alive while
+ * hidden, and a close starts a new chat in it.
  * The renderer owns the layout and asks for bounds and keyboard focus; main
  * owns placement, focus, and the voice state that keeps dictation off the mic.
  */

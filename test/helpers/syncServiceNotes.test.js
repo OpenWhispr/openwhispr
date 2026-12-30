@@ -82,6 +82,42 @@ function errorMessages(mock) {
   );
 }
 
+test("hiding an open note pauses only the fast pull and restores it on return", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  resetBrowserGlobals();
+  installBrowserGlobals();
+  let setVisible;
+  windowStub.electronAPI = {
+    onControlPanelVisibilityChanged(callback) {
+      setVisible = callback;
+      callback(false);
+    },
+  };
+  const service = new SyncService();
+  t.after(() => stopSyncTimers(service));
+  const requests = t.mock.fn();
+  service.requestSyncAll = requests;
+  service.startAutoSync();
+  service.setNoteOpen(true);
+  t.mock.timers.tick(300_000);
+  assert.deepEqual(
+    requests.mock.calls.map((call) => call.arguments[0]),
+    ["start", "interval"]
+  );
+  setVisible(true);
+  setVisible(true);
+  assert.equal(requests.mock.callCount(), 3, "one immediate catch-up on restore");
+  t.mock.timers.tick(30_000);
+  assert.equal(requests.mock.callCount(), 4);
+  setVisible(false);
+  t.mock.timers.tick(60_000);
+  assert.equal(requests.mock.callCount(), 4);
+  service.setNoteOpen(false);
+  setVisible(true);
+  t.mock.timers.tick(30_000);
+  assert.equal(requests.mock.callCount(), 4);
+});
+
 test("migration push sends the full note body, not just the client id", async (t) => {
   const ctx = await setup(t, { team: true });
   if (!ctx) return;
@@ -2351,8 +2387,15 @@ test("a pull in another window settles via main IPC and preserves conflict detec
   await service.syncAll(true);
 
   assert.ok(settledIds.length >= 1 && settledIds.every((settledId) => settledId === id));
-  assert.equal(db.getNote(id).content, "old", "cloud pull does not overwrite note with failed local write");
-  assert.ok(readNoteConflictIds().has("cross-window-typed"), "conflict banner surfaces for failed write");
+  assert.equal(
+    db.getNote(id).content,
+    "old",
+    "cloud pull does not overwrite note with failed local write"
+  );
+  assert.ok(
+    readNoteConflictIds().has("cross-window-typed"),
+    "conflict banner surfaces for failed write"
+  );
 });
 
 test("a skipped upsert leaves another row's conflict alone", async (t) => {
