@@ -1,46 +1,35 @@
 import { load as loadYaml } from "js-yaml";
 import { isPlausibleSpeakerLabel, parseTranscriptToSegments, stripBom } from "./csv.js";
 import { deterministicUuid, shortHash } from "./deterministicId.js";
+import { HTML_ENTITIES } from "./htmlEntities.js";
 import { readZipEntries } from "./zip.js";
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const H1_RE = /^\s*#\s+(.+?)\s*$/m;
 
-const HTML_ENTITIES = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  rsquo: "’",
-  lsquo: "‘",
-  rdquo: "”",
-  ldquo: "“",
-  mdash: "—",
-  ndash: "–",
-  hellip: "…",
-};
+// Names accepted in any case. All others are case-sensitive: `&Eacute;` is not `&eacute;`.
+const ANY_CASE_ENTITY_RE =
+  /^(?:amp|lt|gt|quot|apos|nbsp|rsquo|lsquo|rdquo|ldquo|mdash|ndash|hellip)$/i;
 
 export function decodeHtmlEntities(value) {
-  return String(value ?? "").replace(
-    /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|rsquo|lsquo|rdquo|ldquo|mdash|ndash|hellip);/gi,
-    (_m, ref) => {
-      if (ref[0] !== "#") return HTML_ENTITIES[ref.toLowerCase()] ?? _m;
-      const code =
-        ref[1] === "x" || ref[1] === "X" ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
-      // Reject NUL, lone surrogates, and out-of-range code points.
-      if (
-        !Number.isFinite(code) ||
-        code <= 0 ||
-        code > 0x10ffff ||
-        (code >= 0xd800 && code <= 0xdfff)
-      ) {
-        return "";
-      }
-      return String.fromCodePoint(code);
+  return String(value ?? "").replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (_m, ref) => {
+    if (ref[0] !== "#") {
+      const name = ANY_CASE_ENTITY_RE.test(ref) ? ref.toLowerCase() : ref;
+      return HTML_ENTITIES.get(name) ?? _m;
     }
-  );
+    const code =
+      ref[1] === "x" || ref[1] === "X" ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
+    // Reject NUL, lone surrogates, and out-of-range code points.
+    if (
+      !Number.isFinite(code) ||
+      code <= 0 ||
+      code > 0x10ffff ||
+      (code >= 0xd800 && code <= 0xdfff)
+    ) {
+      return "";
+    }
+    return String.fromCodePoint(code);
+  });
 }
 
 /**
