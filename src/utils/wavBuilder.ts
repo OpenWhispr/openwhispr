@@ -1,5 +1,7 @@
-export function buildWav(samples: Int16Array, sampleRate: number): Blob {
-  const dataSize = samples.length * 2;
+// Write PCM chunks directly into the final WAV. A checkpoint can hand this
+// buffer to IPC without a concatenation buffer or a Blob round trip.
+export function buildWavBuffer(chunks: readonly Int16Array[], sampleRate: number): ArrayBuffer {
+  const dataSize = chunks.reduce((bytes, chunk) => bytes + chunk.byteLength, 0);
   const buffer = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buffer);
 
@@ -24,7 +26,10 @@ export function buildWav(samples: Int16Array, sampleRate: number): Blob {
   view.setUint32(40, dataSize, true);
 
   const output = new Int16Array(buffer, 44);
-  output.set(samples);
-
-  return new Blob([buffer], { type: "audio/wav" });
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return buffer;
 }

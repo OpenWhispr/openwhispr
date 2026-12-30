@@ -9,6 +9,19 @@ export const PREPARED_MAX_AGE_MS = 10000;
 export const PRE_ROLL_MAX_AGE_MS = 2000;
 
 export const discardPreRoll = (prepared) => {
+  if (prepared?.streaming) {
+    const { source, processor, frames } = prepared.streaming;
+    prepared.streaming = null;
+    frames.length = 0;
+    processor.port.onmessage = null;
+    try {
+      source.disconnect();
+      processor.port.postMessage("stop");
+      processor.disconnect();
+    } catch {
+      // A recycled context may already have torn down its nodes.
+    }
+  }
   const recorder = prepared?.recorder;
   if (recorder) {
     try {
