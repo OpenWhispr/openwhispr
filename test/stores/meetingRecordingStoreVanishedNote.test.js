@@ -451,3 +451,39 @@ test("a remote note deletion while stop is draining rescues the transcript and e
   assert.match(saves[0][7], /said before the delete/);
   assert.equal(store.useMeetingRecordingStore.getState().recordingNoteId, 500);
 });
+
+test("a conflicting transcript survives subsequent checkpoints and stop", async (t) => {
+  const { api, listeners, state, writes, saves } = createElectronAPI();
+  const { saveLiveTranscriptCheckpoint } = require("../../src/helpers/liveTranscriptCheckpoint");
+  const rows = new Map([[NOTE_ID, state.stored]]);
+  api.checkpointTranscript = async (id, checkpoint) =>
+    saveLiveTranscriptCheckpoint(
+      {
+        activeAccountId: OWNER,
+        getNote: (target) => rows.get(target),
+        updateNote: (target, patch) => {
+          Object.assign(rows.get(target), patch);
+          return { success: true, note: rows.get(target) };
+        },
+      },
+      id,
+      checkpoint
+    );
+  const store = await loadStore(t, api);
+  await startRecording(store, listeners);
+  await store.persistLiveTranscript({ periodic: true });
+  state.stored.transcript = '[{"text":"from another device"}]';
+  listeners.noteSynced(state.stored);
+  listeners.segment(final("new speech"));
+  await store.persistLiveTranscript({ periodic: true });
+  assert.equal(saves.length, 1);
+  assert.match(saves[0][7], /new speech/);
+  assert.equal(store.useMeetingRecordingStore.getState().recordingNoteId, 500);
+  rows.set(500, { id: 500, transcript: saves[0][7] });
+  listeners.segment(final("more speech"));
+  await store.persistLiveTranscript({ periodic: true });
+  await store.stopRecording();
+  assert.equal(state.stored.transcript, '[{"text":"from another device"}]');
+  assert.match(rows.get(500).transcript, /more speech/);
+  assert.ok(transcriptWrites(writes).every(([id]) => id === 500));
+});

@@ -22,6 +22,7 @@ import {
 } from "../stores/meetingRecordingStore";
 import { requestMeetingRecordingStop } from "../helpers/meetingRecordingSession";
 import logger from "../utils/logger";
+import { analyserRms } from "../utils/audioLevel";
 import { usePolicySnapshot } from "../hooks/usePolicy";
 import {
   isAudioFeatureDenied,
@@ -44,9 +45,9 @@ const MeetingParticipantNoticeDialog = lazy(() =>
   }))
 );
 
-const EMA_PREV = 0.5;
-const EMA_NEXT = 0.5;
 const MIC_LEVEL_PUBLISH_INTERVAL_MS = 60;
+// Preserve the decay of a 0.5 per-frame filter at 60 Hz.
+const EMA_PREV = 0.5 ** (MIC_LEVEL_PUBLISH_INTERVAL_MS / (1000 / 60));
 const MIC_LEVEL_PUBLISH_EPSILON = 0.005;
 const MIC_LEVEL_ZERO_FLOOR = 0.001;
 
@@ -160,7 +161,7 @@ export default function MeetingRecordingMount(): ReactElement | null {
   useEffect(() => {
     if (!isTranscribing) return;
 
-    const interval = setInterval(() => void persistLiveTranscript(), 30_000);
+    const interval = setInterval(() => void persistLiveTranscript({ periodic: true }), 30_000);
 
     return () => clearInterval(interval);
   }, [isTranscribing]);
@@ -375,45 +376,47 @@ export default function MeetingRecordingMount(): ReactElement | null {
   useEffect(() => {
     if (!isRecording) return;
 
-    let rafId = 0;
+    const buf = { current: null };
+    let timer: ReturnType<typeof setInterval> | undefined;
     let smoothed = 0;
     let lastPublishedLevel = 0;
-    let lastPublishedAt = 0;
-    let buf = new Float32Array(256);
-
-    const tick = (now: number) => {
+    const sample = () => {
       const analyser = getMicAnalyser();
-      if (analyser) {
-        if (buf.length !== analyser.fftSize) {
-          buf = new Float32Array(analyser.fftSize);
-        }
-        analyser.getFloatTimeDomainData(buf);
-        let sumSquares = 0;
-        for (let i = 0; i < buf.length; i++) {
-          const v = buf[i];
-          sumSquares += v * v;
-        }
-        const rms = Math.sqrt(sumSquares / buf.length);
-        smoothed = EMA_PREV * smoothed + EMA_NEXT * rms;
-        const clamped = smoothed < MIC_LEVEL_ZERO_FLOOR ? 0 : smoothed > 1 ? 1 : smoothed;
-        if (
-          now - lastPublishedAt >= MIC_LEVEL_PUBLISH_INTERVAL_MS &&
-          (Math.abs(clamped - lastPublishedLevel) >= MIC_LEVEL_PUBLISH_EPSILON ||
-            (clamped === 0 && lastPublishedLevel !== 0))
-        ) {
-          lastPublishedAt = now;
-          lastPublishedLevel = clamped;
-          useMeetingRecordingStore.setState({ currentMicLevel: clamped });
-        }
+      const rms = analyser ? analyserRms(analyser, buf, { windowSeconds: 0 }) : 0;
+      smoothed = EMA_PREV * smoothed + (1 - EMA_PREV) * rms;
+      const level = smoothed < MIC_LEVEL_ZERO_FLOOR ? 0 : Math.min(1, smoothed);
+      if (
+        Math.abs(level - lastPublishedLevel) >= MIC_LEVEL_PUBLISH_EPSILON ||
+        (level === 0 && lastPublishedLevel !== 0)
+      ) {
+        lastPublishedLevel = level;
+        useMeetingRecordingStore.setState({ currentMicLevel: level });
       }
-      rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
-
-    return () => {
-      cancelAnimationFrame(rafId);
+    // Only the meter needs these samples. Capture and transcription continue
+    // independently while the control panel is hidden.
+    const stop = () => {
+      clearInterval(timer);
+      smoothed = lastPublishedLevel = 0;
       useMeetingRecordingStore.setState({ currentMicLevel: 0 });
+    };
+    let panelVisible = true;
+    const syncVisibility = () => {
+      stop();
+      if (!panelVisible || document.visibilityState === "hidden") return;
+      timer = setInterval(sample, MIC_LEVEL_PUBLISH_INTERVAL_MS);
+    };
+    syncVisibility();
+    const unsubscribe = window.electronAPI?.onControlPanelVisibilityChanged?.((visible) => {
+      panelVisible = visible;
+      syncVisibility();
+    });
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      unsubscribe?.();
+      document.removeEventListener("visibilitychange", syncVisibility);
+      stop();
     };
   }, [isRecording]);
 

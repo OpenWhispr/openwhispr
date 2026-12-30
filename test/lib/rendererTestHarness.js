@@ -518,6 +518,9 @@ function installMicCaptureGlobals(t) {
     disconnect() {},
     gain: { value: 0 },
     fftSize: 0,
+    getFloatTimeDomainData(data) {
+      data.fill(0);
+    },
     smoothingTimeConstant: 0,
   });
   class FakeAudioContext {

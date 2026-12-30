@@ -518,3 +518,73 @@ for (const [code, message] of [
     );
   });
 }
+
+test("idle checkpoints skip writes, append new speech, and replace corrected rows", async (t) => {
+  const { start, say, tick, api, store } = await setup(t);
+  const writes = [];
+  api.getNoteWriteGuard = async () => ({ accountId: "a" });
+  api.checkpointTranscript = async (id, checkpoint) => {
+    assert.equal(id, NOTE_ID);
+    writes.push(checkpoint);
+    return { success: true, revision: String(writes.length) };
+  };
+  await start();
+  await say("one");
+  await tick(30_000);
+  await tick(30_000);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].accountId, "a");
+  const { segments } = store.useMeetingRecordingStore.getState();
+  const next = [...segments, { ...segments[0], text: "two" }];
+  await React.act(async () => store.useMeetingRecordingStore.setState({ segments: next }));
+  await tick(30_000);
+  assert.equal(writes[1].base, "1");
+  assert.deepEqual(
+    JSON.parse(writes[1].segments).map((s) => s.text),
+    ["two"]
+  );
+  const corrected = [{ ...next[0], speakerName: "Sam" }, next[1]];
+  await React.act(async () => store.useMeetingRecordingStore.setState({ segments: corrected }));
+  await tick(30_000);
+  assert.equal(writes[2].base, "2");
+  assert.equal(writes[2].append, false);
+  assert.equal(JSON.parse(writes[2].segments)[0].speakerName, "Sam");
+});
+
+test("the meeting meter samples at display cadence and sleeps while hidden", async (t) => {
+  const { start, tick, store, api } = await setup(t);
+  const { document } = globalThis;
+  let visibilityChanged;
+  let panelChanged;
+  api.onControlPanelVisibilityChanged = (cb) => {
+    panelChanged = cb;
+  };
+  const original = document.addEventListener;
+  document.addEventListener = function (event, listener, ...rest) {
+    if (event === "visibilitychange") visibilityChanged = listener;
+    return original.call(this, event, listener, ...rest);
+  };
+  await start();
+  let samples = 0;
+  store.getMicAnalyser().getFloatTimeDomainData = (data) => {
+    samples++;
+    data.fill(0.5);
+  };
+  await tick(600);
+  assert.equal(samples, 10);
+  document.visibilityState = "hidden";
+  await React.act(async () => visibilityChanged());
+  await tick(600);
+  assert.equal(samples, 10);
+  assert.equal(store.useMeetingRecordingStore.getState().currentMicLevel, 0);
+  document.visibilityState = "visible";
+  await React.act(async () => visibilityChanged());
+  await tick(60);
+  assert.equal(samples, 11);
+  await React.act(async () => panelChanged(false));
+  await tick(600);
+  assert.equal(samples, 11);
+  await React.act(async () => panelChanged(true));
+  await tick(60);
+  assert.equal(samples, 12);
+});

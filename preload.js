@@ -396,6 +396,8 @@ const fullElectronApi = {
     ipcRenderer.invoke("db-get-notes", noteType, limit, folderId, spaceId, spaceIds, options),
   getSpaceNotes: (spaceId, limit, options) =>
     ipcRenderer.invoke("db-get-space-notes", spaceId, limit, options),
+  checkpointTranscript: (id, checkpoint) =>
+    ipcRenderer.invoke("db-checkpoint-transcript", id, checkpoint),
   updateNote: (id, updates, options) => ipcRenderer.invoke("db-update-note", id, updates, options),
   getNoteUndos: () => ipcRenderer.invoke("db-get-note-undos"),
   claimNoteUndo: (token) => ipcRenderer.invoke("db-claim-note-undo", token),

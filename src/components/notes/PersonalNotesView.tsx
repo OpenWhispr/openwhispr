@@ -795,9 +795,11 @@ export default function PersonalNotesView({
     };
     toast({
       title: t("notes.meeting.recordingCopy.title"),
-      description: t("notes.meeting.recordingCopy.description", {
-        title: recordingCopy.lostTitle || t("notes.list.untitled"),
-      }),
+      description: recordingCopy.transcriptChanged
+        ? undefined
+        : t("notes.meeting.recordingCopy.description", {
+            title: recordingCopy.lostTitle || t("notes.list.untitled"),
+          }),
       duration: 10000,
       actions: [{ label: t("notes.meeting.recordingCopy.open"), onClick: () => openNote(copy) }],
     });

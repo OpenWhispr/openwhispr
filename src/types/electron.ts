@@ -2667,6 +2667,10 @@ declare global {
         limit: number,
         options: { view: "overview" }
       ): Promise<NoteSummary[]>;
+      checkpointTranscript?: (
+        id: number,
+        checkpoint: { accountId: string | null; base?: string; append: boolean; segments: string }
+      ) => Promise<{ success: boolean; revision?: string; code?: string; error?: string }>;
       updateNote: (
         id: number,
         updates: {

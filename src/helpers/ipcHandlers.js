@@ -46,6 +46,7 @@ const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isCohereModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
 const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
 const { bufferToFloat32, normalizeEmbedding } = require("./speakerEmbeddings");
+const { saveLiveTranscriptCheckpoint } = require("./liveTranscriptCheckpoint");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { registerVoiceConversationIpc } = require("./voiceConversationIpc");
 const { isFromWindow } = require("./ipcSender");
@@ -4441,6 +4442,16 @@ class IPCHandlers {
         this._asyncMirrorWrite(result.note);
       }
       return result;
+    });
+
+    ipcMain.handle("db-checkpoint-transcript", (_event, id, checkpoint) => {
+      const { note, ...ack } = saveLiveTranscriptCheckpoint(this.databaseManager, id, checkpoint);
+      if (note) {
+        setImmediate(() => broadcastToWindows("note-updated", note));
+        this.notifyVectorChanges();
+        this._asyncMirrorWrite(note);
+      }
+      return ack;
     });
 
     ipcMain.handle("db-update-note", async (event, id, updates, options) => {
