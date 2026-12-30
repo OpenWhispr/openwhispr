@@ -1,10 +1,5 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import App from "./App.jsx";
-import MeetingNotificationOverlay from "./components/MeetingNotificationOverlay.tsx";
-import { PermissionGuideOverlay } from "./components/onboarding/PermissionGuideOverlay";
-import ReauthenticationScreen from "./components/ReauthenticationScreen.tsx";
-import BackgroundModelDownloadTray from "./components/onboarding/BackgroundModelDownloadTray.tsx";
 import { SettingsHost } from "./components/SettingsHost.tsx";
 import {
   createOnboardingSession,
@@ -36,6 +31,25 @@ const isOnboardingInProgress = () =>
   localStorage.getItem(LEGACY_ONBOARDING_STEP_KEY) !== null ||
   localStorage.getItem(ONBOARDING_SESSION_KEY) !== null;
 
+// Select the recorder once per window, after the account and onboarding state
+// have settled. A normal recording session never needs the demo's chat engine.
+const LazyRecorder = React.lazy(() =>
+  localStorage.getItem("onboardingCompleted") === "true"
+    ? import("./App.jsx")
+    : import("./components/dictation/OnboardingRecorder.jsx")
+);
+const MeetingNotificationOverlay = React.lazy(
+  () => import("./components/MeetingNotificationOverlay.tsx")
+);
+const PermissionGuideOverlay = React.lazy(() =>
+  import("./components/onboarding/PermissionGuideOverlay").then((m) => ({
+    default: m.PermissionGuideOverlay,
+  }))
+);
+const ReauthenticationScreen = React.lazy(() => import("./components/ReauthenticationScreen.tsx"));
+const BackgroundModelDownloadTray = React.lazy(
+  () => import("./components/onboarding/BackgroundModelDownloadTray.tsx")
+);
 const ControlPanel = React.lazy(() => import("./components/ControlPanel.tsx"));
 const OnboardingFlow = React.lazy(() => import("./components/OnboardingFlow.tsx"));
 const AgentWindow = React.lazy(() => import("./components/agent/AgentWindow.tsx"));
@@ -46,7 +60,7 @@ const DesktopGuideOverlay = React.lazy(() =>
   }))
 );
 
-export default function AppRouter() {
+export default function AppRouter({ Recorder = LazyRecorder }) {
   if (isGuideOverlayWindow()) {
     if (typeof document !== "undefined") {
       document.documentElement.style.background = "transparent";
@@ -58,10 +72,14 @@ export default function AppRouter() {
       </Suspense>
     );
   }
-  return <AppRouterShell />;
+  return (
+    <Suspense fallback={null}>
+      <AppRouterShell Recorder={Recorder} />
+    </Suspense>
+  );
 }
 
-function AppRouterShell() {
+function AppRouterShell({ Recorder }) {
   useTheme();
   const { t } = useTranslation();
   const deviceReady = usePolicyStore((state) => state.deviceReady);
@@ -125,10 +143,10 @@ function AppRouterShell() {
     );
   }
 
-  return <MainApp />;
+  return <MainApp Recorder={Recorder} />;
 }
 
-function MainApp() {
+function MainApp({ Recorder }) {
   const { isSignedIn, isGracePeriodOnly, isLoaded: authLoaded } = useAuth();
   const policyStatus = usePolicyStore((state) => state.status);
   const localOnly = usePolicyStore((state) => state.localOnly);
@@ -175,9 +193,9 @@ function MainApp() {
 
   useEffect(() => {
     if (isControlPanel) {
-      import("./components/ControlPanel.tsx").catch(() => {});
-
-      if (!localStorage.getItem("onboardingCompleted")) {
+      if (localStorage.getItem("onboardingCompleted") === "true" && !isOnboardingInProgress()) {
+        import("./components/ControlPanel.tsx").catch(() => {});
+      } else {
         import("./components/OnboardingFlow.tsx").catch(() => {});
       }
     }
@@ -366,7 +384,7 @@ function MainApp() {
       <BackgroundModelDownloadTray />
     </Suspense>
   ) : (
-    <App />
+    <Recorder />
   );
 }
 

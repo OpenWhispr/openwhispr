@@ -1,3 +1,5 @@
+import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/caveat";
 import type { CSSProperties, ReactNode } from "react";
 import type { OnboardingProgressState } from "./flow";
 import { ArrowLeft, Copy, Minus, Square, X } from "../icons";

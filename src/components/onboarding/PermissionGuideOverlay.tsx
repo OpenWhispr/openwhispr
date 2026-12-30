@@ -1,3 +1,4 @@
+import "@fontsource-variable/inter/opsz.css";
 import { useEffect, useState, type CSSProperties, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft } from "../icons";

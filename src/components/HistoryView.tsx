@@ -12,7 +12,7 @@ import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedTex
 import historyEmptyLight from "../assets/empty-states/home-history-light.svg";
 import historyEmptyDark from "../assets/empty-states/home-history-dark.svg";
 import type { TranscriptionItem as TranscriptionItemType } from "../types/electron";
-import { formatDateGroup } from "../utils/dateFormatting";
+import { formatDateGroup, normalizeDbDate } from "../utils/dateFormatting";
 import { useUpcomingEvents } from "../hooks/useUpcomingEvents";
 import UpcomingMeetings from "./UpcomingMeetings";
 import { useSettingsStore } from "../stores/settingsStore";
@@ -96,18 +96,22 @@ function HistoryView({
   const groupedHistory = useMemo(() => {
     if (history.length === 0) return [];
 
-    const groups: { label: string; items: TranscriptionItemType[] }[] = [];
-    let currentLabel: string | null = null;
+    const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+    type Row = { item: TranscriptionItemType; formattedTime: string };
+    const groups: { label: string; items: Row[] }[] = [];
+    let currentDay: string | null = null;
 
     for (const item of history) {
-      const label = formatDateGroup(item.timestamp, t, locale);
-
-      if (label !== currentLabel) {
-        groups.push({ label, items: [item] });
-        currentLabel = label;
-      } else {
-        groups[groups.length - 1].items.push(item);
+      const date = normalizeDbDate(item.timestamp);
+      const day = date.toDateString();
+      if (day !== currentDay) {
+        groups.push({ label: formatDateGroup(date, t, locale), items: [] });
+        currentDay = day;
       }
+      groups[groups.length - 1].items.push({
+        item,
+        formattedTime: Number.isNaN(date.getTime()) ? "" : time.format(date),
+      });
     }
 
     return groups;
@@ -258,15 +262,16 @@ function HistoryView({
                     )}
                   </div>
                   <div className="relative z-0 overflow-clip rounded-2xl border border-default/70 bg-surface-primary/50 divide-y divide-default/60 dark:bg-surface-primary/60">
-                    {group.items.map((item) => (
+                    {group.items.map(({ item, formattedTime }) => (
                       <TranscriptionItem
                         key={item.id}
                         item={item}
+                        formattedTime={formattedTime}
                         onCopy={copyToClipboard}
                         onDelete={deleteTranscription}
                         onShowAudioInFolder={onShowAudioInFolder}
                         onRetryTranscription={onRetryTranscription}
-                        onOpenSettings={(section) => onOpenSettings(section ?? "transcription")}
+                        onOpenSettings={onOpenSettings}
                       />
                     ))}
                   </div>

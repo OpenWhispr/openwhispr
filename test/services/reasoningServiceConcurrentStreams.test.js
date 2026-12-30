@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+const { deferred } = require("../helpers/harness/deferred");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 async function setup(t) {
@@ -141,6 +142,7 @@ for (const transport of ["raw", "ai"]) {
   test(`${transport} streams keep independent transports and release a consumer that returns early`, async (t) => {
     const { service } = await setup(t);
     const requests = [];
+    const connected = deferred();
     t.mock.method(globalThis, "fetch", async (_url, init) => {
       let controller;
       const body = new ReadableStream({
@@ -158,6 +160,7 @@ for (const transport of ["raw", "ai"]) {
         { once: true }
       );
       requests.push({ signal: init.signal, body, controller });
+      if (requests.length === 2) connected.resolve();
       return new Response(body, { headers: { "content-type": "text/event-stream" } });
     });
     const start = () => {
@@ -175,7 +178,9 @@ for (const transport of ["raw", "ai"]) {
       second = start();
     const a = first.next(),
       b = second.next();
-    for (let count = 0; count < 100 && requests.length < 2; count++) await flush();
+    // The SDK and provider are loaded on demand. Wait for the transports,
+    // or fail immediately if either stream ends before both connect.
+    await Promise.race([connected.promise, a, b]);
     assert.equal(requests.length, 2);
     const send = (request, content) =>
       request.controller.enqueue(

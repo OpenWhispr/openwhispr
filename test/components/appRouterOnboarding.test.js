@@ -8,7 +8,7 @@ const {
   installHostDom,
 } = require("../lib/rendererTestHarness");
 
-async function createRouterHarness(t, initialStorage = {}) {
+async function createRouterHarness(t, initialStorage = {}, { recorder = false } = {}) {
   let root;
   const noteFilesRequests = [];
   t.after(async () => {
@@ -17,7 +17,7 @@ async function createRouterHarness(t, initialStorage = {}) {
   const { storage } = installBrowserGlobals(t, {
     initialStorage,
     window: {
-      location: { search: "?control-panel=true" },
+      location: { search: recorder ? "" : "?panel=true" },
       electronAPI: {
         noteFilesSetEnabled: (...args) => {
           noteFilesRequests.push(args);
@@ -28,6 +28,7 @@ async function createRouterHarness(t, initialStorage = {}) {
   });
   const container = installHostDom(t);
   const state = {
+    loaded: [],
     auth: { isLoaded: true, isSignedIn: false, isGracePeriodOnly: false },
     policy: {
       deviceReady: true,
@@ -44,7 +45,16 @@ async function createRouterHarness(t, initialStorage = {}) {
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `export const useTranslation = () => ({ t: (key) => key });`,
-      "/App.jsx": `export default function App() { return null; }`,
+      "/App.jsx": `
+        globalThis.__appRouterOnboardingTest.loaded.push("recorder");
+        export default function App({ onDemoEvent, onOnboardingAssistantCommand }) {
+          return onDemoEvent && onOnboardingAssistantCommand ? "demo-recorder" : "recorder";
+        }
+      `,
+      "/hooks/useOnboardingAssistantDemo": `
+        globalThis.__appRouterOnboardingTest.loaded.push("demo");
+        export const useOnboardingAssistantDemo = () => () => {};
+      `,
       "/components/MeetingNotificationOverlay.tsx": `export default function MeetingNotificationOverlay() { return null; }`,
       "/components/onboarding/PermissionGuideOverlay": `export function PermissionGuideOverlay() { return null; }`,
       "/components/ReauthenticationScreen.tsx": `
@@ -72,7 +82,7 @@ async function createRouterHarness(t, initialStorage = {}) {
       `,
       "/lib/auth": `export async function signOut() {}`,
       "/components/ui/button": `export function Button({ children }) { return children; }`,
-      "/utils/windowContext.ts": `export const isControlPanelWindow = () => true; export const isAgentWindow = () => false; export const isAnnotateWindow = () => false; export const isGuideOverlayWindow = () => false;`,
+      "/utils/windowContext.ts": `export const isControlPanelWindow = () => Boolean(window.location.search); export const isAgentWindow = () => false; export const isAnnotateWindow = () => false; export const isGuideOverlayWindow = () => false;`,
       "/components/ControlPanel.tsx": `export default function ControlPanel() { return "control-panel"; }`,
       "/components/agent/AgentWindow.tsx": `export default function AgentWindow() { return null; }`,
       "/services/SyncService.js": `export const syncService = { startAutoSync() {} };`,
@@ -88,10 +98,21 @@ async function createRouterHarness(t, initialStorage = {}) {
   });
   const { default: AppRouter } = await vite.ssrLoadModule("/AppRouter.jsx");
   const flow = await vite.ssrLoadModule("/components/onboarding/flow.ts");
-  await Promise.all([
-    vite.ssrLoadModule("/components/OnboardingFlow.tsx"),
-    vite.ssrLoadModule("/components/ControlPanel.tsx"),
-  ]);
+  // Pre-transform the expected lazy route before React.act flushes the render.
+  if (recorder) {
+    await vite.ssrLoadModule(
+      initialStorage.onboardingCompleted === "true"
+        ? "/App.jsx"
+        : "/components/dictation/OnboardingRecorder.jsx"
+    );
+  } else {
+    await Promise.all([
+      vite.ssrLoadModule("/components/OnboardingFlow.tsx"),
+      vite.ssrLoadModule("/components/ControlPanel.tsx"),
+      vite.ssrLoadModule("/components/ReauthenticationScreen.tsx"),
+      vite.ssrLoadModule("/components/onboarding/BackgroundModelDownloadTray.tsx"),
+    ]);
+  }
   root = createRoot(container);
   const render = async () => {
     await React.act(async () => {
@@ -115,13 +136,31 @@ async function createRouterHarness(t, initialStorage = {}) {
     flow,
     render,
     reloadAfterSignIn,
+    loaded: state.loaded,
     policy: state.policy,
     noteFilesRequests,
   };
 }
 
+test("an onboarded recorder never loads the assistant demo", async (t) => {
+  const { render, container, loaded } = await createRouterHarness(
+    t,
+    { onboardingCompleted: "true" },
+    { recorder: true }
+  );
+  await render();
+  assert.equal(container.textContent, "recorder");
+  assert.deepEqual(loaded, ["recorder"]);
+});
+
+test("first run connects the recorder to the assistant demo", async (t) => {
+  const { render, container } = await createRouterHarness(t, {}, { recorder: true });
+  await render();
+  assert.equal(container.textContent, "demo-recorder");
+});
+
 test("the control panel requests note-file recovery once device policy is ready", async (t) => {
-  const { noteFilesRequests, policy, render } = await createRouterHarness(t, {
+  const { noteFilesRequests, policy, render, loaded } = await createRouterHarness(t, {
     noteFilesEnabled: "true",
     noteFilesPath: "/tmp/note-exports",
   });
@@ -133,6 +172,7 @@ test("the control panel requests note-file recovery once device policy is ready"
   await render();
   await render();
   assert.deepEqual(noteFilesRequests, [[true, "/tmp/note-exports", { startup: true }]]);
+  assert.deepEqual(loaded, []);
 });
 
 test("required first sign-in preserves onboarding across the OAuth reload", async (t) => {

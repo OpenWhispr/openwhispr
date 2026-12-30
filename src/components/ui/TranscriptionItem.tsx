@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./button";
 import { Tooltip } from "./tooltip";
@@ -47,6 +47,7 @@ interface MenuAction {
 
 interface TranscriptionItemProps {
   item: TranscriptionItemType;
+  formattedTime: string;
   onCopy: (text: string) => void;
   onDelete: (id: number) => void;
   onShowAudioInFolder?: (id: number) => void;
@@ -54,26 +55,18 @@ interface TranscriptionItemProps {
   onOpenSettings?: (section?: string) => void;
 }
 
-export default function TranscriptionItem({
+function TranscriptionItem({
   item,
+  formattedTime,
   onCopy,
   onDelete,
   onShowAudioInFolder,
   onRetryTranscription,
   onOpenSettings,
 }: TranscriptionItemProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
-
-  const timestampSource = item.timestamp.endsWith("Z") ? item.timestamp : `${item.timestamp}Z`;
-  const timestampDate = new Date(timestampSource);
-  const formattedTime = Number.isNaN(timestampDate.getTime())
-    ? ""
-    : timestampDate.toLocaleTimeString(i18n.language, {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
 
   const handleRetry = async () => {
     if (isRetrying || !onRetryTranscription) return;
@@ -263,7 +256,7 @@ export default function TranscriptionItem({
                   {hasAudio ? (
                     <>
                       <button
-                        onClick={() => onOpenSettings?.()}
+                        onClick={() => onOpenSettings?.("transcription")}
                         className="cursor-pointer text-brand-solid hover:underline"
                       >
                         {t("controlPanel.history.failedCtaSettings")}
@@ -272,7 +265,7 @@ export default function TranscriptionItem({
                     </>
                   ) : (
                     <button
-                      onClick={() => onOpenSettings?.()}
+                      onClick={() => onOpenSettings?.("transcription")}
                       className="cursor-pointer text-brand-solid hover:underline"
                     >
                       {t("controlPanel.history.failedCtaSettingsOnly")}
@@ -357,3 +350,5 @@ export default function TranscriptionItem({
     </div>
   );
 }
+
+export default memo(TranscriptionItem);

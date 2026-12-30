@@ -18,25 +18,27 @@ import i18n from "./i18n";
 import { initializeUiLanguage } from "./locales/uiLanguageRuntime";
 import { useSettingsStore } from "./stores/settingsStore";
 
+import "./brandFonts";
+import "./index.css";
+
 const guideOverlayBoot = isGuideOverlayWindow();
 if (guideOverlayBoot && typeof document !== "undefined") {
   document.documentElement.dataset.guideOverlayWindow = "true";
 }
-// Self-hosted so it works offline and makes no network call — the "opsz" build
-// carries Inter's optical-size axis, so large display text picks up the Inter
-// Display shaping automatically. Declaring the face is global; only the
-// onboarding surfaces actually ask for it (see .onboarding-canvas in index.css).
-import "@fontsource-variable/inter/opsz.css";
-import "@fontsource-variable/caveat";
-import "./brandFonts";
-import "./index.css";
+
+// Resolve the returning recorder alongside language setup so its first
+// render never has to wait for a Suspense fallback to finish.
+const recorder =
+  !window.location.search && localStorage.getItem("onboardingCompleted") === "true"
+    ? import("./App.jsx").then((module) => module.default).catch(() => undefined)
+    : undefined;
 
 bindDocumentLanguage(i18n, document.documentElement, import.meta.hot);
 
 const syncUiLanguage = (uiLanguage) => useSettingsStore.setState({ uiLanguage });
 i18n.on("languageChanged", syncUiLanguage);
 
-void initializeUiLanguage().then(() => {
+void Promise.all([initializeUiLanguage(), recorder]).then(([, Recorder]) => {
   const root = ReactDOM.createRoot(document.getElementById("root"));
   root.render(
     <React.StrictMode>
@@ -52,7 +54,7 @@ void initializeUiLanguage().then(() => {
                   <CleanupFailureToastListener />
                   <GpuPackMigrationToastListener />
                   <LocalDataWipeNoticeListener />
-                  <AppRouter />
+                  <AppRouter Recorder={Recorder} />
                 </ToastProvider>
               </SettingsProvider>
             )}

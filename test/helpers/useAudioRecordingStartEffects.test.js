@@ -220,6 +220,27 @@ async function settle() {
 
 const STARTED = ["pause", "register", "start"];
 
+for (const completed of [false, true]) {
+  test(`demo waveform sampling is ${completed ? "off after setup" : "on during setup"}`, async (t) => {
+    const levels = [];
+    const hook = await mountHook(t, MANAGED_HOSTED_STT, {
+      onDemoEvent(event) {
+        if (event.status === "level") levels.push(event.level);
+      },
+    });
+    localStorage.setItem("onboardingCompleted", String(completed));
+    globalThis.__startOnStart = (manager) => {
+      manager.getRecordingAudioLevel = () => 0.75;
+      manager.report(RECORDING);
+      manager.finishStart(true);
+    };
+    await React.act(async () => {
+      await hook.api.startRecording();
+    });
+    assert.equal(levels[0], completed ? undefined : 0.75);
+  });
+}
+
 for (const [name, route] of [
   ["managed Hosted STT", MANAGED_HOSTED_STT],
   ["managed Gemini Live", MANAGED_GEMINI],

@@ -39,7 +39,9 @@ async function mountHistoryView(t) {
       `,
       "/UpcomingMeetings": `export default function UpcomingMeetings() { return null; }`,
       "/ui/DictationHotkeyHint": `export default function DictationHotkeyHint() { return null; }`,
-      "/ui/TranscriptionItem": `export default function TranscriptionItem() { return null; }`,
+      "/ui/TranscriptionItem": `
+        export default function TranscriptionItem({ formattedTime }) { return "[" + formattedTime + "]"; }
+      `,
     },
   });
   const { default: HistoryView } = await vite.ssrLoadModule("/components/HistoryView.tsx");
@@ -74,7 +76,7 @@ async function mountHistoryView(t) {
       (element) =>
         element.tagName === "H2" && element.textContent.startsWith("controlPanel.history.welcome")
     );
-  return { render, greeting };
+  return { render, greeting, container };
 }
 
 test("a user with no dictations yet is welcomed, not welcomed back", async (t) => {
@@ -106,4 +108,22 @@ test("the user's name is isolated from the greeting's direction", async (t) => {
   assert.equal(name.textContent, "J.");
   assert.equal(name.getAttribute("dir"), "auto");
   assert.match(greeting().textContent, /^controlPanel\.history\.welcomeBackNamed:/);
+});
+
+test("history rows use local time for database timestamps and leave invalid times blank", async (t) => {
+  const { render, container } = await mountHistoryView(t);
+  await render({
+    history: [
+      ITEM,
+      { ...ITEM, id: 2, timestamp: "2026-09-30 09:00:00" },
+      { ...ITEM, id: 3, timestamp: "2026-09-30T11:00:00+02:00" },
+      { ...ITEM, id: 4, timestamp: "invalid" },
+    ],
+  });
+  const time = new Date(ITEM.timestamp).toLocaleTimeString("en", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  assert.ok(container.textContent.includes(`[${time}][${time}][${time}]`));
+  assert.ok(container.textContent.includes("[]"));
 });
