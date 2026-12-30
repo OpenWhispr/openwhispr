@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const Module = require("node:module");
+const { createDb } = require("../helpers/harness/db");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 const SUMMARY =
@@ -14,26 +11,8 @@ const CONTENT = "My private reminder: bring a notebook.";
 const TRANSCRIPT = JSON.stringify([{ speaker: "Alex", text: "I will send the poll by Sunday." }]);
 
 test("note edits preserve separate stored fields, reopen correctly, and report failed saves", async (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ow-note-edit-test-"));
-  const originalLoad = Module._load;
-  Module._load = function (request, parent, isMain) {
-    if (request === "electron")
-      return {
-        app: { getPath: () => directory, getAppPath: () => process.cwd(), isReady: () => false },
-      };
-    return originalLoad.call(this, request, parent, isMain);
-  };
-  let database;
-  try {
-    const DatabaseManager = require("../../src/helpers/database.js");
-    database = new DatabaseManager();
-  } finally {
-    Module._load = originalLoad;
-  }
-  t.after(() => {
-    database.db.close();
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
+  const database = createDb(t);
+  if (!database) return;
   const note = database.saveNote("Workshop", CONTENT, "meeting").note;
   database.updateNote(note.id, { enhanced_content: SUMMARY, transcript: TRANSCRIPT });
   const pushes = [];
@@ -82,9 +61,9 @@ test("note edits preserve separate stored fields, reopen correctly, and report f
     async () => {
       const result = await updateNoteTool.execute({ id: note.id, summary: EDITED });
       assert.equal(result.success, true);
+      const filename = database.db.name;
       database.db.close();
-      const Sqlite = require("better-sqlite3");
-      database.db = new Sqlite(path.join(directory, "transcriptions.db"));
+      database.db = new (require("better-sqlite3"))(filename);
       const saved = database.getNote(note.id);
       assert.equal(saved.enhanced_content, EDITED);
       assert.equal(saved.content, CONTENT);

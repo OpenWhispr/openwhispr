@@ -7,6 +7,7 @@ const { normalizeUiLanguage } = require("./i18nMain");
 const secretCrypto = require("./secretCrypto");
 const { BYOK_API_KEYS, SECRET_STORE_KEYS_BY_ENV } = require("../config/secretKeys");
 const { broadcastToWindows } = require("./windowBroadcast");
+const { isValidTransformId } = require("./transformSlots");
 
 const SECRET_KEYS = Object.keys(SECRET_STORE_KEYS_BY_ENV);
 
@@ -24,10 +25,14 @@ const PERSISTED_KEYS = [
   "LOCAL_DICTATION_AGENT_MODEL",
   "LLAMA_GPU_BACKEND",
   "LLAMA_VULKAN_ENABLED",
+  "LLAMA_GPU_FAILED",
+  "LLAMA_GPU_FAILED_REASON",
   "DICTATION_KEY",
   "VOICE_AGENT_KEY",
   "TRANSLATION_KEY",
+  "TRANSFORM_HOTKEYS",
   "MEETING_KEY",
+  "ANNOTATE_KEY",
   "ACTIVATION_MODE",
   "FLOATING_ICON_AUTO_HIDE",
   "PANEL_START_POSITION",
@@ -40,6 +45,7 @@ const PERSISTED_KEYS = [
   "WHISPER_GPU_FAILED_REASON_CUDA",
   "WHISPER_GPU_FAILED_REASON_VULKAN",
   "WHISPER_THREADS",
+  "WHISPER_UNLOAD_WHEN_IDLE",
   "TRANSCRIPTION_GPU_UUID",
   "INTELLIGENCE_GPU_UUID",
   "BEDROCK_REGION",
@@ -241,7 +247,10 @@ class EnvironmentManager {
       if (stripSecrets && SECRET_KEY_SET.has(key)) continue;
       let value = key === "UI_LANGUAGE" ? (uiLanguage ?? process.env[key]) : process.env[key];
       if (!value) continue;
-      if (key === "SELF_HOSTED_STT_HEADERS" && !value.startsWith("base64:")) {
+      if (
+        (key === "SELF_HOSTED_STT_HEADERS" || key === "TRANSFORM_HOTKEYS") &&
+        !value.startsWith("base64:")
+      ) {
         value = `base64:${Buffer.from(value, "utf8").toString("base64")}`;
       }
       // A trailing line break (a pasted key) was always dropped when read back.
@@ -490,12 +499,74 @@ class EnvironmentManager {
     return result;
   }
 
+  getTransformHotkeys() {
+    let raw = this._getKey("TRANSFORM_HOTKEYS");
+    if (!raw) return {};
+    if (raw.startsWith("base64:")) {
+      try {
+        raw = Buffer.from(raw.slice("base64:".length), "base64").toString("utf8");
+      } catch {
+        return {};
+      }
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const result = {};
+      for (const [id, hotkey] of Object.entries(parsed)) {
+        if (!isValidTransformId(id) || typeof hotkey !== "string") continue;
+        const trimmed = hotkey.trim();
+        if (trimmed) result[id] = trimmed;
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  }
+
+  saveTransformHotkeys(map) {
+    const cleaned = {};
+    if (map && typeof map === "object" && !Array.isArray(map)) {
+      for (const [id, hotkey] of Object.entries(map)) {
+        if (!isValidTransformId(id) || typeof hotkey !== "string") continue;
+        const trimmed = hotkey.trim();
+        if (trimmed) cleaned[id] = trimmed;
+      }
+    }
+    const serialized = Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : "";
+    const result = this._saveKey("TRANSFORM_HOTKEYS", serialized);
+    this.saveAllKeysToEnvFile().catch(() => {});
+    return result;
+  }
+
+  saveTransformHotkey(transformId, hotkey) {
+    if (!isValidTransformId(transformId)) return { success: false };
+    const next = this.getTransformHotkeys();
+    const trimmed = typeof hotkey === "string" ? hotkey.trim() : "";
+    if (trimmed) {
+      next[transformId] = trimmed;
+    } else {
+      delete next[transformId];
+    }
+    return this.saveTransformHotkeys(next);
+  }
+
   getMeetingKey() {
     return this._getKey("MEETING_KEY");
   }
 
   saveMeetingKey(key) {
     const result = this._saveKey("MEETING_KEY", key);
+    this.saveAllKeysToEnvFile().catch(() => {});
+    return result;
+  }
+
+  getAnnotateKey() {
+    return this._getKey("ANNOTATE_KEY");
+  }
+
+  saveAnnotateKey(key) {
+    const result = this._saveKey("ANNOTATE_KEY", key);
     this.saveAllKeysToEnvFile().catch(() => {});
     return result;
   }
@@ -668,3 +739,4 @@ for (const k of BYOK_API_KEYS) {
 }
 
 module.exports = EnvironmentManager;
+module.exports.SECRET_KEYS = SECRET_KEYS;

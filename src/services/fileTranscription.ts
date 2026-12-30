@@ -1,4 +1,5 @@
 import { getSettings } from "../stores/settingsStore";
+import { shouldConvertRouteToWav } from "../utils/audioContainer";
 import {
   getEffectiveDictionaryWords,
   getKeytermDictionaryWords,
@@ -75,6 +76,8 @@ export interface FileTranscriptionConfig {
   transcriptionMode?: string;
   remoteTranscriptionUrl?: string;
   remoteTranscriptionModel?: string;
+  remoteTranscriptionConvertToWav?: boolean;
+  customTranscriptionConvertToWav?: boolean;
 }
 
 export interface TranscriptionApiKeys {
@@ -244,6 +247,9 @@ export async function transcribeFile(
 
   const sarvamSettings =
     route.transport === "proxied" && route.provider === "sarvam" ? getSettings() : null;
+  const routeProvider =
+    route.transport === "http-batch" || route.transport === "proxied" ? route.provider : undefined;
+  const convertToWav = shouldConvertRouteToWav(routeProvider, cfg);
   return window.electronAPI.transcribeAudioFileByok!({
     filePath,
     requestId: opts.requestId,
@@ -273,6 +279,7 @@ export async function transcribeFile(
     transcriptionMode: cfg.transcriptionMode,
     remoteTranscriptionUrl: cfg.remoteTranscriptionUrl,
     remoteTranscriptionModel: cfg.remoteTranscriptionModel,
+    convertToWav,
   });
 }
 

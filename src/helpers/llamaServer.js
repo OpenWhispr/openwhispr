@@ -13,13 +13,25 @@ const { killProcess } = require("../utils/process");
 const { findAvailablePort } = require("../utils/serverUtils");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
-const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
+const {
+  BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR,
+  hasRequiredLlamaVulkanLibraries,
+} = require("./llamaVulkanManager");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
+const {
+  LLAMA_GPU_FAILURE_KEYS,
+  describeExitCode,
+  describeLaunchError,
+  extractWhisperGpuFailureReason,
+  formatExitCode,
+  isWindowsCodeIntegrityExitCode,
+} = require("./whisperGpuFailureReason");
 const {
   MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
   isLiveChild,
+  waitForChildClose,
   warnPortOwnerUnchecked,
 } = require("../utils/portListenerOwner");
 
@@ -31,6 +43,7 @@ const VULKAN_STARTUP_TIMEOUT_MS = 120000;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const STARTUP_POLL_INTERVAL_MS = 500;
+const CHILD_CLOSE_WAIT_MS = 1000;
 const HEALTH_CHECK_FAILURE_THRESHOLD = 3;
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 // A restart waits this long for an answer in progress, unless the caller says otherwise.
@@ -43,6 +56,8 @@ const HANDOFF_GRACE_MS = 1000;
 const SLOTS_UNANSWERED = Symbol("slots-unanswered");
 const DEFAULT_CONTEXT_SIZE = 4096;
 const PREFLIGHT_TIMEOUT_MS = 10000;
+// A cold tool prefix on a four-thread Windows CPU can take over 40 seconds.
+const CONTROL_PREFILL_TIMEOUT_MS = 60000;
 const SLOT_POLL_INTERVAL_MS = 1000;
 
 // Self-speculative prompt-lookup decoding for copy-heavy workloads (dictation
@@ -185,6 +200,11 @@ class LlamaServerManager {
     this.healthCheckFailures = 0;
     this.cachedServerBinaryPaths = null;
     this.activeBackend = null;
+    this.gpuFallbackFailed = process.env[LLAMA_GPU_FAILURE_KEYS.failed] === "true";
+    this.gpuFallbackReason = this.gpuFallbackFailed
+      ? process.env[LLAMA_GPU_FAILURE_KEYS.reason] || null
+      : null;
+    this.onGpuFallback = null;
     this.idleTimer = null;
   }
 
@@ -225,18 +245,19 @@ class LlamaServerManager {
         resolveBinary(`llama-server-${platformArch}`) || resolveBinary(`llama-server${ext}`);
       paths = defaultBin ? { default: defaultBin } : {};
     } else {
+      const vulkanEnabled = (process.env.LLAMA_VULKAN_ENABLED || "").toLowerCase() !== "false";
       const vulkanName = `llama-server-vulkan${ext}`;
       let vulkanBin = null;
-      try {
-        // Installed by LlamaVulkanManager into its own pack directory
-        const vulkanPath = path.join(
-          app.getPath("userData"),
-          "bin",
-          LLAMA_VULKAN_BIN_SUBDIR,
-          vulkanName
-        );
-        if (fs.existsSync(vulkanPath)) vulkanBin = vulkanPath;
-      } catch {}
+      if (vulkanEnabled) {
+        try {
+          // Installed by LlamaVulkanManager into its own pack directory
+          const vulkanDir = path.join(app.getPath("userData"), "bin", LLAMA_VULKAN_BIN_SUBDIR);
+          const vulkanPath = path.join(vulkanDir, vulkanName);
+          if (fs.existsSync(vulkanPath) && hasRequiredLlamaVulkanLibraries(vulkanDir)) {
+            vulkanBin = vulkanPath;
+          }
+        } catch {}
+      }
 
       const cpuBin =
         resolveBinary(`llama-server-${platformArch}-cpu${ext}`) ||
@@ -331,6 +352,7 @@ class LlamaServerManager {
     const draftSpecType = resolveDraftSpecType(options);
     const request = {
       modelPath,
+      foreground: !options.prewarm,
       // A change in drafter or prompt-lookup mode for the same model must still
       // restart the server so the new speculative-decoding flags take effect.
       draftModelPath: options.draftModelPath || null,
@@ -339,7 +361,7 @@ class LlamaServerManager {
       contextSize: options.contextSize || DEFAULT_CONTEXT_SIZE,
     };
 
-    const dictationPrewarm = options.prewarm === "dictation";
+    const speculative = options.prewarm === "dictation" || options.prewarm === "control";
     const busyWaitMs = options.busyWaitMs ?? DEFAULT_BUSY_WAIT_MS;
     let busyDeadline = Date.now() + busyWaitMs;
     // A caller that gives up during the wait must not still swap the model in.
@@ -347,6 +369,8 @@ class LlamaServerManager {
 
     for (;;) {
       if (signal?.aborted) throw cancelledError();
+      if (options.prewarm === "control" && (this.deferredStop || this.dictationModelPath))
+        throw modelBusyError();
       // Serialize with any in-flight startup; join it only when it will serve
       // this request. Callers record the model they asked for as loaded once
       // this resolves, so it must never resolve on a startup for another one.
@@ -354,7 +378,10 @@ class LlamaServerManager {
         const starting = this.startingRequest;
         if (servesRequest(starting, request) && !starting.preemption?.signal.aborted) {
           // A foreground caller now owns the startup and its handoff to inference.
-          if (!options.prewarm) starting.preemption = null;
+          if (request.foreground) {
+            starting.foreground = true;
+            starting.preemption = null;
+          }
           this.cancelDeferredStop();
           return this.startupPromise;
         }
@@ -380,13 +407,13 @@ class LlamaServerManager {
         // inference(), so asking for the running server is its only activity.
         this.cancelDeferredStop();
         this.resetIdleTimer();
-        if (!dictationPrewarm) this._handOff();
+        if (request.foreground) this._handOff();
         return;
       }
 
-      // Never swap away another scope's model for speculative cleanup, even
+      // Never swap away another scope's model for speculative work, even
       // if that model loaded while the cleanup file was being validated.
-      if (dictationPrewarm && this.ready) throw modelBusyError();
+      if (speculative && this.ready) throw modelBusyError();
 
       // A server that failed its health check has no answer left to protect.
       if (!this.process || !this.ready) break;
@@ -404,7 +431,7 @@ class LlamaServerManager {
       await this._waitFor(sleep(Math.min(remaining, BUSY_WAIT_POLL_MS)), { signal });
     }
 
-    request.preemption = dictationPrewarm ? new AbortController() : null;
+    request.preemption = speculative ? new AbortController() : null;
     const startupSignal = request.preemption?.signal;
     // A route change or cancelled take releases only an unclaimed startup.
     // A matching foreground request clears preemption when it joins above.
@@ -428,7 +455,9 @@ class LlamaServerManager {
         this.draftModelPath = request.draftModelPath;
         this.draftSpecType = request.draftSpecType;
         this.speculativePromptLookup = request.speculativePromptLookup;
-        if (!request.preemption) this._handOff();
+        // An app-start warmup is non-preemptible but has no pending inference.
+        // Reserve the port only if a foreground caller started or joined it.
+        if (request.foreground) this._handOff();
       } catch (error) {
         if (startupSignal?.aborted) await this.stop();
         throw error;
@@ -685,10 +714,19 @@ class LlamaServerManager {
       },
     ];
 
-    const ladder = rungs.filter((rung) => rung.binary && !(rung.noDraft && !hasDraft));
+    const skipRememberedVulkan = Boolean(binaryPaths.cpu) && this.gpuFallbackFailed;
+
+    const ladder = rungs.filter(
+      (rung) =>
+        rung.binary &&
+        !(rung.noDraft && !hasDraft) &&
+        !(skipRememberedVulkan && rung.backend === "vulkan")
+    );
     if (ladder.length === 0) throw new Error("No CPU llama-server binary available");
 
     let lastError = null;
+    let vulkanFailed = false;
+    let vulkanFailureReason = null;
     for (let i = 0; i < ladder.length; i++) {
       const rung = ladder[i];
       try {
@@ -702,6 +740,11 @@ class LlamaServerManager {
           options.startupSignal
         );
         this.activeBackend = rung.backend;
+        if (rung.backend === "vulkan") {
+          this.clearGpuFailure();
+        } else if (rung.backend === "cpu" && vulkanFailed) {
+          this._recordGpuFallback(vulkanFailureReason);
+        }
         this.activeDraftModelPath = rung.mtp ? this.draftModelPath : null;
         this.activeSpeculativePromptLookup = Boolean(
           (rung.mtp || rung.promptLookupOnly) && this.speculativePromptLookup
@@ -719,9 +762,17 @@ class LlamaServerManager {
         // request's scan starts past it (see findAvailablePort).
         if (err?.portTaken) throw err;
         lastError = err;
+        if (rung.backend === "vulkan") {
+          vulkanFailed = true;
+          const reason =
+            err?.gpuFailureReason ||
+            (typeof err?.exitCode === "number" ? describeExitCode(err.exitCode) : null);
+          if (reason) vulkanFailureReason = reason;
+        }
         // A binary the OS refuses to launch (e.g. Smart App Control blocking
-        // an unsigned Vulkan pack) fails the same way for every arg variant;
-        // skip sibling rungs sharing it instead of re-triggering OS prompts.
+        // an unsigned Vulkan pack or its DLLs) fails the same way for every
+        // arg variant; skip sibling rungs sharing it instead of re-triggering
+        // OS prompts.
         if (err?.isLaunchError) {
           while (i + 1 < ladder.length && ladder[i + 1].binary === rung.binary) {
             i++;
@@ -739,6 +790,9 @@ class LlamaServerManager {
       }
     }
 
+    if (vulkanFailed) {
+      this._recordGpuFallback(vulkanFailureReason);
+    }
     throw lastError || new Error("No CPU llama-server binary available");
   }
 
@@ -786,6 +840,7 @@ class LlamaServerManager {
         });
       } catch (error) {
         error.isLaunchError = true;
+        error.gpuFailureReason = describeLaunchError(error);
         throw error;
       }
       lowerWindowsInferencePriority(child.pid);
@@ -820,6 +875,7 @@ class LlamaServerManager {
         if (this.process === child) this.ready = false;
         const launchError = new Error(`Failed to spawn llama-server: ${error.message}`);
         launchError.isLaunchError = true;
+        launchError.gpuFailureReason = describeLaunchError(error);
         settle(() => reject(launchError));
       });
 
@@ -862,24 +918,39 @@ class LlamaServerManager {
           return;
         }
         if (!isLive()) {
+          // Node marks the child exited at "exit"; its last stderr and exit
+          // status arrive only at "close", once stdio drains.
+          if (child && this.process === child) await waitForChildClose(child, CHILD_CLOSE_WAIT_MS);
+          if (settled) return;
+          if (this.stopPromise || this.port !== port || (this.process && this.process !== child)) {
+            settle(() => reject(cancelledError()));
+            return;
+          }
           const code = exitCode ?? child.exitCode;
           const signal = exitSignal ?? child.signalCode;
           const diagParts = [];
           if (signal) diagParts.push(`signal: ${signal}`);
-          else if (code != null) diagParts.push(`exit code: ${code}`);
+          else if (code != null) diagParts.push(`exit code: ${formatExitCode(code)}`);
           const oomHint =
             signal === "SIGKILL"
               ? " — the process was killed by the OS, likely due to insufficient memory. Try a smaller/more quantized model, or reduce the context size."
               : "";
           const stderr = stderrBuffer.trim().slice(-800);
           const diagStr = diagParts.length ? ` (${diagParts.join(", ")})` : "";
-          settle(() =>
-            reject(
-              new Error(
-                `llama-server process died during startup${diagStr}${oomHint}${stderr ? `\nProcess output: ${stderr}` : ""}`
-              )
-            )
+          const startupError = new Error(
+            `llama-server process died during startup${diagStr}${oomHint}${stderr ? `\nProcess output: ${stderr}` : ""}`
           );
+          startupError.exitCode = code;
+          startupError.signal = signal;
+          startupError.gpuFailureReason = extractWhisperGpuFailureReason({
+            stderr: stderrBuffer,
+            exitCode: code,
+            signal,
+          });
+          if (process.platform === "win32" && isWindowsCodeIntegrityExitCode(code)) {
+            startupError.isLaunchError = true;
+          }
+          settle(() => reject(startupError));
           return;
         }
 
@@ -911,7 +982,12 @@ class LlamaServerManager {
         }
 
         if (Date.now() - startTime >= timeoutMs) {
-          settle(() => reject(new Error(`llama-server failed to start within ${timeoutMs}ms`)));
+          const timeoutError = new Error(`llama-server failed to start within ${timeoutMs}ms`);
+          timeoutError.gpuFailureReason = extractWhisperGpuFailureReason({
+            stderr: stderrBuffer,
+            timeoutMs,
+          });
+          settle(() => reject(timeoutError));
           return;
         }
 
@@ -924,7 +1000,15 @@ class LlamaServerManager {
       // No idle timer is armed until startup succeeds. Reap every failed
       // attempt, including the last backend, unless stop already owns it.
       if (child && this.process === child && !this.stopPromise && !startupSignal?.aborted) {
-        await this._killCurrentProcess();
+        if (isLiveChild(child)) {
+          await this._killCurrentProcess();
+        } else {
+          // Child already exited, but stdio "close" did not arrive before CHILD_CLOSE_WAIT_MS
+          this.ready = false;
+          this.process = null;
+          this.stopHealthCheck();
+          sidecarPidFile.clear("llama");
+        }
       }
       throw error;
     });
@@ -1048,6 +1132,7 @@ class LlamaServerManager {
 
   holdForDictation(modelPath, signal) {
     if (signal.aborted || this.modelPath !== modelPath) return;
+    this.cancelPrewarmPrompt();
     this.dictationModelPath = modelPath;
     this.clearIdleTimer();
     signal.addEventListener(
@@ -1158,17 +1243,22 @@ class LlamaServerManager {
           timeout: timeoutMs,
         },
         (res) => {
-          let data = "";
+          const chunks = [];
           res.on("data", (chunk) => {
-            data += chunk;
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
           });
           res.on("end", () => {
+            if (settled) return;
             if (res.statusCode !== 200) return finish(null);
             try {
-              finish(JSON.parse(data));
+              finish(JSON.parse(Buffer.concat(chunks).toString("utf8")));
             } catch {
               finish(null);
             }
+          });
+          res.on("error", () => finish(null));
+          res.on("close", () => {
+            if (!res.complete) finish(null);
           });
         }
       );
@@ -1182,15 +1272,15 @@ class LlamaServerManager {
       };
 
       onAbort = () => {
-        req.destroy();
         finish(null);
+        req.destroy();
       };
       signal?.addEventListener("abort", onAbort, { once: true });
 
       req.on("error", () => finish(null));
       req.on("timeout", () => {
-        req.destroy();
         finish(onTimeout);
+        req.destroy();
       });
       onRequest?.(req, req);
       if (payload) req.write(payload);
@@ -1293,6 +1383,13 @@ class LlamaServerManager {
     let req;
     return new Promise((resolve, reject) => {
       const startTime = Date.now();
+      let settled = false;
+      const finish = (err, value) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(value);
+      };
 
       req = http.request(
         {
@@ -1308,18 +1405,20 @@ class LlamaServerManager {
           timeout: 300000,
         },
         (res) => {
-          let data = "";
+          const chunks = [];
           res.on("data", (chunk) => {
-            data += chunk;
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
           });
           res.on("end", () => {
+            if (settled) return;
+            const data = Buffer.concat(chunks).toString("utf8");
             debugLogger.debug("llama-server inference completed", {
               statusCode: res.statusCode,
               elapsed: Date.now() - startTime,
             });
 
             if (res.statusCode !== 200) {
-              reject(buildResponseError(res.statusCode, data));
+              finish(buildResponseError(res.statusCode, data));
               return;
             }
 
@@ -1339,7 +1438,7 @@ class LlamaServerManager {
                 // The renderer maps the code to the cleanup toast's wording (#2091).
                 const error = new Error("Model output was truncated");
                 error.code = "OUTPUT_TRUNCATED";
-                reject(error);
+                finish(error);
                 return;
               }
               if (truncated) {
@@ -1349,14 +1448,14 @@ class LlamaServerManager {
               }
               if (options.responseFormat) {
                 if (choice?.finish_reason !== "stop") {
-                  reject(
+                  finish(
                     Object.assign(new Error("Model completion could not be verified"), {
                       code: "OUTPUT_COMPLETION_UNVERIFIED",
                     })
                   );
                   return;
                 }
-                resolve(typeof message?.content === "string" ? message.content : "");
+                finish(null, typeof message?.content === "string" ? message.content : "");
                 return;
               }
               // Some builds still route a suppressed-thinking answer into
@@ -1364,20 +1463,28 @@ class LlamaServerManager {
               // reasoning itself, which must never stand in for the answer.
               const text =
                 message?.content || (suppressThinking && message?.reasoning_content) || "";
-              resolve(text.trim());
+              finish(null, text.trim());
             } catch (e) {
-              reject(new Error(`Failed to parse llama-server response: ${e.message}`));
+              finish(new Error(`Failed to parse llama-server response: ${e.message}`));
+            }
+          });
+          res.on("error", (error) => {
+            finish(new Error(`llama-server request failed: ${error.message}`));
+          });
+          res.on("close", () => {
+            if (!res.complete) {
+              finish(new Error("llama-server request failed: response closed prematurely"));
             }
           });
         }
       );
 
       req.on("error", (error) => {
-        reject(new Error(`llama-server request failed: ${error.message}`));
+        finish(new Error(`llama-server request failed: ${error.message}`));
       });
       req.on("timeout", () => {
+        finish(new Error("llama-server request timed out"));
         req.destroy();
-        reject(new Error("llama-server request timed out"));
       });
 
       this.activeRequest = req;
@@ -1399,6 +1506,55 @@ class LlamaServerManager {
       this.prewarmRequest.destroy();
       this.prewarmRequest = null;
     }
+  }
+
+  // The renderer supplies the same static prefix and tool schemas as a scoped
+  // control turn. No result is dispatched and the model never receives a user task.
+  async prewarmControl(prompt, signal) {
+    if (!this.ready || !this.process || signal?.aborted) return false;
+    return runLocalModelOperation(
+      this,
+      "llm",
+      this.localModelIdForPath?.(this.modelPath),
+      () => this._policyAllowedPrewarmControl(prompt, localModelOperationSignal(this, signal)),
+      { memoryOnly: true }
+    );
+  }
+
+  async _policyAllowedPrewarmControl(prompt, signal) {
+    const { messages, tools, chat_template_kwargs, think } = prompt;
+    if (
+      !Array.isArray(messages) ||
+      messages.length !== 2 ||
+      messages[0]?.role !== "system" ||
+      messages[1]?.role !== "user" ||
+      typeof messages[0].content !== "string" ||
+      messages[1].content !== "." ||
+      !Array.isArray(tools) ||
+      !tools.length
+    )
+      return false;
+    const body = { messages, tools, chat_template_kwargs, think };
+    const encoded = JSON.stringify(body);
+    if (encoded.length > 16_384) return false;
+    const server = this.process;
+    const key = `control\0${this.modelPath}\0${encoded}`;
+    if (this.warmedPromptKey === key) return true;
+    // Streaming requests go straight to the port. A foreground handoff, a
+    // dictation hold or a new process during the slot check wins the race.
+    if (
+      this.prewarmRequest ||
+      (await this._isBusy(MIN_SLOTS_READ_MS)) ||
+      signal?.aborted ||
+      this.process !== server ||
+      !this.ready ||
+      this.prewarmRequest ||
+      this.dictationModelPath ||
+      this.inferenceReservations.size ||
+      this.deferredStop
+    )
+      return false;
+    return this._sendPrewarmPrompt(body, key, signal, CONTROL_PREFILL_TIMEOUT_MS);
   }
 
   // Evaluate the cleanup system prompt + opening <transcript> tag into llama-server's
@@ -1433,20 +1589,33 @@ class LlamaServerManager {
 
     this.cancelPrewarmPrompt();
 
-    const response = await this._requestJson(
-      "/v1/chat/completions",
+    return this._sendPrewarmPrompt(
       {
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: "<transcript>\n" },
         ],
+        chat_template_kwargs: { enable_thinking: false },
+      },
+      promptKey,
+      signal,
+      PREFLIGHT_TIMEOUT_MS
+    );
+  }
+
+  async _sendPrewarmPrompt(body, promptKey, signal, timeout) {
+    const server = this.process;
+    this.warmedPromptKey = null;
+    const response = await this._requestJson(
+      "/v1/chat/completions",
+      {
+        ...body,
         temperature: 0,
         max_tokens: 1,
         stream: false,
         cache_prompt: true,
-        chat_template_kwargs: { enable_thinking: false },
       },
-      PREFLIGHT_TIMEOUT_MS,
+      timeout,
       null,
       {
         signal,
@@ -1457,11 +1626,9 @@ class LlamaServerManager {
       }
     );
 
-    const ok = Boolean(response);
-    if (ok && this.ready && `${this.modelPath}\0${systemPrompt}` === promptKey) {
-      this.warmedPromptKey = promptKey;
-    }
-    return ok;
+    if (!response || signal?.aborted || !this.ready || server !== this.process) return false;
+    this.warmedPromptKey = promptKey;
+    return true;
   }
 
   async stop() {
@@ -1532,20 +1699,36 @@ class LlamaServerManager {
   }
 
   getStatus() {
+    const running = this.ready && isLiveChild(this.process);
+    const backend = running ? this.activeBackend : null;
     return {
       available: this.isAvailable(),
-      running: this.ready && this.process !== null,
+      running,
       port: this.port,
       modelPath: this.modelPath,
       modelName: this.modelPath ? path.basename(this.modelPath, ".gguf") : null,
-      backend: this.activeBackend,
-      gpuAccelerated: this.activeBackend === "vulkan" || this.activeBackend === "metal",
+      backend,
+      gpuAccelerated: backend === "vulkan" || backend === "metal",
+      gpuFailed: this.gpuFallbackFailed,
+      gpuFailReason: this.gpuFallbackReason,
     };
+  }
+
+  _recordGpuFallback(reason) {
+    this.gpuFallbackFailed = true;
+    this.gpuFallbackReason = reason || null;
+    this.onGpuFallback?.({ reason: this.gpuFallbackReason });
+  }
+
+  clearGpuFailure() {
+    this.gpuFallbackFailed = false;
+    this.gpuFallbackReason = null;
   }
 
   resetGpuDetection() {
     this.activeBackend = null;
     this.cachedServerBinaryPaths = null;
+    this.clearGpuFailure();
   }
 }
 

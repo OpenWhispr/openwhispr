@@ -86,23 +86,22 @@ function resolveBinaryPath(...binaryNames) {
 }
 
 async function gracefulStopProcess(proc) {
+  if (!proc || proc.exitCode != null || proc.signalCode != null) return;
   killProcessGroup(proc, "SIGTERM");
 
   await new Promise((resolve) => {
     const timeout = setTimeout(() => {
-      if (proc) killProcessGroup(proc, "SIGKILL");
+      if (proc && proc.exitCode == null && proc.signalCode == null) {
+        killProcessGroup(proc, "SIGKILL");
+      }
       resolve();
     }, GRACEFUL_STOP_TIMEOUT_MS);
+    timeout.unref?.();
 
-    if (proc) {
-      proc.once("close", () => {
-        clearTimeout(timeout);
-        resolve();
-      });
-    } else {
+    proc.once("close", () => {
       clearTimeout(timeout);
       resolve();
-    }
+    });
   });
 }
 

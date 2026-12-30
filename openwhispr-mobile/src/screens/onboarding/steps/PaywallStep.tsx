@@ -8,6 +8,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useAffiliateStore } from '@/store/useAffiliateStore';
 import { loadAffiliateOffer, type AffiliateOffer } from '@/lib/affiliateOffer';
 import { getUsageOwnerKey, useUsageStore } from '@/store/useUsageStore';
+import { useOnboardingStore } from '@/store/useOnboardingStore';
 import {
   isSuperwallIdentityReadyFor,
   SUPERWALL_IDENTITY_WAIT_MS,
@@ -20,17 +21,29 @@ import { describeOnboardingError } from '@/lib/onboardingErrors';
 import { getAffiliateClientConfig } from '@/lib/affiliateLink';
 import { TrackingPermissionStep } from './TrackingPermissionStep';
 
-const HIGHLIGHTS: { icon: string; mdIcon: LucideIconName; label: string }[] = [
-  { icon: 'cloud', mdIcon: 'Cloud', label: 'Cloud transcription with no word limit' },
-  { icon: 'arrow.triangle.2.circlepath', mdIcon: 'RefreshCw', label: 'Sync notes across devices' },
-  { icon: 'sparkles', mdIcon: 'Sparkles', label: 'AI cleanup, actions, and chat' },
+const HIGHLIGHTS: { icon: string; mdIcon: LucideIconName; title: string; subtitle: string }[] = [
+  {
+    icon: 'cloud',
+    mdIcon: 'Cloud',
+    title: 'Unlimited Cloud dictation',
+    subtitle: 'No weekly word limit',
+  },
+  {
+    icon: 'sparkles',
+    mdIcon: 'Sparkles',
+    title: 'Meeting notes & AI chat',
+    subtitle: 'Record, summarize, and ask your notes',
+  },
+  {
+    icon: 'arrow.triangle.2.circlepath',
+    mdIcon: 'RefreshCw',
+    title: 'Sync across your devices',
+    subtitle: 'Shared dictionary, snippets, and history',
+  },
 ];
 
-// A cold launch that resumes on this step arrives before the SDK's configure
-// round trip has finished; registering then is answered immediately for a
-// non-transactional placement and would skip the paywall for good. Wait this
-// long for it, then present anyway so a broken SDK cannot hold the step. Only a
-// confirmed free account ever waits here.
+// A cold launch or fresh sign-up that arrives before the SDK or usage round trip
+// has finished waits up to this long, then skips/presents so nothing can stall setup.
 export const PAYWALL_READY_GRACE_MS = SUPERWALL_IDENTITY_WAIT_MS;
 // How long Continue stays inert after registering: long enough for the SDK to
 // actually present (or report it can't), short enough that a paywall which
@@ -38,23 +51,33 @@ export const PAYWALL_READY_GRACE_MS = SUPERWALL_IDENTITY_WAIT_MS;
 export const PAYWALL_ESCAPE_MS = 8_000;
 
 /**
- * Presents the Superwall paywall, then resumes setup whether or
- * not anything was purchased. This screen is only a backdrop — Superwall's own
- * paywall is the real surface — so its job is to never become a dead end.
+ * Presents the Superwall paywall, then finishes setup whether or not anything
+ * was purchased. This screen is only a backdrop — Superwall's own paywall is
+ * the real surface — so its job is to never become a dead end.
  */
 export function PaywallStep() {
-  const { goNext } = useOnboardingStep('paywall');
+  const { goNext, progress } = useOnboardingStep('paywall');
   const user = useAuthStore((s) => s.user);
   const sessionCookie = useAuthStore((s) => s.sessionCookie);
   const usage = useUsageStore((s) => s.usage);
   const usageOwnerKey = useUsageStore((s) => s.ownerKey);
+  const usageLoading = useUsageStore((s) => s.isLoading === true);
+  const trackingAttempted = useOnboardingStore((s) => s.trackingAuthorizationRequestAttempted);
+
+  const currentOwnerKey = getUsageOwnerKey();
+  const hasCurrentOwnerUsage =
+    usage !== null && usageOwnerKey !== null && usageOwnerKey === currentOwnerKey;
   // Usage is only this account's when the store loaded it for the current
   // session; an older account's usage, or none yet, says nothing about the plan.
-  const isConfirmedFree =
-    usage !== null &&
-    usageOwnerKey !== null &&
-    usageOwnerKey === getUsageOwnerKey() &&
-    !usage.isSubscribed;
+  const isConfirmedFree = hasCurrentOwnerUsage && !usage.isSubscribed;
+  const [usageGraceElapsed, setUsageGraceElapsed] = useState(false);
+  // After signing up on CreateAccountStep, SuperwallEntitlementBridge immediately
+  // starts loading /api/usage for the new account. Wait briefly for that in-flight
+  // load so newly signed-up free users aren't skipped while keeping paid users dark.
+  const awaitingUsage = Boolean(
+    user && currentOwnerKey && usageLoading && !hasCurrentOwnerUsage && !usageGraceElapsed,
+  );
+
   const { register, state, isConfigured, requiresIdentity } = useSuperwallGate();
   // A purchase before identify(billingUserId) reaches the server with no app
   // user id and can never be attributed, so the paywall waits for the bridge.
@@ -62,8 +85,6 @@ export function PaywallStep() {
     isSuperwallIdentityReadyFor(s.identifiedBillingUserId, usage?.billingUserId),
   );
   const [identityGraceElapsed, setIdentityGraceElapsed] = useState(false);
-  // Creator preparation awaits before registering; by then the SDK may have
-  // finished configuring, so register through the latest gate, not this render's.
   const registerRef = useRef(register);
   useEffect(() => {
     registerRef.current = register;
@@ -77,14 +98,15 @@ export function PaywallStep() {
   const [skipping, setSkipping] = useState(false);
   const [escapeElapsed, setEscapeElapsed] = useState(false);
   const affiliateEnabled = Boolean(getAffiliateClientConfig());
-  // Only a trusted inbound creator link brings the tracking question forward, so
-  // its offer can be checked; everyone else meets it at its usual step after signup.
   const [inboundCreator, setInboundCreator] = useState<boolean | null>(
     affiliateEnabled ? null : false,
   );
   const [consentChecked, setConsentChecked] = useState(false);
   const completeConsent = useCallback(async () => setConsentChecked(true), []);
-  const consentReady = inboundCreator === false || (inboundCreator === true && consentChecked);
+  // Skip the inline TrackingPermissionStep when ATT was already attempted on the prior step.
+  const needsInlineConsent = inboundCreator === true && !trackingAttempted && !consentChecked;
+  const consentReady =
+    inboundCreator === false || (inboundCreator === true && (trackingAttempted || consentChecked));
   const userId = user?.id;
   useEffect(() => {
     if (!affiliateEnabled) return;
@@ -126,13 +148,18 @@ export function PaywallStep() {
   }, []);
 
   useEffect(() => {
+    if (!awaitingUsage) return;
+    const timer = setTimeout(() => setUsageGraceElapsed(true), PAYWALL_READY_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [awaitingUsage]);
+
+  useEffect(() => {
     if (isConfigured) return;
     const timer = setTimeout(() => setReadyGraceElapsed(true), PAYWALL_READY_GRACE_MS);
     return () => clearTimeout(timer);
   }, [isConfigured]);
 
   useEffect(() => {
-    // Identifying needs a configured SDK, so the wait only starts counting then.
     if (!requiresIdentity || !isConfigured || identityReady) return;
     const timer = setTimeout(() => setIdentityGraceElapsed(true), PAYWALL_READY_GRACE_MS);
     return () => clearTimeout(timer);
@@ -145,16 +172,11 @@ export function PaywallStep() {
   }, [presenting]);
 
   useEffect(() => {
-    // Once presented, stay presented: `register` is rebuilt whenever the gate
-    // provider's inputs change, and a second registration mid-presentation is
-    // answered immediately for a non-transactional placement.
     if (hasPresentedRef.current) return;
 
-    // No session means no billing identity, so a purchase made now could not
-    // be attributed to anyone and would be lost; a subscriber has nothing to
-    // buy. A plan that hasn't loaded skips too rather than holding the user for
-    // a usage round trip: a paid account must never see the offer, and a free
-    // one still meets the usage limit and feature paywalls later.
+    // Wait briefly if usage is actively loading for the just-authenticated account.
+    if (awaitingUsage) return;
+
     if (!user || !isConfirmedFree) {
       hasPresentedRef.current = true;
       setSkipping(true);
@@ -172,8 +194,6 @@ export function PaywallStep() {
         message: 'onboarding paywall skipped: identity not ready',
         level: 'warning',
       });
-      // No identity means a purchase could not be attributed: skip the offer
-      // rather than sell something the account may never receive.
       hasPresentedRef.current = true;
       setSkipping(true);
       void advance();
@@ -182,10 +202,6 @@ export function PaywallStep() {
     hasPresentedRef.current = true;
     setPresenting(true);
 
-    // Failures are already reported by SuperwallGateProvider. Swallowing here is
-    // what keeps a missing campaign, a bad API key or an SDK error from stopping
-    // onboarding — the user just continues setup. Unmount is the
-    // only thing that cancels the advance; effect re-runs must not.
     const controller = new AbortController();
     registrationRef.current = controller;
     const isCurrent = () =>
@@ -195,8 +211,6 @@ export function PaywallStep() {
       useAuthStore.getState().user?.id === user.id &&
       useAuthStore.getState().sessionCookie === sessionCookie;
     (async () => {
-      // Only a trusted inbound-link intent can seed this first presentation.
-      // Ordinary rendering and typed candidates never claim or allocate stock.
       let creatorOffer: AffiliateOffer | undefined;
       try {
         if (affiliateEnabled && (await useAffiliateStore.getState().consumeInboundOffer(isCurrent)))
@@ -229,6 +243,7 @@ export function PaywallStep() {
   }, [
     advance,
     affiliateEnabled,
+    awaitingUsage,
     consentReady,
     identityGraceElapsed,
     identityReady,
@@ -240,9 +255,6 @@ export function PaywallStep() {
     sessionCookie,
   ]);
 
-  // Between registering and the SDK presenting, this backdrop looks like an
-  // ordinary screen with a primary button; tapping it would mount the next
-  // step underneath a paywall that then presents on top of it.
   const ctaDisabled = !advanceError && presenting && state.status === 'idle' && !escapeElapsed;
 
   const errorNotice = advanceError ? (
@@ -251,10 +263,11 @@ export function PaywallStep() {
     </Text>
   ) : null;
 
-  // Decided in render, not after the effect, so the Pro pitch never flashes for
-  // a paid or unconfirmed account. Continue stays so a failed save can retry.
   const showsOffer = presenting || (!skipping && user !== null && isConfirmedFree);
   if (!showsOffer) {
+    if (!advanceError) {
+      return <View className="flex-1 bg-systemBackground" />;
+    }
     return (
       <OnboardingShell title="" titleNode={<View />} ctaLabel="Continue" onCta={advance}>
         {errorNotice}
@@ -262,14 +275,16 @@ export function PaywallStep() {
     );
   }
 
-  if (inboundCreator && !consentChecked && user && isConfirmedFree)
+  if (needsInlineConsent && user && isConfirmedFree) {
     return <TrackingPermissionStep onComplete={completeConsent} />;
+  }
 
   return (
     <OnboardingShell
-      title="Go further with OpenWhispr Pro."
-      titleAccent="Pro"
-      subtitle="Unlock more with Pro, or close the offer to keep using Cloud with your current limits."
+      progress={progress}
+      title="Speak without limits."
+      titleAccent="limits"
+      subtitle="Free includes weekly Cloud dictation. Upgrade to Pro for unlimited dictation, meeting notes, and AI chat."
       ctaLabel="Continue"
       ctaDisabled={ctaDisabled}
       onCta={advance}
@@ -277,9 +292,14 @@ export function PaywallStep() {
       <View className="gap-4 pt-2">
         {errorNotice}
         {HIGHLIGHTS.map((item) => (
-          <View key={item.label} className="flex-row items-center gap-3">
-            <SystemIcon name={item.icon} mdName={item.mdIcon} size={20} />
-            <Text className="flex-1 text-[16px] text-label">{item.label}</Text>
+          <View key={item.title} className="flex-row items-center gap-3.5">
+            <View className="h-10 w-10 items-center justify-center rounded-xl border border-separator bg-secondarySystemGroupedBackground">
+              <SystemIcon name={item.icon} mdName={item.mdIcon} size={18} color="brand" />
+            </View>
+            <View className="flex-1">
+              <Text className="text-[15px] font-semibold text-label">{item.title}</Text>
+              <Text className="mt-0.5 text-[13px] text-secondaryLabel">{item.subtitle}</Text>
+            </View>
           </View>
         ))}
       </View>

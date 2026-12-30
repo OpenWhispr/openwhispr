@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <string.h>
 
 static const char* TERMINAL_CLASSES[] = {
@@ -66,7 +67,7 @@ static BOOL IsTerminalClass(const char* className) {
     return FALSE;
 }
 
-static BOOL GetExeName(HWND hwnd, char* exeName, DWORD exeNameSize) {
+static BOOL GetExeNameUtf8(HWND hwnd, char* exeName, int exeNameSize) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == 0) return FALSE;
@@ -74,19 +75,64 @@ static BOOL GetExeName(HWND hwnd, char* exeName, DWORD exeNameSize) {
     HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProcess) return FALSE;
 
-    char exePath[MAX_PATH];
+    wchar_t widePath[MAX_PATH];
     DWORD pathLen = MAX_PATH;
-    BOOL ok = QueryFullProcessImageNameA(hProcess, 0, exePath, &pathLen);
+    BOOL ok = QueryFullProcessImageNameW(hProcess, 0, widePath, &pathLen);
     CloseHandle(hProcess);
 
     if (!ok || pathLen == 0) return FALSE;
 
-    const char* baseName = strrchr(exePath, '\\');
-    baseName = baseName ? baseName + 1 : exePath;
+    const wchar_t* baseName = wcsrchr(widePath, L'\\');
+    baseName = baseName ? baseName + 1 : widePath;
 
-    strncpy(exeName, baseName, exeNameSize - 1);
+    int len = WideCharToMultiByte(CP_UTF8, 0, baseName, -1, exeName, exeNameSize, NULL, NULL);
+    if (len <= 0) {
+        exeName[0] = '\0';
+        return FALSE;
+    }
     exeName[exeNameSize - 1] = '\0';
     return TRUE;
+}
+
+static BOOL GetClassNameUtf8(HWND hwnd, char* className, int classNameSize) {
+    wchar_t wideClass[256];
+    int wideLen = GetClassNameW(hwnd, wideClass, 256);
+    if (wideLen <= 0) {
+        className[0] = '\0';
+        return FALSE;
+    }
+    int len = WideCharToMultiByte(CP_UTF8, 0, wideClass, wideLen, className, classNameSize - 1, NULL, NULL);
+    if (len <= 0) {
+        className[0] = '\0';
+        return FALSE;
+    }
+    className[len] = '\0';
+    return TRUE;
+}
+
+typedef HRESULT (WINAPI *DwmGetWindowAttributeFn)(HWND, DWORD, PVOID, DWORD);
+
+static BOOL IsWindowCloaked(HWND hwnd) {
+    static BOOL initialized = FALSE;
+    static DwmGetWindowAttributeFn pDwmGetWindowAttribute = NULL;
+    if (!initialized) {
+        initialized = TRUE;
+        HMODULE dwm = LoadLibraryExA("dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (dwm) {
+            pDwmGetWindowAttribute = (DwmGetWindowAttributeFn)GetProcAddress(dwm, "DwmGetWindowAttribute");
+        }
+    }
+    if (!pDwmGetWindowAttribute) return FALSE;
+    DWORD cloaked = 0;
+    /* DWMWA_CLOAKED = 14: filters suspended UWP apps and other Virtual Desktops. */
+    if (SUCCEEDED(pDwmGetWindowAttribute(hwnd, 14, &cloaked, sizeof(cloaked)))) {
+        return cloaked != 0;
+    }
+    return FALSE;
+}
+
+static BOOL GetExeName(HWND hwnd, char* exeName, DWORD exeNameSize) {
+    return GetExeNameUtf8(hwnd, exeName, (int)exeNameSize);
 }
 
 /* The window title as one UTF-8 line, for the Tone & Style app classifier: a
@@ -298,11 +344,102 @@ static int SendMediaPlayPause(void) {
     return (SendInput(2, inputs, sizeof(INPUT)) == 2) ? 0 : 1;
 }
 
+static int SendPressEnter(void) {
+    ReleaseModifiers();
+
+    INPUT inputs[2];
+    ZeroMemory(inputs, sizeof(inputs));
+    SetKey(&inputs[0], VK_RETURN, 0);
+    SetKey(&inputs[1], VK_RETURN, KEYEVENTF_KEYUP);
+
+    return (SendInput(2, inputs, sizeof(INPUT)) == 2) ? 0 : 1;
+}
+
+static void PrintJsonString(const char* s) {
+    putchar('"');
+    if (s) {
+        for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+            unsigned char c = *p;
+            if (c == '"') {
+                fputs("\\\"", stdout);
+            } else if (c == '\\') {
+                fputs("\\\\", stdout);
+            } else if (c < 0x20) {
+                printf("\\u%04x", c);
+            } else {
+                putchar((int)c);
+            }
+        }
+    }
+    putchar('"');
+}
+
+typedef struct {
+    int count;
+} WindowListCtx;
+
+static BOOL CALLBACK EnumVisibleWindowsProc(HWND hwnd, LPARAM lParam) {
+    WindowListCtx* ctx = (WindowListCtx*)lParam;
+    if (ctx->count >= 128) return FALSE;
+    if (!IsWindowVisible(hwnd) || IsWindowCloaked(hwnd)) return TRUE;
+
+    LONG_PTR exStyle = GetWindowLongPtrA(hwnd, GWL_EXSTYLE);
+    if ((exStyle & WS_EX_TOOLWINDOW) && !(exStyle & WS_EX_APPWINDOW)) return TRUE;
+
+    char title[1536];
+    if (!GetWindowTitleUtf8(hwnd, title, sizeof(title))) return TRUE;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0) return TRUE;
+
+    char className[768] = {0};
+    GetClassNameUtf8(hwnd, className, sizeof(className));
+
+    char exeName[768] = {0};
+    GetExeNameUtf8(hwnd, exeName, sizeof(exeName));
+
+    char appName[768] = {0};
+    strncpy(appName, exeName, sizeof(appName) - 1);
+    size_t appLen = strlen(appName);
+    if (appLen > 4 && _stricmp(appName + appLen - 4, ".exe") == 0) {
+        appName[appLen - 4] = '\0';
+    }
+
+    BOOL isTerminal = IsTerminalClass(className) || (exeName[0] && IsTerminalExe(exeName));
+
+    if (ctx->count > 0) putchar(',');
+    printf("{\"pid\":%lu,\"windowId\":\"0x%" PRIXPTR "\",\"appName\":",
+           (unsigned long)pid, (uintptr_t)hwnd);
+    PrintJsonString(appName);
+    fputs(",\"exeName\":", stdout);
+    PrintJsonString(exeName);
+    fputs(",\"windowClass\":", stdout);
+    PrintJsonString(className);
+    printf(",\"isTerminal\":%s,\"windowTitles\":[", isTerminal ? "true" : "false");
+    PrintJsonString(title);
+    fputs("]}", stdout);
+
+    ctx->count++;
+    return TRUE;
+}
+
+static int ListVisibleWindows(void) {
+    WindowListCtx ctx = {0};
+    putchar('[');
+    EnumWindows(EnumVisibleWindowsProc, (LPARAM)&ctx);
+    fputs("]\n", stdout);
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     BOOL detectOnly = FALSE;
     BOOL copyMode = FALSE;
     BOOL capabilitiesOnly = FALSE;
     BOOL mediaPlayPause = FALSE;
+    BOOL listWindowsMode = FALSE;
+    BOOL pressEnterMode = FALSE;
     HWND restoreWindow = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -314,6 +451,10 @@ int main(int argc, char* argv[]) {
             capabilitiesOnly = TRUE;
         } else if (strcmp(argv[i], "--media-play-pause") == 0) {
             mediaPlayPause = TRUE;
+        } else if (strcmp(argv[i], "--list-windows") == 0) {
+            listWindowsMode = TRUE;
+        } else if (strcmp(argv[i], "--press-enter") == 0) {
+            pressEnterMode = TRUE;
         } else if (strcmp(argv[i], "--restore-window") == 0 && i + 1 < argc) {
             /* Base 16: the handle comes back exactly as --detect-only printed
                it with "TARGET %p" (hex, with or without an 0x prefix). */
@@ -322,7 +463,19 @@ int main(int argc, char* argv[]) {
     }
 
     if (capabilitiesOnly) {
-        printf("paste-v1 selection-copy-v1 target-identity-v1 focus-restore-v1 media-key-v1\n");
+        printf("paste-v1 selection-copy-v1 target-identity-v1 focus-restore-v1 media-key-v1 annotate-v1\n");
+        return 0;
+    }
+
+    if (listWindowsMode) {
+        return ListVisibleWindows();
+    }
+
+    if (pressEnterMode) {
+        if (SendPressEnter() != 0) {
+            fprintf(stderr, "ERROR: SendInput failed (error %lu)\n", GetLastError());
+            return 1;
+        }
         return 0;
     }
 

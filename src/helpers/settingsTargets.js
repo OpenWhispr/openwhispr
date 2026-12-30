@@ -9,6 +9,7 @@ export const SETTINGS_TARGETS = Object.freeze(
     "privacyData",
     "dictionary",
     "snippets",
+    "transforms",
     "integrations.connectors",
     "integrations.calendars",
     "integrations.skills",

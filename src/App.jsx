@@ -194,6 +194,7 @@ export default function App() {
     toggleListening,
     cancelRecording,
     cancelProcessing,
+    cancelTransform,
     getAudioLevel,
   } = recording;
   const isVisuallyProcessing = isProcessing || isPreparing || isStopping;
@@ -288,12 +289,15 @@ export default function App() {
     isRecordingRef.current = isRecording;
   }, [isRecording]);
 
+  // Main also sends this when the control panel loads, so a dictation already
+  // being transcribed must outlive it.
   useEffect(() => {
     const unsubscribe = window.electronAPI?.onCancelHotkeyPressed?.(() => {
       if (isRecordingRef.current) cancelRecording();
+      else cancelTransform();
     });
     return () => unsubscribe?.();
-  }, [cancelRecording]);
+  }, [cancelRecording, cancelTransform]);
 
   // The Agent companion pill's cancel button routes here: only this renderer
   // owns the recording, so it decides what "cancel" means at arrival time.
@@ -338,6 +342,8 @@ export default function App() {
     [toast, t]
   );
 
+  const prevToastCountRef = useRef(toastCount);
+
   // Auto-hide the floating icon when idle (setting enabled or dictation cycle completed)
   useEffect(() => {
     let hideTimeout;
@@ -356,11 +362,15 @@ export default function App() {
       hideTimeout = setTimeout(() => {
         window.electronAPI?.hideWindow?.({ onlyIfIdle: true });
       }, 500);
-    } else if (!floatingIconAutoHide && prevAutoHideRef.current) {
+    } else if (
+      (!floatingIconAutoHide && prevAutoHideRef.current) ||
+      (floatingIconAutoHide && toastCount > 0 && prevToastCountRef.current === 0)
+    ) {
       window.electronAPI?.showDictationPanel?.();
     }
 
     prevAutoHideRef.current = floatingIconAutoHide;
+    prevToastCountRef.current = toastCount;
     return () => clearTimeout(hideTimeout);
   }, [
     isRecording,

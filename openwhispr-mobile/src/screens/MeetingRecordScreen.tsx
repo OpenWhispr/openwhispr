@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
-import { Alert, TextInput, View } from 'react-native';
+import { Alert, ScrollView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight, useNavigation } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,20 +9,28 @@ import { Button } from '@/components/ui/Button';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { ProcessingWaveform } from '@/components/features/WaveformVisualizer';
 import { CalendarEventPicker } from '@/components/notes/CalendarEventPicker';
+import { CapturePausedPermissionBanner } from '@/components/notes/CapturePausedPermissionBanner';
 import { CloudMeetingRecording } from '@/components/notes/CloudMeetingRecording';
 import {
   useMeetingSession,
   type MeetingSession,
   type MeetingStartInput,
 } from '@/components/notes/MeetingSessionProvider';
+import { RecordingNotesCard } from '@/components/notes/RecordingNotesCard';
 import { SpeakerCountPrompt } from '@/components/notes/SpeakerCountPrompt';
-import { BRAND, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
 import { calendarRepository } from '@/data/calendarRepository';
 import type { GoogleCalendarEvent } from '@/data/calendarTypes';
 import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
-import { alertMeetingStartFailed } from '@/lib/alerts';
+import {
+  alertMeetingStartFailed,
+  alertMeetingStorageFull,
+  alertMeetingStorageLow,
+  confirmEndMeeting,
+} from '@/lib/alerts';
+import { checkMeetingStorage } from '@/lib/notes/meetingStorage';
 import { MEETING_NOTE_UNAVAILABLE } from '@/lib/notes/meetingNote';
 import {
   buildCalendarMeetingContext,
@@ -42,6 +50,15 @@ import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 // What the screen walks through before a meeting exists; once one does, the session's phase wins.
 type PreStartPhase = 'prompt' | 'unsupported' | 'needs-model' | 'downloading';
+// The summary is written once the note is open, where the note shows its own progress.
+const LOCAL_PIPELINE_STAGES: Partial<Record<string, { title: string; detail: string }>> = {
+  transcribing: {
+    title: 'Transcribing…',
+    detail: 'Turning the recording into text on this device',
+  },
+  diarizing: { title: 'Identifying speakers…', detail: 'Working out who said what' },
+};
+
 type Phase = PreStartPhase | 'starting' | Exclude<MeetingSessionPhase, 'idle'>;
 
 /**
@@ -58,6 +75,17 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   // Callbacks that resolve later (a download, the paywall) must start with the current session.
   const sessionRef = useRef<MeetingSession>(session);
   sessionRef.current = session;
+  const confirmStop = useCallback((): void => {
+    const current = sessionRef.current;
+    // Capture has already permanently stopped on a cloud error; don't ask "Keep recording".
+    if (current.path === 'cloud' && current.cloud.status === 'error') {
+      current.stop().catch(Sentry.captureException);
+      return;
+    }
+    confirmEndMeeting(() => {
+      sessionRef.current.stop().catch(Sentry.captureException);
+    });
+  }, []);
   const [localPhase, setLocalPhase] = useState<PreStartPhase>('prompt');
   const [count, setCount] = useState<number | undefined>(undefined);
   const [calendarEvents, setCalendarEvents] = useState<GoogleCalendarEvent[]>([]);
@@ -122,6 +150,17 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   // A meeting note made from Coming up records into itself, with its own meeting's title and
   // attendees. A stale route must never silently start a different meeting.
   const getNoteById = useNotesStore((s) => s.getNoteById);
+  // The on-device pipeline moves the note through its statuses while this screen waits.
+  const processingNoteId =
+    phase === 'processing' && session.path === 'local'
+      ? (session.noteId ?? session.finishedNoteId)
+      : null;
+  const processingStatus = useNotesStore((s) =>
+    processingNoteId == null
+      ? null
+      : ((s.notes.find((note) => note.id === processingNoteId) ?? s.getNoteById?.(processingNoteId))
+          ?.transcriptionStatus ?? null),
+  );
   const targetNote = useMemo(() => {
     const id = params.noteId ? Number(params.noteId) : NaN;
     if (!Number.isFinite(id) || !getNoteById) return null;
@@ -288,12 +327,36 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
           context: selectedMeetingContext,
         };
 
+  // Both paths write the meeting to a file, and one that fills the disk mid-meeting loses the
+  // rest. Asked right before the start, so a meeting another gate refuses never hears about
+  // storage; false also when the screen or the account went away during the read, and for a
+  // second tap while the first is still reading.
+  const checkingStorageRef = useRef(false);
+  const hasRoomToRecord = async (): Promise<boolean> => {
+    if (checkingStorageRef.current) return false;
+    checkingStorageRef.current = true;
+    const storage = await checkMeetingStorage().finally(() => {
+      checkingStorageRef.current = false;
+    });
+    if (
+      !mountedRef.current ||
+      useGoogleCalendarStore.getState().accountRevision !== revision ||
+      sessionRef.current.phase !== 'idle'
+    ) {
+      return false;
+    }
+    if (storage.level === 'full') {
+      alertMeetingStorageFull();
+      return false;
+    }
+    if (storage.level === 'low') alertMeetingStorageLow(storage.minutes);
+    return true;
+  };
+
   // Once the session holds the meeting its phase is shown, so the screen's own phase goes back to
   // the prompt: that is what shows if the meeting fails to start or ends without a note.
   const startLocalMeeting = async (input: MeetingStartInput): Promise<void> => {
-    if (!mountedRef.current || useGoogleCalendarStore.getState().accountRevision !== revision)
-      return;
-    await sessionRef.current.startLocal(input);
+    if (await hasRoomToRecord()) await sessionRef.current.startLocal(input);
     if (mountedRef.current) setLocalPhase('prompt');
   };
 
@@ -327,7 +390,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     // Cloud realtime path (signed in + not private): stream live captions instead of the
     // on-device whisper + diarizer pipeline, skipping the on-device model gates below.
     if (isCloudMeeting(target?.id)) {
-      sessionRef.current.startCloud(input);
+      if (await hasRoomToRecord()) sessionRef.current.startCloud(input);
       return;
     }
     // Don't walk the user through record → transcribe only to fail: gate on platform support and a
@@ -465,7 +528,12 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
     return (
       <View className="flex-1 bg-systemBackground">
         <View className="flex-1 px-6" style={[readableColumn, { paddingTop: headerHeight }]}>
-          <View className="items-center pb-2 pt-4">
+          <ScrollView
+            className="grow-0"
+            alwaysBounceVertical={false}
+            scrollsToTop={false}
+            contentContainerClassName="items-center pb-2 pt-4"
+          >
             <View className="mb-3 flex-row items-center gap-2">
               <View
                 className={`h-2 w-2 rounded-full ${capturing ? 'bg-systemRed' : 'bg-tertiaryLabel'}`}
@@ -475,6 +543,8 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
               </Text>
             </View>
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
               className="text-[60px] font-semibold leading-none tracking-tight text-label"
               style={{ fontVariant: ['tabular-nums'] }}
             >
@@ -485,7 +555,7 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
                 The microphone was interrupted. Trying to resume…
               </Text>
             )}
-            <View className="mt-5 flex-row gap-2">
+            <View className="mt-5 flex-row flex-wrap justify-center gap-2">
               <View
                 className="rounded-full border border-separator bg-secondarySystemGroupedBackground px-3 py-1.5"
                 style={{ borderCurve: 'continuous' }}
@@ -499,35 +569,18 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
                 <Text className="text-[12px] font-semibold text-secondaryLabel">On-device</Text>
               </View>
             </View>
-          </View>
-          <View
-            className="mb-4 mt-6 flex-1 rounded-[22px] border border-separator bg-secondarySystemGroupedBackground p-4 shadow-sm"
-            style={{ borderCurve: 'continuous' }}
-          >
-            <View className="mb-2 flex-row items-center justify-between">
-              <Text className="text-[15px] font-semibold text-label">Meeting notes</Text>
-              <Text className="text-[12px] font-medium text-tertiaryLabel">Draft</Text>
-            </View>
-            <TextInput
-              testID="meeting-raw-notes"
-              value={session.rawNotes}
-              onChangeText={session.setRawNotes}
-              placeholder="Jot decisions, follow-ups, or context while recording..."
-              placeholderTextColor={iosColor('tertiaryLabel')}
-              multiline
-              textAlignVertical="top"
-              className="flex-1 text-[16px] leading-6 text-label"
-            />
-          </View>
+          </ScrollView>
+          <RecordingNotesCard
+            className="mb-4 mt-6"
+            value={session.rawNotes}
+            onChangeText={session.setRawNotes}
+            keyboardVisible={keyboardHeight > 0}
+          />
+          {session.requestPauseNotifications && keyboardHeight === 0 ? (
+            <CapturePausedPermissionBanner onContinue={session.requestPauseNotifications} />
+          ) : null}
           <View style={{ paddingBottom: footerBottomPadding }}>
-            <Button
-              testID="meeting-stop"
-              variant="destructive"
-              size="lg"
-              onPress={() => {
-                session.stop().catch(Sentry.captureException);
-              }}
-            >
+            <Button testID="meeting-stop" variant="destructive" size="lg" onPress={confirmStop}>
               Stop
             </Button>
           </View>
@@ -549,9 +602,8 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
         onChangeRawNotes={session.setRawNotes}
         utterances={session.cloud.utterances}
         partialText={session.cloud.partialText}
-        onStop={() => {
-          session.stop().catch(Sentry.captureException);
-        }}
+        onRequestPauseNotifications={session.requestPauseNotifications}
+        onStop={confirmStop}
       />
     );
   }
@@ -566,19 +618,23 @@ const MeetingRecord = ({ revision }: { revision: number }): React.JSX.Element =>
   }
 
   // phase === 'processing' | 'downloading'
+  const localStage =
+    session.path === 'local' ? LOCAL_PIPELINE_STAGES[processingStatus ?? ''] : null;
   return (
     <View className="flex-1 items-center justify-center gap-7 bg-systemBackground px-6">
       <ProcessingWaveform color={BRAND} size={48} />
       <View className="items-center gap-1.5">
-        <Text className="text-lg font-semibold text-label">
-          {phase === 'downloading' ? 'Downloading model…' : 'Preparing meeting notes…'}
+        <Text testID="meeting-processing-stage" className="text-lg font-semibold text-label">
+          {phase === 'downloading'
+            ? 'Downloading model…'
+            : (localStage?.title ?? 'Preparing meeting notes…')}
         </Text>
         <Text className="text-[13px] text-tertiaryLabel">
           {phase === 'downloading'
             ? 'One-time ~100 MB · then fully on-device'
             : session.path === 'cloud'
               ? 'Finishing the transcript…'
-              : 'Transcribing · separating voices · finalizing note'}
+              : (localStage?.detail ?? 'Transcribing · separating voices · finalizing note')}
         </Text>
       </View>
     </View>

@@ -19,6 +19,9 @@ jest.mock('@/data/remote/notesApi', () => ({
 jest.mock('@/lib/uuid', () => ({
   randomUUID: () => 'test-uuid',
 }));
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   notesRepository: {
     getFolders: jest.fn(() => []),
@@ -40,7 +43,11 @@ jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
 }));
 jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: null }) },
+  useAuthStore: Object.assign(
+    (selector: (state: { user: null; isGuest: boolean }) => unknown) =>
+      selector({ user: null, isGuest: false }),
+    { getState: () => ({ user: null, isGuest: false }) },
+  ),
 }));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ config: { autoGenerateNoteTitle: false } }) },
@@ -100,6 +107,7 @@ jest.mock('@/hooks/useManualSyncRefresh', () => ({
 }));
 jest.mock('@/components/notes/NoteRow', () => ({ NoteRow: () => null }));
 jest.mock('@/components/notes/NewFolderSheet', () => ({ NewFolderSheet: () => null }));
+jest.mock('@/components/notes/ImportCallSheet', () => ({ ImportCallSheet: () => null }));
 jest.mock('@/components/notes/SectionHeader', () => ({
   SectionHeader: ({ label }: { label: string }) =>
     require('react').createElement(require('react-native').Text, null, label),

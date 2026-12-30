@@ -99,3 +99,24 @@ test("languageSupport loads synchronously in plain Node without renderer-only im
   assert.equal(typeof mod.getUnsupportedSpeechLanguages, "function");
   assert.equal(typeof mod.formatLanguageList, "function");
 });
+
+test("Ukrainian dictation retains its language hint and cleanup instruction", async () => {
+  const {
+    getBaseLanguageCode,
+    getCloudTranscriptionLanguageHint,
+    getHostedTranscriptionLanguageHint,
+    getLanguageInstruction,
+    getProviderLanguageHint,
+    getUnsupportedSpeechLanguages,
+    WHISPER_LANGUAGES,
+  } = await import("../../src/utils/languageSupport.ts");
+
+  assert.equal(getBaseLanguageCode("uk-UA"), "uk");
+  assert.equal(getCloudTranscriptionLanguageHint("uk"), "uk");
+  assert.equal(getHostedTranscriptionLanguageHint("whisper-large-v3", "uk"), "uk");
+  assert.equal(getHostedTranscriptionLanguageHint("gpt-4o-mini-transcribe", "uk-UA"), "uk");
+  assert.equal(getProviderLanguageHint("openai", "uk"), "uk");
+  assert.deepEqual(getUnsupportedSpeechLanguages(WHISPER_LANGUAGES, "uk", []), []);
+  assert.match(getLanguageInstruction("uk"), /output in Ukrainian/);
+  assert.match(getLanguageInstruction("uk"), /technical terms, preserve those as-is/);
+});

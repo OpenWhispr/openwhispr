@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -75,11 +76,13 @@ const recordings = new Map([
   [8, longPath],
 ]);
 
+let target;
+
 test.before(() => {
   delete require.cache[handlersModulePath];
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
-  const target = {
+  target = {
     databaseManager: { getTranscriptionById: (id) => (recordings.has(id) ? { id } : null) },
     audioStorageManager: {
       getAudioBuffer: (id) => (recordings.has(id) ? fs.readFileSync(recordings.get(id)) : null),
@@ -94,6 +97,7 @@ test.before(() => {
 });
 
 test.after(() => {
+  disposeIpcServices(target);
   Module._load = originalLoad;
   fs.rmSync(importDir, { recursive: true, force: true });
 });

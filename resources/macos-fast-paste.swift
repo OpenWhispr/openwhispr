@@ -11,7 +11,18 @@ if !AXIsProcessTrusted() {
 // can tell a copied selection from a target that changed underneath it. With no
 // arguments this stays what the paste path expects: ⌘V, no output.
 let copyMode = CommandLine.arguments.contains("--copy")
-let shortcutCharacter = copyMode ? "c" : "v"
+// Image pastes must always dispatch Cmd+V instead of Chromium unicode typing.
+let forcePasteShortcut = CommandLine.arguments.contains("--force-paste-shortcut")
+let pressEnterMode = CommandLine.arguments.contains("--press-enter")
+let customShortcutChar: String? = {
+    guard let raw = argument(after: "--shortcut")?.lowercased(),
+          raw.count == 1,
+          let scalar = raw.unicodeScalars.first,
+          scalar.value >= 97 && scalar.value <= 122 else { return nil }
+    return raw
+}()
+let shiftModifier = CommandLine.arguments.contains("--shift")
+let shortcutCharacter = customShortcutChar ?? (copyMode ? "c" : "v")
 
 func argument(after flag: String) -> String? {
     guard let index = CommandLine.arguments.firstIndex(of: flag),
@@ -116,9 +127,24 @@ func type(_ chunks: [[UniChar]], into pid: pid_t) -> Bool {
     return true
 }
 
+// Standalone Return press (used when the user opts into auto-submit after paste).
+if pressEnterMode {
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: false) else {
+        exit(1)
+    }
+    keyDown.flags = []
+    keyUp.flags = []
+    keyDown.post(tap: .cgSessionEventTap)
+    usleep(8000)
+    keyUp.post(tap: .cgSessionEventTap)
+    usleep(20000)
+    exit(0)
+}
+
 // With a paste session the transcript comes on stdin and the pasteboard still holds
 // the user's clipboard; without one the caller has already put it on the pasteboard.
-if !copyMode,
+if customShortcutChar == nil && !copyMode && !forcePasteShortcut,
    let browser = NSWorkspace.shared.frontmostApplication,
    let bundleId = browser.bundleIdentifier, isTypedBrowser(bundleId),
    keyboardIsPlainLayout(),
@@ -189,6 +215,22 @@ guard let virtualKey = lookupVirtualKey(for: shortcutCharacter) else {
     exit(3)
 }
 
+// Standalone Cmd+<letter> (or Cmd+Shift+<letter>) shortcut for focusing or starting a chat.
+if customShortcutChar != nil {
+    guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: true),
+          let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKey, keyDown: false) else {
+        exit(1)
+    }
+    let flags: CGEventFlags = shiftModifier ? [.maskCommand, .maskShift] : [.maskCommand]
+    keyDown.flags = flags
+    keyUp.flags = flags
+    keyDown.post(tap: .cgSessionEventTap)
+    usleep(8000)
+    keyUp.post(tap: .cgSessionEventTap)
+    usleep(20000)
+    exit(0)
+}
+
 // Keep in sync with PASTE_SESSION_TYPE in src/helpers/clipboard.js.
 let pasteSessionType = NSPasteboard.PasteboardType("com.openwhispr.paste-session")
 let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
@@ -246,6 +288,26 @@ final class TranscriptPromise: NSObject, NSPasteboardItemDataProvider {
     }
 }
 // End of TranscriptPromise.
+
+// Never post synthetic ⌘C into a password field, and briefly wait out extra
+// hotkey modifiers (Shift/Option/Control) so multi-modifier Rewrite shortcuts
+// do not turn ⌘C into ⌘⇧C (Copy Formatting in Word/PowerPoint) or ⌘⌥C.
+if copyMode {
+    if IsSecureEventInputEnabled() {
+        print("COPY_SECURE")
+        exit(0)
+    }
+    let conflictingModifiers: CGEventFlags = [.maskShift, .maskAlternate, .maskControl]
+    let modifierDeadline = ProcessInfo.processInfo.systemUptime + 0.45
+    while !CGEventSource.flagsState(.combinedSessionState).intersection(conflictingModifiers).isEmpty,
+          ProcessInfo.processInfo.systemUptime < modifierDeadline {
+        usleep(15000)
+    }
+    if IsSecureEventInputEnabled() {
+        print("COPY_SECURE")
+        exit(0)
+    }
+}
 
 // Resolved before the keystroke is posted: this is the app that will receive it.
 let target = copyMode ? NSWorkspace.shared.frontmostApplication : nil

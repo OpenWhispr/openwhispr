@@ -428,11 +428,16 @@ class DebugLogger {
   }
 
   close() {
-    if (this.logStream) {
-      this.log("📝 Debug logger closing");
-      this.logStream.end();
-      this.logStream = null;
-    }
+    this.fileLoggingPending = false;
+    this.fileLoggingEnabled = false;
+    const stream = this.logStream;
+    this.logStream = null;
+    if (!stream || stream.closed || stream.destroyed) return Promise.resolve();
+    return new Promise((resolve) => {
+      stream.once("close", resolve);
+      stream.once("error", resolve);
+      stream.end();
+    });
   }
 }
 

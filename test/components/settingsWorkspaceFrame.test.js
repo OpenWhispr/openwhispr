@@ -34,7 +34,7 @@ async function loadServer(t) {
   });
 }
 
-const LOCALES = ["ar", "de", "en", "es", "fr", "it", "ja", "pt", "ru", "zh-CN", "zh-TW"];
+const LOCALES = ["ar", "de", "en", "es", "fr", "it", "ja", "pt", "ru", "uk", "zh-CN", "zh-TW"];
 
 test("Settings shows the active workspace, never a Personal card", async (t) => {
   const vite = await loadServer(t);

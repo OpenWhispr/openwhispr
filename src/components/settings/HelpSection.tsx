@@ -18,7 +18,7 @@ import { usePolicyStore } from "../../stores/policyStore";
 import { openExternalLink } from "../../utils/externalLinks";
 import logger from "../../utils/logger";
 import { requestSignIn } from "../../utils/requestSignIn";
-import { BookOpen, Check, Copy, ExternalLink, Mail } from "../icons";
+import { BookOpen, Check, Copy, ExternalLink, Mail, Sparkles } from "../icons";
 import { BillingBlock, BillingBox, BillingRow, PillButton } from "./billing/BillingUi";
 import { FeedbackForm } from "./FeedbackForm";
 
@@ -71,8 +71,13 @@ function LinkRow({
   );
 }
 
-export default function HelpSection(): ReactElement {
+interface HelpSectionProps {
+  onOpenExploreGuide?: () => void;
+}
+
+export default function HelpSection({ onOpenExploreGuide }: HelpSectionProps = {}): ReactElement {
   const { t } = useTranslation();
+  const exploreGuideTitleId = useId();
   const { isSignedIn, user } = useAuth();
   const localOnly = usePolicyStore((s) => s.localOnly);
   const [diagnostics, setDiagnostics] = useState<FeedbackDiagnostics>({});
@@ -111,6 +116,30 @@ export default function HelpSection(): ReactElement {
           action={t("help.open")}
           url={HELP_CENTER_URL}
         />
+        {onOpenExploreGuide && (
+          <BillingRow>
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-tertiary text-primary/80">
+                <Sparkles className="size-4" />
+              </span>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p id={exploreGuideTitleId} dir="auto" className="text-sm text-primary">
+                  {t("help.exploreGuide.title")}
+                </p>
+                <p dir="auto" className="text-xs text-secondary">
+                  {t("help.exploreGuide.description")}
+                </p>
+              </div>
+            </div>
+            <PillButton
+              variant="secondary"
+              aria-describedby={exploreGuideTitleId}
+              onClick={onOpenExploreGuide}
+            >
+              {t("help.open")}
+            </PillButton>
+          </BillingRow>
+        )}
       </BillingBox>
 
       <BillingBlock title={t("help.feedback.title")}>

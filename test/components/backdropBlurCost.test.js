@@ -77,3 +77,19 @@ test("the language picker's trigger draws no backdrop blur on any platform", asy
   assert.match(html, /English/);
   assert.doesNotMatch(html, /backdrop-blur/);
 });
+
+test("the finish setup coach bar draws no backdrop blur on any platform", async (t) => {
+  const mod = await loadModule(t, "/components/finishSetup/FinishSetupCoachBar.tsx", "linux");
+  const html = renderToStaticMarkup(
+    createElement(mod.default, {
+      stepId: "dictionary",
+      isDone: false,
+      hasNextStep: true,
+      onReturnToGuide: () => {},
+      onNextStep: () => {},
+      onDismiss: () => {},
+    })
+  );
+
+  assert.doesNotMatch(html, /backdrop-blur/);
+});

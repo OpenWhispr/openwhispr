@@ -1,7 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { AudioTools } from '../../../../modules/audio-tools/src';
-import { TranscriptionService } from '../TranscriptionService';
+import { isOggOpus, TranscriptionService } from '../TranscriptionService';
 import type { TranscriptionRequest } from '../../../types';
 
 jest.mock('expo-constants', () => ({
@@ -160,7 +160,7 @@ describe('declared audio purpose', (): void => {
 });
 
 describe('chunked transcription timing', (): void => {
-  it('returns one timed segment per chunk and skips empty chunks', async (): Promise<void> => {
+  it('returns one timed segment per chunk and skips empty chunks, on the fixed grid when the splitter reports no bounds', async (): Promise<void> => {
     jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
       exists: true,
       isDirectory: false,
@@ -197,6 +197,108 @@ describe('chunked transcription timing', (): void => {
     expect(result.segments).toEqual([
       { text: 'First part.', t0: 0, t1: 12_000 },
       { text: 'Last part.', t0: 24_000, t1: 36_000 },
+    ]);
+  });
+
+  it("places each chunk's text and phrases at the start the splitter reports", async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///recording.wav',
+      size: 8 * 1024 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(AudioTools.splitToChunks).mockResolvedValue({
+      chunks: ['file:///c0.wav', 'file:///c1.wav', 'file:///c2.wav'],
+      durationMs: 300_000,
+      bounds: [
+        { startMs: 0, durationMs: 113_100 },
+        { startMs: 113_100, durationMs: 118_400 },
+        { startMs: 231_500, durationMs: 68_500 },
+      ],
+    });
+    const bodyByChunk: Record<string, unknown> = {
+      'file:///c0.wav': { text: 'First part.' },
+      'file:///c1.wav': {
+        text: 'Second part. Third part.',
+        segments: [
+          { text: 'Second part.', start: 1, end: 3 },
+          { text: 'Third part.', start: 60, end: 62.5 },
+        ],
+      },
+      'file:///c2.wav': { text: 'Last part.' },
+    };
+    jest.mocked(FileSystem.uploadAsync).mockImplementation(
+      async (_url, fileUri) =>
+        ({
+          status: 200,
+          body: JSON.stringify(bodyByChunk[fileUri]),
+          headers: {},
+          mimeType: null,
+        }) as Awaited<ReturnType<typeof FileSystem.uploadAsync>>,
+    );
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///recording.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+    });
+
+    // One chunk came back without phrases, so the whole is not phrase-timed.
+    expect(result.segmentGranularity).toBeUndefined();
+    expect(result.segments).toEqual([
+      { text: 'First part.', t0: 0, t1: 11_310 },
+      { text: 'Second part.', t0: 11_410, t1: 11_610 },
+      { text: 'Third part.', t0: 17_310, t1: 17_560 },
+      { text: 'Last part.', t0: 23_150, t1: 30_000 },
+    ]);
+  });
+
+  it('clamps chunked sub-segment timestamps to each chunk duration', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///recording.wav',
+      size: 8 * 1024 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(AudioTools.splitToChunks).mockResolvedValue({
+      chunks: ['file:///c0.wav', 'file:///c1.wav'],
+      durationMs: 20_000,
+      bounds: [
+        { startMs: 0, durationMs: 10_000 },
+        { startMs: 10_000, durationMs: 10_000 },
+      ],
+    });
+    const bodyByChunk: Record<string, unknown> = {
+      'file:///c0.wav': {
+        text: 'First.',
+        segments: [{ text: 'First.', start: -0.5, end: 12.4 }],
+      },
+      'file:///c1.wav': {
+        text: 'Second.',
+        segments: [{ text: 'Second.', start: 1.0, end: 15.0 }],
+      },
+    };
+    jest.mocked(FileSystem.uploadAsync).mockImplementation(
+      async (_url, fileUri) =>
+        ({
+          status: 200,
+          body: JSON.stringify(bodyByChunk[fileUri]),
+          headers: {},
+          mimeType: null,
+        }) as Awaited<ReturnType<typeof FileSystem.uploadAsync>>,
+    );
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///recording.wav',
+      provider: 'cloud',
+      requestContext: 'keyboard',
+    });
+
+    expect(result.segments).toEqual([
+      { text: 'First.', t0: 0, t1: 1000 },
+      { text: 'Second.', t0: 1100, t1: 2000 },
     ]);
   });
 
@@ -311,5 +413,132 @@ describe('chunked transcription timing', (): void => {
 
     expect(result.text).toBe('One. Two.');
     expect(result.segments).toBeUndefined();
+  });
+
+  it('recognizes .opus, .ogg, .oga, and parameterized/alternate Ogg MIME types in isOggOpus', (): void => {
+    expect(isOggOpus('voice.opus')).toBe(true);
+    expect(isOggOpus('voice.oga')).toBe(true);
+    expect(isOggOpus('voice.bin', 'audio/ogg; codecs=opus')).toBe(true);
+    expect(isOggOpus('voice.bin', 'application/ogg')).toBe(true);
+    expect(isOggOpus('voice.bin', 'audio/x-opus')).toBe(true);
+    expect(isOggOpus('voice.m4a', 'audio/mp4')).toBe(false);
+  });
+
+  it('normalizes inline .opus cloud upload filename and MIME to .ogg / audio/ogg', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///AUDIO-2026-12-14-14-30-00.opus',
+      size: 120 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Voice note.' }),
+    });
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///AUDIO-2026-12-14-14-30-00.opus',
+      fileName: 'AUDIO-2026-12-14-14-30-00.opus',
+      mimeType: 'audio/opus',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(result.text).toBe('Voice note.');
+    expect(BackgroundUploader.upload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fileName: 'AUDIO-2026-12-14-14-30-00.ogg',
+        fileMimeType: 'audio/ogg',
+      }),
+    );
+
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///my.opus.backup.wav',
+      size: 64 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Kept wav.' }),
+    });
+
+    await TranscriptionService.transcribe({
+      audioUri: 'file:///my.opus.backup.wav',
+      fileName: 'my.opus.backup.wav',
+      mimeType: 'audio/wav',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(BackgroundUploader.upload).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fileName: 'my.opus.backup.wav',
+        fileMimeType: 'audio/wav',
+      }),
+    );
+
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///cache/voice',
+      size: 64 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Extensionless.' }),
+    });
+
+    await TranscriptionService.transcribe({
+      audioUri: 'file:///cache/voice',
+      fileName: 'WhatsApp Voice Note',
+      mimeType: 'audio/ogg; codecs=opus',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(BackgroundUploader.upload).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fileName: 'WhatsApp Voice Note.ogg',
+        fileMimeType: 'audio/ogg',
+      }),
+    );
+  });
+
+  it('falls back from splitOggOpus to WAV splitToChunks when container splitting fails on chained/multiplexed Ogg', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///chained.opus',
+      size: 8 * 1024 * 1024,
+      modificationTime: 0,
+    });
+    jest
+      .mocked(AudioTools.splitOggOpus)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('not a splittable Ogg stream'), { code: 'AUDIO_CHUNK_ERROR' }),
+      );
+    jest.mocked(AudioTools.splitToChunks).mockResolvedValueOnce({
+      chunks: ['file:///w0.wav'],
+      durationMs: 60_000,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Recovered via WAV.' }),
+    });
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///chained.opus',
+      fileName: 'chained.opus',
+      mimeType: 'audio/opus',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(AudioTools.splitToChunks).toHaveBeenCalledWith('file:///chained.opus', 120);
+    expect(result.text).toBe('Recovered via WAV.');
   });
 });

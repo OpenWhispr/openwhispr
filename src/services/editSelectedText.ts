@@ -1,6 +1,6 @@
 import ReasoningService from "./ReasoningService";
 import type { ReasoningConfig } from "./BaseReasoningService";
-import { cancelRequest, trackRequest } from "./ai/requestCancellation";
+import { cancelRequest, isRequestCancelled, trackRequest } from "./ai/requestCancellation";
 import { providerSupportsImages } from "./ai/inferenceProviders";
 import { getSettings } from "../stores/settingsStore";
 import { resolveChatStreamingInference } from "../helpers/dictationAgentInference";
@@ -18,13 +18,17 @@ import {
 } from "../helpers/selectionEditing";
 import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
 import { formatActiveWindowSuffix } from "../utils/activeWindowContext";
-import { getDictionaryHintWords } from "../utils/snippets";
+import { getLlmDictionaryWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
-import { usePolicyStore } from "../stores/policyStore";
-import { isScreenContextAllowed } from "../stores/policyRules";
-import { resolveDictationToneStyle, type ToneAppCategory } from "../config/toneStyle";
+import { currentAgentAttachment, subscribeScreenRouteChange } from "../helpers/agentScreenContext";
+import {
+  findAppRuleById,
+  resolveDictationToneStyle,
+  type ToneAppCategory,
+} from "../config/toneStyle";
 import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import type { ChatImageAttachment } from "../components/chat/types";
+import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 
 /** Null means the instruction asks about the selection; answer it in chat. */
 export async function editSelectedText(
@@ -33,13 +37,16 @@ export async function editSelectedText(
   {
     attachment,
     appCategory,
+    matchedRuleId,
     signal,
   }: {
     attachment?: ChatImageAttachment | null;
     appCategory?: ToneAppCategory | null;
+    matchedRuleId?: string | null;
     signal: AbortSignal;
   }
 ): Promise<string | null> {
+  attachment = currentAgentAttachment(attachment);
   const settings = getSettings();
   const agentName = getAgentName();
   const { config: target, attachScreenContext } = resolveChatStreamingInference(settings, {
@@ -54,17 +61,26 @@ export async function editSelectedText(
   });
   const local = provider === "local";
   const screenContext =
-    attachment && attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
-      ? { data: attachment.image, mediaType: attachment.mediaType }
+    attachment && attachScreenContext
+      ? {
+          data: attachment.image,
+          mediaType: attachment.mediaType,
+          ...(attachment.manual ? { manual: true } : {}),
+        }
       : undefined;
   // Cloud's vision chain can omit a nonce, and /reason does not expose its
   // finish reason. JSON rejects interrupted strings without server finish metadata.
   const usesJsonResponse = local || (provider === "openwhispr" && Boolean(screenContext));
   const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
-  const dictionary = getDictionaryHintWords(settings);
-  const toneSentence = settings.toneStyleEnabled
-    ? selectionEditToneSentence(resolveDictationToneStyle(settings.toneStyles, appCategory ?? null))
-    : "";
+  const dictionary = getLlmDictionaryWords(settings, { includeTriggers: false });
+  const matchedRule = findAppRuleById(settings.appDictationRules, matchedRuleId);
+  const resolvedToneStyle = resolveDictationToneStyle(
+    settings.toneStyles,
+    appCategory ?? null,
+    matchedRule,
+    settings.toneStyleEnabled
+  );
+  const toneSentence = selectionEditToneSentence(resolvedToneStyle);
   const cloudBasePrompt = [
     resolvePrompt("dictationAgent", {
       agentName,
@@ -121,6 +137,9 @@ export async function editSelectedText(
     cancelRequest(requestId);
     if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
   };
+  const offScreenChange = screenContext
+    ? subscribeScreenRouteChange(cancel, { manual: attachment?.manual })
+    : undefined;
   try {
     signal.throwIfAborted();
     signal.addEventListener("abort", cancel, { once: true });
@@ -137,9 +156,15 @@ export async function editSelectedText(
     try {
       result = await run(config);
     } catch (error) {
-      // As with the wake word, a screenshot the model or transport rejects
-      // must not cost the edit: run it once more without the screenshot.
-      if (!config.screenContext || signal.aborted) throw error;
+      // Only rerun text-only when the model or endpoint rejected the screenshot;
+      // timeouts, rate limits, auth failures, and outages must surface directly.
+      if (
+        !config.screenContext ||
+        isRequestCancelled(requestId) ||
+        !shouldRetryWithoutScreenContext(error)
+      ) {
+        throw error;
+      }
       result = await run({ ...config, screenContext: undefined, systemPrompt });
     }
     signal.throwIfAborted();
@@ -149,6 +174,7 @@ export async function editSelectedText(
       : extractSelectionEditReplacement(result, marker);
   } finally {
     signal.removeEventListener("abort", cancel);
+    offScreenChange?.();
     releaseRequest();
   }
 }

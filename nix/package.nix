@@ -6,11 +6,11 @@
 
 let
   pname = "openwhispr";
-  version = "1.12.6";
+  version = "1.12.8";
 
   src = fetchurl {
     url = "https://github.com/OpenWhispr/openwhispr/releases/download/v${version}/OpenWhispr-${version}-linux-x86_64.AppImage";
-    hash = "sha256-vTz5FFqnwqXUD9KAjnejzU5F4rRqWDbkAylmXK9pfbc=";
+    hash = "sha256-zyXWKw1hxDA/aVR6OWc5Mvs0dwKRFQk7au4lNvLHdZg=";
   };
 
   appimageContents = appimageTools.extractType2 { inherit pname version src; };

@@ -387,14 +387,17 @@ class KDEShortcutManager {
         this.kglobalaccel.setShortcut(actionId, [qtKey], 0x02, done)
       );
 
-      // Post-registration conflict check: if setShortcut assigned a different key,
-      // another component owns it. Normalize modifier-only chords for Plasma 6.8+.
+      // Post-registration conflict check: if setShortcut assigned nothing or a different
+      // key, another component/action owns it. Normalize modifier-only chords for Plasma 6.8+.
       const assignedKey = Array.isArray(result) && result.length > 0 ? result[0] : null;
-      if (assignedKey !== null && normalizeQtKeyCode(assignedKey) !== normalizeQtKeyCode(qtKey)) {
-        debugLogger.log("[KDEShortcut] Shortcut conflict — setShortcut assigned different key", {
+      if (
+        (Array.isArray(result) && result.length === 0) ||
+        (assignedKey !== null && normalizeQtKeyCode(assignedKey) !== normalizeQtKeyCode(qtKey))
+      ) {
+        debugLogger.log("[KDEShortcut] Shortcut conflict — setShortcut refused or reassigned key", {
           slot: slotName,
           requested: `0x${qtKey.toString(16)}`,
-          assigned: `0x${assignedKey.toString(16)}`,
+          assigned: assignedKey !== null ? `0x${assignedKey.toString(16)}` : "none",
         });
         try {
           await callWithTimeout("unRegister", this.callTimeoutMs, (done) =>

@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   PROVIDER_ERROR_CODES,
   asProviderError,
@@ -16,6 +17,7 @@ const {
   sanitizeElevenLabsKeyterms,
 } = require("../utils/elevenLabsKeyterms.js");
 const { SCRIBE_SILENCE_MARKER } = require("../utils/scribeSilence.js");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const REALTIME_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const REALTIME_MODEL = "scribe_v3_live";
@@ -250,7 +252,10 @@ class ElevenLabsStreaming {
         this.rejectPending(providerError(C.TIMEOUT, ERROR_CONTEXT));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const ws = new WebSocket(url, { headers: { "xi-api-key": apiKey } });
+      const ws = new WebSocket(
+        url,
+        withSystemProxyAgent(url, { headers: { "xi-api-key": apiKey } })
+      );
       this.ws = ws;
       this.attachSocketHandlers(ws);
     });
@@ -533,7 +538,7 @@ class ElevenLabsStreaming {
   commitSegment(text, timestamp) {
     if (text && text !== SCRIBE_SILENCE_MARKER) {
       this.completedSegments.push(text);
-      this.accumulatedText = this.completedSegments.join(" ");
+      this.accumulatedText = joinTranscriptSegments(this.completedSegments);
       this.onFinalTranscript?.(this.accumulatedText, timestamp);
       // The renderer clears the live partial on each final, including a delayed one.
       if (this.currentPartial) this.onPartialTranscript?.(this.currentPartial);

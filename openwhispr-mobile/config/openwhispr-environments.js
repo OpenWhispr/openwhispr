@@ -58,6 +58,10 @@ function resolveOpenWhisprEnvironment() {
     process.env.OPENWHISPR_KEYBOARD_BUNDLE_IDENTIFIER,
     `${bundleIdentifier}.keyboard`,
   );
+  const shareBundleIdentifier = firstNonEmpty(
+    process.env.OPENWHISPR_SHARE_BUNDLE_IDENTIFIER,
+    `${bundleIdentifier}.share`,
+  );
 
   return {
     appEnvironment,
@@ -68,6 +72,7 @@ function resolveOpenWhisprEnvironment() {
     iosBundleIdentifier: bundleIdentifier,
     androidPackage,
     keyboardBundleIdentifier,
+    shareBundleIdentifier,
     appGroupId,
     notificationPrefix: bundleIdentifier,
   };

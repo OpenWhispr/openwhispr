@@ -64,14 +64,10 @@ const MOCKS = {
   "./NotesStructureIntroDialog": `export default () => null;`,
   "./ActionManagerDialog": `export default () => null;`,
   "./AddNotesToFolderDialog": `export default () => null;`,
-  "./NotesOnboarding": `export default () => null;`,
   "/hooks/useActionProcessing": `
     export const useActionProcessing = () => ({ state: "idle", actionName: null, runAction() {} });
   `,
   "/stores/actionStore": `export const getActionName = (action) => action.name;`,
-  "/hooks/useNotesOnboarding": `
-    export const useNotesOnboarding = () => ({ isComplete: true, complete() {} });
-  `,
   "/hooks/useTeamSpacesCapability": `export const useTeamSpacesCapability = () => false;`,
   "/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });`,
   // Just enough of the note store for setActiveNoteId to drive note switches.

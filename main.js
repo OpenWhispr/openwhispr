@@ -6,6 +6,7 @@ require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
 // late — the flag has to come from a relaunch.
 const { shouldForceXWayland, xwaylandLaunchFlags } = require("./src/helpers/xwayland");
 const { createHotkeyRepeatGate } = require("./src/helpers/hotkeyRepeatGate");
+const { parseTransformSlot, toTransformSlot } = require("./src/helpers/transformSlots");
 const { shouldDisableGpuCompositing } = require("./src/helpers/linuxGpuCompositing");
 const {
   parseLinuxControlArgv,
@@ -169,6 +170,7 @@ function getOAuthProtocol() {
 const OAUTH_PROTOCOL = getOAuthProtocol();
 
 const { registerLinuxUrlSchemeHandler } = require("./src/helpers/linuxUrlSchemeHandler");
+const { createQuitSave } = require("./src/helpers/quitSave");
 const { resolveProtocolAppPath } = require("./src/helpers/protocolAppPath");
 
 function shouldRegisterProtocolWithAppArg() {
@@ -286,6 +288,17 @@ if (!gotSingleInstanceLock) {
 
 const isLiveWindow = (window) => window && !window.isDestroyed();
 
+const quitSave = createQuitSave({
+  getPage: () =>
+    isLiveWindow(windowManager?.controlPanelWindow) ? windowManager.controlPanelWindow : null,
+  // Reset app data closes the database before it restarts the app.
+  canSave: () =>
+    ipcHandlers?.isAppResetting !== true && ipcHandlers?.databaseManager?.db?.open !== false,
+  showMessageBox: (...args) => dialog.showMessageBox(...args),
+  t: (key) => i18nMain.t(key),
+  onStay: () => void windowManager.showControlPanel(),
+});
+
 // Ensure macOS menus use the proper casing for the app name
 if (process.platform === "darwin" && app.getName() !== "OpenWhispr") {
   app.setName("OpenWhispr");
@@ -336,6 +349,13 @@ const TextEditMonitor = require("./src/helpers/textEditMonitor");
 const SelectionManager = require("./src/helpers/selectionManager");
 const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager");
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
+const { AnnotateWindowManager } = require("./src/helpers/annotateWindowManager");
+const { sweepStaleAnnotationTempFiles } = require("./src/helpers/annotateDelivery");
+const screenContextCapture = require("./src/helpers/screenContextCapture");
+const {
+  isScreenContextBlocked: isOrgScreenContextBlocked,
+  isAgentBlocked: isOrgAgentBlocked,
+} = require("./src/helpers/workspacePolicyManager");
 const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
 const {
@@ -361,8 +381,13 @@ const WindowsLoopbackAudioManager = require("./src/helpers/windowsLoopbackAudioM
 const MeetingAecManager = require("./src/helpers/meetingAecManager");
 const MeetingDetectionEngine = require("./src/helpers/meetingDetectionEngine");
 const { createManagedMeetingPolicy } = require("./src/helpers/managedMeetingPolicy");
-const { createManagedDevicePolicy } = require("./src/helpers/managedDevicePolicy");
+const {
+  createManagedDevicePolicy,
+  deviceSnapshot,
+  readDeviceValues,
+} = require("./src/helpers/managedDevicePolicy");
 const { createMeetingAuditLog } = require("./src/helpers/meetingAuditLog");
+const { wipeLocalDataOnLaunch } = require("./src/helpers/localDataWipe");
 const { installManagedNetworkGuard } = require("./src/helpers/devicePolicyNetwork");
 const { applyOpenWhisprOriginHeader } = require("./src/helpers/sessionHeaders");
 const { i18nMain, changeLanguage } = require("./src/helpers/i18nMain");
@@ -370,6 +395,32 @@ const { ensureYdotool } = require("./src/helpers/ensureYdotool");
 const sidecarRegistry = require("./src/helpers/sidecarRegistry");
 const { reapStaleSidecars } = require("./src/helpers/sidecarReaper");
 const { resolvePrewarmModel } = require("./src/helpers/localServerPolicy");
+const startupFailureLog = require("./src/helpers/startupFailureLog");
+const windowsSandboxStartup = require("./src/helpers/windowsSandboxStartup");
+
+// Windows can stop Chromium's sandboxed processes before the first window
+// commits, and their exits are then the only clue to why startup failed
+// (#2555). The first ones can come before app ready, so they're recorded from
+// here until the app is up.
+const startupExitRecorder =
+  process.platform === "win32"
+    ? windowsSandboxStartup.createProcessExitRecorder({
+        onRecord: (exit) =>
+          startupFailureLog.writeStartupFailureLog(
+            "Process gone during startup",
+            windowsSandboxStartup.describeProcessExit(exit)
+          ),
+      })
+    : null;
+if (startupExitRecorder) {
+  app.on("child-process-gone", (_event, details) => startupExitRecorder.record(details));
+  app.on("render-process-gone", (_event, _contents, details) =>
+    startupExitRecorder.record({ ...details, type: "Renderer" })
+  );
+}
+// Set once startup has failed, so a second launch doesn't open windows behind
+// the failure dialog.
+let startupFailed = false;
 
 // Manager instances - initialized after app.whenReady()
 let debugLogger = null;
@@ -385,6 +436,9 @@ let diarizationManager = null;
 let trayManager = null;
 let updateManager = null;
 let managedDevicePolicy = null;
+// Reused by managedDevicePolicy's initial snapshot so startup runs the native
+// policy reader only once.
+let launchDeviceRead = null;
 let meetingAuditLog = null;
 let globeKeyManager = null;
 let windowsKeyManager = null;
@@ -641,9 +695,11 @@ function initializeCoreManagers() {
     // deletes it, #2168) was no loss: drop its flag as a delete would, so no
     // notice names it, even after an upgrade clears the remembered failure.
     const failedBackends = WhisperManager.resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
+    const llamaGpuFailed = process.env.LLAMA_GPU_FAILED === "true";
     for (const { manager, enabledEnvVar, backend } of gpuPacks) {
+      const packFailed = backend ? failedBackends.includes(backend) : llamaGpuFailed;
       if (
-        failedBackends.includes(backend) &&
+        packFailed &&
         process.env[enabledEnvVar] === "true" &&
         !manager.isDownloaded() &&
         !manager.needsUpdate()
@@ -661,21 +717,28 @@ function initializeCoreManagers() {
     if (orphanedPacks.length > 0) {
       require("./src/helpers/gpuPackMigrationNotice").recordOnce(orphanedPacks);
     }
-    // A pack an older release installed that this version can't use (#2424)
+    // A pack an older release installed that this version can't use (#2424, #3822)
     // otherwise looks like a pack that was never downloaded: say so once per
     // app version, even to a user who already saw the orphan notice for it.
-    // Only whisper packs can be outdated, so only a user on local whisper
-    // (the only mode whose Settings shows the pack) is told.
+    // Only notify for packs whose engine is actually configured locally.
     const outdatedPacks = detectOutdatedGpuPacks(gpuPacks);
     if (outdatedPacks.length > 0) {
       const whisperInUse = !!process.env.LOCAL_WHISPER_MODEL;
+      const localLlmInUse = Boolean(
+        process.env.LOCAL_CLEANUP_MODEL ||
+        process.env.LOCAL_REASONING_MODEL ||
+        process.env.LOCAL_DICTATION_AGENT_MODEL
+      );
+      const relevantOutdatedPacks = outdatedPacks.filter((packName) =>
+        packName === llamaVulkanManager.config.name ? localLlmInUse : whisperInUse
+      );
       debugLogger.info("GPU packs from an older release need re-downloading", {
         packs: outdatedPacks,
-        notified: whisperInUse,
+        notified: relevantOutdatedPacks.length > 0,
       });
-      if (whisperInUse) {
+      if (relevantOutdatedPacks.length > 0) {
         require("./src/helpers/gpuPackMigrationNotice").recordOnce(
-          outdatedPacks,
+          relevantOutdatedPacks,
           `outdated-${app.getVersion()}`
         );
       }
@@ -697,7 +760,13 @@ function initializeCoreManagers() {
   );
   appleCalendarManager = new AppleCalendarManager(databaseManager, calendarReminderScheduler);
   const meetingProcessDetector = new MeetingProcessDetector();
-  managedDevicePolicy = createManagedDevicePolicy();
+  managedDevicePolicy = createManagedDevicePolicy({
+    read: () => {
+      const read = launchDeviceRead ?? readDeviceValues();
+      launchDeviceRead = null;
+      return read;
+    },
+  });
   const managedMeetingPolicy = createManagedMeetingPolicy({
     getSnapshot: () => managedDevicePolicy.getSnapshot(),
   });
@@ -738,6 +807,7 @@ function initializeCoreManagers() {
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
   updateManager = new UpdateManager({
     getPolicy: (options) => ipcHandlers?.getUpdatePolicy?.(options) ?? { success: false },
+    saveBeforeInstall: quitSave.leave,
   });
   updateManager.setWindowManager(windowManager);
   windowsKeyManager = new WindowsKeyManager();
@@ -759,6 +829,22 @@ function initializeCoreManagers() {
   windowManager.linuxKeyManager = linuxKeyManager;
   windowManager.permissionGuide = new PermissionGuideManager(windowManager);
   windowManager.agentWindow = new AgentWindowManager(windowManager);
+  windowManager.annotateWindow = new AnnotateWindowManager(windowManager, {
+    clipboardManager,
+    databaseManager,
+    isScreenContextBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return true;
+      return (
+        held.status === "error" || held.status === "loading" || isOrgScreenContextBlocked(held)
+      );
+    },
+    isAgentBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return true;
+      return held.status === "error" || held.status === "loading" || isOrgAgentBlocked(held);
+    },
+  });
   if (process.platform === "linux") {
     windowManager.hotkeyManager.nativeListenerProbe = (hotkey) =>
       linuxKeyManager.checkAvailability(hotkey);
@@ -771,6 +857,10 @@ function initializeCoreManagers() {
     });
     linuxDbus.setDefaultSlotCallback("voiceAgent", () => windowManager.sendToggleVoiceAgent());
     linuxDbus.setDefaultSlotCallback("translation", () => windowManager.sendToggleTranslation());
+    linuxDbus.setDefaultSlotCallback("annotate", () => windowManager.sendToggleAnnotate());
+    linuxDbus.setDefaultTransformCallback((transformId) => {
+      void windowManager.sendRunTransform(transformId);
+    });
     linuxDbus.setDefaultSlotCallback("meeting", () => {
       void windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
     });
@@ -811,6 +901,7 @@ function initializeCoreManagers() {
     oauthProtocolRegistered: protocolRegistered,
     oauthProtocol: OAUTH_PROTOCOL,
   });
+  ipcHandlers.saveBeforeRelaunch = quitSave.leave;
 }
 
 function registerSidecars() {
@@ -823,6 +914,9 @@ function registerSidecars() {
   sidecarRegistry.register("llama", () => modelManager.stopServer());
   const onnxWorkerClient = require("./src/helpers/onnxWorkerClient");
   sidecarRegistry.register("onnx", () => onnxWorkerClient.stop());
+  const voiceWorkerClient = require("./src/helpers/voiceWorkerClient");
+  sidecarRegistry.register("voice", () => voiceWorkerClient.stop());
+  sidecarRegistry.register("desktopAgent", () => ipcHandlers?.desktopAgent?.observer?.stop());
 }
 
 // Phase 2: Non-critical setup after windows are visible
@@ -842,6 +936,7 @@ function initializeDeferredManagers() {
     // Lets the listener put the user's macOS Globe action back after a crash.
     preferenceStatePath: path.join(app.getPath("userData"), "globe-preference-state.json"),
   });
+  ipcHandlers?.attachGlobeKeyManager?.(globeKeyManager);
 
   if (process.platform === "darwin") {
     globeKeyManager.on("error", (error) => {
@@ -1139,7 +1234,7 @@ async function exchangeSignedTokenForRawBearer(signedToken) {
 // to the normal sign-in flow.
 async function migrateCookieToBearerToken() {
   const tokenStore = require("./src/helpers/tokenStore");
-  if (tokenStore.get()) return;
+  if (tokenStore.get() || tokenStore.getState?.().locked) return;
 
   const cookieName = getOauthCookieName();
   const authUrl = resolveAuthUrl();
@@ -1383,23 +1478,40 @@ function handleUpgradeDeepLink() {
 
 function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = "";
+    const chunks = [];
+    let receivedBytes = 0;
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(value);
+    };
     req.on("data", (chunk) => {
-      raw += chunk;
-      if (raw.length > 32 * 1024) {
-        reject(new Error("Request body too large"));
+      if (settled) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      receivedBytes += buffer.length;
+      if (receivedBytes > 32 * 1024) {
+        finish(new Error("Request body too large"));
         req.destroy();
+        return;
       }
+      chunks.push(buffer);
     });
     req.on("end", () => {
-      if (!raw) return resolve({});
+      if (settled) return;
+      const raw = Buffer.concat(chunks, receivedBytes).toString("utf8");
+      if (!raw) return finish(null, {});
       try {
-        resolve(JSON.parse(raw));
+        finish(null, JSON.parse(raw));
       } catch {
-        reject(new Error("Invalid JSON payload"));
+        finish(new Error("Invalid JSON payload"));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => finish(err));
+    req.on("close", () => {
+      if (!settled && !req.complete) finish(new Error("Request aborted"));
+    });
   });
 }
 
@@ -1577,6 +1689,40 @@ async function startApp() {
   // contend for its port or storage lock.
   await reapStaleSidecars();
 
+  // Offboarding wipe (#3323) runs before logger, catalog, database, or sidecars
+  // open any file it removes, then relaunches as a fresh install. If anything
+  // cannot be removed, stay closed so the next launch retries.
+  const uiLanguage = process.env.UI_LANGUAGE || app.getLocale();
+  launchDeviceRead = readDeviceValues();
+  launchDeviceRead.catch(() => {});
+  let wiped;
+  try {
+    wiped = await wipeLocalDataOnLaunch({
+      userDataPath: app.getPath("userData"),
+      appVersion: app.getVersion(),
+      readDevicePolicy: async () => deviceSnapshot(await launchDeviceRead),
+      clearBrowserData: () =>
+        Promise.all([
+          session.defaultSession.clearStorageData(),
+          session.defaultSession.clearCache(),
+        ]),
+    });
+  } catch (error) {
+    changeLanguage(uiLanguage);
+    const details = error.errors?.length ? error.errors.join("\n") : error.message;
+    dialog.showErrorBox(
+      i18nMain.t("startup.localDataWipe.title"),
+      [i18nMain.t("startup.localDataWipe.message"), details].filter(Boolean).join("\n\n")
+    );
+    app.exit(1);
+    return;
+  }
+  if (wiped) {
+    if (process.env.NODE_ENV !== "development") autoStart.scheduleRelaunch(OAUTH_PROTOCOL);
+    app.exit(0);
+    return;
+  }
+
   // The registry loader reports cache problems before core managers exist, so the
   // logger starts first. Requiring it again in initializeCoreManagers is a no-op.
   debugLogger = require("./src/helpers/debugLogger");
@@ -1627,8 +1773,11 @@ async function startApp() {
   if (managedDevicePolicy.getSnapshot().localOnly) await effectivePolicyReady;
   await environmentManager.init();
   // After any upgrade the GPU gets one fresh attempt: clear the remembered
-  // failure before the whisper pre-warm below resolves its GPU backend.
-  resetWhisperGpuFailureOnUpgrade(environmentManager);
+  // failure before pre-warm resolves GPU backends, including the already-
+  // constructed LlamaServerManager singleton.
+  if (resetWhisperGpuFailureOnUpgrade(environmentManager)) {
+    require("./src/helpers/modelManagerBridge").default.serverManager.clearGpuFailure();
+  }
   registerSidecars();
   startAuthBridgeServer();
 
@@ -1723,6 +1872,29 @@ async function startApp() {
     ipcHandlers.dictationCleanupPrewarm.setLifecycleState(state, voiceAgentRequested);
     trayManager?.updateTrayMenu();
   };
+  windowManager.onAgentVoiceStateChanged = (state) => {
+    ipcHandlers.dictationSpeechPrewarm.setAgentVoiceState(state);
+  };
+
+  // Register transform callback factory before renderer windows mount so
+  // initializeSettings() never races startup hotkey restoration.
+  const transformCallbacks = new Map();
+  const getTransformHotkeyCallback = (transformId) => {
+    if (transformCallbacks.has(transformId)) {
+      return transformCallbacks.get(transformId);
+    }
+    const isTransformPress = createHotkeyRepeatGate();
+    const callback = () => {
+      if (!isTransformPress()) return;
+      void windowManager.sendRunTransform(transformId);
+    };
+    transformCallbacks.set(transformId, callback);
+    return callback;
+  };
+  windowManager._getTransformHotkeyCallback = getTransformHotkeyCallback;
+  windowManager._deleteTransformHotkeyCallback = (transformId) => {
+    transformCallbacks.delete(transformId);
+  };
 
   // Create windows FIRST so the user sees UI as soon as possible.
   // A login launch goes to the tray whatever the preference says: the user asked
@@ -1731,7 +1903,7 @@ async function startApp() {
   const startMinimized = environmentManager.getStartMinimized() || launchedHidden;
   if (debugLogger) debugLogger.info("Start minimized", { enabled: startMinimized, launchedHidden });
   windowManager.startedMinimized = startMinimized;
-  await windowManager.createMainWindow();
+  await windowManager.createMainWindow({ reportInitialLoadFailure: false });
   await checkStartupHold();
   if (!startMinimized) {
     await windowManager.createControlPanelWindow();
@@ -1816,6 +1988,105 @@ async function startApp() {
     hotkeyManager.notifyRestoreFailures(savedTranslationKey, result);
   }
 
+  // Set up annotate hotkey (circle screen + dictate -> coding agent)
+  const isAnnotatePress = createHotkeyRepeatGate();
+  const annotateHotkeyCallback = () => {
+    if (!isAnnotatePress()) return;
+    windowManager.sendToggleAnnotate();
+  };
+  windowManager._annotateHotkeyCallback = annotateHotkeyCallback;
+  setImmediate(() => {
+    sweepStaleAnnotationTempFiles();
+    try {
+      const { sweepOrphanCaptureFiles } = require("./src/helpers/captureStorage");
+      sweepOrphanCaptureFiles(databaseManager?.getAllCaptureFilePaths?.() || []);
+    } catch {}
+  });
+
+  const restoreAnnotateHotkey = async () => {
+    const heldStartupPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    const annotateBlockedAtStartup =
+      !heldStartupPolicy ||
+      heldStartupPolicy.status === "loading" ||
+      heldStartupPolicy.status === "error" ||
+      isOrgScreenContextBlocked(heldStartupPolicy);
+    const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
+    if (
+      !savedAnnotateKey ||
+      annotateBlockedAtStartup ||
+      !screenContextCapture.getAccessResult().supported ||
+      hotkeyManager.getSlotHotkeys("annotate").length > 0
+    ) {
+      return;
+    }
+    const result = await hotkeyManager.registerSlot(
+      "annotate",
+      savedAnnotateKey,
+      annotateHotkeyCallback
+    );
+    const postPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+    if (
+      result.success &&
+      (!postPolicy ||
+        postPolicy.status === "loading" ||
+        postPolicy.status === "error" ||
+        isOrgScreenContextBlocked(postPolicy))
+    ) {
+      await hotkeyManager.unregisterSlot("annotate");
+      windowManager.setAnnotateContentProtection?.(false);
+      return;
+    }
+    if (!result.success) {
+      debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
+    } else {
+      windowManager.setAnnotateContentProtection?.(true);
+      windowManager.annotateWindow.prewarm();
+    }
+    hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreAnnotateHotkey)
+    : restoreAnnotateHotkey());
+
+  // Dynamic transform hotkeys (built-in Polish, Prompt Engineer, and custom transforms)
+  const defaultTransformLabel = (transformId) => {
+    if (transformId === "polish") {
+      return i18nMain.t("transforms.presets.polish.name", { defaultValue: "Polish" });
+    }
+    if (transformId === "prompt-engineer") {
+      return i18nMain.t("transforms.presets.promptEngineer.name", {
+        defaultValue: "Prompt Engineer",
+      });
+    }
+    return undefined;
+  };
+  const restoreTransformHotkeys = async () => {
+    const savedTransformHotkeys = environmentManager.getTransformHotkeys?.() || {};
+    for (const [transformId, savedKey] of Object.entries(savedTransformHotkeys)) {
+      if (!savedKey) continue;
+      const slotName = toTransformSlot(transformId);
+      const label = defaultTransformLabel(transformId);
+      if (hotkeyManager.slotHasHotkey(slotName, savedKey)) continue;
+      const result = await hotkeyManager.registerSlot(
+        slotName,
+        savedKey,
+        getTransformHotkeyCallback(transformId),
+        label ? { label } : undefined
+      );
+      if (!result.success) {
+        debugLogger.warn(
+          "Failed to restore transform hotkey",
+          { transformId, hotkey: savedKey },
+          "hotkey"
+        );
+      }
+      hotkeyManager.notifyRestoreFailures(savedKey, result);
+    }
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreTransformHotkeys)
+    : restoreTransformHotkeys());
+
   // Set up meeting mode hotkey
   const isMeetingPress = createHotkeyRepeatGate();
   const meetingHotkeyCallback = () => {
@@ -1899,6 +2170,7 @@ async function startApp() {
   });
 
   // Non-blocking server pre-warming; GPU backend resolved by the manager
+  whisperManager.serverManager.setUnloadWhenIdle(process.env.WHISPER_UNLOAD_WHEN_IDLE === "true");
   const whisperSettings = {
     localTranscriptionProvider: process.env.LOCAL_TRANSCRIPTION_PROVIDER || "",
     whisperModel: process.env.LOCAL_WHISPER_MODEL,
@@ -1993,11 +2265,12 @@ async function startApp() {
       // Handle dictation if Globe/Fn is one of the dictation hotkeys
       const dictationUsesGlobe = hotkeyManager.getSlotHotkeys("dictation").some(isGlobeLikeHotkey);
       if (dictationUsesGlobe) {
-        if (mainWindowLive && windowManager.isDictationProcessing()) {
-          debugLogger?.debug("[Globe] Ignored — dictation processing");
+        if (
+          mainWindowLive &&
+          (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput())
+        ) {
+          debugLogger?.debug("[Globe] Ignored — dictation processing or aux overlay active");
         } else if (mainWindowLive) {
-          // Capture target app PID BEFORE showing the overlay
-          const targetPidPromise = textEditMonitor?.captureTargetPid?.();
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
             const now = Date.now();
@@ -2005,6 +2278,8 @@ async function startApp() {
               debugLogger?.debug("[Globe] Ignored — cooldown active");
               return;
             }
+            // Capture target app PID BEFORE showing the overlay
+            const targetPidPromise = textEditMonitor?.captureTargetPid?.();
             windowManager.showDictationPanel({ reposition: true, targetPidPromise });
             windowManager.sendPrepareDictation();
             const pressTime = now;
@@ -2032,13 +2307,33 @@ async function startApp() {
       const translationUsesGlobe = hotkeyManager
         .getSlotHotkeys("translation")
         .some(isGlobeLikeHotkey);
+      const annotateUsesGlobe = hotkeyManager.getSlotHotkeys("annotate").some(isGlobeLikeHotkey);
+      let transformUsesGlobe = false;
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.getSlotHotkeys(slotName).some(isGlobeLikeHotkey)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) {
+            transformUsesGlobe = true;
+            void windowManager.sendRunTransform(transformId);
+          }
+        }
+      }
       if (voiceAgentUsesGlobe) {
         windowManager.sendToggleVoiceAgent();
       }
       if (translationUsesGlobe) {
         windowManager.sendToggleTranslation();
       }
-      if (!voiceAgentUsesGlobe && !translationUsesGlobe && !dictationUsesGlobe) {
+      if (annotateUsesGlobe) {
+        windowManager.sendToggleAnnotate();
+      }
+      if (
+        !voiceAgentUsesGlobe &&
+        !translationUsesGlobe &&
+        !annotateUsesGlobe &&
+        !transformUsesGlobe &&
+        !dictationUsesGlobe
+      ) {
         debugLogger?.debug("[Globe] Ignored — hotkey is not GLOBE", { currentHotkey });
       }
     });
@@ -2120,17 +2415,28 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", modifier)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", modifier)) {
+        windowManager.sendToggleAnnotate();
+      }
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.slotHasHotkey(slotName, modifier)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) void windowManager.sendRunTransform(transformId);
+        }
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", modifier)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
-      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
       if (activationMode === "push") {
         if (rightModActiveKey && rightModActiveKey !== modifier) return;
         const now = Date.now();
         if (now - rightModLastStopTime < POST_STOP_COOLDOWN_MS) return;
+        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
@@ -2186,10 +2492,13 @@ async function startApp() {
       }
     });
 
-    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation"];
+    const MAC_NATIVE_HOTKEY_SLOTS = ["dictation", "voiceAgent", "translation", "annotate"];
     const syncMacNativeHotkeyConfiguration = () => {
       globeKeyManager.setConfiguration(
-        hotkeyManager.getMacNativeListenerConfig(MAC_NATIVE_HOTKEY_SLOTS)
+        hotkeyManager.getMacNativeListenerConfig([
+          ...MAC_NATIVE_HOTKEY_SLOTS,
+          ...(hotkeyManager.getTransformSlotNames?.() || []),
+        ])
       );
     };
 
@@ -2210,18 +2519,29 @@ async function startApp() {
       if (hotkeyManager.slotHasHotkey("translation", button)) {
         windowManager.sendToggleTranslation();
       }
+      if (hotkeyManager.slotHasHotkey("annotate", button)) {
+        windowManager.sendToggleAnnotate();
+      }
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (hotkeyManager.slotHasHotkey(slotName, button)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) void windowManager.sendRunTransform(transformId);
+        }
+      }
 
       if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
-      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
 
       if (activationMode === "push") {
         if (mouseButtonActiveButton && mouseButtonActiveButton !== button) return;
         const now = Date.now();
         if (now - mouseButtonLastStopTime < POST_STOP_COOLDOWN_MS) return;
+        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
@@ -2363,8 +2683,18 @@ async function startApp() {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
         windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+      } else if (hotkeyManager.slotHasHotkey("annotate", key)) {
+        windowManager.sendToggleAnnotate();
       } else if (hotkeyManager.slotHasHotkey("cancel", key)) {
         hotkeyManager.slots.get("cancel")?.callback?.(key);
+      } else {
+        for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+          if (hotkeyManager.slotHasHotkey(slotName, key)) {
+            const transformId = parseTransformSlot(slotName);
+            if (transformId) void windowManager.sendRunTransform(transformId);
+            break;
+          }
+        }
       }
     };
 
@@ -2414,9 +2744,10 @@ async function startApp() {
     if (isWindows) {
       nativeKeyManager.once("startup-failed", async () => {
         if (windowManager.isQuitting || !isLiveWindow(windowManager.mainWindow)) return;
-        try {
+        const recover = async () => {
           await dropUnsupportedStartupHold();
           const hotkey = hotkeyManager.useWindowsDictationTapFallback();
+          hotkeyManager.dropUnavailableWindowsListenerSlots();
           const notice = {
             reason: "startup_failed",
             hotkey,
@@ -2430,6 +2761,9 @@ async function startApp() {
               browserWindow.webContents.send("windows-ptt-unavailable", notice);
             }
           }
+        };
+        try {
+          await (hotkeyManager.runExclusive ? hotkeyManager.runExclusive(recover) : recover());
         } catch (error) {
           debugLogger.warn("[Push-to-Talk] Windows hotkey fallback failed", {
             error: error.message,
@@ -2483,6 +2817,144 @@ async function startApp() {
   }
 }
 
+// Only resume known navigation actions. Authentication callbacks must never
+// be replayed by a relaunch, even when their query contains a navigation URL.
+function canResumeStartupLink(value) {
+  if (value.length > 4096 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.protocol !== `${OAUTH_PROTOCOL}:` || url.username || url.password || url.port || url.hash)
+    return false;
+  if (url.hostname === "enterprise-audio-test") {
+    return Boolean(
+      require("./src/helpers/enterpriseAudioDeepLink").parseEnterpriseAudioDeepLink(
+        value,
+        OAUTH_PROTOCOL
+      )
+    );
+  }
+  if (url.hostname === "affiliate") {
+    const links = require("./src/helpers/affiliateLinks");
+    const config = links.configuration();
+    return Boolean(config && links.parseArrival(value, OAUTH_PROTOCOL, config.domain));
+  }
+  if (url.search) return false;
+  if (isNoteDeepLink(value)) return Boolean(parseNoteCloudId(value));
+  if (isInvitationDeepLink(value)) return /^\/[^/]+$/.test(url.pathname);
+  return url.hostname === "upgrade-success" && ["", "/"].includes(url.pathname);
+}
+
+// How long a failed first load waits for the renderer's exit, which Electron
+// reports after loadFile() has already rejected.
+const SANDBOX_EXIT_WAIT_MS = 500;
+
+function showGenericStartupError(error) {
+  try {
+    dialog.showErrorBox(
+      i18nMain.t("startup.error.title"),
+      i18nMain.t("startup.error.message", { error: error?.message || String(error) })
+    );
+  } finally {
+    app.exit(1);
+  }
+}
+
+// Every failed launch ends here. On Windows, a main window that never loaded
+// because the sandbox stopped its processes (#2555) gets a dialog that says so
+// and can repair the install folder's permissions; anything else keeps the
+// generic error. Whatever goes wrong in here still ends in that error and an exit.
+async function reportStartupFailure(error, { isShuttingDown = () => false } = {}) {
+  startupFailed = true;
+  console.error("Failed to start app:", error);
+  // A quit already under way (an update install) owns the exit. isShuttingDown
+  // also sees a quit that began before the window manager existed.
+  const quitting = () => isShuttingDown() || Boolean(windowManager?.isQuitting);
+  try {
+    if (
+      startupExitRecorder &&
+      error?.startupStage === windowsSandboxStartup.MAIN_WINDOW_LOAD_STAGE
+    ) {
+      await startupExitRecorder.waitForRenderer(SANDBOX_EXIT_WAIT_MS);
+    }
+    const exits = startupExitRecorder?.list() ?? [];
+    startupExitRecorder?.close();
+    const sandboxFailure = windowsSandboxStartup.classifyStartupFailure({
+      platform: process.platform,
+      error,
+      exits,
+    });
+    const failure = {
+      error: windowsSandboxStartup.redactUserPaths(String(error?.message || error)),
+      errno: error?.errno,
+      stage: error?.startupStage,
+      sandboxFailure: Boolean(sandboxFailure),
+      exits: exits.map((exit) => windowsSandboxStartup.describeProcessExit(exit)),
+    };
+    const logPath = startupFailureLog.writeStartupFailureLog("Startup failed", failure);
+    debugLogger?.error("Startup failed", failure);
+
+    if (quitting()) return;
+    if (!sandboxFailure) {
+      showGenericStartupError(error);
+      return;
+    }
+
+    const installDir = path.dirname(process.execPath);
+    const afterRepair = process.argv.includes(windowsSandboxStartup.SANDBOX_REPAIRED_FLAG);
+    const codeIntegrity = windowsSandboxStartup.hasCodeIntegrityExit(sandboxFailure.exits);
+    const programFiles = windowsSandboxStartup.isUnderProgramFiles(installDir);
+    const canRepair = app.isPackaged && !afterRepair && !codeIntegrity && !programFiles;
+    const { clipboard } = require("electron");
+    const { execFileSync } = require("child_process");
+    const { openExternalUrl } = require("./src/helpers/externalUrlOpener");
+    const outcome = windowsSandboxStartup.runSandboxFailureFlow({
+      t: (key, options) => i18nMain.t(key, options),
+      error,
+      exits: sandboxFailure.exits,
+      logPath,
+      canRepair,
+      afterRepair,
+      codeIntegrity,
+      programFiles,
+      installDir,
+      // Synchronous, so nothing on the main thread can act on a child's crash
+      // and end the app while the dialog is open.
+      showMessageBoxSync: (options) => dialog.showMessageBoxSync(options),
+      openHelp: () => openExternalUrl(windowsSandboxStartup.SANDBOX_HELP_URL),
+      writeClipboard: (text) => clipboard.writeText(text),
+      repair: () =>
+        windowsSandboxStartup.repairInstallFolderPermissions({
+          installDir,
+          execFileSyncImpl: execFileSync,
+        }),
+      onRepairResult: (result) =>
+        startupFailureLog.writeStartupFailureLog(
+          result.ok
+            ? "Repaired install folder permissions"
+            : "Could not repair install folder permissions",
+          {
+            installDir: windowsSandboxStartup.redactUserPaths(installDir),
+            ...(result.ok ? {} : { reason: result.reason }),
+          }
+        ),
+    });
+    if (outcome === "relaunch") {
+      app.relaunch({
+        args: windowsSandboxStartup.relaunchArgsAfterRepair({
+          argv: process.argv,
+          protocol: OAUTH_PROTOCOL,
+          canResumeLink: canResumeStartupLink,
+        }),
+      });
+      app.exit(0);
+      return;
+    }
+    app.exit(1);
+  } catch (handlerError) {
+    console.error("Startup failure handler failed:", handlerError);
+    if (!quitting()) showGenericStartupError(error);
+  }
+}
+
 ipcMain.on("mac-accessibility-features-ready", (_event, expectedAccountScope) => {
   if (process.platform !== "darwin") return;
   if (expectedAccountScope) {
@@ -2511,7 +2983,7 @@ ipcMain.on("limit-reached", (_event, data) => {
 if (gotSingleInstanceLock) {
   app.on("second-instance", async (_event, commandLine) => {
     await app.whenReady();
-    if (!windowManager) {
+    if (!windowManager || startupFailed) {
       return;
     }
 
@@ -2519,6 +2991,14 @@ if (gotSingleInstanceLock) {
       process.platform === "linux" ? parseLinuxControlArgv(commandLine.slice(1)) : null;
     if (linuxControl) {
       dispatchLinuxControlAction(linuxControl.action, windowManager);
+      return;
+    }
+
+    const url = commandLine.find(
+      (arg) => typeof arg === "string" && arg.toLowerCase().startsWith(`${OAUTH_PROTOCOL}://`)
+    );
+    // A second login launch shouldn't raise a window in the running instance.
+    if (!url && autoStart.wasSecondInstanceLaunchedHidden(commandLine)) {
       return;
     }
 
@@ -2537,8 +3017,6 @@ if (gotSingleInstanceLock) {
       windowManager.createMainWindow();
     }
 
-    // Check for OAuth protocol URL in command line arguments (Windows/Linux)
-    const url = commandLine.find((arg) => arg.startsWith(`${OAUTH_PROTOCOL}://`));
     if (url) {
       if (handleAffiliateDeepLink(url)) return;
       if (handleEnterpriseAudioLink(url)) return;
@@ -2584,14 +3062,10 @@ if (gotSingleInstanceLock) {
         });
       }
 
-      startApp().catch((error) => {
-        console.error("Failed to start app:", error);
-        dialog.showErrorBox(
-          i18nMain.t("startup.error.title"),
-          i18nMain.t("startup.error.message", { error: error.message })
-        );
-        app.exit(1);
-      });
+      startApp().then(
+        () => startupExitRecorder?.close(),
+        (error) => reportStartupFailure(error, { isShuttingDown: () => isShuttingDown })
+      );
     });
 
   app.on("window-all-closed", () => {
@@ -2632,16 +3106,31 @@ if (gotSingleInstanceLock) {
         windowManager.createControlPanelWindow();
       }
 
-      // Ensure dictation panel maintains its always-on-top status
+      // Ensure dictation panel exists and maintains its always-on-top status
       if (windowManager && isLiveWindow(windowManager.mainWindow)) {
         windowManager.enforceMainWindowOnTop();
+      } else if (windowManager) {
+        windowManager.createMainWindow();
       }
     }
   });
 
   let isShuttingDown = false;
+  // Only while the exit is sure to come, so a shutdown that fails can still be quit again.
+  let exitPending = false;
   app.on("before-quit", (event) => {
-    if (isShuttingDown) return;
+    if (isShuttingDown) {
+      // Letting a second quit through would close the windows while the first still waits on them.
+      if (exitPending && !updateManager?.isQuittingForUpdate) event.preventDefault();
+      return;
+    }
+    // Nothing is shut down until the pages' work is saved, so the user can still stay.
+    if (!updateManager?.isQuittingForUpdate && quitSave.needed()) {
+      event.preventDefault();
+      void quitSave.leave(() => app.quit());
+      return;
+    }
+    const lossAccepted = quitSave.lossAccepted();
     isShuttingDown = true;
     managedDevicePolicy?.stop();
     if (updateManager && updateManager.isQuittingForUpdate) {
@@ -2685,11 +3174,15 @@ if (gotSingleInstanceLock) {
           : undefined,
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ]),
-    ]).finally(() => {
-      ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
-      ipcHandlers?._noteFilesSync?.flushSync();
-      app.exit(0);
-    });
+    ])
+      .then(() => quitSave.finish(lossAccepted))
+      .finally(() => {
+        exitPending = false;
+        ipcHandlers?.cleanupActiveDiarizationSpoolsSync?.();
+        ipcHandlers?._noteFilesSync?.flushSync();
+        app.exit(0);
+      });
+    exitPending = true;
   });
 }
 
@@ -2731,7 +3224,10 @@ function performSyncTeardown() {
   if (windowsLoopbackAudioManager) windowsLoopbackAudioManager.stop().catch(() => {});
   if (meetingAecManager) meetingAecManager.stop().catch(() => {});
   require("./src/helpers/mediaPlayer").close();
-  if (ipcHandlers) ipcHandlers._cleanupTextEditMonitor();
+  if (ipcHandlers) {
+    ipcHandlers._cleanupTextEditMonitor();
+    ipcHandlers.desktopAgent?.dispose?.();
+  }
   if (textEditMonitor) textEditMonitor.stopMonitoring();
   if (updateManager) updateManager.cleanup();
 }

@@ -54,6 +54,7 @@ export interface SpeakerPickerProps {
   speakerContext?: SpeakerPickerContext;
   suggestion?: SpeakerPickerSuggestion;
   scopeControl?: SpeakerPickerScopeControl;
+  defaultScope?: "all" | "single";
   mergeTargets?: SpeakerMergeTarget[];
   onMergeWith?: (target: SpeakerMergeTarget) => void;
   onRequestSplit?: () => void;
@@ -70,13 +71,17 @@ export function SpeakerPicker({
   speakerContext,
   suggestion,
   scopeControl,
+  defaultScope = "all",
   mergeTargets,
   onMergeWith,
   onRequestSplit,
   t,
 }: SpeakerPickerProps) {
   const [search, setSearch] = useState("");
-  const [scope, setScope] = useState<"all" | "single">("all");
+  const [scope, setScope] = useState<"all" | "single">(defaultScope);
+  useEffect(() => {
+    setScope(defaultScope);
+  }, [defaultScope]);
   const [mergeExpanded, setMergeExpanded] = useState(false);
   const allScopeBtnRef = useRef<HTMLButtonElement>(null);
   const singleScopeBtnRef = useRef<HTMLButtonElement>(null);

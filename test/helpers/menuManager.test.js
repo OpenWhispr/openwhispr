@@ -12,7 +12,7 @@ function runWithPlatform(platform, fn) {
   }
 }
 
-function loadMenuManager() {
+function loadMenuManager(translate = (key) => key) {
   const originalLoad = Module._load;
   const menuPath = require.resolve("../../src/helpers/menuManager");
   delete require.cache[menuPath];
@@ -34,7 +34,7 @@ function loadMenuManager() {
       };
     }
     if (request === "./i18nMain") {
-      return { i18nMain: { t: (key) => key } };
+      return { i18nMain: { t: translate } };
     }
     return originalLoad.call(this, request, parent, isMain);
   };
@@ -63,7 +63,7 @@ test("setupControlPanelMenu binds both Shift+= and plain = for zoomIn across pla
 
       const activeMenu = platform === "darwin" ? getAppMenu() : windowMenu;
       assert.ok(activeMenu, `expected menu on ${platform}`);
-      const viewSection = activeMenu.template.find((item) => item.label === "View");
+      const viewSection = activeMenu.template.find((item) => item.label === "menu.view");
       assert.ok(viewSection, `expected View menu on ${platform}`);
       assert.deepEqual(
         viewSection.submenu.filter((item) => item.role && item.role.toLowerCase().includes("zoom")),
@@ -74,6 +74,46 @@ test("setupControlPanelMenu binds both Shift+= and plain = for zoomIn across pla
           { role: "zoomOut" },
         ]
       );
+    });
+  }
+});
+
+test("main and control panel menus use the Ukrainian dictionary on every platform", () => {
+  const { i18nMain } = require("../../src/helpers/i18nMain");
+  const translate = (key, opts) => i18nMain.t(key, { ...opts, lng: "uk" });
+  for (const platform of ["darwin", "win32", "linux"]) {
+    runWithPlatform(platform, () => {
+      const { MenuManager, getAppMenu } = loadMenuManager(translate);
+      MenuManager.setupMainMenu(() => {});
+      if (platform === "darwin") {
+        const mainMenu = getAppMenu();
+        assert.ok(mainMenu, "expected main menu on darwin");
+        const appSubmenuLabels = mainMenu.template[0].submenu
+          .map((item) => item.label)
+          .filter(Boolean);
+        assert.ok(appSubmenuLabels.includes("Налаштування…"));
+        assert.ok(appSubmenuLabels.includes("Вийти з OpenWhispr"));
+      }
+
+      let windowMenu = null;
+      MenuManager.setupControlPanelMenu(
+        {
+          setMenu(menu) {
+            windowMenu = menu;
+          },
+        },
+        () => {}
+      );
+      const activeMenu = platform === "darwin" ? getAppMenu() : windowMenu;
+      const labels = activeMenu.template.map((item) => item.label);
+      assert.ok(
+        labels.every((label) => typeof label === "string" && label.trim().length > 0),
+        platform
+      );
+      assert.ok(labels.includes("Редагування"), platform);
+      assert.ok(labels.includes("Вигляд"), platform);
+      if (platform === "darwin") assert.ok(labels.includes("Вікно"));
+      assert.ok(!labels.some((label) => ["Edit", "View", "Window"].includes(label)));
     });
   }
 });

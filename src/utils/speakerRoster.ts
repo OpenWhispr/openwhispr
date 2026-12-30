@@ -109,11 +109,22 @@ export const getSpeakerNumber = (speakerId: string): number => {
 
 export const getEffectiveSpeakerKey = (
   segment: TranscriptSegment,
-  speakerMappings?: Record<string, string>
+  speakerMappings?: Record<string, string>,
+  youLabel?: string
 ): string => {
   const name = resolveSegmentSpeakerName(segment, speakerMappings);
-  if (name) return `name:${name.toLowerCase()}`;
+  if (name) {
+    if (
+      youLabel &&
+      isYouSpeakerName(name, youLabel) &&
+      isSelfSideSegment(segment, speakerMappings, youLabel)
+    ) {
+      return "id:you";
+    }
+    return `name:${name.toLowerCase()}`;
+  }
   if (segment.speaker) return `id:${segment.speaker}`;
+  if (youLabel && segment.source === "mic") return "id:you";
   return `src:${segment.source}`;
 };
 
@@ -234,7 +245,7 @@ export function extractMeetingSpeakerRoster({
     const activeName = resolveSegmentSpeakerName(segment, speakerMappings);
     const isNameFromMapping = !!resolveMappedSpeakerName(segment, speakerMappings);
     const selfSide = isSelfSideSegment(segment, speakerMappings, youLabel);
-    const rowKey = `${getEffectiveSpeakerKey(segment, speakerMappings)}:${segment.recorderName ?? ""}`;
+    const rowKey = `${getEffectiveSpeakerKey(segment, speakerMappings, youLabel)}:${segment.recorderName ?? ""}`;
 
     let colorIdx = 0;
     if (!selfSide && !(segment.source === "mic" && !segment.speaker)) {

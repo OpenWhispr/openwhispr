@@ -21,7 +21,11 @@ export interface LocalEngineDescriptor {
 export interface LocalTranscribeOptions {
   /** Single-language hint for the Whisper branch. */
   language?: string;
+  /** Explicit style-rule language override: null = auto-detect, string = single base language. */
+  languageOverride?: string | null;
   wordTimestamps?: boolean;
+  /** Return utterance-level timed segments without forcing Whisper's maxLen=1 BPE token split. */
+  segmentTimestamps?: boolean;
   /** Whisper initial prompt (dictionary/snippet hints). Parakeet/Ribbon drop this. */
   prompt?: string;
   /** The model picked for this workflow; unset or unusable means the automatic choice. */
@@ -63,13 +67,17 @@ export class LocalTranscriptionService {
   static async getAvailability(): Promise<LocalEngineAvailability> {
     const parakeetSupported = LocalParakeetService.isAvailable();
 
-    const [ribbon1Downloaded, parakeetV2Downloaded, parakeetV3Downloaded] = parakeetSupported
-      ? await Promise.all([
-          LocalParakeetService.isModelDownloaded('ribbon-1'),
-          LocalParakeetService.isModelDownloaded('v2'),
-          LocalParakeetService.isModelDownloaded('v3'),
-        ])
-      : [false, false, false];
+    const [ribbon1Downloaded, parakeetV2Downloaded, parakeetV3Downloaded, parakeet110mDownloaded] =
+      parakeetSupported
+        ? await Promise.all([
+            LocalParakeetService.isModelDownloaded('ribbon-1'),
+            LocalParakeetService.isModelDownloaded('v2'),
+            LocalParakeetService.isModelDownloaded('v3'),
+            // A native build from before the 110M slot rejects the version; the other models
+            // must stay usable there.
+            LocalParakeetService.isModelDownloaded('110m').catch(() => false),
+          ])
+        : [false, false, false, false];
 
     const whisperModels = LocalWhisperService.isAvailable()
       ? await LocalWhisperService.getAvailableModels()
@@ -80,17 +88,26 @@ export class LocalTranscriptionService {
       ribbon1Downloaded,
       parakeetV2Downloaded,
       parakeetV3Downloaded,
+      parakeet110mDownloaded,
       // The fallback tier is specifically multilingual Whisper base. English-only or smaller
       // legacy artifacts must not make unsupported-language routes appear ready.
       whisperDownloaded: whisperModels.some((model) => model.name === 'base' && model.downloaded),
     };
   }
 
-  private static async resolveEngine(model?: LocalModelKey): Promise<{
+  private static async resolveEngine(
+    model?: LocalModelKey,
+    languageOverride?: string | null,
+  ): Promise<{
     languages: string[];
     choice: LocalEngineChoice;
   }> {
-    const languages = getPreferredTranscriptionLanguages();
+    const languages =
+      languageOverride === null
+        ? []
+        : languageOverride
+          ? [languageOverride]
+          : getPreferredTranscriptionLanguages();
     const availability = await this.getAvailability();
     return { languages, choice: selectLocalEngine(languages, availability, model) };
   }
@@ -99,27 +116,29 @@ export class LocalTranscriptionService {
     audioUri: string,
     options: LocalTranscribeOptions = {},
   ): Promise<TranscriptionResponse> {
-    const { languages, choice } = await this.resolveEngine(options.model);
+    const { languages, choice } = await this.resolveEngine(options.model, options.languageOverride);
 
     if (choice.engine === 'parakeet') {
       // Don't keep both runtimes' weights resident (~600 MB + ~500 MB) — release the idle one.
-      await LocalWhisperService.cleanup();
+      await LocalWhisperService.cleanup().catch(() => undefined);
       const response = await LocalParakeetService.transcribe(audioUri, {
         version: choice.version,
         // Exactly one selected language → pass the decoder hint; several → auto language ID.
         language: languages.length === 1 ? languages[0] : undefined,
         wordTimestamps: options.wordTimestamps,
+        ...(options.segmentTimestamps ? { segmentTimestamps: true } : {}),
       });
       return { ...response, endpoint: localModelKeyForParakeetVersion(choice.version) };
     }
 
     if (choice.engine === 'whisper') {
-      await LocalParakeetService.cleanup();
+      await LocalParakeetService.cleanup().catch(() => undefined);
       const modelName = await LocalWhisperService.getRecommendedModelForLanguage(options.language);
       const response = await LocalWhisperService.transcribe(audioUri, {
         modelName,
         language: options.language,
         wordTimestamps: options.wordTimestamps,
+        ...(options.segmentTimestamps ? { segmentTimestamps: true } : {}),
         prompt: options.prompt,
       });
       return { ...response, endpoint: `whisper-${modelName}` };
@@ -135,17 +154,19 @@ export class LocalTranscriptionService {
   static async prepareForLanguage(language?: string, model?: LocalModelKey): Promise<void> {
     const { choice } = await this.resolveEngine(model);
     if (choice.engine === 'parakeet') {
+      await LocalWhisperService.cleanup().catch(() => undefined);
       await LocalParakeetService.prepare(choice.version);
       return;
     }
     if (choice.engine === 'whisper') {
+      await LocalParakeetService.cleanup().catch(() => undefined);
       await LocalWhisperService.prepareForLanguage(language);
     }
   }
 
   /** True when a model that can run the current selection is installed. */
-  static async isReadyForLanguage(): Promise<boolean> {
-    const { choice } = await this.resolveEngine();
+  static async isReadyForLanguage(model?: LocalModelKey): Promise<boolean> {
+    const { choice } = await this.resolveEngine(model);
     return choice.engine !== 'none';
   }
 
@@ -170,5 +191,14 @@ export class LocalTranscriptionService {
       LocalWhisperService.cancelTranscription(),
       LocalParakeetService.cancelTranscription(),
     ]);
+  }
+
+  static setRecordingActive(active: boolean): void {
+    LocalParakeetService.setRecordingActive(active);
+    LocalWhisperService.setRecordingActive(active);
+  }
+
+  static async cleanup(): Promise<void> {
+    await Promise.allSettled([LocalWhisperService.cleanup(), LocalParakeetService.cleanup()]);
   }
 }

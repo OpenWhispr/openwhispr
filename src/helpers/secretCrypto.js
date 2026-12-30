@@ -154,4 +154,18 @@ function decrypt(blob) {
   throw new Error("decryption failed: no backend available");
 }
 
-module.exports = { encrypt, decrypt, isAvailable };
+// Erasing local data deletes every secret this key encrypted, so a missing
+// keyring backend protects nothing; log and continue.
+function deleteMasterKey() {
+  mode = null;
+  masterKey?.fill(0);
+  masterKey = null;
+  try {
+    const { Entry } = require("@napi-rs/keyring");
+    new Entry(SERVICE, ACCOUNT).deleteCredential();
+  } catch (error) {
+    debugLogger.warn("master key not deleted", { error: error?.message }, "secretCrypto");
+  }
+}
+
+module.exports = { encrypt, decrypt, isAvailable, deleteMasterKey };

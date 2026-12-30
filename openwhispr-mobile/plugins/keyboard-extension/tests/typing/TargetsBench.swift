@@ -92,7 +92,7 @@ enum TargetsBench {
           letters.append(character)
           // An accented letter is typed on its plain key where the word list leaves accents
           // out of its keys; elsewhere this is the letter itself.
-          for code in lexicon.key(of: String(character)) {
+          for code in lexicon.key(of: geometry.plainlyTyped(character)) {
             tap(code)
             prefix.append(code)
           }

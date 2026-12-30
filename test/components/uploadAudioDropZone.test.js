@@ -147,7 +147,7 @@ async function renderUploadAudio(
             "/stores/settingsStore":
               MOCKS["/stores/settingsStore"] +
               `\nuseSettingsStore.getState = () => ({telemetryEnabled: false});`,
-            "/lib/authRequestContext": `export const getValidatedAuthGeneration=()=>7; export const getAuthRequestContextSnapshot=()=>({observedGeneration:7}); export const subscribeAuthRequestContext=()=>()=>{};`,
+            "/lib/authRequestContext": `export const getValidatedAuthGeneration=()=>7; export const getAuthRequestContextSnapshot=()=>({observedGeneration:7}); export const subscribeAuthRequestContext=()=>()=>{}; export const subscribeAccountLeft=()=>()=>{};`,
             "/services/cloudApi": `export const cloudGetForAuthGeneration=async()=>({data:{persisted:false,status:null}}); export const cloudPostForAuthGeneration=async()=>{throw new Error('No tracking consent');};`,
           }
         : {}),

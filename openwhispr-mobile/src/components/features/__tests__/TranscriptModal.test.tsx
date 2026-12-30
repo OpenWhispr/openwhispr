@@ -84,4 +84,48 @@ describe('TranscriptModal', () => {
     expect(screen.queryByText('Cleaned')).toBeNull();
     expect(screen.queryByText('Original')).toBeNull();
   });
+
+  it('calls onSaveAsNote with the currently displayed tab text when provided', () => {
+    const onSaveAsNote = jest.fn();
+    render(
+      <TranscriptModal
+        visible
+        onClose={jest.fn()}
+        onSaveAsNote={onSaveAsNote}
+        transcript={{
+          id: '4',
+          text: 'Cleaned reminder.',
+          originalText: 'raw reminder',
+          createdAt: 1000,
+          updatedAt: 1000,
+          provider: 'cloud',
+        }}
+      />,
+    );
+
+    fireEvent.press(screen.getByTestId('transcript-save-as-note-button'));
+    expect(onSaveAsNote).toHaveBeenCalledWith('Cleaned reminder.');
+
+    fireEvent.press(screen.getByText('Original'));
+    fireEvent.press(screen.getByTestId('transcript-save-as-note-button'));
+    expect(onSaveAsNote).toHaveBeenLastCalledWith('raw reminder');
+  });
+
+  it('omits Save Note button when onSaveAsNote is not provided', () => {
+    render(
+      <TranscriptModal
+        visible
+        onClose={jest.fn()}
+        transcript={{
+          id: '5',
+          text: 'Some text',
+          createdAt: 1000,
+          updatedAt: 1000,
+          provider: 'cloud',
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId('transcript-save-as-note-button')).toBeNull();
+  });
 });

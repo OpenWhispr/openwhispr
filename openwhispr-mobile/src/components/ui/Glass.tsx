@@ -1,7 +1,8 @@
 import React from 'react';
-import { View, type ViewProps, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, View, type ViewProps, type StyleProp, type ViewStyle } from 'react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { BlurView, type BlurTint } from 'expo-blur';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { cn } from '@/lib/utils';
 
 const LIQUID_GLASS = isLiquidGlassAvailable();
@@ -17,12 +18,16 @@ type GlassProps = ViewProps & {
 function GlassImpl({
   className,
   style,
-  tint = 'systemMaterial',
+  tint,
   intensity = 80,
   interactive,
   children,
   ...rest
 }: GlassProps) {
+  const { isDark } = useThemePalette();
+  const resolvedTint: BlurTint =
+    tint ?? (Platform.OS === 'ios' ? 'systemMaterial' : isDark ? 'dark' : 'light');
+
   if (LIQUID_GLASS) {
     return (
       <GlassView
@@ -37,7 +42,7 @@ function GlassImpl({
   }
   return (
     <View style={[{ overflow: 'hidden' }, style]} className={cn(className)} {...rest}>
-      <BlurView tint={tint} intensity={intensity} style={{ flex: 1 }}>
+      <BlurView tint={resolvedTint} intensity={intensity} style={{ flex: 1 }}>
         {children}
       </BlurView>
     </View>

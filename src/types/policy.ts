@@ -47,6 +47,11 @@ export interface OrgPolicy {
      * servers that predate the field; absent means allowed.
      */
     connectorsEnabled?: boolean;
+    /**
+     * Desktop UI control (instant actions, Background, and Control modes).
+     * Absent on servers that predate the field; absent means allowed.
+     */
+    desktopControlEnabled?: boolean;
     /** Personal API keys and MCP access. Absent on older servers means allowed. */
     apiAccessEnabled?: boolean;
     /**

@@ -533,6 +533,8 @@ test("ParakeetServerManager routes cohere-transcribe-2.0-nano to CohereOnnxServe
   manager.wsServer.process = { fake: true };
   manager.wsServer.stop = async () => {
     wsStopped = true;
+    manager.wsServer.stopController.abort(new Error("wsServer stopped"));
+    manager.wsServer.stopController = new AbortController();
     manager.wsServer.process = null;
   };
   manager.wsServer.start = async () => {
@@ -591,6 +593,104 @@ test("ParakeetServerManager routes cohere-transcribe-2.0-nano to CohereOnnxServe
 
   await manager.stopServer();
   assert.equal(manager.getServerStatus().running, false);
+  assert.equal(manager.cohereOnnxServer.stoppingPromise, null);
+});
+
+test("CohereOnnxServer restarts cleanly after cold stop, idle unload, and concurrent async teardown", async () => {
+  let spawnCount = 0;
+  let exitDelayMs = 0;
+  let loadDelayMs = 0;
+
+  const server = new CohereOnnxServer({
+    availabilityCheck: () => true,
+    forkWorker: async () => {
+      const workerId = ++spawnCount;
+      const child = Object.assign(new EventEmitter(), {
+        pid: 5000 + workerId,
+        kill() {
+          if (exitDelayMs > 0) {
+            setTimeout(() => this.emit("exit", 0), exitDelayMs);
+          } else {
+            this.emit("exit", 0);
+          }
+          return true;
+        },
+      });
+      const port = Object.assign(new EventEmitter(), {
+        close() {},
+        postMessage(msg) {
+          const reply = () => {
+            if (msg.method === "load") {
+              port.emit("message", { data: { id: msg.id, result: { ok: true } } });
+            } else if (msg.method === "transcribe") {
+              port.emit("message", {
+                data: { id: msg.id, result: { text: `worker-${workerId}` } },
+              });
+            }
+          };
+          if (msg.method === "load" && loadDelayMs > 0) {
+            setTimeout(reply, loadDelayMs).unref?.();
+          } else {
+            setImmediate(reply);
+          }
+        },
+      });
+      return { child, port };
+    },
+  });
+
+  // 1. Cold stop before any worker ever started (e.g. startup sync on Cloud/Whisper -> switch to Cohere).
+  await server.stop();
+  assert.equal(server.stoppingPromise, null);
+
+  await server.start("cohere-transcribe-2.0-nano", "/tmp/cohere-nano");
+  assert.equal(spawnCount, 1);
+  const first = await server.transcribe(new Float32Array(1600));
+  assert.equal(first.text, "worker-1");
+
+  // 2. Idle unload / explicit stop followed by cold start on next dictation (#3789, #3798).
+  await server.stop();
+  assert.equal(server.stoppingPromise, null);
+  assert.equal(server.getStatus().running, false);
+
+  await server.start("cohere-transcribe-2.0-nano", "/tmp/cohere-nano");
+  assert.equal(spawnCount, 2);
+  const second = await server.transcribe(new Float32Array(1600));
+  assert.equal(second.text, "worker-2");
+
+  // 3. Immediate restart while previous worker is still asynchronously exiting.
+  exitDelayMs = 20;
+  const stopping = server.stop();
+  assert.notEqual(server.stoppingPromise, null);
+  const restarting = server.start("cohere-transcribe-2.0-nano", "/tmp/cohere-nano");
+  await Promise.all([stopping, restarting]);
+
+  assert.equal(server.stoppingPromise, null);
+  assert.equal(spawnCount, 3);
+  const third = await server.transcribe(new Float32Array(1600));
+  assert.equal(third.text, "worker-3");
+
+  exitDelayMs = 0;
+  await server.stop();
+
+  // 4. Stop during in-flight model load tracks worker exit and never joins the aborted startup.
+  loadDelayMs = 40;
+  exitDelayMs = 20;
+  const abortedStart = server.start("cohere-transcribe-2.0-nano", "/tmp/cohere-nano");
+  await new Promise((resolve) => setImmediate(resolve));
+  const stopDuringLoad = server.stop();
+  loadDelayMs = 0;
+  const freshStart = server.start("cohere-transcribe-2.0-nano", "/tmp/cohere-nano");
+  await assert.rejects(abortedStart, /stopped|cancelled/i);
+  await Promise.all([stopDuringLoad, freshStart]);
+
+  assert.equal(server.stoppingPromise, null);
+  assert.equal(spawnCount, 5);
+  const fourth = await server.transcribe(new Float32Array(1600));
+  assert.equal(fourth.text, "worker-5");
+
+  exitDelayMs = 0;
+  await server.stop();
 });
 
 test("parseCohereOnnxManifest unwraps config.json onnx_bundle manifests", () => {

@@ -1,6 +1,8 @@
 import { AppState } from 'react-native';
 import type { KeyboardTone } from '@/types';
-import { DEFAULT_KEYBOARD_TONE } from '@/lib/keyboardTone';
+import { DEFAULT_KEYBOARD_TONE, KEYBOARD_TONES } from '@/lib/keyboardTone';
+import { findActiveStyleRule } from '@/lib/keyboardStyleRules';
+import { readConfiguredStyleRules } from '@/lib/keyboardToneSync';
 import { cloudAccessFor, voiceAssistantCanRun } from '@/lib/aiWorkflows';
 import { getDictationAgentName, isDictationAgentEnabled } from '@/lib/dictationAgent';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -11,8 +13,8 @@ import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage
 // App Group UserDefaults is memory-mapped into the jetsam-constrained keyboard
 // extension. Cap each version string and the total payload to keep the key small.
 const MAX_VERSIONS = 5;
-const MAX_VERSION_CHARS = 6_000; // Matches desktop MAX_SELECTION_EDIT_CODE_POINTS
-const MAX_PAYLOAD_CHARS = 18_000; // ~18 KB total App Group UserDefaults budget
+const MAX_VERSION_CHARS = 12_000; // Room for long multi-paragraph rewrites
+const MAX_PAYLOAD_CHARS = 36_000; // ~36 KB total App Group UserDefaults budget
 
 const FRESH_REQUEST_TTL_MS = 15_000;
 
@@ -42,6 +44,9 @@ export interface KeyboardAgentJob {
   contextBefore?: string;
   contextAfter?: string;
   tone: KeyboardTone;
+  customStyle?: string;
+  /** Explicit language override from a custom rule: null = auto-detect, undefined = global config. */
+  language?: string | null;
   requestedAtMs: number;
 }
 
@@ -56,6 +61,12 @@ export interface KeyboardAgentResultInput {
   sessionId: string;
   jobId: string;
   versions: string[];
+  /**
+   * What each version is, in step with `versions`: 'draft' is text for the field, 'answer' a reply
+   * to a question the user asked for themselves, which the card offers to copy first. Left out,
+   * every version is a draft.
+   */
+  dispositions?: ('draft' | 'answer')[];
   activeIndex: number;
 }
 
@@ -68,18 +79,35 @@ function authStore(): (typeof import('@/store/useAuthStore'))['useAuthStore'] {
   return (require('@/store/useAuthStore') as typeof import('@/store/useAuthStore')).useAuthStore;
 }
 
+let onboardingAgentTryActive = false;
+
+/**
+ * Temporarily unlocks the keyboard wand for an anonymous session during onboarding's
+ * live Voice Assistant try, restoring account-gated availability when the step unmounts.
+ */
+export function enableOnboardingAgentTry(): () => void {
+  onboardingAgentTryActive = true;
+  writeAgentMirrorKeys();
+  return () => {
+    onboardingAgentTryActive = false;
+    writeAgentMirrorKeys();
+  };
+}
+
 function writeAgentMirrorKeys(): void {
   const config = useConfigStore.getState().config;
   const mode = useProcessingModeStore.getState().activeMode;
 
-  const enabled = isDictationAgentEnabled(config ?? { defaultMode: 'cloud' });
+  const effectiveConfig = config ?? { defaultMode: 'cloud' as const };
+  const enabled = isDictationAgentEnabled(effectiveConfig);
+  const user = authStore().getState().user;
+  const access =
+    onboardingAgentTryActive && user?.isAnonymous && mode === 'cloud'
+      ? 'account'
+      : cloudAccessFor(user);
   // The keyboard dims the wand where it can't run, in any mode.
-  const applicable = voiceAssistantCanRun(
-    config,
-    mode,
-    cloudAccessFor(authStore().getState().user),
-  );
-  const name = getDictationAgentName(config ?? { defaultMode: 'cloud' });
+  const applicable = voiceAssistantCanRun(effectiveConfig, mode, access);
+  const name = getDictationAgentName(effectiveConfig);
   const shareContext = config?.dictationAgentShareContext ?? false;
 
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_AGENT_ENABLED, enabled ? '1' : '0');
@@ -150,13 +178,39 @@ export function snapshotKeyboardAgentRequest(jobId: string): KeyboardAgentJob | 
   const kind: KeyboardAgentJob['kind'] =
     request.kind === 'follow_up' && !hasSession ? 'compose' : request.kind;
 
-  const tone = useConfigStore.getState().config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const config = useConfigStore.getState().config;
+  const appGroupRuleId = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_ACTIVE_STYLE_RULE_ID);
+  const appGroupTone = AppGroupStorage.getItem(APP_GROUP_KEYS.KEYBOARD_DICTATION_TONE);
+  const validTones = new Set<string>(KEYBOARD_TONES.map((t) => t.value));
+  const rules = readConfiguredStyleRules();
+  // If the keyboard wrote a built-in tone and cleared KEYBOARD_ACTIVE_STYLE_RULE_ID, do not
+  // resurrect a stale activeKeyboardStyleRuleId from config before reconciliation runs.
+  const effectiveRuleId =
+    appGroupRuleId ??
+    (appGroupTone && validTones.has(appGroupTone) ? null : config?.activeKeyboardStyleRuleId);
+  const activeRule = findActiveStyleRule(rules, effectiveRuleId);
+  const baseTone: KeyboardTone =
+    appGroupTone && validTones.has(appGroupTone)
+      ? (appGroupTone as KeyboardTone)
+      : (config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE);
+  const tone: KeyboardTone = activeRule
+    ? activeRule.style.mode === 'preset'
+      ? activeRule.style.tone
+      : DEFAULT_KEYBOARD_TONE
+    : baseTone;
+  const customStyle =
+    activeRule?.style.mode === 'custom' ? activeRule.style.instruction : undefined;
+  const ruleLanguage = activeRule?.overrides?.language;
+  const language: string | null | undefined =
+    ruleLanguage === 'auto' ? null : ruleLanguage ? ruleLanguage : undefined;
 
   const job: KeyboardAgentJob = {
     jobId,
     sessionId,
     kind,
     tone,
+    ...(customStyle ? { customStyle } : {}),
+    ...(language !== undefined ? { language } : {}),
     requestedAtMs: request.requestedAtMs,
     ...(request.selectedText !== undefined && { selectedText: request.selectedText }),
     ...(request.contextBefore !== undefined && { contextBefore: request.contextBefore }),
@@ -277,13 +331,24 @@ export function readKeyboardAgentDraft(): string | null {
   }
 }
 
+function clampUtf16(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const last = value.charCodeAt(maxChars - 1);
+  // Avoid splitting a UTF-16 surrogate pair (e.g. an emoji) at the boundary.
+  const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
+  return value.slice(0, end);
+}
+
 // Enforces the 5-version cap and trims oversized strings to stay within the
 // keyboard extension's jetsam budget. Adjusts activeIndex after each trim.
 export function writeKeyboardAgentResult(input: KeyboardAgentResultInput): void {
   const droppedByCap = Math.max(0, input.versions.length - MAX_VERSIONS);
-  const versions = input.versions
-    .slice(-MAX_VERSIONS)
-    .map((v) => (v.length > MAX_VERSION_CHARS ? v.slice(0, MAX_VERSION_CHARS) : v));
+  const versions = input.versions.slice(-MAX_VERSIONS).map((v) => clampUtf16(v, MAX_VERSION_CHARS));
+  // Kept only when it lines up with the versions, and cut wherever they are.
+  const dispositions =
+    input.dispositions?.length === input.versions.length
+      ? input.dispositions.slice(-MAX_VERSIONS)
+      : undefined;
 
   let activeIndex = Math.max(0, input.activeIndex - droppedByCap);
 
@@ -291,6 +356,7 @@ export function writeKeyboardAgentResult(input: KeyboardAgentResultInput): void 
     sessionId: input.sessionId,
     jobId: input.jobId,
     versions,
+    ...(dispositions && { dispositions }),
     activeIndex,
     updatedAtMs: Date.now(),
   };
@@ -299,6 +365,7 @@ export function writeKeyboardAgentResult(input: KeyboardAgentResultInput): void 
 
   while (payload.length > MAX_PAYLOAD_CHARS && result.versions.length > 1) {
     result.versions = result.versions.slice(1);
+    if (result.dispositions) result.dispositions = result.dispositions.slice(1);
     activeIndex = Math.max(0, activeIndex - 1);
     result.activeIndex = Math.min(activeIndex, result.versions.length - 1);
     payload = JSON.stringify(result);

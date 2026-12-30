@@ -9,6 +9,7 @@ const ParakeetManager = require("../../src/helpers/parakeet");
 const WhisperManager = require("../../src/helpers/whisper");
 const modelRegistryData = require("../../src/models/modelRegistryData.json");
 const downloadUtils = require("../../src/helpers/downloadUtils");
+const { setResourcesPath } = require("./harness/resourcesPath");
 const whisperModulePath = require.resolve("../../src/helpers/whisper");
 
 function activeDownload(model, overrides = {}) {
@@ -434,13 +435,8 @@ test("Orukeet inherits the packaged sherpa macOS floor before download or startu
 for (const runtime of ["Whisper", "offline", "online"]) {
   test(`${runtime} recovery rechecks the executable at the selected decoder path`, async (t) => {
     const resources = await fs.mkdtemp(path.join(os.tmpdir(), "openwhispr-decoder-access-"));
-    const savedResources = process.resourcesPath;
-    process.resourcesPath = resources;
-    t.after(async () => {
-      if (savedResources === undefined) delete process.resourcesPath;
-      else process.resourcesPath = savedResources;
-      await fs.rm(resources, { recursive: true, force: true });
-    });
+    setResourcesPath(t, resources);
+    t.after(() => fs.rm(resources, { recursive: true, force: true }));
     const whisper = runtime === "Whisper";
     const manager = whisper ? new WhisperManager() : new ParakeetManager();
     const prefix = whisper
@@ -482,13 +478,8 @@ test("recovery launches only the requested decoder and rejects a failed startup"
   const nativeFs = require("node:fs");
   const childProcess = require("node:child_process");
   const resources = await fs.mkdtemp(path.join(os.tmpdir(), "openwhispr-decoder-probe-"));
-  const original = process.resourcesPath;
-  process.resourcesPath = resources;
-  t.after(async () => {
-    if (original === undefined) delete process.resourcesPath;
-    else process.resourcesPath = original;
-    await fs.rm(resources, { recursive: true, force: true });
-  });
+  setResourcesPath(t, resources);
+  t.after(() => fs.rm(resources, { recursive: true, force: true }));
   const ext = process.platform === "win32" ? ".exe" : "";
   const makeBinary = async (name) => {
     const file = path.join(

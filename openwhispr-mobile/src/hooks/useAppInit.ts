@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
+import { isLocalCleanupGgufEnabled } from '@/lib/localCleanupCatalog';
 import { startMeetingRecoveryOnce } from '@/lib/meetingRecovery';
+import { startTranscriptSearchBackfillOnce } from '@/lib/notes/transcriptSearchBackfill';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -51,4 +54,16 @@ export function useAppInit() {
   useEffect(() => {
     if (isNotesInitialized) startMeetingRecoveryOnce();
   }, [isNotesInitialized]);
+
+  useEffect(() => {
+    if (isNotesInitialized) startTranscriptSearchBackfillOnce();
+  }, [isNotesInitialized]);
+
+  // While GGUF cleanup is gated off on iOS, clean up any interrupted `.gguf.downloading` staging
+  // files left from a prior version even if the user never visits AI Models or Model Downloads.
+  useEffect(() => {
+    if (!isLocalCleanupGgufEnabled()) {
+      LocalCleanupModelService.clearOrphanedStagedDownloads().catch(() => {});
+    }
+  }, []);
 }

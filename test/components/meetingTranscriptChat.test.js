@@ -301,3 +301,35 @@ test("the assumed-count hint says more are detected only while the session hears
   });
   assert.ok(!touched.includes("assuming 2"));
 });
+
+test("live speaker bar shows the Shared mic toggle instead of Label speakers and stays hidden when speaker detection is disabled", async () => {
+  const active = await renderChat({ isRecording: true, sessionSharedMic: false });
+  assert.ok(active.includes("Shared mic"));
+  assert.ok(!active.includes("Label speakers"));
+  assert.match(active, /role="switch"[^>]*aria-checked="false"/);
+
+  const enabled = await renderChat({ isRecording: true, sessionSharedMic: true });
+  assert.match(enabled, /role="switch"[^>]*aria-checked="true"/);
+
+  const emptyRecording = await renderChat({ segments: [], isRecording: true });
+  assert.ok(emptyRecording.includes("Shared mic"), "available immediately before speech arrives");
+  assert.ok(emptyRecording.includes("Conversation will appear here"));
+
+  const disabled = await renderChat({ isRecording: true, sessionDiarizationEnabled: false });
+  assert.ok(!disabled.includes("Shared mic"));
+  assert.ok(!disabled.includes("Identifying speakers"));
+
+  const disabledMuted = await renderChat({
+    isRecording: true,
+    sessionDiarizationEnabled: false,
+    micMuted: true,
+  });
+  assert.match(disabledMuted, /role="status"[^>]*>.*?Microphone muted<\/span>/);
+
+  const finalizingWhileDisabled = await renderChat({
+    isRecording: false,
+    isDiarizing: true,
+    sessionDiarizationEnabled: false,
+  });
+  assert.ok(finalizingWhileDisabled.includes("Finalizing speakers"));
+});

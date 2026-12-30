@@ -1,5 +1,14 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, ScrollView, TextInput, Pressable, ActivityIndicator, Alert } from 'react-native';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import {
+  View,
+  ScrollView,
+  TextInput,
+  Pressable,
+  ActivityIndicator,
+  Alert,
+  Animated,
+  Platform,
+} from 'react-native';
 import { Text } from '@/components/ui/Text';
 import * as Clipboard from 'expo-clipboard';
 import { SystemIcon } from '@/components/ui/SystemIcon';
@@ -15,27 +24,38 @@ import {
   type ReferralInvite,
 } from '@/lib/referralApi';
 import { safeHaptics, isValidEmail } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { usePopScale } from '@/hooks/useMotion';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { AppFont } from '@/lib/fonts';
 import { handleAccountRequiredError, requiresRealAccount } from '@/lib/accountAccess';
 import { router } from 'expo-router';
 
-const LABEL_COLOR = iosColor('label');
-const PLACEHOLDER_COLOR = iosColor('tertiaryLabel');
-
 function InviteStatusBadge({ status }: { status: ReferralInvite['status'] }) {
   const config: Record<ReferralInvite['status'], { bg: string; text: string; label: string }> = {
-    converted: { bg: 'bg-systemGreen/15', text: 'text-systemGreen', label: 'Joined' },
-    opened: { bg: 'bg-link/15', text: 'text-link', label: 'Opened' },
-    failed: { bg: 'bg-systemRed/15', text: 'text-systemRed', label: 'Bounced' },
-    sent: { bg: 'bg-quaternarySystemFill', text: 'text-secondaryLabel', label: 'Sent' },
+    converted: {
+      bg: 'bg-green-surface border-green-border',
+      text: 'text-green-text',
+      label: 'Joined',
+    },
+    opened: {
+      bg: 'bg-brand-surface border-brand-border',
+      text: 'text-brand-text',
+      label: 'Opened',
+    },
+    failed: { bg: 'bg-red-surface border-red-border', text: 'text-red-text', label: 'Bounced' },
+    sent: {
+      bg: 'bg-quaternarySystemFill border-border-default',
+      text: 'text-secondaryLabel',
+      label: 'Sent',
+    },
   };
   const c = config[status] ?? config.sent;
 
   return (
     <View
       style={{ borderCurve: 'continuous' }}
-      className={`flex-row items-center gap-1 rounded-md px-2 py-0.5 ${c.bg}`}
+      className={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 ${c.bg}`}
     >
       {status === 'converted' && (
         <SystemIcon name="checkmark" mdName="Check" size={11} color="systemGreen" />
@@ -68,6 +88,7 @@ function StepRow({ step, text }: { step: number; text: string }) {
 // generic error state, sell the reward and route to sign-in (signOut clears the
 // guest session, which surfaces AuthScreen from the root layout).
 function GuestReferralEmptyState() {
+  const { isDark } = useThemePalette();
   const signOut = useAuthStore((s) => s.signOut);
   // Non-null here means an anonymous onboarding session. Signing it out to
   // reach AuthScreen would revoke it, and the purchase and notes it carries.
@@ -112,34 +133,42 @@ function GuestReferralEmptyState() {
 
         <View className="mt-6 px-4">
           <View
-            style={{ borderCurve: 'continuous' }}
-            className="overflow-hidden rounded-[14px] border border-separator bg-secondarySystemGroupedBackground p-5"
+            style={[
+              { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
+              !isDark && CARD_SHADOW,
+            ]}
+            className="bg-surface-primary"
           >
-            <View className="opacity-50">
-              <View className="flex-row items-center gap-2">
-                <SystemIcon name="gift.fill" mdName="Gift" size={13} color="tertiaryLabel" />
-                <Text className="text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
-                  Months banked
-                </Text>
-              </View>
-              <View className="mt-2 flex-row items-baseline gap-2">
-                <Text
-                  style={{ fontVariant: ['tabular-nums'] }}
-                  className="text-[56px] font-bold leading-none tracking-tighter text-tertiaryLabel"
-                >
-                  0
-                </Text>
-                <Text className="text-[15px] text-secondaryLabel">free of Pro</Text>
-              </View>
-            </View>
             <View
               style={{ borderCurve: 'continuous' }}
-              className="mt-4 flex-row items-center gap-1.5 self-start rounded-md bg-quaternarySystemFill px-2.5 py-1.5"
+              className="overflow-hidden rounded-[16px] border border-border-default p-5"
             >
-              <SystemIcon name="lock.fill" mdName="Lock" size={11} color="secondaryLabel" />
-              <Text className="text-[12px] font-semibold text-secondaryLabel">
-                Sign in to start banking months
-              </Text>
+              <View className="opacity-50">
+                <View className="flex-row items-center gap-2">
+                  <SystemIcon name="gift.fill" mdName="Gift" size={13} color="tertiaryLabel" />
+                  <Text className="text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
+                    Months banked
+                  </Text>
+                </View>
+                <View className="mt-2 flex-row items-baseline gap-2">
+                  <Text
+                    style={{ fontVariant: ['tabular-nums'] }}
+                    className="text-[56px] font-bold leading-none tracking-tighter text-tertiaryLabel"
+                  >
+                    0
+                  </Text>
+                  <Text className="text-[15px] text-secondaryLabel">free of Pro</Text>
+                </View>
+              </View>
+              <View
+                style={{ borderCurve: 'continuous' }}
+                className="mt-4 flex-row items-center gap-1.5 self-start rounded-md bg-quaternarySystemFill px-2.5 py-1.5"
+              >
+                <SystemIcon name="lock.fill" mdName="Lock" size={11} color="secondaryLabel" />
+                <Text className="text-[12px] font-semibold text-secondaryLabel">
+                  Sign in to start banking months
+                </Text>
+              </View>
             </View>
           </View>
         </View>
@@ -166,6 +195,7 @@ function GuestReferralEmptyState() {
 }
 
 export default function ReferralScreen() {
+  const { palette, isDark } = useThemePalette();
   const { user, sessionCookie } = useAuthStore();
   const [stats, setStats] = useState<ReferralStats | null>(null);
   const [invites, setInvites] = useState<ReferralInvite[]>([]);
@@ -174,6 +204,14 @@ export default function ReferralScreen() {
   const [emailInput, setEmailInput] = useState('');
   const [sendingInvite, setSendingInvite] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyPopStyle = usePopScale(copied);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     if (requiresRealAccount(user)) {
@@ -209,7 +247,8 @@ export default function ReferralScreen() {
     await Clipboard.setStringAsync(stats.referralLink);
     safeHaptics('success');
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
   }, [stats]);
 
   const handleSendInvite = useCallback(async () => {
@@ -255,7 +294,12 @@ export default function ReferralScreen() {
           <Text className="mb-4 text-center text-sm text-secondaryLabel">
             {error || 'Unable to load referral data'}
           </Text>
-          <Pressable onPress={loadData} className="p-3">
+          <Pressable
+            onPress={loadData}
+            accessibilityRole="button"
+            accessibilityLabel="Try again"
+            className="p-3"
+          >
             <Text className="text-[15px] text-link">Try Again</Text>
           </Pressable>
         </View>
@@ -275,46 +319,54 @@ export default function ReferralScreen() {
       >
         <View className="mt-2 px-4">
           <View
-            style={{ borderCurve: 'continuous' }}
-            className="overflow-hidden rounded-[14px] border border-separator bg-secondarySystemGroupedBackground p-5"
+            style={[
+              { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
+              !isDark && CARD_SHADOW,
+            ]}
+            className="bg-surface-primary"
           >
-            <View className="flex-row items-center gap-2">
-              <SystemIcon
-                name="gift.fill"
-                mdName="Gift"
-                size={13}
-                color={hasReward ? 'systemGreen' : 'tertiaryLabel'}
-              />
-              <Text className="text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
-                Months banked
+            <View
+              style={{ borderCurve: 'continuous' }}
+              className="overflow-hidden rounded-[16px] border border-border-default p-5"
+            >
+              <View className="flex-row items-center gap-2">
+                <SystemIcon
+                  name="gift.fill"
+                  mdName="Gift"
+                  size={13}
+                  color={hasReward ? 'systemGreen' : 'tertiaryLabel'}
+                />
+                <Text className="text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
+                  Months banked
+                </Text>
+              </View>
+              <View className="mt-2 flex-row items-baseline gap-2">
+                <Text
+                  style={{ fontVariant: ['tabular-nums'] }}
+                  className={`text-[56px] font-bold leading-none tracking-tighter ${
+                    hasReward ? 'text-label' : 'text-tertiaryLabel'
+                  }`}
+                >
+                  {stats.totalMonthsEarned}
+                </Text>
+                <Text className="text-[15px] text-secondaryLabel">free of Pro</Text>
+              </View>
+              <Text className="mt-3 text-[12.5px] leading-snug text-secondaryLabel">
+                {hasReward ? (
+                  <>
+                    <Text
+                      style={{ fontVariant: ['tabular-nums'] }}
+                      className="font-semibold text-label"
+                    >
+                      {completed} {completed === 1 ? 'friend' : 'friends'}
+                    </Text>{' '}
+                    have crossed 2,000 words — one free month for each.
+                  </>
+                ) : (
+                  'Invite your first friend to start earning free months.'
+                )}
               </Text>
             </View>
-            <View className="mt-2 flex-row items-baseline gap-2">
-              <Text
-                style={{ fontVariant: ['tabular-nums'] }}
-                className={`text-[56px] font-bold leading-none tracking-tighter ${
-                  hasReward ? 'text-label' : 'text-tertiaryLabel'
-                }`}
-              >
-                {stats.totalMonthsEarned}
-              </Text>
-              <Text className="text-[15px] text-secondaryLabel">free of Pro</Text>
-            </View>
-            <Text className="mt-3 text-[12.5px] leading-snug text-secondaryLabel">
-              {hasReward ? (
-                <>
-                  <Text
-                    style={{ fontVariant: ['tabular-nums'] }}
-                    className="font-semibold text-label"
-                  >
-                    {completed} {completed === 1 ? 'friend' : 'friends'}
-                  </Text>{' '}
-                  have crossed 2,000 words — one free month for each.
-                </>
-              ) : (
-                'Invite your first friend to start earning free months.'
-              )}
-            </Text>
           </View>
         </View>
 
@@ -323,66 +375,81 @@ export default function ReferralScreen() {
             Invite a friend
           </Text>
           <View
-            style={{ borderCurve: 'continuous' }}
-            className="overflow-hidden rounded-[14px] border border-separator bg-secondarySystemGroupedBackground"
+            style={[
+              { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
+              !isDark && CARD_SHADOW,
+            ]}
+            className="bg-surface-primary"
           >
-            <View className="flex-row items-stretch">
-              <View className="flex-1 flex-row items-center gap-2 px-3.5 py-3">
-                <SystemIcon name="link" mdName="Link" size={13} color="secondaryLabel" />
-                <Text
-                  numberOfLines={1}
-                  selectable
-                  style={{ fontFamily: 'monospace' }}
-                  className="flex-1 text-[13px] text-label"
+            <View
+              style={{ borderCurve: 'continuous' }}
+              className="overflow-hidden rounded-[16px] border border-border-default"
+            >
+              <View className="flex-row items-stretch">
+                <View className="flex-1 flex-row items-center gap-2 px-3.5 py-3">
+                  <SystemIcon name="link" mdName="Link" size={13} color="secondaryLabel" />
+                  <Text
+                    numberOfLines={1}
+                    selectable
+                    style={{ fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }}
+                    className="flex-1 text-[13px] text-label"
+                  >
+                    {stats.referralLink}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={handleCopyLink}
+                  accessibilityRole="button"
+                  accessibilityLabel={copied ? 'Referral link copied' : 'Copy referral link'}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+                  className="w-[68px] items-center justify-center border-l border-border-default"
                 >
-                  {stats.referralLink}
-                </Text>
+                  <Animated.View style={copyPopStyle}>
+                    <SystemIcon
+                      name={copied ? 'checkmark' : 'doc.on.doc'}
+                      mdName={copied ? 'Check' : 'Copy'}
+                      size={16}
+                      color={copied ? 'systemGreen' : 'link'}
+                    />
+                  </Animated.View>
+                </Pressable>
               </View>
-              <Pressable
-                onPress={handleCopyLink}
-                style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-                className="w-[68px] items-center justify-center border-l border-separator"
-              >
-                <SystemIcon
-                  name={copied ? 'checkmark' : 'doc.on.doc'}
-                  mdName={copied ? 'Check' : 'Copy'}
-                  size={16}
-                  color={copied ? 'systemGreen' : 'link'}
-                />
-              </Pressable>
-            </View>
-            <View className="h-px bg-separator" />
-            <View className="flex-row items-stretch">
-              <View className="flex-1 flex-row items-center gap-2 px-3.5">
-                <SystemIcon name="envelope" mdName="Mail" size={13} color="secondaryLabel" />
-                <TextInput
-                  value={emailInput}
-                  onChangeText={setEmailInput}
-                  placeholder="friend@example.com"
-                  placeholderTextColor={PLACEHOLDER_COLOR}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  returnKeyType="send"
-                  onSubmitEditing={handleSendInvite}
-                  editable={!sendingInvite}
-                  style={{ color: LABEL_COLOR, fontFamily: AppFont.regular }}
-                  className="flex-1 py-3 text-[14px]"
-                />
+              <View className="h-px bg-border-default" />
+              <View className="flex-row items-stretch">
+                <View className="flex-1 flex-row items-center gap-2 px-3.5">
+                  <SystemIcon name="envelope" mdName="Mail" size={13} color="secondaryLabel" />
+                  <TextInput
+                    value={emailInput}
+                    onChangeText={setEmailInput}
+                    placeholder="friend@example.com"
+                    placeholderTextColor={palette.textTertiary}
+                    accessibilityLabel="Friend's email address"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    returnKeyType="send"
+                    onSubmitEditing={handleSendInvite}
+                    editable={!sendingInvite}
+                    style={{ color: palette.textPrimary, fontFamily: AppFont.regular }}
+                    className="flex-1 py-3 text-[14px]"
+                  />
+                </View>
+                <Pressable
+                  onPress={handleSendInvite}
+                  disabled={sendDisabled}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send referral invite"
+                  style={({ pressed }) => ({
+                    opacity: sendDisabled ? 0.4 : pressed ? 0.7 : 1,
+                  })}
+                  className="w-[68px] items-center justify-center border-l border-border-default bg-brand"
+                >
+                  {sendingInvite ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text className="text-[13px] font-semibold text-white">Send</Text>
+                  )}
+                </Pressable>
               </View>
-              <Pressable
-                onPress={handleSendInvite}
-                disabled={sendDisabled}
-                style={({ pressed }) => ({
-                  opacity: sendDisabled ? 0.4 : pressed ? 0.7 : 1,
-                })}
-                className="w-[68px] items-center justify-center border-l border-separator bg-brand"
-              >
-                {sendingInvite ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text className="text-[13px] font-semibold text-white">Send</Text>
-                )}
-              </Pressable>
             </View>
           </View>
         </View>
@@ -404,21 +471,29 @@ export default function ReferralScreen() {
               Sent invites · {invites.length}
             </Text>
             <View
-              style={{ borderCurve: 'continuous' }}
-              className="overflow-hidden rounded-[14px] border border-separator bg-secondarySystemGroupedBackground"
+              style={[
+                { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
+                !isDark && CARD_SHADOW,
+              ]}
+              className="bg-surface-primary"
             >
-              {invites.map((invite, idx) => (
-                <View key={invite.id}>
-                  {idx > 0 && <View className="h-px bg-separator" />}
-                  <View className="flex-row items-center gap-3 px-3.5 py-2.5">
-                    <SystemIcon name="envelope" mdName="Mail" size={13} color="secondaryLabel" />
-                    <Text numberOfLines={1} className="flex-1 text-[13.5px] text-label">
-                      {invite.recipientEmail}
-                    </Text>
-                    <InviteStatusBadge status={invite.status} />
+              <View
+                style={{ borderCurve: 'continuous' }}
+                className="overflow-hidden rounded-[16px] border border-border-default"
+              >
+                {invites.map((invite, idx) => (
+                  <View key={invite.id}>
+                    {idx > 0 && <View className="h-px bg-border-default" />}
+                    <View className="flex-row items-center gap-3 px-3.5 py-2.5">
+                      <SystemIcon name="envelope" mdName="Mail" size={13} color="secondaryLabel" />
+                      <Text numberOfLines={1} className="flex-1 text-[13.5px] text-label">
+                        {invite.recipientEmail}
+                      </Text>
+                      <InviteStatusBadge status={invite.status} />
+                    </View>
                   </View>
-                </View>
-              ))}
+                ))}
+              </View>
             </View>
           </View>
         )}

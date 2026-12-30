@@ -39,6 +39,7 @@ jest.mock('@/lib/permissions', () => ({
 const mockProcessMeeting = jest.fn();
 const mockGetDiarizer = jest.fn();
 const mockLocalTranscribe = jest.fn();
+const mockLocalCleanup = jest.fn(async () => undefined);
 const mockGenerateNoteTitle = jest.fn();
 const mockDeriveLocalTitle = jest.fn();
 const mockPromptLocalReasoningFallback = jest.fn();
@@ -69,6 +70,9 @@ jest.mock('@/data/remote/notesApi', () => ({
 jest.mock('@/lib/uuid', () => ({
   randomUUID: () => 'test-uuid',
 }));
+jest.mock('@/lib/dictationHints', () => ({
+  buildDictationHintTiers: jest.fn(() => [[], [], []]),
+}));
 jest.mock('@/data', () => ({
   notesRepository: {
     // A meeting note is created in the private space, so its folder is resolved
@@ -91,6 +95,9 @@ jest.mock('@/data', () => ({
     clearSyncState: jest.fn(),
     getTranscriptionStatus: jest.fn(() => 'idle'),
     setTranscriptionStatus: jest.fn(),
+    setSummaryStatus: jest.fn(),
+    resolveConflictKeepBoth: jest.fn(),
+    resolveConflictUseServer: jest.fn(),
     getSegments: jest.fn(() => []),
     replaceSegments: jest.fn(),
     appendSegments: jest.fn(),
@@ -152,6 +159,7 @@ jest.mock('@/lib/diarization/getDiarizer', () => ({
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
     transcribe: mockLocalTranscribe,
+    cleanup: mockLocalCleanup,
     isAvailable: jest.fn(() => true),
     isReadyForLanguage: jest.fn(async () => true),
   },
@@ -161,12 +169,17 @@ import { useNotesStore } from '../useNotesStore';
 import { notesRepository, spacesRepository } from '@/data';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import { generateLocalMeetingNotes } from '@/lib/notes/localMeetingNotes';
+import { buildDictationHintTiers } from '@/lib/dictationHints';
 import * as localReasoning from '@/lib/localReasoning';
 import type { Speaker } from '@/data/types';
 import { SpeakerProfileOwnerAlreadyExistsError } from '@/data/local/notesRepository';
 import * as Sentry from '@sentry/react-native';
 import * as meetingPostPass from '@/lib/notes/meetingPostPass';
 import { captureMeetingAccount } from '@/lib/notes/meetingAccountFence';
+
+// The pipeline and Stop return once the transcript is done. The title and summary pass they
+// start is all mocked promises here, so one turn of the event loop sees it through.
+const summarySettled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const speaker = (overrides: Partial<Speaker>): Speaker =>
   ({
@@ -188,6 +201,10 @@ const speaker = (overrides: Partial<Speaker>): Speaker =>
     updatedAt: null,
     ...overrides,
   }) as Speaker;
+
+// Long enough to summarize: a transcript under about 20 words never reaches a model.
+const SPOKEN =
+  'We need to ship the onboarding fix before the launch next week, and confirm the checklist is ready for the whole team.';
 
 const segment = (text: string) => ({
   id: 20,
@@ -600,7 +617,7 @@ describe('finalizeCloudMeeting', () => {
     ]);
     (notesRepository.getSegments as jest.Mock).mockReturnValue([
       {
-        ...segment('Ship the onboarding fix.'),
+        ...segment(`Ship the onboarding fix. ${SPOKEN}`),
         speakerLabel: null,
       },
     ]);
@@ -612,7 +629,7 @@ describe('finalizeCloudMeeting', () => {
         utterances: [
           {
             itemId: 'utterance-1',
-            text: 'Ship the onboarding fix.',
+            text: `Ship the onboarding fix. ${SPOKEN}`,
             startMs: 0,
             endMs: 2000,
           },
@@ -622,6 +639,7 @@ describe('finalizeCloudMeeting', () => {
       },
       2,
     );
+    await summarySettled();
 
     expect(notesRepository.replaceSegments).toHaveBeenCalledWith(
       7,
@@ -816,6 +834,51 @@ describe('meeting post-pass', () => {
     expect(mockCloudTranscribe).not.toHaveBeenCalled();
     expect(notesRepository.replaceSegments).toHaveBeenCalledTimes(1);
     expect(status).toBe('done');
+  });
+
+  it('recovers a short unsent replay tail after going offline without repeating the live prefix', async () => {
+    const tail = { startMs: 1000, endMs: 2000, replayTail: true } as const;
+    mockNetworkState.mockResolvedValue({ isConnected: false });
+    await finalize({ utterances: [utterance('First part.', 25, 900)], droppedWindows: [tail] }, 2);
+    expect(sidecarWindows()).toEqual([tail]);
+    expect(filesOnDisk.has(RECORDING)).toBe(true);
+
+    mockNetworkState.mockResolvedValue({ isConnected: true });
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([
+      { ...segment('First part.'), startMs: 25, endMs: 900 },
+    ]);
+    mockCloudTranscribe.mockResolvedValue({ text: 'Last part.', provider: 'cloud' });
+    await useNotesStore.getState().resumeMeetingBackfill(7);
+    expect(mockExtractWavRange).toHaveBeenCalledWith(RECORDING, 1000, 2000);
+    expect(savedTexts(1)).toEqual(['First part.', 'Last part.']);
+    expect(filesOnDisk.has(RECORDING)).toBe(false);
+    expect(sidecarWindows()).toBeNull();
+  });
+
+  it('recovers both short gaps around a live word without transcribing it twice', async () => {
+    mockCloudTranscribe
+      .mockResolvedValueOnce({ text: 'Missing phrase.', provider: 'cloud' })
+      .mockResolvedValueOnce({ text: 'Final phrase.', provider: 'cloud' });
+    const result = await finalize(
+      {
+        utterances: [utterance('Intro.', 0, 1000), utterance('Middle.', 2000, 2500)],
+        droppedWindows: [
+          { startMs: 1000, endMs: 2000, replayTail: true },
+          { startMs: 2500, endMs: 3500, replayTail: true },
+        ],
+      },
+      3.5,
+    );
+
+    expect(mockExtractWavRange.mock.calls).toEqual([
+      [RECORDING, 1000, 2000],
+      [RECORDING, 2500, 3500],
+    ]);
+    expect(savedTexts(1)).toEqual(['Intro.', 'Missing phrase.', 'Middle.', 'Final phrase.']);
+    expect(result.owedMs).toBe(0);
+    expect(status).toBe('done');
+    expect(filesOnDisk.has(RECORDING)).toBe(false);
+    expect(sidecarWindows()).toBeNull();
   });
 
   it('keeps the live transcript when the backfill throws', async () => {
@@ -1391,6 +1454,88 @@ describe('meeting post-pass', () => {
       ]);
     });
 
+    describe('a turn two speakers share', () => {
+      const SHARED = 'Alpha one two. Bravo one two. Delta one two. Gamma one two.';
+      const twoVoices = {
+        speakerCount: 2,
+        segments: [
+          { start: 0, end: 14, speakerId: 0 },
+          { start: 14, end: 24, speakerId: 1 },
+        ],
+        embeddings: { 0: [1, 0], 1: [0, 1] },
+      };
+      const rows = (): [string, number, number, string | null][] =>
+        saved.map((row) => [row.text, row.startMs, row.endMs, row.speakerLabel]);
+
+      beforeEach(() => {
+        diarize.mockResolvedValue(twoVoices);
+      });
+
+      it("splits a live turn timed by the provider's own speech start and end, once", async () => {
+        await finalize({ utterances: [utterance(SHARED, 4000, 24_000)] });
+
+        const split = rows();
+        expect(split.map(([text, , , label]) => [text, label])).toEqual([
+          ['Alpha one two. Bravo one two.', 'speaker_0'],
+          ['Delta one two. Gamma one two.', 'speaker_1'],
+        ]);
+        expect([split[0][1], split[1][2]]).toEqual([4000, 24_000]);
+
+        // A later pass (launch recovery, a resumed backfill) adds no rows, whatever it hears.
+        filesOnDisk.add(RECORDING);
+        note = { ...note, sourceFile: RECORDING };
+        diarize.mockResolvedValue({
+          speakerCount: 3,
+          segments: [
+            { start: 4, end: 9, speakerId: 2 },
+            { start: 9, end: 14, speakerId: 0 },
+            { start: 14, end: 19, speakerId: 1 },
+            { start: 19, end: 24, speakerId: 2 },
+          ],
+          embeddings: { 0: [1, 0], 1: [0, 1], 2: [1, 1] },
+        });
+        await expect(
+          useNotesStore.getState().labelMeetingSpeakers(7, { utteranceTimed: true }),
+        ).resolves.toBe(true);
+
+        expect(diarize).toHaveBeenCalledTimes(2);
+        expect(rows().map(([text, startMs, endMs]) => [text, startMs, endMs])).toEqual(
+          split.map(([text, startMs, endMs]) => [text, startMs, endMs]),
+        );
+      });
+
+      it('keeps a turn whole when its times are an estimate', async () => {
+        await finalize({
+          utterances: [{ ...utterance(SHARED, 4000, 24_000), timingEstimated: true }],
+        });
+
+        expect(rows().map(([text, startMs, endMs]) => [text, startMs, endMs])).toEqual([
+          [SHARED, 4000, 24_000],
+        ]);
+      });
+
+      it('keeps a backfilled piece whole, and a merge after the speaker pass adds no copy', async () => {
+        mockCloudTranscribe.mockResolvedValue({ text: SHARED, duration: 20, provider: 'cloud' });
+
+        await finalize({
+          utterances: [utterance('Live.', 0, 2000)],
+          droppedWindows: [{ startMs: 4000, endMs: 24_000 }],
+        });
+
+        expect(rows().map(([text, startMs, endMs]) => [text, startMs, endMs])).toEqual([
+          ['Live.', 0, 2000],
+          [SHARED, 4000, 24_000],
+        ]);
+        expect(
+          meetingPostPass
+            .mergeTranscript(saved, [
+              { text: SHARED, startMs: 4000, endMs: 24_000, speakerLabel: null },
+            ])
+            .map((row) => row.text),
+        ).toEqual(['Live.', SHARED]);
+      });
+    });
+
     it('leaves the transcript alone when the model is missing', async () => {
       modelDownloaded = false;
 
@@ -1656,8 +1801,38 @@ describe('meeting post-pass', () => {
         ],
       });
 
-      expect(diarize).toHaveBeenCalledWith(RECORDING, 0);
+      expect(diarize).toHaveBeenCalledWith(RECORDING, 8);
       expect(lastLabels()).toEqual(['speaker_0', 'speaker_0', 'speaker_1', 'speaker_1', null]);
+    });
+
+    it('saves an utterance two speakers share as a row for each, numbered in order', async () => {
+      diarize.mockResolvedValue({
+        speakerCount: 2,
+        segments: [
+          { start: 0, end: 12, speakerId: 0 },
+          { start: 12, end: 22, speakerId: 1 },
+        ],
+        embeddings: { 0: [1, 0], 1: [0, 1] },
+      });
+
+      await finalize({
+        utterances: [
+          utterance('Hello there.', 0, 1500),
+          utterance('Alpha one two. Bravo one two. Delta one two. Gamma one two.', 2000, 22_000),
+        ],
+      });
+
+      const calls = (notesRepository.replaceSegments as jest.Mock).mock.calls;
+      const rows = calls[calls.length - 1][1] as {
+        text: string;
+        speakerLabel: string | null;
+        sortOrder: number;
+      }[];
+      expect(rows.map((row) => [row.sortOrder, row.speakerLabel, row.text])).toEqual([
+        [0, 'speaker_0', 'Hello there.'],
+        [1, 'speaker_0', 'Alpha one two. Bravo one two.'],
+        [2, 'speaker_1', 'Delta one two. Gamma one two.'],
+      ]);
     });
 
     it('still resolves false when the database read in its failure path throws', async () => {
@@ -1680,11 +1855,92 @@ describe('meeting post-pass', () => {
       expect(reads).toBe(3);
     });
 
-    it('does not label a whole-file transcription', async () => {
+    it('does not label a whole-file transcription sent whole with no timing', async () => {
       await finalize({ utterances: [] });
 
       expect(diarize).not.toHaveBeenCalled();
       expect(status).toBe('done');
+    });
+
+    it('does not label a whole-file transcription timed only by its chunks', async () => {
+      mockCloudTranscribe.mockResolvedValue({
+        text: 'First two minutes. Next two minutes.',
+        duration: 0,
+        segments: [
+          { text: 'First two minutes.', t0: 0, t1: 11_500 },
+          { text: 'Next two minutes.', t0: 11_500, t1: 23_000 },
+        ],
+      });
+
+      await finalize({ utterances: [] });
+
+      expect(diarize).not.toHaveBeenCalled();
+      expect(lastLabels()).toEqual([null, null]);
+      expect(status).toBe('done');
+    });
+
+    describe('a whole-file transcription the server timed by phrase', () => {
+      beforeEach(() => {
+        mockCloudTranscribe.mockResolvedValue({
+          text: 'Shall we start? Yes, go ahead.',
+          duration: 0,
+          segmentGranularity: 'utterance',
+          segments: [
+            { text: 'Shall we start?', t0: 100, t1: 300 },
+            { text: 'Yes, go ahead.', t0: 400, t1: 600 },
+          ],
+        });
+        diarize.mockResolvedValue({
+          speakerCount: 2,
+          segments: [
+            { start: 0, end: 3.5, speakerId: 0 },
+            { start: 3.5, end: 7, speakerId: 1 },
+          ],
+          embeddings: { 0: [1, 0], 1: [0, 1] },
+        });
+      });
+
+      it('labels its speakers while the recording is still on disk', async () => {
+        let recordingAtSpeakerPass = false;
+        diarize.mockImplementationOnce(async () => {
+          recordingAtSpeakerPass = filesOnDisk.has(RECORDING);
+          return {
+            speakerCount: 2,
+            segments: [
+              { start: 0, end: 3.5, speakerId: 0 },
+              { start: 3.5, end: 7, speakerId: 1 },
+            ],
+            embeddings: { 0: [1, 0], 1: [0, 1] },
+          };
+        });
+
+        await finalize({ utterances: [] });
+
+        expect(recordingAtSpeakerPass).toBe(true);
+        expect(saved.map((row) => row.text)).toEqual(['Shall we start?', 'Yes, go ahead.']);
+        expect(lastLabels()).toEqual(['speaker_0', 'speaker_1']);
+        expect(statuses).toEqual(['transcribing', 'diarizing', 'done']);
+        expect(filesOnDisk.has(RECORDING)).toBe(false);
+      });
+
+      it('is saved unlabelled when the speaker model is not installed', async () => {
+        modelDownloaded = false;
+
+        await finalize({ utterances: [] });
+
+        expect(diarize).not.toHaveBeenCalled();
+        expect(lastLabels()).toEqual([null, null]);
+        expect(status).toBe('done');
+      });
+
+      it('is saved unlabelled, and done, when the speaker pass fails', async () => {
+        diarize.mockRejectedValue(new Error('diarizer crashed'));
+
+        await finalize({ utterances: [] });
+
+        expect(lastLabels()).toEqual([null, null]);
+        expect(status).toBe('done');
+      });
     });
   });
 
@@ -1956,6 +2212,8 @@ describe('meeting post-pass', () => {
 
       it('brings a placeholder title and a missing summary up to date once the audio is in', async () => {
         // Stopped offline: both failed then, so the note kept the default title and no summary.
+        // The user's own notes make even two lines of transcript worth summarizing.
+        note = { ...note, content: 'Renewal is due in March.' };
         await useNotesStore.getState().resumeMeetingBackfill(7);
 
         expect(mockGenerateNoteTitle).toHaveBeenCalledWith('Before. After.', {
@@ -2076,12 +2334,18 @@ describe('meeting post-pass', () => {
         expect(mockGenerateNoteTitle).toHaveBeenCalledTimes(1);
 
         mockCloudTranscribe.mockResolvedValue({ text: 'Second.', duration: 0 });
-        await useNotesStore.getState().resumeMeetingBackfill(7);
+        // The second run uploads at once; only its wait for the note's one summary pass is held.
+        const second = useNotesStore.getState().resumeMeetingBackfill(7);
+        for (let i = 0; i < 50 && filesOnDisk.has(RECORDING); i += 1) {
+          await flush();
+        }
 
         expect(mockExtractWavRange).toHaveBeenLastCalledWith(RECORDING, 150_000, 160_000);
         expect(filesOnDisk.has(RECORDING)).toBe(false);
+        expect(mockGenerateNoteTitle).toHaveBeenCalledTimes(1);
         releaseTitle('Late title');
         await first;
+        await second;
       });
     });
 
@@ -2567,6 +2831,7 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Transcript')]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(mockLogTranscriptionCompleted).toHaveBeenCalledWith({
       source: 'meeting',
@@ -2603,13 +2868,24 @@ describe('runMeetingPipeline', () => {
     ]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(7, {
       sourceFile: 'file://meeting.wav',
     });
     expect(mockProcessMeeting).toHaveBeenCalledWith(
-      { noteId: 7, wavUri: 'file://meeting.wav', expectedSpeakerCount: 2, language: undefined },
-      expect.objectContaining({ repo: notesRepository }),
+      {
+        noteId: 7,
+        wavUri: 'file://meeting.wav',
+        expectedSpeakerCount: 2,
+        language: undefined,
+        languages: [],
+      },
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(notesRepository.updateSpeaker).toHaveBeenCalledWith(
       10,
@@ -2622,10 +2898,100 @@ describe('runMeetingPipeline', () => {
     expect(useNotesStore.getState().transcriptRevision).toBe(1);
   });
 
+  it("gives on-device transcription the user's dictionary as its prompt", async () => {
+    (buildDictationHintTiers as jest.Mock).mockReturnValueOnce([['Piha'], ['Gizmo'], []]);
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    const [, deps] = mockProcessMeeting.mock.calls[0] as [
+      unknown,
+      { transcribe: (uri: string, opts: { wordTimestamps: boolean }) => unknown },
+    ];
+    deps.transcribe('file://meeting.wav', { wordTimestamps: true });
+    expect(mockLocalTranscribe).toHaveBeenCalledWith('file://meeting.wav', {
+      language: undefined,
+      wordTimestamps: true,
+      prompt: 'Gizmo, Piha',
+    });
+  });
+
+  it('sends on-device transcription no prompt when the dictionary is empty', async () => {
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    const [, deps] = mockProcessMeeting.mock.calls[0] as [
+      unknown,
+      { transcribe: (uri: string, opts: { wordTimestamps: boolean }) => unknown },
+    ];
+    deps.transcribe('file://meeting.wav', { wordTimestamps: true });
+    expect(mockLocalTranscribe).toHaveBeenCalledWith('file://meeting.wav', {
+      language: undefined,
+      wordTimestamps: true,
+    });
+  });
+
   it('does not increment transcriptRevision when identification applies no writes', async () => {
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(useNotesStore.getState().transcriptRevision).toBe(0);
+  });
+
+  it('releases local ASR models before running speaker diarization', async () => {
+    const callOrder: string[] = [];
+    mockLocalCleanup.mockImplementationOnce(async () => {
+      callOrder.push('asr-cleanup');
+    });
+    const mockDiarize = jest.fn(async () => {
+      callOrder.push('diarize');
+      return { segments: [], embeddings: {} };
+    });
+    mockGetDiarizer.mockReturnValue({
+      isAvailable: () => true,
+      diarize: mockDiarize,
+      isModelDownloaded: jest.fn(async () => true),
+      downloadModel: jest.fn(async () => undefined),
+      deleteModel: jest.fn(async () => undefined),
+    });
+    mockProcessMeeting.mockImplementationOnce(async (_input, deps) => {
+      await deps.diarizer.diarize('file://meeting.wav', 2);
+      return { speakerEmbeddingsByLabel: {} };
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(callOrder).toEqual(['asr-cleanup', 'diarize']);
+  });
+
+  it('still runs speaker diarization when local ASR cleanup rejects', async () => {
+    mockLocalCleanup.mockRejectedValueOnce(new Error('cleanup failed'));
+    const mockDiarize = jest.fn(async () => ({ segments: [], embeddings: {} }));
+    mockGetDiarizer.mockReturnValue({
+      isAvailable: () => true,
+      diarize: mockDiarize,
+      isModelDownloaded: jest.fn(async () => true),
+      downloadModel: jest.fn(async () => undefined),
+      deleteModel: jest.fn(async () => undefined),
+    });
+    mockProcessMeeting.mockImplementationOnce(async (_input, deps) => {
+      await deps.diarizer.diarize('file://meeting.wav', 2);
+      return { speakerEmbeddingsByLabel: {} };
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(mockDiarize).toHaveBeenCalledWith('file://meeting.wav', 2);
+  });
+
+  it('releases local ASR models after processMeeting when skipDiarization is true', async () => {
+    await useNotesStore
+      .getState()
+      .runMeetingPipeline(7, 'file://meeting.wav', 2, { skipDiarization: true });
+
+    expect(mockLocalCleanup).toHaveBeenCalledTimes(1);
   });
 
   it('retries a failed meeting from its retained source file', async () => {
@@ -2651,8 +3017,14 @@ describe('runMeetingPipeline', () => {
         wavUri: 'file:///app/documents/meeting-7.wav',
         expectedSpeakerCount: 3,
         language: undefined,
+        languages: [],
+        shouldAbort: expect.any(Function),
       },
-      expect.objectContaining({ repo: notesRepository }),
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(mockLogTranscriptionCompleted).toHaveBeenCalledWith({
       source: 'meeting',
@@ -2680,6 +3052,7 @@ describe('runMeetingPipeline', () => {
       (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Transcript')]);
 
       await useNotesStore.getState().runMeetingPipeline(7, recordingUri, 2);
+      await summarySettled();
 
       expect(mockDeleteAsync.mock.calls.filter(([uri]) => uri === recordingUri)).toHaveLength(1);
       expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(7, { sourceFile: null });
@@ -2722,6 +3095,7 @@ describe('runMeetingPipeline', () => {
       ]);
 
       await useNotesStore.getState().runMeetingPipeline(7, recordingUri, 2);
+      await summarySettled();
 
       expect(notesRepository.updateSpeaker).toHaveBeenCalledWith(
         10,
@@ -2753,6 +3127,7 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Discuss launch risks.')]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
     expect(mockDeriveLocalTitle).not.toHaveBeenCalled();
@@ -2775,6 +3150,7 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Discuss launch risks.')]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(mockGenerateNoteTitle).toHaveBeenCalledWith('Discuss launch risks.', {
       allowCloudFallback: true,
@@ -2801,6 +3177,7 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Discuss launch risks.')]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(mockGenerateNoteTitle).toHaveBeenCalled();
     expect(mockDeriveLocalTitle).not.toHaveBeenCalled();
@@ -2819,6 +3196,7 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Discuss launch risks.')]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
     expect(ReasoningService.processText).not.toHaveBeenCalled();
@@ -2840,6 +3218,7 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Discuss launch risks.')]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
     expect(mockDeriveLocalTitle).toHaveBeenCalledWith('Discuss launch risks.');
@@ -2897,6 +3276,7 @@ describe('runMeetingPipeline', () => {
     });
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(ReasoningService.processText).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2920,6 +3300,121 @@ describe('runMeetingPipeline', () => {
     );
   });
 
+  describe('with nothing to summarize', () => {
+    const emptyMeeting = (content = '') => ({
+      id: 7,
+      title: 'Planning Sync',
+      content,
+      noteType: 'meeting',
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedContent: null,
+      enhancedAtContentHash: null,
+    });
+    const notesRequests = (): unknown[] =>
+      (ReasoningService.processText as jest.Mock).mock.calls.filter(
+        ([request]) => request.temperature === 0.3,
+      );
+    const savedNothingToSummarize = (): void => {
+      // Not the plain input hash, which a note whose notes were emptied keeps.
+      expect(notesRepository.updateNote).toHaveBeenCalledWith(7, {
+        enhancedAtContentHash: expect.stringMatching(/^nothing-to-summarize:.+/),
+      });
+      expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ enhancedContent: expect.anything() }),
+      );
+    };
+
+    beforeEach(() => {
+      mockAuthState.user = signedInUser;
+      (notesRepository.getActions as jest.Mock).mockReturnValue([
+        { id: 1, name: 'Generate Notes', prompt: 'Transform this meeting.', isDefault: 1 },
+      ]);
+      (notesRepository.getNoteById as jest.Mock).mockReturnValue(emptyMeeting());
+    });
+
+    it.each([
+      [
+        'a 15-word memo',
+        'Remind me to call the dentist on Friday and move the car before street cleaning.',
+      ],
+      ['a short Thai meeting', 'เราตกลงเลื่อนการเปิดตัวไปวันศุกร์ และสมชายจะส่งงบประมาณพรุ่งนี้'],
+      ['a greeting', 'Hello? Can you hear me? Testing.'],
+    ])('sends %s to the model, which decides', async (_, text) => {
+      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(text)]);
+      (ReasoningService.processText as jest.Mock).mockResolvedValue({
+        text: 'Short notes.',
+        model: 'test',
+      });
+
+      await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+      await summarySettled();
+
+      const requests = notesRequests() as [{ text: string }][];
+      expect(requests).toHaveLength(1);
+      expect(requests[0][0].text).toContain(text);
+      expect(notesRepository.updateNote).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ enhancedContent: 'Short notes.' }),
+      );
+    });
+
+    it('saves no notes when the model answers that there is nothing to summarize', async () => {
+      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
+      (ReasoningService.processText as jest.Mock).mockResolvedValue({
+        text: '**NOTHING_TO_SUMMARIZE**',
+        model: 'test',
+      });
+
+      await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+      await summarySettled();
+
+      expect(notesRequests()).toHaveLength(1);
+      savedNothingToSummarize();
+    });
+
+    it('does not ask again about material already found empty', async () => {
+      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
+      (ReasoningService.processText as jest.Mock).mockResolvedValue({
+        text: 'NOTHING_TO_SUMMARIZE',
+        model: 'test',
+      });
+      await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+      await summarySettled();
+      const [, { enhancedAtContentHash }] = (
+        notesRepository.updateNote as jest.Mock
+      ).mock.calls.find(([, updates]) => updates.enhancedAtContentHash !== undefined);
+      (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+        ...emptyMeeting(),
+        enhancedAtContentHash,
+      });
+      (ReasoningService.processText as jest.Mock).mockClear();
+
+      await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+      await summarySettled();
+
+      expect(notesRequests()).toHaveLength(0);
+    });
+
+    it("gives the notes request the user's dictionary", async () => {
+      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
+      // Read once for the transcription prompt and once for the notes request.
+      (buildDictationHintTiers as jest.Mock)
+        .mockReturnValueOnce([['Piha'], ['Gizmo'], []])
+        .mockReturnValueOnce([['Piha'], ['Gizmo'], []]);
+
+      await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+      await summarySettled();
+
+      const [request] = notesRequests()[0] as [{ systemPrompt: string }];
+      expect(request.systemPrompt).toContain(
+        'Custom Dictionary (use these exact spellings when they appear in the text): Piha',
+      );
+      expect(request.systemPrompt).toContain('"Gizmo"');
+    });
+  });
+
   describe('with generated notes already on the note', () => {
     const meetingNote = (enhancedContent: string | null) => ({
       id: 7,
@@ -2937,7 +3432,7 @@ describe('runMeetingPipeline', () => {
       (notesRepository.getActions as jest.Mock).mockReturnValue([
         { id: 1, name: 'Generate Notes', prompt: 'Transform this meeting.', isDefault: 1 },
       ]);
-      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Ship the fix.')]);
+      (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
       (ReasoningService.processText as jest.Mock).mockResolvedValue({
         text: 'Fresh notes',
         model: 'test',
@@ -2953,6 +3448,7 @@ describe('runMeetingPipeline', () => {
       (notesRepository.getNoteById as jest.Mock).mockReturnValue(meetingNote('## My edited notes'));
 
       await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+      await summarySettled();
 
       expect(ReasoningService.processText).not.toHaveBeenCalledWith(
         expect.objectContaining({ temperature: 0.3 }),
@@ -2969,6 +3465,7 @@ describe('runMeetingPipeline', () => {
       });
 
       await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+      await summarySettled();
 
       expect(ReasoningService.processText).toHaveBeenCalled();
       expect(wroteGeneratedNotes()).toBe(false);
@@ -2990,21 +3487,65 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getActions as jest.Mock).mockReturnValue([
       { id: 1, name: 'Generate Notes', prompt: 'Transform this meeting.', isDefault: 1 },
     ]);
-    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Ship the fix.')]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
     (generateLocalMeetingNotes as jest.Mock).mockResolvedValue('Local notes');
     jest
       .spyOn(localReasoning, 'getLocalReasoningReadiness')
       .mockResolvedValueOnce({ status: 'ready', tokenCounting: false });
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(generateLocalMeetingNotes).toHaveBeenCalledWith(7, {
       actionPrompt: 'Transform this meeting.',
+      dictionaryTiers: [[], [], []],
     });
     expect(ReasoningService.processText).not.toHaveBeenCalled();
     expect(notesRepository.updateNote).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ enhancedContent: 'Local notes' }),
+    );
+  });
+
+  it.each([
+    ['records nothing for a run that wrote no text, so the next run tries again', '', false],
+    ['records nothing to summarize for the marker', 'NOTHING_TO_SUMMARIZE', true],
+  ])('on this iPhone, %s', async (_, reply, recorded) => {
+    mockAuthState.user = signedInUser;
+    mockConfigState.config.inference = { notes: { mode: 'local' } };
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Planning Sync',
+      content: '',
+      noteType: 'meeting',
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+    });
+    (notesRepository.getActions as jest.Mock).mockReturnValue([
+      { id: 1, name: 'Generate Notes', prompt: 'Transform this meeting.', isDefault: 1 },
+    ]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
+    (generateLocalMeetingNotes as jest.Mock).mockResolvedValue(reply);
+    jest
+      .spyOn(localReasoning, 'getLocalReasoningReadiness')
+      .mockResolvedValueOnce({ status: 'ready', tokenCounting: false });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(generateLocalMeetingNotes).toHaveBeenCalledTimes(1);
+    const hashWrites = (notesRepository.updateNote as jest.Mock).mock.calls.filter(
+      ([, updates]) => updates.enhancedAtContentHash !== undefined,
+    );
+    expect(hashWrites.map(([, updates]) => updates)).toEqual(
+      recorded
+        ? [{ enhancedAtContentHash: expect.stringMatching(/^nothing-to-summarize:.+/) }]
+        : [],
+    );
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: expect.anything() }),
     );
   });
 
@@ -3024,9 +3565,10 @@ describe('runMeetingPipeline', () => {
     (notesRepository.getActions as jest.Mock).mockReturnValue([
       { id: 1, name: 'Generate Notes', prompt: 'Transform this meeting.', isDefault: 1 },
     ]);
-    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Ship the fix.')]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(generateLocalMeetingNotes).not.toHaveBeenCalled();
     expect(mockPromptLocalReasoningFallback).toHaveBeenCalled();
@@ -3057,14 +3599,13 @@ describe('runMeetingPipeline', () => {
         updatedAt: null,
       },
     ]);
-    (notesRepository.getSegments as jest.Mock).mockReturnValue([
-      segment('We need to ship the onboarding fix.'),
-    ]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
     (notesRepository.getSpeakers as jest.Mock).mockReturnValue([
       speaker({ id: 10, speakerLabel: 'speaker_0' }),
     ]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     expect(ReasoningService.processText).not.toHaveBeenCalled();
     expect(mockPromptLocalReasoningFallback).toHaveBeenCalledWith(
@@ -3148,7 +3689,7 @@ describe('runMeetingPipeline', () => {
         noteId: 7,
         startMs: 0,
         endMs: 2000,
-        text: 'Alice can take the first pass.',
+        text: `Alice can take the first pass. ${SPOKEN}`,
         speakerLabel: 'speaker_0',
         sortOrder: 0,
         clientId: null,
@@ -3164,6 +3705,7 @@ describe('runMeetingPipeline', () => {
     ]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     const request = (ReasoningService.processText as jest.Mock).mock.calls[0][0];
     expect(request.text).toContain(
@@ -3215,11 +3757,12 @@ describe('runMeetingPipeline', () => {
       },
     ]);
     (notesRepository.getSegments as jest.Mock).mockReturnValue([
-      { ...segment('We should ship the onboarding fix.'), speakerLabel: null },
+      { ...segment(`We should ship the onboarding fix. ${SPOKEN}`), speakerLabel: null },
     ]);
     (notesRepository.getSpeakers as jest.Mock).mockReturnValue([]);
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
 
     const request = (ReasoningService.processText as jest.Mock).mock.calls[0][0];
     expect(request.text).toContain('Event title: Customer Planning');
@@ -3733,7 +4276,7 @@ describe('meeting account fence', () => {
   beforeEach(() => {
     mockConfigState.config.autoGenerateNoteTitle = true;
     (notesRepository.getNoteById as jest.Mock).mockReturnValue(meetingNote);
-    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment('Ship the fix.')]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([segment(SPOKEN)]);
     (notesRepository.getActions as jest.Mock).mockReturnValue([
       {
         id: 1,
@@ -3781,6 +4324,7 @@ describe('meeting account fence', () => {
     mockAuthState.user = { ...signedInUser, id: 'user-2' };
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2, { fence });
+    await summarySettled();
 
     expect(mockProcessMeeting).toHaveBeenCalledTimes(1);
     expectNoAccountUse();
@@ -3792,8 +4336,9 @@ describe('meeting account fence', () => {
     const fence = captureMeetingAccount();
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2, { fence });
+    await summarySettled();
 
-    expect(mockGenerateNoteTitle).toHaveBeenCalledWith('Ship the fix.', {
+    expect(mockGenerateNoteTitle).toHaveBeenCalledWith(SPOKEN, {
       allowCloudFallback: true,
       isPrivateNote: false,
     });
@@ -3810,6 +4355,7 @@ describe('meeting account fence', () => {
     mockAuthState.user = signedInUser;
 
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2, { fence });
+    await summarySettled();
 
     expectNoAccountUse();
   });
@@ -3832,7 +4378,419 @@ describe('meeting account fence', () => {
       2,
       { fence },
     );
+    await summarySettled();
 
     expectNoAccountUse();
+  });
+});
+
+describe('summary status', () => {
+  const generateNotesAction = {
+    id: 1,
+    name: 'Generate Notes',
+    description: 'Turn rough dictation into clean, structured notes',
+    prompt: 'Transform this meeting into notes.',
+    isDefault: 1,
+    sortOrder: 0,
+    createdAt: null,
+    updatedAt: null,
+  };
+  const statuses = (): unknown[] =>
+    (notesRepository.setSummaryStatus as jest.Mock).mock.calls.map(([, status]) => status);
+  const holdSummary = (): {
+    release: (text: string) => void;
+    fail: (error: Error) => void;
+  } => {
+    let release: (text: string) => void = () => undefined;
+    let fail: (error: Error) => void = () => undefined;
+    (ReasoningService.processText as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          release = (text) => resolve({ text, model: 'test' });
+          fail = reject;
+        }),
+    );
+    return { release: (text) => release(text), fail: (error) => fail(error) };
+  };
+
+  beforeEach(() => {
+    mockAuthState.user = signedInUser;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Planning Sync',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    });
+    (notesRepository.getActions as jest.Mock).mockReturnValue([generateNotesAction]);
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([
+      segment(`Ship the onboarding fix. ${SPOKEN}`),
+    ]);
+  });
+
+  it('keeps a title the user typed while the title was being generated', async () => {
+    mockConfigState.config.autoGenerateNoteTitle = true;
+    const meeting = {
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    };
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue(meeting);
+    mockGenerateNoteTitle.mockImplementationOnce(async () => {
+      (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+        ...meeting,
+        title: 'Weekly sync with Dana',
+      });
+      return 'Generated meeting title';
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(mockGenerateNoteTitle).toHaveBeenCalledTimes(1);
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ title: expect.anything() }),
+    );
+  });
+
+  it('shows a generated title as soon as it is written', async () => {
+    mockConfigState.config.autoGenerateNoteTitle = true;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    });
+    const summary = holdSummary();
+    const loadNotes = jest.fn();
+    useNotesStore.setState({ loadNotes });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    const update = notesRepository.updateNote as jest.Mock;
+    const titleWrite = update.mock.calls.findIndex(
+      ([, patch]) => patch.title === 'Generated meeting title',
+    );
+    const reloads = [...loadNotes.mock.invocationCallOrder];
+    summary.release('Notes.');
+    await summarySettled();
+
+    expect(titleWrite).toBeGreaterThanOrEqual(0);
+    expect(reloads.some((order) => order > update.mock.invocationCallOrder[titleWrite])).toBe(true);
+  });
+
+  it('the on-device pipeline returns with the transcript while the summary is still being written', async () => {
+    const summary = holdSummary();
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(ReasoningService.processText).toHaveBeenCalledTimes(1);
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: expect.anything() }),
+    );
+    expect(statuses()).toEqual(['pending', 'running']);
+
+    summary.release('Generated meeting notes');
+    await summarySettled();
+
+    expect(notesRepository.updateNote).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: 'Generated meeting notes' }),
+    );
+    expect(statuses()).toEqual(['pending', 'running', null]);
+  });
+
+  it('marks the note pending before the pipeline returns', async () => {
+    const summary = holdSummary();
+    let markedAtDone: unknown[] = [];
+    (notesRepository.updateNoteMeta as jest.Mock).mockImplementation((_id, updates) => {
+      // The recording is unlinked as the last step before the pipeline lets go of the note.
+      if (updates.sourceFile === null) markedAtDone = statuses();
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(markedAtDone).toEqual([]);
+    expect(statuses()[0]).toBe('pending');
+    await summarySettled();
+    summary.release('Generated meeting notes');
+    await summarySettled();
+    (notesRepository.updateNoteMeta as jest.Mock).mockReset();
+  });
+
+  it('a cloud Stop returns with the transcript done while the summary is still being written', async () => {
+    (notesRepository.getTranscriptionStatus as jest.Mock)
+      .mockReturnValueOnce('recording')
+      .mockReturnValueOnce('transcribing');
+    const summary = holdSummary();
+
+    const result = await useNotesStore.getState().finalizeCloudMeeting(
+      7,
+      {
+        utterances: [{ itemId: 'u', text: 'Ship the fix.', startMs: 0, endMs: 2000 }],
+        droppedWindows: [],
+        recordingUri: null,
+      },
+      2,
+    );
+
+    expect(result).toEqual({ owedMs: 0 });
+    expect(notesRepository.setTranscriptionStatus).toHaveBeenLastCalledWith(7, 'done');
+    expect(statuses()[0]).toBe('pending');
+    await summarySettled();
+    expect(statuses()).toEqual(['pending', 'running']);
+
+    summary.release('Generated meeting notes');
+    await summarySettled();
+    expect(statuses()).toEqual(['pending', 'running', null]);
+  });
+
+  it('records a summary that failed, and Retry runs it again', async () => {
+    const summary = holdSummary();
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    summary.fail(new Error('Network request failed'));
+    await summarySettled();
+
+    expect(statuses()).toEqual(['pending', 'running', 'failed']);
+    expect(notesRepository.setTranscriptionStatus).not.toHaveBeenCalledWith(7, 'failed');
+
+    await useNotesStore.getState().retryMeetingSummary(7);
+
+    expect(ReasoningService.processText).toHaveBeenCalledTimes(2);
+    expect(statuses()).toEqual(['pending', 'running', 'failed', 'pending', 'running', null]);
+    expect(notesRepository.updateNote).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: 'Generated meeting notes' }),
+    );
+  });
+
+  it('runs one summary pass for a note at a time', async () => {
+    const summary = holdSummary();
+    const first = useNotesStore.getState().retryMeetingSummary(7);
+    const second = useNotesStore.getState().finishRecoveredMeetingNotes(7);
+    await summarySettled();
+
+    expect(ReasoningService.processText).toHaveBeenCalledTimes(1);
+    summary.release('Generated meeting notes');
+    await Promise.all([first, second]);
+
+    expect(ReasoningService.processText).toHaveBeenCalledTimes(1);
+    expect(statuses()).toEqual(['pending', 'running', null]);
+  });
+
+  it('a recovered meeting has its summary run again and its mark cleared', async () => {
+    await useNotesStore.getState().finishRecoveredMeetingNotes(7);
+
+    expect(ReasoningService.processText).toHaveBeenCalledTimes(1);
+    expect(statuses()).toEqual(['pending', 'running', null]);
+  });
+
+  it('clears the mark when there is nothing for a summary to do', async () => {
+    (notesRepository.getSegments as jest.Mock).mockReturnValue([]);
+
+    await useNotesStore.getState().retryMeetingSummary(7);
+
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+    expect(statuses()).toEqual(['pending', 'running', null]);
+  });
+
+  it.each([
+    ['deleted', { deletedAt: '2026-01-01 00:00:00' }],
+    ['not a meeting', { noteType: 'personal' }],
+  ])('leaves a note that is %s unmarked', async (_label, changes) => {
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Planning Sync',
+      content: '',
+      noteType: 'meeting',
+      isPrivate: 0,
+      deletedAt: null,
+      ...changes,
+    });
+
+    await useNotesStore.getState().retryMeetingSummary(7);
+
+    expect(notesRepository.setSummaryStatus).not.toHaveBeenCalled();
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+  });
+
+  it('a pipeline that fails starts no summary', async () => {
+    mockProcessMeeting.mockRejectedValueOnce(new Error('transcription failed'));
+
+    await expect(
+      useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2),
+    ).rejects.toThrow('transcription failed');
+    await summarySettled();
+
+    expect(notesRepository.setSummaryStatus).not.toHaveBeenCalled();
+  });
+
+  it('marks summary failed when the model returns empty text instead of clearing status', async () => {
+    const summary = holdSummary();
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    summary.release('   ');
+    await summarySettled();
+
+    expect(statuses()).toEqual(['pending', 'running', 'failed']);
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: expect.anything() }),
+    );
+  });
+
+  it('keeps a user-typed title saved before auto-titling begins', async () => {
+    mockConfigState.config.autoGenerateNoteTitle = true;
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Weekly sync with Dana',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 0,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    expect(mockGenerateNoteTitle).not.toHaveBeenCalled();
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ title: expect.anything() }),
+    );
+  });
+
+  it('does not write generated notes onto a note deleted while the summary ran', async () => {
+    const summary = holdSummary();
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      deletedAt: '2026-12-23T10:00:00.000Z',
+    });
+    summary.release('Late summary');
+    await summarySettled();
+
+    expect(notesRepository.updateNote).not.toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ enhancedContent: 'Late summary' }),
+    );
+  });
+
+  it('reloads folders when resolving a conflict with Keep both or Use server copy', () => {
+    const loadNotes = jest.fn();
+    const loadFolders = jest.fn();
+    useNotesStore.setState({ loadNotes, loadFolders });
+    (notesRepository.resolveConflictKeepBoth as jest.Mock).mockReturnValue(99);
+
+    expect(useNotesStore.getState().resolveConflictKeepBoth(7)).toBe(99);
+    expect(loadNotes).toHaveBeenCalledTimes(1);
+    expect(loadFolders).toHaveBeenCalledTimes(1);
+
+    useNotesStore.getState().resolveConflictUseServer(7);
+    expect(loadNotes).toHaveBeenCalledTimes(2);
+    expect(loadFolders).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not stamp failed over a note settled while a background summary was running', async () => {
+    const summary = holdSummary();
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+    await summarySettled();
+
+    // A manual action or sync pull settled the note and cleared summaryStatus to null.
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      deletedAt: null,
+      enhancedContent: null,
+      summaryStatus: null,
+    });
+    summary.fail(new Error('Network request failed'));
+    await summarySettled();
+
+    expect(statuses()).toEqual(['pending', 'running']);
+  });
+
+  it('routes Use Cloud Once fallback through startMeetingSummary so failures mark summaryStatus failed', async () => {
+    mockAuthState.user = signedInUser;
+    mockConfigState.config.inference = undefined;
+    mockConfigState.config.appleLocalIntelligenceEnabled = false;
+    mockProcessingModeState.activeMode = 'private';
+    (notesRepository.getNoteById as jest.Mock).mockReturnValue({
+      id: 7,
+      title: 'Untitled meeting',
+      content: '',
+      noteType: 'meeting',
+      diarizationEnabled: 0,
+      isPrivate: 1,
+      deletedAt: null,
+      enhancedAtContentHash: null,
+      calendarEventId: null,
+      participants: null,
+    });
+
+    await useNotesStore.getState().retryMeetingSummary(7);
+    expect(mockPromptLocalReasoningFallback).toHaveBeenCalledTimes(1);
+    const options = mockPromptLocalReasoningFallback.mock.calls[0][0] as {
+      onUseCloudOnce?: () => Promise<void>;
+    };
+    expect(typeof options.onUseCloudOnce).toBe('function');
+
+    (notesRepository.setSummaryStatus as jest.Mock).mockClear();
+    (ReasoningService.processText as jest.Mock).mockRejectedValueOnce(new Error('cloud down'));
+    await options.onUseCloudOnce?.();
+
+    expect(statuses()).toEqual(['pending', 'running', 'failed']);
+  });
+
+  it('keeps On-Device mode localOnly and never offers cloud when Apple FM is unavailable', async () => {
+    mockAuthState.user = signedInUser;
+    mockConfigState.config.inference = { notes: { mode: 'local' } };
+    mockConfigState.config.appleLocalIntelligenceEnabled = false;
+
+    await useNotesStore.getState().retryMeetingSummary(7);
+
+    expect(ReasoningService.processText).not.toHaveBeenCalled();
+    expect(mockPromptLocalReasoningFallback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        localOnly: true,
+        onUseCloudOnce: undefined,
+      }),
+    );
   });
 });

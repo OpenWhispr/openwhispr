@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { cn } from "../lib/utils";
+import GuidedTapBeacon from "../finishSetup/GuidedTapBeacon";
 import type { ShareTarget } from "../../services/sharedDictionaryActions";
 import { isTermLikeSharedWord } from "../../utils/sharedDictionaryHints";
 
@@ -38,11 +39,15 @@ interface DictionaryAddFieldProps {
   isInTarget: (word: string) => boolean;
   // Whether that copy is one the member hid, so the list doesn't show it.
   isHiddenInTarget: (word: string) => boolean;
+  // Whether that word matches the hidden Voice Assistant wake-word name.
+  isAgentName?: (word: string) => boolean;
   // Resolves true once the hidden copy is back, which clears the field.
   onUnhide: (word: string) => Promise<boolean>;
   onImport: () => void;
   importMenu?: ReactNode;
   inputRef?: Ref<HTMLInputElement>;
+  // Highlights the field / Add button when the user arrived from Explore OpenWhispr.
+  guided?: boolean;
   // A list that takes no new words (paused) keeps the field, dimmed and inert.
   disabled?: boolean;
 }
@@ -54,10 +59,12 @@ export function DictionaryAddField({
   onAdd,
   isInTarget,
   isHiddenInTarget,
+  isAgentName,
   onUnhide,
   onImport,
   importMenu,
   inputRef,
+  guided = false,
   disabled = false,
 }: DictionaryAddFieldProps): ReactElement {
   const { t } = useTranslation();
@@ -79,6 +86,8 @@ export function DictionaryAddField({
   // "Already in" would point at a word the list doesn't show, so a hidden copy
   // says so and offers to bring it back instead.
   const hiddenForYou = alreadyAdded && isHiddenInTarget(trimmed);
+  const alreadyAgentName =
+    target === "personal" && alreadyAdded && !hiddenForYou && Boolean(isAgentName?.(trimmed));
   // A teammate's dictation leaves these out, so a shared list doesn't take them.
   // A comma list goes through and reports the words it left out.
   const notTermLike =
@@ -88,11 +97,13 @@ export function DictionaryAddField({
     !isTermLikeSharedWord(trimmed);
   const notice = hiddenForYou
     ? t("dictionary.shared.add.hiddenForYou", { list: targetLabel })
-    : alreadyAdded
-      ? t("dictionary.shared.alreadyIn", { list: targetLabel })
-      : notTermLike
-        ? t("dictionary.shared.notTermLike")
-        : null;
+    : alreadyAgentName
+      ? t("dictionary.shared.alreadyIncludedAgent")
+      : alreadyAdded
+        ? t("dictionary.shared.alreadyIn", { list: targetLabel })
+        : notTermLike
+          ? t("dictionary.shared.notTermLike")
+          : null;
   const canAdd = trimmed !== "" && notice === null && !busy && !disabled;
 
   const runBusy = async (action: () => Promise<boolean>): Promise<void> => {
@@ -131,10 +142,11 @@ export function DictionaryAddField({
   return (
     <div
       className={cn(
-        "flex h-9 items-center gap-2 rounded-lg border border-default/70 bg-surface-primary ps-3 pe-1.5 transition-colors focus-within:border-brand-solid focus-within:ring-2 focus-within:ring-brand-solid/10 dark:bg-surface-secondary",
+        "relative flex h-9 items-center gap-2 rounded-lg border border-default/70 bg-surface-primary ps-3 pe-1.5 transition-colors focus-within:border-brand-solid focus-within:ring-2 focus-within:ring-brand-solid/10 dark:bg-surface-secondary",
         disabled && "opacity-60"
       )}
     >
+      {guided && trimmed === "" && !disabled && <GuidedTapBeacon />}
       <Input
         dir="auto"
         ref={inputRef}
@@ -175,18 +187,22 @@ export function DictionaryAddField({
           )}
         </>
       ) : (
-        trimmed !== "" && (
-          <button
-            type="button"
-            onClick={() => void submit()}
-            disabled={!canAdd}
-            aria-label={t("dictionary.addWord")}
-            className="flex shrink-0 items-center gap-1 text-[11px] text-primary/45 transition-colors enabled:hover:text-brand-solid"
-          >
-            {t("dictionary.add")}
-            <CornerDownLeft size={11} />
-          </button>
-        )
+        <button
+          type="button"
+          onClick={() => void submit()}
+          disabled={!canAdd}
+          aria-label={t("dictionary.addWord")}
+          className={cn(
+            "relative flex h-6 shrink-0 items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/40",
+            canAdd
+              ? "bg-brand-solid text-on-solid shadow-xs hover:bg-brand-solid/90 active:scale-[0.98]"
+              : "bg-text-primary/4 text-primary/35"
+          )}
+        >
+          {t("dictionary.add")}
+          <CornerDownLeft size={11} />
+          {guided && canAdd && <GuidedTapBeacon />}
+        </button>
       )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild disabled={disabled}>

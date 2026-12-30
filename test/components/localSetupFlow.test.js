@@ -14,7 +14,7 @@ const mac = (o) => ({
   appleChip: { generation: 5, tier: "Pro" },
   memoryGb: 48,
   graphicsName: null,
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,

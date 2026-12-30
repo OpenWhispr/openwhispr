@@ -674,7 +674,20 @@ test("the shared dictionary never reports chooseWorkspace", () => {
       );
     }
   }
-  for (const locale of ["ar", "de", "en", "es", "fr", "it", "ja", "pt", "ru", "zh-CN", "zh-TW"]) {
+  for (const locale of [
+    "ar",
+    "de",
+    "en",
+    "es",
+    "fr",
+    "it",
+    "ja",
+    "pt",
+    "ru",
+    "uk",
+    "zh-CN",
+    "zh-TW",
+  ]) {
     const { dictionary } = require(`../../src/locales/${locale}/translation.json`);
     assert.equal(dictionary.shared.locked.chooseWorkspace, undefined, locale);
   }

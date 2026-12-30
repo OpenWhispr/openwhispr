@@ -34,7 +34,9 @@ const NONE_OWNER_MAX_RETRIES = 2;
 const NONE_OWNER_RETRY_INTERVAL_MS = 50;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
+const WARMUP_TIMEOUT_MS = 5000;
 const FLOAT32_BYTES_PER_SECOND = 16000 * 4;
+const PCM16_BYTES_PER_SECOND = 16000 * 2;
 const MAX_STDERR_BUFFER_CHARS = 8192;
 
 function waitOrAbort(ms, signal) {
@@ -67,8 +69,29 @@ class ParakeetCoreMlServer {
     this.activeTranscriptions = new Set();
     this.healthCheckInterval = null;
     this.cachedBinaryPath = null;
+    this.httpAgent = null;
+    this._warmingUp = false;
     // ANE actor inside parakeet-coreml serializes inference cleanly.
     this.maxConcurrentDecodes = 1;
+  }
+
+  _getHttpAgent() {
+    if (!this.httpAgent) {
+      this.httpAgent = new http.Agent({
+        keepAlive: true,
+        maxSockets: 2,
+        keepAliveMsecs: 1000,
+        timeout: 30000,
+      });
+    }
+    return this.httpAgent;
+  }
+
+  _destroyHttpAgent() {
+    if (this.httpAgent) {
+      this.httpAgent.destroy();
+      this.httpAgent = null;
+    }
   }
 
   getBinaryPath() {
@@ -108,9 +131,26 @@ class ParakeetCoreMlServer {
   }
 
   async _policyAllowedStart(modelName, coreMlDir, stopSignal) {
-    if (this.stoppingPromise) {
-      await this.stoppingPromise;
+    while (this.startupPromise || this.stoppingPromise) {
+      if (this.stoppingPromise) {
+        await this.stoppingPromise;
+      }
+      if (stopSignal.aborted) {
+        throw createAbortError("Parakeet CoreML server stopped");
+      }
+      if (
+        this.startupPromise &&
+        this.starting?.modelName === modelName &&
+        this.starting?.modelDir === coreMlDir &&
+        !this.starting?.stopSignal?.aborted
+      ) {
+        return this.startupPromise;
+      }
+      if (this.startupPromise) {
+        await this.startupPromise.catch(() => {});
+      }
     }
+
     if (stopSignal.aborted) {
       throw createAbortError("Parakeet CoreML server stopped");
     }
@@ -119,20 +159,13 @@ class ParakeetCoreMlServer {
       return true;
     }
 
-    if (this.startupPromise) {
-      if (this.starting?.modelName === modelName && this.starting?.modelDir === coreMlDir) {
-        return this.startupPromise;
-      }
-      await this.startupPromise.catch(() => {});
-    }
-
-    if (this.process) {
-      await this.stop();
-    }
-
-    this.starting = { modelName, modelDir: coreMlDir };
+    this.starting = { modelName, modelDir: coreMlDir, stopSignal };
     this.startupPromise = (async () => {
       try {
+        if (this.process) {
+          await this._stopProcess();
+          stopSignal.throwIfAborted();
+        }
         await this._doStart(modelName, coreMlDir, stopSignal);
         return true;
       } finally {
@@ -209,6 +242,7 @@ class ParakeetCoreMlServer {
         this.ready = false;
         this.process = null;
         this._clearHealthCheck();
+        this._destroyHttpAgent();
         sidecarPidFile.clear("parakeet-coreml");
       }
       readyResolve(false);
@@ -307,11 +341,14 @@ class ParakeetCoreMlServer {
         version: spec.version,
       });
     } catch (error) {
-      await this._killProcess(child);
       if (this.process === child) {
         this.process = null;
         this.ready = false;
         this.port = null;
+        this._destroyHttpAgent();
+        await this._killProcess(child);
+      } else if (exitCode === null && !stopSignal.aborted) {
+        await this._killProcess(child);
       }
       if (!isLocalModelPolicyRefusal(error)) {
         debugLogger.warn("parakeet CoreML server failed to start", {
@@ -375,26 +412,29 @@ class ParakeetCoreMlServer {
     }
   }
 
-  async transcribe(float32Samples, _sampleRate = 16000, { signal, language } = {}) {
-    if (!this.ready || !this.port) {
-      throw new Error("parakeet CoreML server is not ready");
-    }
-    if (signal?.aborted) {
-      throw createAbortError("Parakeet CoreML transcription cancelled");
-    }
+  _buildTranscribePath({
+    language,
+    includeTimings = true,
+    session,
+    closeSession = false,
+    cacheOnly = false,
+  } = {}) {
+    const params = new URLSearchParams();
+    if (language) params.set("language", language);
+    if (includeTimings === false) params.set("timings", "0");
+    if (session) params.set("session", session);
+    if (closeSession) params.set("closeSession", "1");
+    if (cacheOnly) params.set("cacheOnly", "1");
+    const qs = params.toString();
+    return qs ? `/transcribe?${qs}` : "/transcribe";
+  }
 
-    const pcmBuffer = Buffer.isBuffer(float32Samples)
-      ? float32Samples
-      : Buffer.from(float32Samples.buffer, float32Samples.byteOffset, float32Samples.byteLength);
-
-    const audioSeconds = pcmBuffer.length / FLOAT32_BYTES_PER_SECOND;
-    const timeoutMs = computeTranscriptionTimeoutMs(audioSeconds);
-
-    const query = language ? `?language=${encodeURIComponent(language)}` : "";
+  _postTranscribe(requestPath, payloadBuffer, contentType, timeoutMs, signal, allowRetry = true) {
     const startedAt = Date.now();
-
     return new Promise((resolve, reject) => {
       let settled = false;
+      let responseStarted = false;
+      let onAbort;
       const finish = (err, value) => {
         if (settled) return;
         settled = true;
@@ -407,19 +447,21 @@ class ParakeetCoreMlServer {
         {
           host: "127.0.0.1",
           port: this.port,
-          path: `/transcribe${query}`,
+          path: requestPath,
           method: "POST",
           timeout: timeoutMs,
-          agent: false,
+          agent: this._getHttpAgent(),
           headers: {
-            "Content-Type": "application/octet-stream",
-            "Content-Length": pcmBuffer.length,
+            "Content-Type": contentType,
+            "Content-Length": payloadBuffer.length,
           },
         },
         (res) => {
+          responseStarted = true;
           const chunks = [];
           res.on("data", (chunk) => chunks.push(chunk));
           res.on("end", () => {
+            if (settled) return;
             const raw = Buffer.concat(chunks).toString("utf8");
             if (res.statusCode !== 200) {
               finish(new Error(`parakeet-coreml returned HTTP ${res.statusCode}: ${raw}`));
@@ -427,30 +469,141 @@ class ParakeetCoreMlServer {
             }
             try {
               const parsed = JSON.parse(raw);
+              const tokenTimings =
+                Array.isArray(parsed.tokenTimings) && parsed.tokenTimings.length > 0
+                  ? parsed.tokenTimings
+                  : undefined;
               finish(null, {
                 text: typeof parsed.text === "string" ? parsed.text : "",
                 elapsed: parsed.processingMs ?? Date.now() - startedAt,
+                ...(tokenTimings ? { tokenTimings } : {}),
               });
             } catch (parseErr) {
               finish(new Error(`Invalid JSON from parakeet-coreml: ${parseErr.message}`));
             }
           });
+          res.on("error", (err) => finish(err));
+          res.on("close", () => {
+            if (!res.complete) {
+              finish(new Error("parakeet-coreml response closed prematurely"));
+            }
+          });
         }
       );
 
-      const onAbort = () => {
-        req.destroy();
+      onAbort = () => {
         finish(createAbortError("Parakeet CoreML transcription cancelled"));
+        req.destroy();
       };
       signal?.addEventListener("abort", onAbort, { once: true });
 
-      req.on("error", (err) => finish(err));
+      req.on("error", (err) => {
+        if (settled) return;
+        if (
+          allowRetry &&
+          !responseStarted &&
+          req.reusedSocket &&
+          !signal?.aborted &&
+          this.ready &&
+          this.port &&
+          (err?.code === "ECONNRESET" || err?.code === "EPIPE")
+        ) {
+          settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          this._postTranscribe(requestPath, payloadBuffer, contentType, timeoutMs, signal, false)
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+        finish(err);
+      });
       req.on("timeout", () => {
-        req.destroy();
         finish(new Error(`parakeet-coreml transcription timed out after ${timeoutMs}ms`));
+        req.destroy();
       });
 
-      req.end(pcmBuffer);
+      req.end(payloadBuffer);
+    });
+  }
+
+  _preparePayload(input, signal) {
+    if (!this.ready || !this.port) {
+      throw new Error("parakeet CoreML server is not ready");
+    }
+    if (signal?.aborted) {
+      throw createAbortError("Parakeet CoreML transcription cancelled");
+    }
+    return Buffer.isBuffer(input)
+      ? input
+      : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+  }
+
+  async transcribe(float32Samples, _sampleRate = 16000, options = {}) {
+    const pcmBuffer = this._preparePayload(float32Samples, options.signal);
+    const timeoutMs = computeTranscriptionTimeoutMs(pcmBuffer.length / FLOAT32_BYTES_PER_SECOND);
+    return this._postTranscribe(
+      this._buildTranscribePath(options),
+      pcmBuffer,
+      "application/octet-stream",
+      timeoutMs,
+      options.signal
+    );
+  }
+
+  async transcribeWav(wavBuffer, options = {}) {
+    const body = this._preparePayload(wavBuffer, options.signal);
+    const timeoutMs = computeTranscriptionTimeoutMs(
+      Math.max(0, body.length - 44) / PCM16_BYTES_PER_SECOND
+    );
+    return this._postTranscribe(
+      this._buildTranscribePath(options),
+      body,
+      "audio/wav",
+      timeoutMs,
+      options.signal
+    );
+  }
+
+  warmUp() {
+    if (!this.ready || !this.port || this.activeTranscriptions.size > 0 || this._warmingUp) {
+      return Promise.resolve(false);
+    }
+    this._warmingUp = true;
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        this._warmingUp = false;
+        resolve(ok);
+      };
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: this.port,
+          path: "/warmup",
+          method: "POST",
+          timeout: WARMUP_TIMEOUT_MS,
+          agent: this._getHttpAgent(),
+          headers: {
+            "Content-Length": 0,
+          },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => done(res.statusCode === 200));
+          res.on("error", () => done(false));
+          res.on("close", () => {
+            if (!res.complete) done(false);
+          });
+        }
+      );
+      req.on("error", () => done(false));
+      req.on("timeout", () => {
+        done(false);
+        req.destroy();
+      });
+      req.end();
     });
   }
 
@@ -508,6 +661,7 @@ class ParakeetCoreMlServer {
 
   async _stopProcess() {
     this._clearHealthCheck();
+    this._destroyHttpAgent();
     const proc = this.process;
     this.process = null;
     this.ready = false;

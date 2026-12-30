@@ -2,6 +2,7 @@
 // macOS and Windows; on Linux it does nothing, so an XDG autostart entry stands in
 // (linuxAutostart.js). Decisions live in autoStartPolicy.js.
 
+const path = require("path");
 const { app } = require("electron");
 const linuxAutostart = require("./linuxAutostart");
 const {
@@ -9,8 +10,12 @@ const {
   resolveAutoStartState,
   needsHiddenFlagMigration,
   getUserLaunchItemNames,
+  getNonCanonicalUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
+  wasSecondInstanceHidden,
+  getRelaunchOptions,
+  getRelaunchWaiter,
 } = require("./autoStartPolicy");
 
 const isLinux = () => process.platform === "linux";
@@ -43,10 +48,17 @@ function setAutoStartEnabled(enabled) {
     linuxAutostart.setAutostartEnabled(enabled);
     return;
   }
-  if (!enabled && process.platform === "win32") {
-    const existing = readLoginItemSettings();
-    writeLoginItem(false);
-    for (const name of getUserLaunchItemNames(existing)) {
+  if (process.platform === "win32") {
+    if (!enabled) {
+      const existing = readLoginItemSettings();
+      writeLoginItem(false);
+      for (const name of getUserLaunchItemNames(existing)) {
+        writeLoginItem(false, name);
+      }
+      return;
+    }
+    writeLoginItem(true);
+    for (const name of getNonCanonicalUserLaunchItemNames(readLoginItemSettings())) {
       writeLoginItem(false, name);
     }
     return;
@@ -59,6 +71,13 @@ function wasLaunchedAtLoginHidden() {
     platform: process.platform,
     argv: process.argv,
     loginItemSettings: process.platform === "darwin" ? app.getLoginItemSettings() : null,
+  });
+}
+
+function wasSecondInstanceLaunchedHidden(commandLine) {
+  return wasSecondInstanceHidden({
+    platform: process.platform,
+    argv: commandLine,
   });
 }
 
@@ -84,9 +103,31 @@ function syncAutoStartEntry() {
   return true;
 }
 
+function scheduleRelaunch(protocol) {
+  const { launcherPath, args } = getRelaunchOptions({
+    argv: process.argv,
+    protocol,
+    appImagePath: process.env.APPIMAGE,
+  });
+  if (launcherPath) {
+    const waiter = getRelaunchWaiter({ launcherPath, args, pid: process.pid });
+    require("child_process")
+      .spawn(waiter.file, waiter.args, {
+        detached: true,
+        stdio: "ignore",
+        cwd: path.dirname(launcherPath), // never inside the directory being removed
+      })
+      .unref();
+  } else {
+    app.relaunch({ args });
+  }
+}
+
 module.exports = {
   getAutoStartState,
   setAutoStartEnabled,
+  scheduleRelaunch,
   wasLaunchedAtLoginHidden,
+  wasSecondInstanceLaunchedHidden,
   syncAutoStartEntry,
 };

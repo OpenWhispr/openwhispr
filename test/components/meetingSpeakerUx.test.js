@@ -730,3 +730,102 @@ test("R3-L10: splitOpen and contactOpen reset when canSplit or canAddContact fli
     "contactOpen was reset so row stays unpinned when canAddContact returns to true"
   );
 });
+
+test("live recording enables turn-scope control and defaults scope to This turn on confirmed user-named clusters while keeping All turns on unnamed clusters", async (t) => {
+  const mapCalls = [];
+  const singleAssignCalls = [];
+
+  // 1) Unnamed cluster during live recording: scopeControl is active and defaults to "all".
+  const { act, host, rerender } = await mountChat(t, {
+    isRecording: true,
+    segments: [
+      {
+        id: "t1",
+        text: "Hey Chad, ready?",
+        source: "system",
+        timestamp: 1000,
+        speaker: "speaker_0",
+      },
+      { id: "t2", text: "Yeah, ship it.", source: "system", timestamp: 2500, speaker: "speaker_0" },
+    ],
+    speakerMappings: {},
+    speakerProfiles: [
+      { id: 1, display_name: "Josh", email: "josh@acme.com" },
+      { id: 2, display_name: "Chad", email: "chad@acme.com" },
+    ],
+    onMapSpeaker: (...args) => mapCalls.push(args),
+    onAssignSegment: (...args) => singleAssignCalls.push(args),
+  });
+
+  const unnamedChips = [...host.querySelectorAll("button")].filter(
+    (b) => b.textContent.trim() === "notes.speaker.label"
+  );
+  await act(() => unnamedChips[0].click());
+
+  let radios = [...happyWindow.document.querySelectorAll('[role="radio"]')];
+  assert.equal(radios.length, 2, "scope toggle is available even while isRecording is true");
+  assert.equal(
+    radios[0].getAttribute("aria-checked"),
+    "true",
+    "unnamed cluster defaults to All turns"
+  );
+
+  const joshOption = buttons().find((b) => b.textContent.includes("Josh"));
+  await act(() => joshOption.click());
+  assert.equal(mapCalls.length, 1);
+  assert.equal(mapCalls[0][0], "speaker_0");
+  assert.equal(mapCalls[0][1], "Josh");
+
+  // 2) Once the cluster is user-named "Josh", clicking turn 2 defaults scope to "single" ("This turn")
+  // so rapid back-to-back handoff to "Chad" never overwrites Josh's cluster!
+  await rerender({
+    isRecording: true,
+    segments: [
+      {
+        id: "t1",
+        text: "Hey Chad, ready?",
+        source: "system",
+        timestamp: 1000,
+        speaker: "speaker_0",
+        speakerName: "Josh",
+        speakerNameFromUser: true,
+      },
+      {
+        id: "t2",
+        text: "Yeah, ship it.",
+        source: "system",
+        timestamp: 2500,
+        speaker: "speaker_0",
+        speakerName: "Josh",
+        speakerNameFromUser: true,
+      },
+    ],
+    speakerMappings: { speaker_0: "Josh" },
+    speakerProfiles: [
+      { id: 1, display_name: "Josh", email: "josh@acme.com" },
+      { id: 2, display_name: "Chad", email: "chad@acme.com" },
+    ],
+    onMapSpeaker: (...args) => mapCalls.push(args),
+    onAssignSegment: (...args) => singleAssignCalls.push(args),
+  });
+
+  const joshChips = [...host.querySelectorAll("button")].filter(
+    (b) => b.textContent.trim() === "Josh"
+  );
+  await act(() => joshChips[1].click());
+
+  radios = [...happyWindow.document.querySelectorAll('[role="radio"]')];
+  assert.equal(radios.length, 2);
+  assert.equal(radios[0].getAttribute("aria-checked"), "false");
+  assert.equal(
+    radios[1].getAttribute("aria-checked"),
+    "true",
+    "confirmed user-named cluster defaults to This turn"
+  );
+
+  const chadOption = buttons().find((b) => b.textContent.includes("Chad"));
+  await act(() => chadOption.click());
+  assert.equal(mapCalls.length, 1, "All turns onMapSpeaker was NOT called");
+  assert.equal(singleAssignCalls.length, 1, "This turn routed to onAssignSegment");
+  assert.deepEqual(singleAssignCalls[0], ["t2", "Chad", "chad@acme.com", 2]);
+});

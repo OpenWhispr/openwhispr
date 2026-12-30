@@ -554,3 +554,34 @@ test("each answer for a validated session refreshes the saved profile", async (t
   await answerSession(auth, 17, user);
   assert.equal(JSON.parse(values.get("openwhispr:accountProfile")).id, "user-a");
 });
+
+test("rejected get-session triggers a policy refresh once per generation", async (t) => {
+  const auth = await import("../../src/lib/authRequestContext.ts");
+  auth.resetAuthRequestContextForTests();
+  const state = { current: { token: "token-a", generation: 20 } };
+  t.after(installWindow(state));
+  const refreshes = [];
+  global.window.electronAPI.getEffectivePolicy = async (options) => {
+    refreshes.push(options);
+    return {};
+  };
+
+  await auth.handleAuthRequestError({
+    request: sessionRequest(20, "token-a"),
+    response: new Response("", { status: 401 }),
+  });
+  await auth.handleAuthRequestError({
+    request: sessionRequest(20, "token-a"),
+    response: new Response("", { status: 401 }),
+  });
+  assert.deepEqual(refreshes, [{ refresh: true }]);
+
+  // 200 with no user while a token is present also checks policy on a new generation.
+  state.current = { token: "token-b", generation: 21 };
+  await auth.handleAuthRequestSuccess({
+    request: sessionRequest(21, "token-b"),
+    response: new Response(JSON.stringify({ user: null, session: null }), { status: 200 }),
+    data: { user: null, session: null },
+  });
+  assert.deepEqual(refreshes, [{ refresh: true }, { refresh: true }]);
+});

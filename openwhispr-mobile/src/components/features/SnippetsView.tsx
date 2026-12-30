@@ -8,7 +8,8 @@ import { AddSnippetSheet } from '@/components/features/AddSnippetSheet';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 import type { Snippet } from '@/lib/snippets';
 import { safeHaptics } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { readableColumn } from '@/components/ui/readableColumn';
 
 function SnippetRow({
@@ -47,7 +48,7 @@ function SnippetRow({
 }
 
 function RowDivider() {
-  return <View style={styles.divider} />;
+  return <View style={styles.divider} className="bg-border-default" />;
 }
 
 function EmptyState({ onAdd }: { onAdd: () => void }) {
@@ -67,7 +68,7 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
       <Pressable
         onPress={onAdd}
         style={({ pressed }) => ({ borderCurve: 'continuous', opacity: pressed ? 0.85 : 1 })}
-        className="flex-row items-center gap-2 rounded-xl bg-link px-4 py-2.5"
+        className="flex-row items-center gap-2 rounded-xl bg-brand px-4 py-2.5"
       >
         <SystemIcon name="plus" mdName="Plus" size={15} color="#fff" />
         <Text className="text-[15px] font-semibold text-white">Add your first snippet</Text>
@@ -77,6 +78,7 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
 }
 
 export function SnippetsView({ query = '' }: { query?: string }) {
+  const { isDark } = useThemePalette();
   const entries = useSnippetsStore((s) => s.entries);
   const addSnippet = useSnippetsStore((s) => s.addSnippet);
   const updateSnippet = useSnippetsStore((s) => s.updateSnippet);
@@ -149,11 +151,11 @@ export function SnippetsView({ query = '' }: { query?: string }) {
             </View>
           ) : (
             <View
-              className="mx-4 mb-2 bg-secondarySystemGroupedBackground"
-              style={styles.cardShadow}
+              className="mx-4 mb-2 bg-surface-primary"
+              style={[styles.cardRadius, !isDark && CARD_SHADOW]}
             >
               <View
-                className="overflow-hidden rounded-[14px] border border-separator"
+                className="overflow-hidden rounded-[16px] border border-border-default"
                 style={styles.cardInner}
               >
                 {filtered.map((snippet, i) => (
@@ -190,12 +192,10 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     marginLeft: 16,
-    backgroundColor: iosColor('separator'),
   },
-  cardShadow: {
-    borderRadius: 14,
+  cardRadius: {
+    borderRadius: CARD_RADIUS,
     borderCurve: 'continuous',
-    boxShadow: '0px 2px 8px rgba(0, 0, 0, 0.10)',
   },
   cardInner: {
     borderCurve: 'continuous',

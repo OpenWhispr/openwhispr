@@ -62,6 +62,111 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
   assert.equal(starts.length, 2);
 });
 
+// The holds a server has at the moment, as whisperServer.js tracks them
+function trackHolds() {
+  const active = new Set();
+  const setIdleHold = (key, isActive) => {
+    if (isActive) active.add(key);
+    else active.delete(key);
+  };
+  return { setIdleHold, holds: () => [...active].sort() };
+}
+
+test("localSpeechPrewarm holds whisper idle-unload across recording and processing until idle", () => {
+  const { setIdleHold, holds } = trackHolds();
+  const starts = [];
+  let whisperStatus = { running: false };
+
+  const prewarm = createLocalSpeechPrewarm({
+    parakeetManager: {},
+    whisperManager: {
+      isModelDownloaded: () => true,
+      isRewarmingAfterWake: () => false,
+      getServerStatus: () => whisperStatus,
+      serverManager: { setIdleHold },
+    },
+    startWhisper: async (model) => {
+      starts.push(model);
+      whisperStatus = { running: true };
+    },
+  });
+
+  prewarm.setRoute({ engine: "whisper", model: "turbo" });
+  prewarm.setLifecycleState("recording");
+  assert.deepEqual(holds(), ["dictation"]);
+  assert.deepEqual(starts, ["turbo"]);
+
+  // Processing keeps the hold active without releasing or restarting.
+  prewarm.setLifecycleState("processing");
+  assert.deepEqual(holds(), ["dictation"]);
+  assert.deepEqual(starts, ["turbo"]);
+
+  // Returning to idle releases the hold so the 15-minute timer can arm again.
+  prewarm.setLifecycleState("idle");
+  assert.deepEqual(holds(), []);
+});
+
+test("localSpeechPrewarm warms cold whisper with noteRecording VAD and holds idle-unload for voice assistant", () => {
+  const { setIdleHold, holds } = trackHolds();
+  const starts = [];
+  let whisperStatus = { running: false };
+
+  const prewarm = createLocalSpeechPrewarm({
+    parakeetManager: {},
+    whisperManager: {
+      isModelDownloaded: () => true,
+      isRewarmingAfterWake: () => false,
+      getServerStatus: () => whisperStatus,
+      serverManager: { setIdleHold },
+    },
+    startWhisper: async (model, vadContext) => {
+      starts.push({ model, vadContext });
+      whisperStatus = { running: true };
+    },
+  });
+
+  prewarm.setRoute({ engine: "whisper", model: "turbo" });
+  prewarm.setAgentVoiceState("recording");
+  assert.deepEqual(holds(), ["agent-voice"]);
+  assert.deepEqual(starts, [{ model: "turbo", vadContext: "noteRecording" }]);
+
+  // Transcribing keeps the hold active without re-warming.
+  prewarm.setAgentVoiceState("transcribing");
+  assert.deepEqual(holds(), ["agent-voice"]);
+  assert.equal(starts.length, 1);
+
+  // Returning to idle releases the hold.
+  prewarm.setAgentVoiceState("idle");
+  assert.deepEqual(holds(), []);
+});
+
+test("localSpeechPrewarm keeps Whisper loaded only while the speech uses Whisper", () => {
+  const { setIdleHold, holds } = trackHolds();
+  const prewarm = createLocalSpeechPrewarm({
+    parakeetManager: { serverManager: { isModelDownloaded: () => false } },
+    whisperManager: {
+      isModelDownloaded: () => true,
+      isRewarmingAfterWake: () => false,
+      getServerStatus: () => ({ running: true }),
+      serverManager: { setIdleHold },
+    },
+    startWhisper: async () => {},
+  });
+
+  // No local route (cloud), then Parakeet
+  prewarm.setLifecycleState("recording");
+  prewarm.setAgentVoiceState("recording");
+  assert.deepEqual(holds(), []);
+  prewarm.setRoute({ engine: "parakeet", model: "parakeet-tdt-0.6b-v3" });
+  assert.deepEqual(holds(), []);
+
+  // A switch while recording takes effect at once
+  prewarm.setRoute({ engine: "whisper", model: "turbo" });
+  assert.deepEqual(holds(), ["agent-voice", "dictation"]);
+  prewarm.setRoute(null);
+  assert.deepEqual(holds(), []);
+});
+
 test("CohereOnnxServer.setKeepResident suppresses and restores the idle unload timer without resetting on no-ops", () => {
   const server = new CohereOnnxServer({ availabilityCheck: () => true });
   server.ready = true;
@@ -105,4 +210,32 @@ test("deleteParakeetModel stops a loaded Cohere ONNX server before unlinking wei
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("localSpeechPrewarm pulses ANE keep-warm while recording on CoreML and stops immediately on processing or idle", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const warmUps = [];
+  const prewarm = createLocalSpeechPrewarm({
+    parakeetManager: {
+      isModelDownloaded: () => true,
+      getServerStatus: () => ({ running: true, starting: false, backend: "coreml-ane" }),
+      warmUpForDictation: async (model) => warmUps.push(model),
+    },
+    whisperManager: {},
+  });
+
+  prewarm.setRoute({ engine: "parakeet", model: "openwhispr-ribbon-1" });
+  prewarm.setLifecycleState("recording");
+  assert.deepEqual(warmUps, ["openwhispr-ribbon-1"]);
+
+  t.mock.timers.tick(2500);
+  assert.equal(warmUps.length, 3);
+
+  prewarm.setLifecycleState("processing");
+  t.mock.timers.tick(5000);
+  assert.equal(warmUps.length, 3, "keep-warm stops as soon as recording enters processing");
+
+  prewarm.setLifecycleState("idle");
+  t.mock.timers.tick(5000);
+  assert.equal(warmUps.length, 3);
 });

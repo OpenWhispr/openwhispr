@@ -176,9 +176,13 @@ export function resolveDictationRouteKind({
 // when it can; with nothing to run it, the provider's text still beats the raw
 // transcript. `providerLlmAllowed` is the org's verdict on a provider-run model:
 // a workspace that keeps AI processing on the device gets no cloud rewrite.
-export function providerCleanupStandsIn(settings, { cleanupReachable, providerLlmAllowed }) {
+export function providerCleanupStandsIn(
+  settings,
+  { cleanupReachable, providerLlmAllowed, hasAppRuleStyle = false }
+) {
   if (!settings.useCleanupModel || !providerLlmAllowed) return false;
-  const usesOwnCleanup = !!settings.customPrompts?.cleanup || !!settings.toneStyleEnabled;
+  const usesOwnCleanup =
+    !!settings.customPrompts?.cleanup || !!settings.toneStyleEnabled || !!hasAppRuleStyle;
   return !(cleanupReachable && usesOwnCleanup);
 }
 

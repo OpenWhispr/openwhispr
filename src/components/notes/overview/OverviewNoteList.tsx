@@ -38,7 +38,7 @@ export function OverviewNoteList({
 
   if (notes.length === 0) {
     return (
-      <div className="flex min-h-80 flex-col items-center justify-center px-4 py-8 text-center">
+      <div className="flex flex-col items-center justify-center px-4 py-6 text-center">
         <ThemedEmptyIllustration
           light={notesEmptyLight}
           dark={notesEmptyDark}

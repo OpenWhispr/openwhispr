@@ -106,9 +106,9 @@ test("Cohere survives a live catalog that does not list it and stays batch-only"
 
   assert.deepEqual(
     cohere(applied).models.map((model) => model.id),
-    ["transcribe-2.0", "transcribe-2.0-nano"]
+    ["cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"]
   );
-  assert.equal(cohere(applied).defaultModel, "transcribe-2.0");
+  assert.equal(cohere(applied).defaultModel, "cohere-transcribe-2.0");
   for (const model of cohere(applied).models) {
     assert.equal(model.streaming, undefined, `${model.id} must stay batch-only`);
   }

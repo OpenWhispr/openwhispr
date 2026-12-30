@@ -342,6 +342,7 @@ function phaseCount(project: Project, targetUuid: string, isa: string) {
 // Sorted, as phaseFiles returns them.
 const KEYBOARD_SOURCES = [
   'Autocorrector.swift',
+  'DirectAppleCleanup.swift',
   'DirectAssistant.swift',
   'DirectAudioEncoder.swift',
   'DirectAudioRoute.swift',
@@ -356,6 +357,7 @@ const KEYBOARD_SOURCES = [
   'EmojiPanelView.swift',
   'HitTargetModel.swift',
   'KeyGeometry.swift',
+  'KeyboardAppleCleanupRunner.swift',
   'KeyboardCapitalization.swift',
   'KeyboardCredentialStore.swift',
   'KeyboardInteractions.swift',
@@ -363,6 +365,9 @@ const KEYBOARD_SOURCES = [
   'KeyboardParakeetTranscriber.swift',
   'KeyboardViewController.swift',
   'MeetingCaptureLease.swift',
+  'PinyinCandidateBarView.swift',
+  'PinyinDecoder.swift',
+  'PinyinSession.swift',
   'SnippetExpander.swift',
   'SuggestionBarView.swift',
   'SwipeDecoder.swift',
@@ -379,6 +384,7 @@ const KEYBOARD_RESOURCES = [
   'lexicon-en.bin',
   'lexicon-es.bin',
   'lexicon-fr.bin',
+  'lexicon-zh.bin',
 ];
 
 function expectKeyboardWiring(project: Project, keyboardTarget = KEYBOARD_TARGET) {
@@ -689,6 +695,7 @@ describe('withKeyboardExtension mods', () => {
     for (const settings of buildSettingsOf(project, KEYBOARD_TARGET)) {
       expect(unquote(settings.IPHONEOS_DEPLOYMENT_TARGET)).toBe('17.0');
       expect(String(settings.OTHER_LDFLAGS)).toContain('-lc++');
+      expect(String(settings.OTHER_LDFLAGS)).toContain('-weak_framework FoundationModels');
       expect(unquote(settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS)).toBe(
         '$(inherited) OPENWHISPR_KEYBOARD_EXTENSION',
       );
@@ -820,5 +827,12 @@ describe('keyboard session credential', () => {
     expect(literal(app, 'keyboardSessionService')).toBe(literal(keyboard, 'service'));
     expect(literal(keyboard, 'account')).toBe('cookie');
     expect(literal(app, 'keyboardSessionAccount')).toBe(literal(keyboard, 'account'));
+
+    expect(literal(keyboard, 'openAIService')).toBe('com.openwhispr.keyboard-openai');
+    expect(literal(app, 'keyboardOpenAIService')).toBe(literal(keyboard, 'openAIService'));
+    expect(literal(keyboard, 'openAIAccount')).toBe('api-key');
+    expect(literal(app, 'keyboardOpenAIAccount')).toBe(literal(keyboard, 'openAIAccount'));
+    expect(literal(keyboard, 'openAIReadyKey')).toBe('keyboard_openai_credential_ready');
+    expect(literal(app, 'keyboardOpenAIReadyKey')).toBe(literal(keyboard, 'openAIReadyKey'));
   });
 });

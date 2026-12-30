@@ -26,6 +26,7 @@ export type {
   ChatCandidateNotes,
   ChatCandidateOptions,
   ChatNoteWindow,
+  NoteSearchResult,
 } from './types';
 export type {
   CalendarParticipant,

@@ -348,7 +348,7 @@ class MarkdownMirror {
       .filter((entry) => entry.ownerId === noteId && entry.kind === kind);
   }
 
-  _isPristine(entry) {
+  _isPristine(entry, { throwIfUnreadable = false } = {}) {
     try {
       const filePath = this._absolutePath(entry.relPath);
       this._assertWritableFilePath(filePath);
@@ -356,7 +356,10 @@ class MarkdownMirror {
       if (stats.isSymbolicLink() || !stats.isFile()) return false;
       const text = fs.readFileSync(filePath, "utf-8");
       return hashOf(text) === entry.hash || hashOf(normalizeLineEndings(text)) === entry.hash;
-    } catch {
+    } catch (error) {
+      if (throwIfUnreadable && error.code && !["ENOENT", "ENOTDIR"].includes(error.code)) {
+        throw error;
+      }
       return false;
     }
   }
@@ -857,7 +860,12 @@ class MarkdownMirror {
     );
     for (const dirPath of vacated) {
       let relPath = this._relPath(dirPath);
-      while (relPath && !relPath.startsWith("..") && !keepRelPaths.has(relPath)) {
+      while (
+        relPath &&
+        relPath !== ".." &&
+        !relPath.startsWith("../") &&
+        !keepRelPaths.has(relPath)
+      ) {
         try {
           const resolved = this._resolveExistingFolderPath(this._absolutePath(relPath));
           if (keepRelPaths.has(this._relPath(resolved)) || !this._removeDirIfEmpty(resolved)) break;
@@ -954,6 +962,30 @@ class MarkdownMirror {
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
+  }
+
+  // Removes only pristine mirrored files and vacated mirror directories inside
+  // a user-chosen folder, leaving user files, edited notes, and symlinks alone.
+  // Returns false, removing nothing, when a symlink now leads basePath elsewhere.
+  removeMirroredFiles(basePath, entries) {
+    if (fs.realpathSync(basePath) !== basePath) return false;
+    const mirror = new MarkdownMirror();
+    mirror._baseRealPath = fs.realpathSync.native(basePath);
+    let failure = null;
+    for (const entry of entries) {
+      try {
+        const filePath = mirror._absolutePath(entry.relPath);
+        if (entry.kind === "dir") mirror._vacatedDirs.add(filePath);
+        else if (mirror._isPristine(entry, { throwIfUnreadable: true })) {
+          mirror._removeFile(filePath);
+        }
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    mirror.removeVacatedDirs();
+    if (failure) throw failure;
+    return true;
   }
 
   // An id alone is common in a user's vault. Require the old mirror's metadata,

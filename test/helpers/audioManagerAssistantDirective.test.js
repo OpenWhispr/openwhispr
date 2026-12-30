@@ -344,7 +344,7 @@ test("a selection edit asks for the selection's app style only on a rewrite", as
   });
   const capture = { status: "selected", text: "the selected paragraph", sessionId: "s1" };
   const { manager, modelCalls } = managerWithCapture(createManager, capture);
-  manager.toneStylePromise = Promise.resolve("email");
+  manager.toneStylePromise = Promise.resolve({ appCategory: "email", matchedRuleId: null });
 
   try {
     await manager.processAgentCommand("rewrite this", "gpt", "Aria", {

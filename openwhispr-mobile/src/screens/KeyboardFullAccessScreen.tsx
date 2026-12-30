@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Linking, View, type AppStateStatus } from 'react-native';
+import { AppState, Linking, ScrollView, type AppStateStatus } from 'react-native';
 import { router } from 'expo-router';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
 import { FullAccessReasons } from '@/components/onboarding/FullAccessReasons';
@@ -35,6 +35,14 @@ export default function KeyboardFullAccessScreen() {
   const [settingsLaunchPending, setSettingsLaunchPending] = useState(false);
   const leftAppRef = useRef(false);
   const settingsLaunchInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const dismiss = useCallback(() => {
     stopKeyboardPipTutorial();
@@ -89,10 +97,11 @@ export default function KeyboardFullAccessScreen() {
     setSettingsLaunchPending(true);
 
     try {
-      await startKeyboardPipTutorial();
+      await startKeyboardPipTutorial('full-access');
+      if (!mountedRef.current) return;
       await Linking.openSettings();
     } finally {
-      setSettingsLaunchPending(false);
+      if (mountedRef.current) setSettingsLaunchPending(false);
       settingsLaunchInFlightRef.current = false;
     }
   }, []);
@@ -110,13 +119,16 @@ export default function KeyboardFullAccessScreen() {
         ctaLoading={settingsLaunchPending}
         onCta={openSettings}
       >
-        <View className="flex-1 justify-center gap-4">
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerClassName="flex-grow justify-center gap-4 pb-2"
+        >
           {/* Visible before the user leaves, not only after: iOS drops them
               on Settings ▸ OpenWhispr with no deeper link available, so they
               need to know the two taps that follow before they get there. */}
           <InstructionOverlay title="Steps to turn it on" steps={STEPS} />
           <FullAccessReasons />
-        </View>
+        </ScrollView>
       </OnboardingShell>
 
       {detected ? <KeyboardDetectedToast message="Dictation is back on" /> : null}

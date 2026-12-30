@@ -629,14 +629,33 @@ export const isInChatCalendarWindow = (
   windowHours = 48,
 ): boolean => toCalendarEntry(event, now, now.getTime() + windowHours * 60 * 60 * 1000) !== null;
 
+// The meetings on the user's schedule up to windowEnd, soonest first. A declined invite isn't one.
+const calendarEntries = (
+  calendar: GoogleCalendarEvent[],
+  now: Date,
+  windowEnd: number,
+): CalendarEntry[] =>
+  calendar
+    .filter((event) => !isDeclinedByUser(event))
+    .map((event) => toCalendarEntry(event, now, windowEnd))
+    .filter((entry): entry is CalendarEntry => entry !== null)
+    .sort((a, b) => a.sortTime - b.sortTime);
+
+const formatDatedDay = (day: Date): string =>
+  day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+
 const formatCalendarDay = (day: Date, now: Date): string => {
   if (isSameLocalDay(day, now)) return 'Today';
   if (isSameLocalDay(day, shiftLocalDay(now, 1))) return 'Tomorrow';
-  return day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return formatDatedDay(day);
 };
 
 const formatCalendarLine = ({ event, day, start, end }: CalendarEntry, now: Date): string => {
-  const summary = withoutFenceTags(event.summary ?? '').trim() || 'Untitled meeting';
+  // On one line: a summary with a line break of its own would read as further entries.
+  const summary =
+    withoutFenceTags(event.summary ?? '')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Untitled meeting';
   if (event.allDay) return `- ${summary} · ${formatCalendarDay(day, now)} · all day`;
 
   const dayLabel = isSameLocalDay(day, now) ? '' : `${formatCalendarDay(day, now)} `;
@@ -653,26 +672,20 @@ const formatCalendarSection = (
   if (calendar === 'unavailable') return 'Calendar unavailable right now.';
 
   const windowEnd = now.getTime() + windowHours * 60 * 60 * 1000;
-  // A declined invite isn't on the user's schedule.
-  const lines = calendar
-    .filter((event) => !isDeclinedByUser(event))
-    .map((event) => toCalendarEntry(event, now, windowEnd))
-    .filter((entry): entry is CalendarEntry => entry !== null)
-    .sort((a, b) => a.sortTime - b.sortTime)
-    .map((entry) =>
-      formatCalendarLine(
-        {
-          ...entry,
-          event: {
-            ...entry.event,
-            summary: Number.isFinite(charBudget)
-              ? truncateChatText(entry.event.summary ?? '', 160)
-              : entry.event.summary,
-          },
+  const lines = calendarEntries(calendar, now, windowEnd).map((entry) =>
+    formatCalendarLine(
+      {
+        ...entry,
+        event: {
+          ...entry.event,
+          summary: Number.isFinite(charBudget)
+            ? truncateChatText(entry.event.summary ?? '', 160)
+            : entry.event.summary,
         },
-        now,
-      ),
-    );
+      },
+      now,
+    ),
+  );
 
   if (lines.length === 0)
     return `No meetings in the next ${windowHours === 48 ? '48 hours' : '7 days'}.`;
@@ -688,6 +701,59 @@ const formatCalendarSection = (
       `[${lines.length - included.length} more events omitted to fit context; this is not the full schedule.]`,
     );
   return fenced('calendar', included.join('\n'));
+};
+
+const formatAllDayDates = (first: Date, last: Date): string =>
+  isSameLocalDay(first, last)
+    ? formatDatedDay(first)
+    : `${formatDatedDay(first)} – ${formatDatedDay(last)}`;
+
+export interface CalendarDigest {
+  /** One line per meeting, soonest first, with the instant it ends so a reader can drop it. */
+  events: { line: string; endMs: number }[];
+  /** The last day the digest covers in full, as its lines write a day. */
+  until: string;
+}
+
+/**
+ * The calendar for the coming hours as lines that still read true later: each names its date
+ * ("Thu, Dec 24"), never "Today", and an all-day meeting its first and last day, since the
+ * keyboard reads them up to a day after they were written. Declined invites are left out and the
+ * lines are cut to the budget, as the chat's calendar section is.
+ */
+export const formatCalendarDigest = (
+  calendar: GoogleCalendarEvent[],
+  now: Date,
+  windowHours: number,
+  charBudget: number,
+): CalendarDigest => {
+  const windowEnd = now.getTime() + windowHours * 60 * 60 * 1000;
+  const entries = calendarEntries(calendar, now, windowEnd);
+
+  const events: CalendarDigest['events'] = [];
+  let remaining = charBudget;
+  for (const { event, start, end } of entries) {
+    const summary =
+      withoutFenceTags(truncateChatText(event.summary ?? '', 160))
+        .replace(/\s+/g, ' ')
+        .trim() || 'Untitled meeting';
+    // An all-day event ends with its last day, at the local midnight after it.
+    const endsAt = event.allDay ? utcDateAsLocalDay(end) : end;
+    const line = event.allDay
+      ? `- ${summary} · ${formatAllDayDates(utcDateAsLocalDay(start), shiftLocalDay(endsAt, -1))} · all day`
+      : `- ${summary} · ${formatDatedDay(start)} · ${formatChatTime(start)}–${formatChatTime(end)}`;
+    if (line.length + 1 > remaining) break;
+    events.push({ line, endMs: endsAt.getTime() });
+    remaining -= line.length + 1;
+  }
+  if (events.length < entries.length) {
+    events.push({
+      line: `[${entries.length - events.length} more events omitted to fit context; this is not the full schedule.]`,
+      endMs: windowEnd,
+    });
+  }
+  // The window ends partway through its last day, which is therefore not covered.
+  return { events, until: formatDatedDay(shiftLocalDay(new Date(windowEnd), -1)) };
 };
 
 const formatNoteText = (note: Note): string => {
@@ -847,7 +913,8 @@ const formatNotesSection = (
       included = `${truncateChatText(body, remaining - NOTE_CUT_MARKER.length).trimEnd()}${NOTE_CUT_MARKER}`;
     }
 
-    const title = note.title.trim() || 'Untitled';
+    // On one line: a title with a line break of its own would read as another note's heading.
+    const title = note.title.replace(/\s+/g, ' ').trim() || 'Untitled';
     blocks.push(
       `### ${withoutFenceTags(title)}${formatNoteDate(note, period !== undefined)}\n${included}`,
     );
@@ -858,6 +925,61 @@ const formatNotesSection = (
   const heading = formatNotesHeading(sources.length, period, followUp);
   const listed = blocks.length > 0 ? fenced('notes', blocks.join('\n\n')) : emptyText;
   return { section: `${heading}\n${listed}`, sources };
+};
+
+const formatChatNow = (now: Date): string =>
+  now.toLocaleString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+export interface UserContextInput {
+  notes: Note[];
+  calendar: ChatCalendar;
+  now: Date;
+  /** The search terms of the request the notes were found for. */
+  terms: string[];
+  /** Set when the notes are a period's, found by when they were made and not by a topic. */
+  period?: ChatNotesPeriod;
+  transcripts?: ReadonlyMap<number, string>;
+  noteCharBudget: number;
+  noteCharCap: number;
+  calendarCharBudget: number;
+}
+
+/**
+ * The user's calendar for the next 7 days and the notes found for a request, as text for a
+ * prompt that isn't the chat's own (the keyboard's assistant). Fenced as the chat's sections are,
+ * so the prompt can call what is inside <calendar> and <notes> data. Null when there is neither a
+ * readable calendar nor a note to send.
+ */
+export const formatUserContext = (input: UserContextInput): string | null => {
+  const { notes, calendar, now, terms, transcripts } = input;
+  const { section, sources } = formatNotesSection(
+    notes,
+    input.noteCharBudget,
+    input.noteCharCap,
+    transcripts,
+    terms,
+    input.period,
+    false,
+    '',
+  );
+  const hasCalendar = Array.isArray(calendar);
+  if (!hasCalendar && sources.length === 0) return null;
+  return [
+    `NOW:\n${formatChatNow(now)}`,
+    hasCalendar
+      ? `CALENDAR (next 7 days):\n${formatCalendarSection(calendar, now, 7 * 24, input.calendarCharBudget)}`
+      : '',
+    sources.length > 0 ? section : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 };
 
 export const buildChatPayload = (input: ChatPayloadInput): ChatPayload => {
@@ -875,14 +997,7 @@ export const buildChatPayload = (input: ChatPayloadInput): ChatPayload => {
     period,
     followUp,
   } = input;
-  const today = now.toLocaleString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  const today = formatChatNow(now);
   const { terms, scope } = parseChatQuery(question, now);
   // A follow-up's notes come with the lines the question that found them matched.
   const { section: notesSection, sources } = formatNotesSection(

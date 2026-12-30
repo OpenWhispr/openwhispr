@@ -107,6 +107,10 @@ class FakeHotkeyManager {
   isInListeningMode() {
     return false;
   }
+
+  getSlotHotkeys() {
+    return [];
+  }
 }
 FakeHotkeyManager.isGlobeLikeHotkey = () => false;
 

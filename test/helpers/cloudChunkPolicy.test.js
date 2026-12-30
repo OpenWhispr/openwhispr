@@ -272,6 +272,15 @@ test("assembleChunkTranscript with no holes matches the plain join", () => {
   assert.equal(assembleChunkTranscript(results, 240), "a b c");
 });
 
+test("assembleChunkTranscript keeps Chinese chunks together and Latin spaces apart", () => {
+  // Chunk cuts are ours, not the speaker's, so a Chinese word split across two
+  // chunks must not gain a space (#3196).
+  const results = [{ text: "語音" }, { text: "識別" }, { text: "很快" }];
+  assert.equal(assembleChunkTranscript(results, 240), "語音識別很快");
+  const mixed = [{ text: "用 Gemini 3.5" }, { text: "辨識" }];
+  assert.equal(assembleChunkTranscript(mixed, 240), "用 Gemini 3.5 辨識");
+});
+
 test("silent chunks are omitted without consuming the failure budget", () => {
   const results = [{ text: "one" }, SILENT_CHUNK, null, { text: "four" }];
   assert.deepEqual(summarizeChunkResults(results), {

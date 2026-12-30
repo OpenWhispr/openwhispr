@@ -228,7 +228,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
             agentName,
             targetLanguageLabel: getLanguageLabel(effectiveTargetLanguage),
             customDictionary: getLlmDictionaryWords(effectiveSettings, {
-              includeTriggers: true,
+              includeTriggers: false,
             }),
             uiLanguage: effectiveUiLanguage,
             promptTemplate: promptOverride,
@@ -263,7 +263,7 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
           systemPrompt: resolvePrompt("dictationAgent", {
             agentName,
             language: settings.preferredLanguage,
-            customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
+            customDictionary: getLlmDictionaryWords(settings, { includeTriggers: false }),
             uiLanguage: effectiveUiLanguage,
             promptTemplate: promptOverride,
           }),
@@ -326,7 +326,8 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
         inferenceScope: "dictationCleanup",
         ...getCleanupLanguageContext(
           effectiveSettings.preferredLanguage,
-          effectiveSettings.chineseScriptPreference
+          effectiveSettings.chineseScriptPreference,
+          effectiveSettings.englishVariantPreference
         ),
         requireCompleteOutput: true,
         disableThinking: effectiveSettings.cleanupDisableThinking,

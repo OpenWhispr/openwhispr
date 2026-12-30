@@ -11,6 +11,7 @@ import {
   isRateLimited,
   parentDirectoryOf,
   prepareStaging,
+  readStagedPartialBytes,
   type DownloadRun,
 } from './resumableModelDownloader';
 
@@ -319,6 +320,9 @@ export async function cancelParakeetDownload(version: ParakeetVersion): Promise<
     // cancelAsync rather than pauseAsync: both settle the pending downloadAsync/resumeAsync, but
     // a pause keeps the partial body (up to 556 MB) in tmp as resume data nothing will ever use,
     // and iOS only reclaims it under storage pressure. A plain cancel discards it right away.
+    if (run.cancelNative) {
+      await run.cancelNative().catch(() => undefined);
+    }
     if (run.resumable) {
       await run.resumable.cancelAsync().catch(() => undefined);
     }
@@ -326,20 +330,49 @@ export async function cancelParakeetDownload(version: ParakeetVersion): Promise<
   await FileSystem.deleteAsync(await stagingDirectoryUri(version), { idempotent: true });
 }
 
+async function sumStagedDirectoryBytes(directoryUri: string): Promise<number> {
+  let entries: string[];
+  try {
+    entries = await FileSystem.readDirectoryAsync(directoryUri);
+  } catch {
+    return 0;
+  }
+
+  let total = 0;
+  for (const entry of entries) {
+    if (entry === REVISION_MARKER || entry.endsWith('.partial.parts')) {
+      continue;
+    }
+    const entryUri = `${directoryUri}/${entry}`;
+    if (entry.endsWith('.partial')) {
+      const baseUri = entryUri.slice(0, -'.partial'.length);
+      const baseInfo = await FileSystem.getInfoAsync(baseUri);
+      if (!baseInfo.exists) {
+        total += await readStagedPartialBytes(baseUri);
+      }
+      continue;
+    }
+
+    const info = await FileSystem.getInfoAsync(entryUri);
+    if (!info.exists) continue;
+    if (info.isDirectory) {
+      total += await sumStagedDirectoryBytes(entryUri);
+    } else {
+      total += info.size;
+    }
+  }
+  return total;
+}
+
 /**
- * Bytes of transfer progress a previous attempt left in staging for this version (0 when nothing
- * is staged). The free-space gate subtracts them from what a retry still needs, and Settings
- * offers to clear them.
+ * Bytes of reusable transfer progress a previous attempt left in staging for this version (0 when
+ * nothing is staged). Sparse `ftruncate`-preallocated `.partial` files are accounted by their
+ * `.partial.parts` checkpoint cursors rather than filesystem `st_size`.
  */
 export async function stagedParakeetBytes(version: ParakeetVersion): Promise<number> {
   if (!ParakeetASR.isAvailable()) return 0;
   const stagingDirectory = await stagingDirectoryUri(version);
-  // getInfoAsync sums a directory's contents recursively on iOS.
-  const [staging, marker] = await Promise.all([
-    FileSystem.getInfoAsync(stagingDirectory),
-    FileSystem.getInfoAsync(`${stagingDirectory}/${REVISION_MARKER}`),
-  ]);
-  if (!staging.exists) return 0;
-  // The revision marker is bookkeeping, not progress worth keeping or clearing.
-  return Math.max(staging.size - (marker.exists ? marker.size : 0), 0);
+  const staging = await FileSystem.getInfoAsync(stagingDirectory);
+  if (!staging.exists || !staging.isDirectory) return 0;
+  return sumStagedDirectoryBytes(stagingDirectory);
 }

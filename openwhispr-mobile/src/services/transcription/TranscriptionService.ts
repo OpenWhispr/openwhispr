@@ -22,18 +22,13 @@ import {
   isDictationContext,
 } from '../../lib/dictationHints';
 import {
-  MAX_SHARED_KEYTERMS,
-  PROMPT_HEAD_TERMS,
-  WHISPER_PROMPT_CHARS,
   cloudDictationPrompt,
-  dictionaryPromptLength,
-  dictionaryPromptLimit,
-  formatDictionaryPrompt,
-  promptLimitKeepingPersonal,
-  sharedDictionaryPromptChars,
+  dictionaryReachesTranscriptionModel,
+  localWhisperPrompt,
+  providerDictationPrompt,
 } from '../../lib/transcriptionPromptCap';
 import { BackgroundUploader } from '../../../modules/background-uploader/src';
-import { AudioTools } from '../../../modules/audio-tools/src';
+import { AudioTools, type ChunkBounds } from '../../../modules/audio-tools/src';
 import { AppGroupStorage, APP_GROUP_KEYS } from '../../../modules/app-group-storage/src';
 import { CLEANUP_TIMEOUT_MS } from '../../lib/cleanupTranscript';
 import { withRetry } from '../../lib/retry';
@@ -85,8 +80,11 @@ const MIME_TO_EXTENSION: Record<string, string> = {
   'audio/wave': 'wav',
   'audio/flac': 'flac',
   'audio/ogg': 'ogg',
+  'audio/x-ogg': 'ogg',
   'audio/oga': 'ogg',
+  'application/ogg': 'ogg',
   'audio/opus': 'ogg',
+  'audio/x-opus': 'ogg',
   'audio/webm': 'webm',
 };
 
@@ -115,7 +113,7 @@ const normalizeExtension = (value?: string): string | undefined => {
   if (!sanitized) {
     return undefined;
   }
-  if (sanitized === 'opus') {
+  if (sanitized === 'opus' || sanitized === 'oga') {
     return 'ogg';
   }
   return sanitized;
@@ -125,8 +123,17 @@ const normalizeMimeType = (value?: string): string | undefined => {
   if (!value) {
     return undefined;
   }
-  const lower = value.toLowerCase();
-  if (lower === 'audio/opus') {
+  const lower = value.split(';')[0]?.trim().toLowerCase();
+  if (!lower) {
+    return undefined;
+  }
+  if (
+    lower === 'audio/opus' ||
+    lower === 'audio/x-opus' ||
+    lower === 'audio/oga' ||
+    lower === 'audio/x-ogg' ||
+    lower === 'application/ogg'
+  ) {
     return 'audio/ogg';
   }
   if (lower === 'application/octet-stream') {
@@ -205,17 +212,16 @@ const INLINE_SAFE_EXTENSIONS = new Set(['wav', 'mp3', 'flac', 'webm']);
 // compressed upload; other contexts have no such fallback.
 const KEYBOARD_INLINE_SAFE_EXTENSIONS = new Set([...INLINE_SAFE_EXTENSIONS, 'm4a', 'mp4']);
 
-// normalizeExtension collapses both .ogg and .opus to 'ogg', so this matches
-// any Ogg-Opus upload. AVFoundation can't decode these, so they take the
-// container-split chunking path instead of the WAV transcode path.
+// normalizeExtension collapses .ogg, .oga, and .opus to 'ogg', so this matches
+// any Ogg-Opus upload. Large cloud Ogg-Opus uploads take the container-split
+// chunking path to avoid re-encoding before upload.
 export const isOggOpus = (fileName?: string, mimeType?: string, uri?: string): boolean => {
   const extension =
     getExtensionFromFileName(fileName) || (uri ? getExtensionFromUri(uri) : undefined);
   if (extension === 'ogg') {
     return true;
   }
-  const normalized = (mimeType || '').toLowerCase();
-  return normalized === 'audio/ogg' || normalized === 'audio/opus';
+  return normalizeMimeType(mimeType) === 'audio/ogg';
 };
 
 // Single source of truth for the cloud chunking decision, shared by the
@@ -541,8 +547,16 @@ export class TranscriptionService {
     if (finalMimeType === 'audio/x-m4a' || finalMimeType === 'audio/m4a') {
       finalMimeType = 'audio/mp4';
     }
-    const uploadFileName =
+    const rawUploadFileName =
       fileName || getFileNameFromUri(audioUri) || `recording.${normalizedExtension}`;
+    // Match chunked Ogg uploads (`.ogg` + `audio/ogg`) so upstream cloud providers that
+    // infer codec from the filename extension never reject `.opus`, `.oga`, or extensionless names.
+    const uploadFileName =
+      finalMimeType === 'audio/ogg'
+        ? rawUploadFileName.includes('.')
+          ? rawUploadFileName.replace(/\.(opus|oga)$/i, '.ogg')
+          : `${rawUploadFileName}.ogg`
+        : rawUploadFileName;
 
     const parameters: Record<string, string> = {
       clientType: 'mobile',
@@ -620,19 +634,22 @@ export class TranscriptionService {
           : INLINE_SAFE_EXTENSIONS,
       );
       if (plan === 'ogg') {
-        const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
-        // Ogg chunks are cut by size, so their lengths in time are unknown.
-        return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+        try {
+          const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
+          // Ogg chunks are cut by size, so their lengths in time are unknown.
+          return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+        } catch (oggSplitError) {
+          // Chained, multiplexed, or oversized-header Ogg-Opus files cannot be container-split;
+          // fall back to streaming WAV chunking via OggOpusDecoder unless disk is full.
+          const code = (oggSplitError as { code?: string } | null | undefined)?.code;
+          if (code === 'AUDIO_DISK_FULL_ERROR') {
+            throw oggSplitError;
+          }
+          return this.transcribeWavChunks(audioUri, parameters, sessionCookie);
+        }
       }
       if (plan === 'wav') {
-        const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
-        return this.transcribeChunked(
-          chunks,
-          'audio/wav',
-          parameters,
-          sessionCookie,
-          CLOUD_CHUNK_SECONDS,
-        );
+        return this.transcribeWavChunks(audioUri, parameters, sessionCookie);
       }
     }
 
@@ -781,7 +798,7 @@ export class TranscriptionService {
       originalText: originalText || undefined,
       duration: 0,
       provider: 'cloud',
-      ...(segments ? { segments } : {}),
+      ...(segments ? { segments, segmentGranularity: 'utterance' as const } : {}),
       endpoint: endpointPath,
       cleanupApplied,
       fusedCleanup: options.fusedCleanup || false,
@@ -828,6 +845,28 @@ export class TranscriptionService {
     );
   }
 
+  private static async transcribeWavChunks(
+    audioUri: string,
+    parameters: Record<string, string>,
+    sessionCookie: string,
+  ): Promise<TranscriptionResponse> {
+    const { chunks, bounds } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
+    return this.transcribeChunked(
+      chunks,
+      'audio/wav',
+      parameters,
+      sessionCookie,
+      // The splitter cuts in pauses, so a chunk starts where it reports. One that reports
+      // nothing cut every CLOUD_CHUNK_SECONDS.
+      bounds?.length === chunks.length
+        ? bounds
+        : chunks.map((_, index) => ({
+            startMs: index * CLOUD_CHUNK_SECONDS * 1000,
+            durationMs: CLOUD_CHUNK_SECONDS * 1000,
+          })),
+    );
+  }
+
   // Uploads chunks with bounded concurrency, preserves order, and owns their
   // cleanup (deleted even on failure). On the first failure, workers stop
   // picking up new chunks so a quota (429) failure can't keep spending backend
@@ -838,7 +877,7 @@ export class TranscriptionService {
     chunkMimeType: string,
     parameters: Record<string, string>,
     sessionCookie: string,
-    chunkSeconds: number | null,
+    chunkBounds: ChunkBounds[] | null,
   ): Promise<TranscriptionResponse> {
     try {
       const texts: string[] = new Array(chunkUris.length);
@@ -890,31 +929,44 @@ export class TranscriptionService {
       // A wholly silent recording reports no speech as a single upload does, so callers
       // show their no-speech state rather than saving an empty transcript.
       if (!text && heardNoSpeech) throw new Error('No speech detected');
-      if (chunkSeconds === null) return { text, duration: 0, provider: 'cloud' };
+      if (chunkBounds === null) return { text, duration: 0, provider: 'cloud' };
       // Per-chunk times let a meeting place this text on its recording's clock. When
       // the server returned phrase-level segments, shift them by the chunk offset.
       const segments: WhisperSegment[] = [];
+      // False once any chunk's text had to be timed as the whole chunk.
+      let phraseTimed = true;
       texts.forEach((chunkText, index) => {
-        const offsetCs = index * chunkSeconds * 100;
+        const { startMs, durationMs } = chunkBounds[index];
+        const offsetCs = Math.round(startMs / 10);
+        const maxChunkCs = Math.max(0, Math.round(durationMs / 10));
         const subSegments = chunkSegments[index];
         if (subSegments && subSegments.length > 0) {
           for (const seg of subSegments) {
+            const clampedT0 = Math.min(maxChunkCs, Math.max(0, seg.t0));
+            const clampedT1 = Math.min(maxChunkCs, Math.max(clampedT0, seg.t1));
             segments.push({
               text: seg.text,
-              t0: offsetCs + seg.t0,
-              t1: offsetCs + seg.t1,
+              t0: offsetCs + clampedT0,
+              t1: offsetCs + clampedT1,
             });
           }
           return;
         }
         if (!chunkText.trim()) return;
+        phraseTimed = false;
         segments.push({
           text: chunkText,
           t0: offsetCs,
-          t1: (index + 1) * chunkSeconds * 100,
+          t1: Math.round((startMs + durationMs) / 10),
         });
       });
-      return { text, duration: 0, provider: 'cloud', segments };
+      return {
+        text,
+        duration: 0,
+        provider: 'cloud',
+        segments,
+        ...(phraseTimed && segments.length > 0 ? { segmentGranularity: 'utterance' as const } : {}),
+      };
     } finally {
       await AudioTools.cleanup(chunkUris);
     }
@@ -957,6 +1009,7 @@ export class TranscriptionService {
     audioUri: string,
     language?: string,
     requestContext?: TranscriptionRequest['requestContext'],
+    languageOverride?: string | null,
   ): Promise<TranscriptionResponse> {
     if (!LocalTranscriptionService.isAvailable()) {
       throw new Error(
@@ -968,22 +1021,12 @@ export class TranscriptionService {
     // Dictionary words + (dictation-only) snippet triggers as the Whisper initial
     // prompt, so on-device/private transcription recognizes them too. (Parakeet has
     // no prompt input; the facade drops it on that branch.)
-    // Shared words fill at most the decoder window, within the same caps as
-    // OpenWhispr Cloud (as on desktop); personal words are never cut.
-    const promptTiers = buildDictationHintTiers(isDictationContext(requestContext));
-    const prompt = formatDictionaryPrompt(
-      promptTiers,
-      promptLimitKeepingPersonal(promptTiers, WHISPER_PROMPT_CHARS),
-      {
-        sharedChars: sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS),
-        sharedWords: MAX_SHARED_KEYTERMS,
-        totalTerms: PROMPT_HEAD_TERMS,
-      },
-    );
+    const prompt = localWhisperPrompt(buildDictationHintTiers(isDictationContext(requestContext)));
     const { getPickedLocalModel } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     const response = await LocalTranscriptionService.transcribe(audioUri, {
       language,
+      languageOverride,
       prompt: prompt || undefined,
       model: getPickedLocalModel(requestContext === 'file' ? 'upload' : 'dictation'),
     });
@@ -1011,7 +1054,10 @@ export class TranscriptionService {
     }
 
     const cleanupLanguage =
-      request.language && request.language !== 'auto' ? request.language : undefined;
+      request.cleanupLanguage === null
+        ? undefined
+        : (request.cleanupLanguage ??
+          (request.language && request.language !== 'auto' ? request.language : undefined));
     const extraParameters: Record<string, string> = {
       cleanup: 'full',
       cleanupEnabled: '1',
@@ -1126,16 +1172,13 @@ export class TranscriptionService {
               },
             })
           : undefined;
-        const promptLimit = dictionaryPromptLimit(route);
-        const prompt = formatDictionaryPrompt(
-          buildDictationHintTiers(isDictationContext(request.requestContext)),
-          promptLimit,
-          {
-            sharedChars: sharedDictionaryPromptChars(promptLimit),
-            sharedWords: MAX_SHARED_KEYTERMS,
-            measure: dictionaryPromptLength(route),
-          },
-        );
+        let prompt = '';
+        if (dictionaryReachesTranscriptionModel(route)) {
+          prompt = providerDictationPrompt(
+            buildDictationHintTiers(isDictationContext(request.requestContext)),
+            route,
+          );
+        }
         const result = await transcribeWithProvider({
           route,
           audioUri,
@@ -1160,7 +1203,12 @@ export class TranscriptionService {
         // Private mode must never silently leave the device. If the on-device
         // model is unavailable we surface the error so the caller can ask the
         // user for explicit consent before any cloud fallback.
-        return await this.transcribeLocally(audioUri, language, request.requestContext);
+        return await this.transcribeLocally(
+          audioUri,
+          language,
+          request.requestContext,
+          request.languageOverride,
+        );
 
       case 'cloud':
         try {
@@ -1199,6 +1247,13 @@ export class TranscriptionService {
     const { getPickedLocalModel } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     await LocalTranscriptionService.prepareForLanguage(language, getPickedLocalModel('dictation'));
+  }
+
+  static setLocalRecordingActive(active: boolean): void {
+    if (!LocalTranscriptionService.isAvailable()) {
+      return;
+    }
+    LocalTranscriptionService.setRecordingActive(active);
   }
 }
 

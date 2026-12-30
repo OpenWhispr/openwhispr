@@ -22,7 +22,7 @@ export function GlassBackButton({ fallbackRoute }: GlassBackButtonProps) {
         }
       }}
     >
-      <SystemIcon name="chevron.left" mdName="ChevronLeft" size={22} color="brand" />
+      <SystemIcon name="chevron.left" mdName="ChevronLeft" size={20} color="label" />
     </GlassIconButton>
   );
 }

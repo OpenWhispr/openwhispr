@@ -30,9 +30,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
   private(set) var readyModel: DirectLocalModel? {
     didSet {
       guard readyModel != oldValue else { return }
-      // Deferred: a release happens inside prepare(), which an eligibility read (a pill
-      // refresh) calls, and the listener refreshes the pill.
-      DispatchQueue.main.async { [weak self] in self?.onReadyChange?() }
+      notifyReadyChange()
     }
   }
   /// One line per load and per transcription: timings and MB only.
@@ -50,6 +48,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
   private var residency = ParakeetResidency()
   private var lastRefusal: String?
   private var loadRetry = ParakeetLoadRetry()
+  private var readyWaiters = ParakeetReadyWaiters()
 
   /// `appGroupContainer` is nil without an App Group, and then nothing ever loads.
   init(appGroupContainer: URL?) {
@@ -60,30 +59,86 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
 
   // MARK: - DirectLocalTranscriber
 
-  /// Called on every eligibility read while the model isn't ready, so it does nothing while a
-  /// load is under way, and a refusal costs a few `fileExists` and one memory read.
-  func prepare(_ model: DirectLocalModel) {
-    guard readyModel != model, loading == nil else { return }
-    // A running transcription holds the loaded model; swapping it now could leave the take
-    // without one. The next eligibility read asks again.
-    guard !residency.isTranscribing else { return }
-    guard let directory = speechModels?.appendingPathComponent(model.folderName, isDirectory: true) else {
-      return refuse(model, "no App Group")
+  func canLoad(_ model: DirectLocalModel) -> Bool {
+    if readyModel == model || loading == model { return true }
+    guard loading == nil, !residency.isTranscribing else { return false }
+    return loadPreflight(for: model, recordRefusal: false) != nil
+  }
+
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable {
+    if readyModel == model {
+      var cancelled = false
+      DispatchQueue.main.async {
+        if !cancelled { completion(true) }
+      }
+      return ClosureCancellable { cancelled = true }
     }
-    guard !offNeuralEngine.contains(model) else { return refuse(model, "not on the Neural Engine") }
-    guard Self.hasNeuralEngine else { return refuse(model, "no Neural Engine") }
-    guard Self.modelFilesPresent(in: directory, model: model) else { return refuse(model, "model not on the device") }
-    guard residency.mayLoad(now: Self.uptime) else { return refuse(model, "cooling down after a memory warning") }
-    guard loadRetry.mayLoad(model, now: Self.uptime) else { return refuse(model, "waiting to retry a failed load") }
+    if loading != model {
+      _ = prepare(model)
+    }
+    guard loading == model else {
+      var cancelled = false
+      DispatchQueue.main.async {
+        if !cancelled { completion(false) }
+      }
+      return ClosureCancellable { cancelled = true }
+    }
+    var cancelled = false
+    let id = readyWaiters.add(model: model, generation: generation) { ready in
+      if !cancelled { completion(ready) }
+    }
+    return ClosureCancellable { [weak self] in
+      cancelled = true
+      self?.readyWaiters.remove(id)
+    }
+  }
+
+  private func loadPreflight(
+    for model: DirectLocalModel,
+    recordRefusal: Bool
+  ) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
+    func fail(_ reason: String) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
+      if recordRefusal { refuse(model, reason) }
+      return nil
+    }
+    guard let directory = speechModels?.appendingPathComponent(model.folderName, isDirectory: true) else {
+      return fail("no App Group")
+    }
+    guard !offNeuralEngine.contains(model) else { return fail("not on the Neural Engine") }
+    guard Self.hasNeuralEngine else { return fail("no Neural Engine") }
+    guard Self.modelFilesPresent(in: directory, model: model) else { return fail("model not on the device") }
+    guard residency.mayLoad(now: Self.uptime) else { return fail("cooling down after a memory warning") }
+    guard loadRetry.mayLoad(model, now: Self.uptime) else { return fail("waiting to retry a failed load") }
     let before = Self.memory()
-    // A model still loaded is checked again once it's gone (below): counting it here would
-    // refuse a swap the keyboard has room for.
+    // A model still loaded is checked for full headroom once it's gone (below): counting its
+    // footprint here would refuse a swap the keyboard has room for, though a limit below the
+    // minimum can never fit regardless.
     if manager == nil {
       guard KeyboardParakeetBudget.allowsLoad(footprint: before.footprint, available: before.available) else {
-        return refuse(model, String(format: "no room (limit %.0f MB, available %.0f MB)",
-                                    Self.mb(before.footprint + before.available), Self.mb(before.available)))
+        return fail(String(format: "no room (limit %.0f MB, available %.0f MB)",
+                           Self.mb(before.footprint + before.available), Self.mb(before.available)))
       }
+    } else if before.available != 0,
+      before.footprint + before.available < KeyboardParakeetBudget.minimumLimit
+    {
+      return fail(String(format: "no room (limit %.0f MB, available %.0f MB)",
+                         Self.mb(before.footprint + before.available), Self.mb(before.available)))
     }
+    return (directory, before)
+  }
+
+  /// Called on every eligibility read while idle and the model isn't ready, so it returns at once
+  /// while a load is under way, and a refusal costs a few `fileExists` and one memory read.
+  @discardableResult
+  func prepare(_ model: DirectLocalModel) -> Bool {
+    if readyModel == model || loading == model { return true }
+    guard loading == nil else { return false }
+    // A running transcription holds the loaded model; swapping it now could leave the take
+    // without one. The next eligibility read asks again.
+    guard !residency.isTranscribing else { return false }
+    guard let preflight = loadPreflight(for: model, recordRefusal: true) else { return false }
+    let directory = preflight.directory
+    let before = preflight.before
 
     lastRefusal = nil
     let replaced = detachModel()
@@ -103,7 +158,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
             throw TranscriberError.noRoom
           }
         }
-        let models = try await Task.detached(priority: .utility) {
+        let models = try await Task.detached(priority: .userInitiated) {
           try Self.loadModels(from: directory, model: model)
         }.value
         // Ribbon 1 loads as v3 with a longer vocabulary, so its blank ID follows the vocabulary.
@@ -117,7 +172,9 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
         if rise >= Self.neuralRiseThreshold {
           outcome = .success((asr, true, String(format: "neural +%.0f MB", Self.mb(rise))))
         } else {
-          let share = await Task.detached(priority: .utility) { await Self.encoderNeuralShare(in: directory, model: model) }.value
+          let share = await Task.detached(priority: .userInitiated) {
+            await Self.encoderNeuralShare(in: directory, model: model)
+          }.value
           // A plan that can't be read says nothing about where the model runs: treat it as a
           // failed load (retried later), never as proof that the model is off the Neural Engine.
           guard let share else {
@@ -132,6 +189,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       }
       self?.loadFinished(model, generation: loadGeneration, started: started, outcome: outcome)
     }
+    return true
   }
 
   func transcribe(
@@ -145,15 +203,17 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       log?(String(format: "transcription refused: available %.0f MB", Self.mb(memory.available)))
       return Self.failLater(.noRoom, completion)
     }
-    // v2 is English only and takes no hint; v3 and Ribbon 1 use it to keep tokens in the language's script.
+    // v2 and the 110M are English only and take no hint; v3 and Ribbon 1 use it to keep tokens in the language's script.
     let supportsLanguageHint = model == .parakeetV3 || model == .ribbon1
     let language = supportsLanguageHint ? DirectLocalLanguage.code(from: languageHint).flatMap { Language(rawValue: $0) } : nil
+    // The decoder state's shape follows the model: two LSTM layers, one for the 110M.
+    let decoderLayers = Self.fileNames(for: model).version.decoderLayers
     residency.transcriptionStarted()
     let started = Self.uptime
     let task = Task { [weak self] in
       let result: Result<String, Error>
       do {
-        var decoderState = TdtDecoderState.make()
+        var decoderState = TdtDecoderState.make(decoderLayers: decoderLayers)
         let asr = try await manager.transcribe(wavURL, decoderState: &decoderState, language: language)
         let text = asr.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The meter already caught silence, so no words is a failure, not an empty insert.
@@ -226,6 +286,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     let footprint = Self.mb(memory.footprint)
     guard loadGeneration == generation else {
       // Released while loading (a memory warning): dropping the result frees it.
+      // detachModel() already bumped generation and failed waiters for that generation.
       log?(String(format: "load %@ dropped after release (%.1f s)", model.rawValue, seconds))
       if case let .success((asr, _, _)) = outcome { Task { await asr.cleanup() } }
       return
@@ -237,15 +298,20 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
         offNeuralEngine.insert(model)
         Task { await asr.cleanup() }
         log?(String(format: "load %@ off the Neural Engine, released (%.1f s, %@)", model.rawValue, seconds, detail))
+        resolveWaiters(for: model, generation: loadGeneration, ready: false)
+        notifyReadyChange()
         return
       }
       manager = asr
       readyModel = model
       loadRetry.loaded()
       log?(String(format: "load %@ ready in %.1f s; footprint %.1f MB; %@", model.rawValue, seconds, footprint, detail))
+      resolveWaiters(for: model, generation: loadGeneration, ready: true)
     case let .failure(error):
       loadRetry.failed(model, now: Self.uptime)
       log?(String(format: "load %@ failed in %.1f s: %@", model.rawValue, seconds, String(describing: type(of: error))))
+      resolveWaiters(for: model, generation: loadGeneration, ready: false)
+      notifyReadyChange()
     }
   }
 
@@ -266,11 +332,40 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
   /// Only called while no transcription runs (`ParakeetResidency` sees to it). Returns the
   /// released manager, for the caller to clean up.
   private func detachModel() -> AsrManager? {
+    let wasLoading = loading != nil
+    let hadReadyModel = readyModel != nil
+    let old = manager
+    manager = nil
     generation += 1
     loading = nil
     readyModel = nil
-    defer { manager = nil }
-    return manager
+    failAllWaiters()
+    if wasLoading && !hadReadyModel {
+      notifyReadyChange()
+    }
+    return old
+  }
+
+  private func notifyReadyChange() {
+    // Deferred: a release happens inside prepare(), which an eligibility read (a pill
+    // refresh) calls, and the listener refreshes the pill.
+    DispatchQueue.main.async { [weak self] in self?.onReadyChange?() }
+  }
+
+  private func resolveWaiters(for model: DirectLocalModel, generation loadGeneration: Int, ready: Bool) {
+    for completion in readyWaiters.take(model: model, generation: loadGeneration) {
+      completion(ready)
+    }
+  }
+
+  private func failAllWaiters() {
+    let pending = readyWaiters.takeAll()
+    guard !pending.isEmpty else { return }
+    DispatchQueue.main.async {
+      for completion in pending {
+        completion(false)
+      }
+    }
   }
 
   private func releaseModel() {
@@ -298,12 +393,15 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     return false
   }
 
+  /// The 110M model has no separate encoder: Preprocessor.mlmodelc holds it, so that bundle stands
+  /// in as the encoder for the presence check and the Neural Engine plan.
   nonisolated private static func fileNames(for model: DirectLocalModel) -> (encoder: String, joint: String, version: AsrModelVersion) {
     switch model {
     case .ribbon1: return (ModelNames.ASR.encoderFile, ModelNames.ASR.jointV3File, .v3)
     case .parakeetV2: return (ModelNames.ASR.encoderFile, ModelNames.ASR.jointFile, .v2)
     // The app downloads v3's int8 encoder (ParakeetASRModule's encoderPrecision).
     case .parakeetV3: return (ParakeetEncoderPrecision.int8.encoderFileName, ModelNames.ASR.jointV3File, .v3)
+    case .parakeet110m: return (ModelNames.ASR.preprocessorFile, ModelNames.ASR.jointFile, .tdtCtc110m)
     }
   }
 
@@ -333,8 +431,10 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       return try MLModel(contentsOf: directory.appendingPathComponent(name), configuration: configuration)
     }
     // Never the GPU: a keyboard may only use it in the background role.
-    let preprocessor = try load(ModelNames.ASR.preprocessorFile, .cpuOnly)
-    let encoder = try load(names.encoder, .cpuAndNeuralEngine)
+    // A fused preprocessor carries the encoder, so it goes on the Neural Engine and stands alone.
+    let fused = names.version.hasFusedEncoder
+    let preprocessor = try load(ModelNames.ASR.preprocessorFile, fused ? .cpuAndNeuralEngine : .cpuOnly)
+    let encoder = fused ? nil : try load(names.encoder, .cpuAndNeuralEngine)
     let decoder = try load(ModelNames.ASR.decoderFile, .cpuAndNeuralEngine)
     let joint = try load(names.joint, .cpuAndNeuralEngine)
     return AsrModels(
@@ -345,7 +445,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     )
   }
 
-  /// The 0.6B vocabularies map token id strings to tokens.
+  /// The vocabularies map token id strings to tokens.
   nonisolated private static func loadVocabulary(_ url: URL) throws -> [Int: String] {
     guard let entries = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: String] else {
       throw CocoaError(.fileReadCorruptFile)

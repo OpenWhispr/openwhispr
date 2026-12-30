@@ -63,6 +63,15 @@ describe('getParakeetNudge', () => {
     ).toBeNull();
   });
 
+  it('stays silent for English once Parakeet 110M is installed, but not for German', () => {
+    const with110m = availability({ parakeet110mDownloaded: true });
+    expect(getParakeetNudge(input({ languages: ['en'], availability: with110m }))).toBeNull();
+    expect(getParakeetNudge(input({ languages: ['de'], availability: with110m }))).toEqual({
+      kind: 'faster-model',
+      suggestedLanguageCode: 'de',
+    });
+  });
+
   it('honors each dismissal flag independently', () => {
     expect(
       getParakeetNudge(input({ config: { parakeetAutoLanguageNudgeDismissedAt: '2026-01-01' } })),

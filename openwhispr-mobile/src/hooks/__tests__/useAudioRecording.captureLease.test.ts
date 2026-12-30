@@ -1,6 +1,11 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { useAudioRecording } from '../useAudioRecording';
-import { acquireCaptureLease, isCaptureLeaseHeld, releaseCaptureLease } from '@/lib/captureLease';
+import {
+  acquireCaptureLease,
+  isCaptureLeaseHeld,
+  isDictationLeaseHeld,
+  releaseCaptureLease,
+} from '@/lib/captureLease';
 
 // The recording path pulls in expo-sqlite-backed stores and the whole transcription pipeline;
 // mock it away so these tests stay on the capture lease.
@@ -13,6 +18,7 @@ jest.mock('@/lib/captureLease', () => ({
   acquireCaptureLease: jest.fn(),
   releaseCaptureLease: jest.fn(),
   isCaptureLeaseHeld: jest.fn(() => false),
+  isDictationLeaseHeld: jest.fn(() => false),
 }));
 
 // permissions.ts re-exports the alert helper, which reaches nativewind through
@@ -147,6 +153,29 @@ describe('useAudioRecording capture lease', () => {
       expect(mockRecorder.prepareToRecordAsync).not.toHaveBeenCalled();
     });
 
+    it('refuses background-enabled note dictation while a meeting holds the lease', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const onError = jest.fn();
+      const { result } = renderHook(() =>
+        useAudioRecording({
+          allowsBackgroundRecording: true,
+          captureLeaseOwner: 'in-app-dictation',
+          onError,
+        }),
+      );
+
+      let rejection: unknown;
+      await act(async () => {
+        await result.current.startRecording().catch((error: unknown) => {
+          rejection = error;
+        });
+      });
+
+      expect((rejection as Error).message).toBe(REFUSAL);
+      expect(acquireCaptureLease).not.toHaveBeenCalled();
+      expect(mockRecorder.record).not.toHaveBeenCalled();
+    });
+
     it('a meeting start is not refused', async () => {
       const onError = jest.fn();
       const { result } = renderHook(() =>
@@ -162,19 +191,79 @@ describe('useAudioRecording capture lease', () => {
     });
   });
 
-  it('does not acquire for dictation', async () => {
+  it('acquires and releases in-app-dictation lease for dictation', async () => {
+    const order: string[] = [];
+    (acquireCaptureLease as jest.Mock).mockImplementation(async () => {
+      order.push('acquire');
+    });
+    mockAudioModule.setAudioModeAsync.mockImplementation(async () => {
+      order.push('audioMode');
+    });
     const { result } = renderRecording(false);
 
     await act(async () => {
       await result.current.startRecording();
     });
+    expect(order).toEqual(['acquire', 'audioMode']);
+    expect(acquireCaptureLease).toHaveBeenCalledWith(
+      expect.stringMatching(/^in-app-dictation:\d+$/),
+    );
+    const acquiredOwner = (acquireCaptureLease as jest.Mock).mock.calls[0][0];
+
     mockRecorder.isRecording = true;
     await act(async () => {
       await result.current.cancelRecording();
     });
 
+    expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+    expect(releaseCaptureLease).toHaveBeenCalledWith(acquiredOwner);
+  });
+
+  it('refuses a second concurrent in-app dictation while another dictation holds the lease', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    (isDictationLeaseHeld as jest.Mock).mockReturnValueOnce(true);
+    const onError = jest.fn();
+    const { result } = renderHook(() => useAudioRecording({ onError }));
+
+    let rejection: unknown;
+    await act(async () => {
+      await result.current.startRecording().catch((error: unknown) => {
+        rejection = error;
+      });
+    });
+
+    expect((rejection as Error).message).toBe('Another recording is already in progress.');
     expect(acquireCaptureLease).not.toHaveBeenCalled();
-    expect(releaseCaptureLease).not.toHaveBeenCalled();
+    expect(mockRecorder.record).not.toHaveBeenCalled();
+  });
+
+  it('acquires in-app-dictation lease for background-enabled note dictation', async () => {
+    const { result } = renderHook(() =>
+      useAudioRecording({
+        allowsBackgroundRecording: true,
+        captureLeaseOwner: 'in-app-dictation',
+      }),
+    );
+
+    await act(async () => {
+      await result.current.startRecording();
+    });
+
+    expect(acquireCaptureLease).toHaveBeenCalledWith(
+      expect.stringMatching(/^in-app-dictation:\d+$/),
+    );
+    const acquiredOwner = (acquireCaptureLease as jest.Mock).mock.calls[0][0];
+    expect(mockAudioModule.setAudioModeAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowsBackgroundRecording: true,
+        shouldPlayInBackground: true,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.cancelRecording();
+    });
+    expect(releaseCaptureLease).toHaveBeenCalledWith(acquiredOwner);
   });
 
   it('releases after stopRecordingRaw has stopped the recorder', async () => {
@@ -305,6 +394,109 @@ describe('useAudioRecording capture lease', () => {
 
     unmount();
 
+    expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an overlapping double-tap while startRecording is still awaiting', async () => {
+    let grantLease!: () => void;
+    (acquireCaptureLease as jest.Mock).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        grantLease = resolve;
+      }),
+    );
+    const { result } = renderRecording(false);
+
+    let firstStart!: Promise<void>;
+    let secondStart!: Promise<void>;
+    await act(async () => {
+      firstStart = result.current.startRecording();
+      secondStart = result.current.startRecording();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      grantLease();
+      await Promise.all([firstStart, secondStart]);
+    });
+
+    expect(acquireCaptureLease).toHaveBeenCalledTimes(1);
+    expect(mockRecorder.prepareToRecordAsync).toHaveBeenCalledTimes(1);
+    expect(mockRecorder.record).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the recorder, deletes the file, and releases the lease on non-meeting unmount', async () => {
+    const FileSystem = require('expo-file-system/legacy') as { deleteAsync: jest.Mock };
+    const { result, unmount } = renderRecording(false);
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    mockRecorder.isRecording = true;
+
+    await act(async () => {
+      unmount();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockRecorder.stop).toHaveBeenCalledTimes(1);
+    expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///tmp/rec.wav', {
+      idempotent: true,
+    });
+  });
+
+  it('suppresses onError when unmounted while startRecording is awaiting lease', async () => {
+    let grantLease!: () => void;
+    (acquireCaptureLease as jest.Mock).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        grantLease = resolve;
+      }),
+    );
+    const onError = jest.fn();
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { result, unmount } = renderHook(() => useAudioRecording({ onError }));
+
+    let started!: Promise<void>;
+    await act(async () => {
+      started = result.current.startRecording();
+      started.catch(() => undefined);
+      await Promise.resolve();
+    });
+    unmount();
+    await act(async () => {
+      grantLease();
+      await started.catch(() => undefined);
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not release the capture lease early when unmounted while recorder.stop() is in flight', async () => {
+    const { result, unmount } = renderRecording(true);
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    let finishStop!: () => void;
+    mockRecorder.stop.mockReturnValueOnce(
+      new Promise<undefined>((resolve) => {
+        finishStop = () => resolve(undefined);
+      }),
+    );
+
+    let stopPromise!: Promise<string | null>;
+    await act(async () => {
+      stopPromise = result.current.stopRecordingRaw();
+      await Promise.resolve();
+    });
+
+    unmount();
+    expect(releaseCaptureLease).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishStop();
+      await stopPromise;
+    });
     expect(releaseCaptureLease).toHaveBeenCalledTimes(1);
   });
 });

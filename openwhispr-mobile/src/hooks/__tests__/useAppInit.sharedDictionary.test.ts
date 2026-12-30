@@ -14,6 +14,9 @@ jest.mock('@/data', () => ({
 }));
 
 jest.mock('@/lib/meetingRecovery', () => ({ startMeetingRecoveryOnce: jest.fn() }));
+jest.mock('@/lib/notes/transcriptSearchBackfill', () => ({
+  startTranscriptSearchBackfillOnce: jest.fn(),
+}));
 
 // Selector-style store mocks for everything else useAppInit hydrates.
 function mockSelectorStore<T extends object>(state: T): unknown {

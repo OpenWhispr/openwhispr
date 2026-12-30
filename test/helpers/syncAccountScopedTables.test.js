@@ -375,6 +375,8 @@ test("an unattributed word whose cloud row 404s is never re-created, and its own
 });
 
 test("a dictionary from before per-account words upgrades in place", async (t) => {
+  let upgraded;
+  t.after(() => upgraded?.db?.close());
   const db = setup(t);
   if (!db) return;
   const DatabaseManager = db.constructor;
@@ -399,8 +401,7 @@ test("a dictionary from before per-account words upgrades in place", async (t) =
   `);
   legacy.close();
 
-  const upgraded = new DatabaseManager();
-  t.after(() => upgraded.db?.close());
+  upgraded = new DatabaseManager();
   assert.equal(
     upgraded.db
       .prepare(

@@ -7,12 +7,14 @@ const secretCrypto = require("./secretCrypto");
 const tokenFile = () => path.join(app.getPath("userData"), "auth-token.bin");
 
 let cached = null;
+let locked = false;
 let generation = 0;
 let erasingDevice = false;
 const listeners = new Set();
 
 function state() {
-  return { token: get(), generation };
+  const token = get();
+  return locked ? { token, generation, locked: true } : { token, generation };
 }
 
 function publish() {
@@ -35,17 +37,43 @@ function persist(token) {
   fs.writeFileSync(file, data, { mode: 0o600 });
 }
 
+// persist() saves the bare token when no encryption is available. Tokens are printable
+// ASCII, which an encrypted file never is.
+function isPlainToken(buf) {
+  return /^[\x21-\x7e]+$/.test(buf.toString("latin1"));
+}
+
 function get() {
   if (cached !== null) return cached || null;
   try {
     const file = tokenFile();
-    if (!fs.existsSync(file)) return (cached = "");
-    const buf = fs.readFileSync(file);
-    if (!secretCrypto.isAvailable()) {
-      cached = buf.toString("utf8");
-      return cached || null;
+    if (!fs.existsSync(file)) {
+      locked = false;
+      cached = "";
+      return null;
     }
-    const { value, needsReencrypt } = secretCrypto.decrypt(buf);
+    const buf = fs.readFileSync(file);
+    if (buf.length === 0) {
+      locked = false;
+      cached = "";
+      return null;
+    }
+    if (!secretCrypto.isAvailable()) {
+      if (isPlainToken(buf)) {
+        locked = false;
+        cached = buf.toString("utf8");
+        return cached || null;
+      }
+      // Encrypted file while the keychain is locked: leave it untouched on disk and
+      // report locked state rather than exposing raw ciphertext as a bearer token.
+      locked = true;
+      cached = "";
+      return null;
+    }
+    locked = false;
+    const { value, needsReencrypt } = isPlainToken(buf)
+      ? { value: buf.toString("utf8"), needsReencrypt: true }
+      : secretCrypto.decrypt(buf);
     cached = value;
     if (needsReencrypt) {
       try {
@@ -59,6 +87,7 @@ function get() {
     return cached || null;
   } catch (err) {
     debugLogger.error("tokenStore.get failed", { error: err?.message });
+    locked = false;
     cached = "";
     return null;
   }
@@ -72,6 +101,7 @@ function set(token) {
   try {
     persist(token);
     cached = token;
+    locked = false;
     generation += 1;
     return { success: true, ...publish() };
   } catch (err) {
@@ -83,7 +113,8 @@ function set(token) {
 // Device erase closes SQLite and requires a relaunch. A sign-in (including
 // an OAuth callback) can't land midway through erasing the signed-out device.
 function beginDeviceErase(expectedGeneration) {
-  if (erasingDevice || generation !== expectedGeneration || get()) return false;
+  const current = get();
+  if (erasingDevice || locked || generation !== expectedGeneration || current) return false;
   erasingDevice = true;
   return true;
 }
@@ -101,6 +132,7 @@ function setIfGeneration(token, expectedGeneration) {
 
 function clear() {
   cached = "";
+  locked = false;
   let success = true;
   try {
     fs.rmSync(tokenFile(), { force: true });

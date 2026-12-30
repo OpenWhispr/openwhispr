@@ -10,6 +10,7 @@ async function editor(t, settings = {}) {
   usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
     useDictationAgent: true,
+    voiceAgentScreenContext: true,
     dictationAgentMode: "providers",
     dictationAgentProvider: "openai",
     dictationAgentModel: "gpt-4.1-mini",
@@ -216,21 +217,29 @@ test("a screenshot the model refuses costs the edit nothing: it runs once more w
   assert.doesNotMatch(configs[1].systemPrompt, /SCREEN CONTEXT:/);
   assert.match(configs[1].systemPrompt, /__OPENWHISPR_SELECTION_COMPLETE_/);
 
-  // Without a screenshot, or once cancelled, a failure is the answer.
-  for (const [options, controller] of [
-    [{}, new AbortController()],
-    [{ attachment }, new AbortController()],
+  // Without a screenshot, once cancelled, or on timeouts/429s/outages, a failure is the answer.
+  for (const [options, controller, failure] of [
+    [{}, new AbortController(), new Error("image rejected")],
+    [{ attachment }, new AbortController(), new Error("image rejected")],
+    [
+      { attachment },
+      null,
+      Object.assign(new Error("Timed out"), { name: "TimeoutError", code: "LLM_REQUEST_TIMEOUT" }),
+    ],
+    [{ attachment }, null, Object.assign(new Error("Rate limited"), { status: 429 })],
+    [{ attachment }, null, new Error("provider down")],
   ]) {
     configs.length = 0;
+    const activeController = controller ?? new AbortController();
     t.mock.method(service, "processText", async (...args) => {
       configs.push(args[3]);
-      if (options.attachment) controller.abort();
-      throw new Error("provider down");
+      if (controller && options.attachment) activeController.abort();
+      throw failure;
     });
     await assert.rejects(
-      editSelectedText("Elaborate this", "Short.", { ...options, signal: controller.signal })
+      editSelectedText("Elaborate this", "Short.", { ...options, signal: activeController.signal })
     );
-    assert.equal(configs.length, 1);
+    assert.equal(configs.length, 1, failure.message);
   }
 });
 
@@ -310,8 +319,37 @@ for (const mode of ["providers", "local", "openwhispr"]) {
     });
     assert.match(prompt, /user's personal message style/);
     assert.match(prompt, /all lowercase/);
+    assert.match(
+      prompt,
+      /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+    );
     assert.match(prompt, /code and commands.*never restyled/);
     assert.match(prompt, /Use British spelling/);
     assert.match(prompt, /ZephyrWidget/);
   });
 }
+
+test("selectionEditToneSentence preserves form of address unless asked for preset tones and custom styles", async () => {
+  const { selectionEditToneSentence } = await import("../../src/config/prompts/toneStyle.ts");
+  const custom = selectionEditToneSentence({
+    appCategory: "email",
+    tone: "formal",
+    customStyle: "Always address as formal Sie",
+  });
+  assert.match(custom, /follow this style: Always address as formal Sie\./);
+  assert.match(
+    custom,
+    /unless the instruction or this style asks for another; a style that asks for one overrides any instruction to keep it\./
+  );
+
+  const whitespaceFallback = selectionEditToneSentence({
+    appCategory: "email",
+    tone: "formal",
+    customStyle: "   ",
+  });
+  assert.match(whitespaceFallback, /write it in the user's email style: formal and polished\./);
+  assert.match(
+    whitespaceFallback,
+    /Keep each "you" form already in the text \(such as du\/Sie, tu\/vous or tú\/usted\) as it is unless asked to change it\./
+  );
+});

@@ -10,16 +10,23 @@ import {
 import { usePolicyStore } from "../../stores/policyStore";
 import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { useScreenRecordingPermission } from "../../hooks/useScreenRecordingPermission";
+import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
 import PermissionCard from "../ui/PermissionCard";
 import PromptStudio from "../ui/PromptStudio";
+import { ScreenContextControlWarning } from "../WindowsControlWarning";
 import InferenceConfigEditor from "./InferenceConfigEditor";
 
-export default function DictationAgentSettings() {
+interface DictationAgentSettingsProps {
+  onOpenHotkeys: () => void;
+}
+
+export default function DictationAgentSettings({ onOpenHotkeys }: DictationAgentSettingsProps) {
   const { t } = useTranslation();
   const useDictationAgent = useSettingsStore((s) => s.useDictationAgent);
   const setUseDictationAgent = useSettingsStore((s) => s.setUseDictationAgent);
+  const voiceAgentKey = useSettingsStore((s) => s.voiceAgentKey);
   const voiceAgentScreenContext = useSettingsStore((s) => s.voiceAgentScreenContext);
   const setVoiceAgentScreenContext = useSettingsStore((s) => s.setVoiceAgentScreenContext);
   const useDictationAgentVisionModel = useSettingsStore((s) => s.useDictationAgentVisionModel);
@@ -74,6 +81,18 @@ export default function DictationAgentSettings() {
             />
           </SettingsRow>
         </SettingsPanelRow>
+        {useDictationAgent && agentAllowed && !voiceAgentKey && (
+          <SettingsPanelRow>
+            <SettingsRow
+              label={t("dictationAgent.shortcutMissingTitle")}
+              description={t("dictationAgent.shortcutMissingDescription")}
+            >
+              <Button type="button" variant="outline" size="sm" onClick={onOpenHotkeys}>
+                {t("dictationAgent.shortcutMissingAction")}
+              </Button>
+            </SettingsRow>
+          </SettingsPanelRow>
+        )}
       </SettingsPanel>
 
       {useDictationAgent && <InferenceConfigEditor scope="dictationAgent" />}
@@ -87,6 +106,9 @@ export default function DictationAgentSettings() {
             title={t("dictationAgent.screenContext.title")}
             description={t("dictationAgent.screenContext.description")}
           />
+          {screenSupported && !screenContextActive && managedAgent.kind === "manual" && (
+            <ScreenContextControlWarning />
+          )}
           <SettingsPanel>
             <SettingsPanelRow>
               <SettingsRow

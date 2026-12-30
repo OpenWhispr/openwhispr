@@ -1,4 +1,5 @@
 const WebSocket = require("ws");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const debugLogger = require("./debugLogger");
 const { resolveSarvamMode, sarvamLanguage, sarvamKeyterms } = require("../utils/sarvam");
 const { providerError, providerHttpError, PROVIDER_ERROR_CODES } = require("./providerHttpErrors");
@@ -8,6 +9,7 @@ const {
   tagWebSocketError,
 } = require("./streamingCloseError");
 const { createDownsample24kTo16kState, downsample24kTo16k } = require("../utils/audioUtils");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const { captureStartFromDelivery, createMeetingCaptureClock } = require("./meetingCaptureClock");
 
 // Sarvam discards an audio frame over 16,000 bytes, and a stalled main process can
@@ -102,10 +104,13 @@ class SarvamRealtimeStreaming {
     const terms = model === "saaras:v4" ? realtimeKeyterms(keyterms) : [];
     if (terms.length) url.searchParams.set("keyterms", JSON.stringify(terms));
 
-    const ws = new this.WebSocketImpl(url, {
-      headers: { "Api-Subscription-Key": apiKey },
-      handshakeTimeout: 10000,
-    });
+    const ws = new this.WebSocketImpl(
+      url,
+      withSystemProxyAgent(url, {
+        headers: { "Api-Subscription-Key": apiKey },
+        handshakeTimeout: 10000,
+      })
+    );
     this.ws = ws;
     this.ready = Promise.withResolvers();
     this.timer = setTimeout(
@@ -201,11 +206,12 @@ class SarvamRealtimeStreaming {
   }
 
   fullText() {
-    return [...this.utterances]
-      .sort(([a], [b]) => a - b)
-      .map(([, text]) => text)
-      .filter(Boolean)
-      .join(" ");
+    return joinTranscriptSegments(
+      [...this.utterances]
+        .sort(([a], [b]) => a - b)
+        .map(([, text]) => text)
+        .filter(Boolean)
+    );
   }
 
   emitFinal() {

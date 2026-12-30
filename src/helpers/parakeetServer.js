@@ -8,6 +8,7 @@ const {
   isWavFormat,
   parseWavFormat,
   isPcm16Mono16kWav,
+  getWavDataByteLength,
   convertBufferToWav,
   wavToFloat32Samples,
   computeFloat32RMS,
@@ -23,10 +24,11 @@ const {
   isCoreMlBundleDownloaded,
 } = require("./parakeetCoreMlCatalog");
 const { splitAtPauses } = require("./parakeetSegmentation");
+const { buildSentenceTimingsFromTokens } = require("./parakeetWsResult");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const {
   getModelRuntime,
   getModelType,
-  isCohereModelType,
   getRequiredModelFiles,
   resolveModelLanguage,
 } = require("./parakeetModelInfo");
@@ -34,14 +36,21 @@ const { getSherpaHotwordsScore, buildSherpaHotwords } = require("../utils/sherpa
 
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 4; // float32
-const MAX_SEGMENT_SECONDS = 15;
-// Cohere Transcribe accepts clips up to ~35s; longer segments mean fewer
-// mid-word cuts at chunk boundaries.
-const COHERE_MAX_SEGMENT_SECONDS = 30;
+// Offline transducers (Parakeet, Ribbon 1, Orukeet) and Cohere Transcribe decode
+// reliably up to 30s; longer segments reduce mid-thought boundary cuts.
+const MAX_SEGMENT_SECONDS = 30;
+// Qwen3-ASR (Fourier 2B) caps output at 256 tokens and stops at its KV cache's
+// max_total_len, so segments stay at 15s to prevent silent truncation.
+const QWEN3_ASR_MAX_SEGMENT_SECONDS = 15;
+// FluidAudio's CoreML managers natively decode long audio via overlapping 15s
+// windows; the 5-minute cap stays well inside the sidecar's 128 MB body limit
+// while preserving upload progress and mid-file cancellation on long meetings.
+const COREML_MAX_SEGMENT_SECONDS = 300;
 // Cache-aware streaming models take arbitrarily long audio in one stream; the
 // bound only caps memory when transcribing very long files.
 const ONLINE_MAX_SEGMENT_SECONDS = 600;
-const SILENCE_RMS_THRESHOLD = 0.001;
+const SILENCE_RMS_THRESHOLD = 0.0001;
+const EMPTY_DECODE_RETRY_RMS_THRESHOLD = 0.001;
 // Dictionary edits arrive in bursts (imports, auto-learn), and each reload
 // costs a model load, so a running server waits for them to settle.
 const HOTWORDS_REFRESH_DELAY_MS = 2000;
@@ -70,6 +79,7 @@ class ParakeetServerManager {
     this.wsServer = new ParakeetWsServer();
     this.coreMlServer = new ParakeetCoreMlServer();
     this.cohereOnnxServer = new CohereOnnxServer();
+    this.stopController = new AbortController();
     this.dictionaryProvider = () => [];
     this.hotwordsRefreshTimer = null;
     this.coreMlReloadTimer = null;
@@ -220,8 +230,12 @@ class ParakeetServerManager {
     return convertBufferToWav(audioBuffer, { signal });
   }
 
+  get stopSignal() {
+    return this.stopController.signal;
+  }
+
   async transcribe(audioBuffer, options = {}) {
-    const stopSignal = this.wsServer.stopSignal;
+    const stopSignal = this.stopSignal;
     const signal = options.signal ? AbortSignal.any([options.signal, stopSignal]) : stopSignal;
     return runLocalModelOperation(
       this,
@@ -238,9 +252,19 @@ class ParakeetServerManager {
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {
     // Aborting stops scheduling further segments — the in-flight one finishes server-side.
-    const { modelName = "parakeet-tdt-0.6b-v3", language, signal, onProgress } = options;
+    const {
+      modelName = "parakeet-tdt-0.6b-v3",
+      language,
+      signal,
+      onProgress,
+      includeTimings = true,
+      session,
+      closeSession = false,
+      cacheOnly = false,
+    } = options;
+    let effectiveSignal = signal;
     const throwIfAborted = () => {
-      if (signal?.aborted) throw createAbortError("Parakeet transcription cancelled");
+      if (effectiveSignal?.aborted) throw createAbortError("Parakeet transcription cancelled");
     };
 
     const modelDir = path.join(this.getModelsDir(), modelName);
@@ -259,14 +283,23 @@ class ParakeetServerManager {
 
     const useCohereOnnx = this.shouldUseCohereOnnx(modelName);
     const useCoreMl = !useCohereOnnx && this.shouldUseCoreMl(modelName);
+    const supportsWindowReuse = useCoreMl && getCoreMlModelSpec(modelName)?.version !== "unified";
+    if (cacheOnly && (!supportsWindowReuse || this.coreMlServer.activeTranscriptions.size > 0)) {
+      return { text: "", elapsed: 0, skipped: !supportsWindowReuse };
+    }
     const activeServer = useCohereOnnx
       ? this.cohereOnnxServer
       : useCoreMl
         ? this.coreMlServer
         : this.wsServer;
+    if (activeServer?.stopSignal) {
+      effectiveSignal = effectiveSignal
+        ? AbortSignal.any([effectiveSignal, activeServer.stopSignal])
+        : activeServer.stopSignal;
+    }
     const releaseTranscription = activeServer.reserveTranscription();
     try {
-      const wavBuffer = await this._ensureWav(audioBuffer, { signal });
+      const wavBuffer = await this._ensureWav(audioBuffer, { signal: effectiveSignal });
       throwIfAborted();
       const runtime = getModelRuntime(modelName);
       if (useCohereOnnx) {
@@ -276,13 +309,21 @@ class ParakeetServerManager {
         await this.cohereOnnxServer.start(modelName, modelDir);
       } else if (useCoreMl) {
         if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+        if (
+          this.cohereOnnxServer.child ||
+          this.cohereOnnxServer.startupPromise ||
+          this.cohereOnnxServer.stoppingPromise
+        )
           await this.cohereOnnxServer.stop();
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
       } else {
         if (this.coreMlServer.process || this.coreMlServer.startupPromise)
           await this.coreMlServer.stop();
-        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+        if (
+          this.cohereOnnxServer.child ||
+          this.cohereOnnxServer.startupPromise ||
+          this.cohereOnnxServer.stoppingPromise
+        )
           await this.cohereOnnxServer.stop();
         // Awaiting unconditionally also covers a startup's warm-up completion.
         await this.wsServer.start(
@@ -295,6 +336,32 @@ class ParakeetServerManager {
         );
       }
       throwIfAborted();
+
+      const attachSentenceTimings = (decoded) => {
+        if (!decoded) return decoded;
+        const { tokenTimings, ...rest } = decoded;
+        if (!includeTimings) return rest;
+        const sentenceTimings = tokenTimings
+          ? buildSentenceTimingsFromTokens(rest.text, tokenTimings)
+          : null;
+        return sentenceTimings ? { ...rest, sentenceTimings } : rest;
+      };
+
+      if (useCoreMl && typeof this.coreMlServer.transcribeWav === "function") {
+        const wavDataBytes = getWavDataByteLength(wavBuffer);
+        const maxSinglePassWavBytes = (COREML_MAX_SEGMENT_SECONDS + 0.5) * SAMPLE_RATE * 2;
+        if (wavDataBytes !== null && wavDataBytes <= maxSinglePassWavBytes) {
+          const decoded = await this.coreMlServer.transcribeWav(wavBuffer, {
+            signal: effectiveSignal,
+            language,
+            includeTimings,
+            session,
+            closeSession,
+            cacheOnly,
+          });
+          return cacheOnly ? decoded : attachSentenceTimings(decoded);
+        }
+      }
 
       const samples = wavToFloat32Samples(wavBuffer);
       const durationSeconds = samples.length / BYTES_PER_SAMPLE / SAMPLE_RATE;
@@ -312,15 +379,23 @@ class ParakeetServerManager {
       const maxSegmentSeconds =
         runtime === "online"
           ? ONLINE_MAX_SEGMENT_SECONDS
-          : isCohereModelType(getModelType(modelName))
-            ? COHERE_MAX_SEGMENT_SECONDS
-            : MAX_SEGMENT_SECONDS;
+          : useCoreMl
+            ? COREML_MAX_SEGMENT_SECONDS
+            : getModelType(modelName) === "qwen3-asr"
+              ? QWEN3_ASR_MAX_SEGMENT_SECONDS
+              : MAX_SEGMENT_SECONDS;
       const segments = splitAtPauses(samples, { sampleRate: SAMPLE_RATE, maxSegmentSeconds });
-      const transcribeOpts = useCoreMl || useCohereOnnx ? { signal, language } : { signal };
+      const transcribeOpts = useCoreMl
+        ? { signal: effectiveSignal, language, includeTimings, session, closeSession }
+        : useCohereOnnx
+          ? { signal: effectiveSignal, language }
+          : { signal: effectiveSignal };
 
       if (segments.length === 1) {
         const result = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
-        if (result.text?.trim()) return result;
+        if (result.text?.trim() || rms < EMPTY_DECODE_RETRY_RMS_THRESHOLD) {
+          return attachSentenceTimings(result);
+        }
         throwIfAborted();
         // The RMS gate above already established audible audio, so an empty
         // decode here loses the whole dictation — retry once before giving up.
@@ -330,7 +405,10 @@ class ParakeetServerManager {
           samplesBytes: samples.length,
         });
         const retry = await activeServer.transcribe(samples, SAMPLE_RATE, transcribeOpts);
-        return { ...retry, elapsed: (result.elapsed || 0) + (retry.elapsed || 0) };
+        return attachSentenceTimings({
+          ...retry,
+          elapsed: (result.elapsed || 0) + (retry.elapsed || 0),
+        });
       }
 
       const shortestSegmentBytes = Math.min(...segments.map((segment) => segment.length));
@@ -346,7 +424,7 @@ class ParakeetServerManager {
       const decodeSegment = async (segment, segmentIndex) => {
         throwIfAborted();
         const first = await activeServer.transcribe(segment, SAMPLE_RATE, transcribeOpts);
-        if (first.text || computeFloat32RMS(segment) < SILENCE_RMS_THRESHOLD) {
+        if (first.text || computeFloat32RMS(segment) < EMPTY_DECODE_RETRY_RMS_THRESHOLD) {
           onProgress?.({ chunksCompleted: ++completedSegments, chunksTotal: segments.length });
           return first;
         }
@@ -379,14 +457,34 @@ class ParakeetServerManager {
         activeServer.maxConcurrentDecodes,
         decodeSegment
       );
-      const text = results
-        .map((result) => result.text)
-        .filter(Boolean)
-        .join(" ");
+      const text = joinTranscriptSegments(results.map((result) => result.text));
       const elapsed = results.reduce((sum, result) => sum + (result.elapsed || 0), 0);
-      return results.some((result) => result.truncated)
-        ? { text, elapsed, truncated: true }
-        : { text, elapsed };
+      const nonEmptyResults = results
+        .map((result, idx) => ({ result, segment: segments[idx] }))
+        .filter(({ result }) => Boolean(result.text?.trim()));
+      const canCombineTokens =
+        nonEmptyResults.length > 0 &&
+        nonEmptyResults.every(({ result }) => Array.isArray(result.tokenTimings));
+      const combinedTokens = canCombineTokens
+        ? nonEmptyResults.flatMap(({ result, segment }) => {
+            const offsetSec =
+              Math.max(0, segment.byteOffset - samples.byteOffset) / BYTES_PER_SAMPLE / SAMPLE_RATE;
+            return result.tokenTimings.map((tok) => ({
+              token: tok.token,
+              startTime: Number(tok.startTime) + offsetSec,
+              endTime: Number(tok.endTime) + offsetSec,
+            }));
+          })
+        : null;
+      const sentenceTimings = combinedTokens
+        ? buildSentenceTimingsFromTokens(text, combinedTokens)
+        : null;
+      return {
+        text,
+        elapsed,
+        ...(results.some((result) => result.truncated) ? { truncated: true } : {}),
+        ...(sentenceTimings ? { sentenceTimings } : {}),
+      };
     } finally {
       releaseTranscription();
     }
@@ -422,7 +520,11 @@ class ParakeetServerManager {
     if (this.shouldUseCoreMl(modelName)) {
       try {
         if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+        if (
+          this.cohereOnnxServer.child ||
+          this.cohereOnnxServer.startupPromise ||
+          this.cohereOnnxServer.stoppingPromise
+        )
           await this.cohereOnnxServer.stop();
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
         return { success: true, port: this.coreMlServer.port, backend: "coreml-ane" };
@@ -443,7 +545,11 @@ class ParakeetServerManager {
     try {
       if (this.coreMlServer.process || this.coreMlServer.startupPromise)
         await this.coreMlServer.stop();
-      if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+      if (
+        this.cohereOnnxServer.child ||
+        this.cohereOnnxServer.startupPromise ||
+        this.cohereOnnxServer.stoppingPromise
+      )
         await this.cohereOnnxServer.stop();
       await this.wsServer.start(
         modelName,
@@ -460,6 +566,8 @@ class ParakeetServerManager {
   }
 
   async stopServer() {
+    this.stopController.abort(createAbortError("Parakeet server stopped"));
+    this.stopController = new AbortController();
     clearTimeout(this.hotwordsRefreshTimer);
     this.hotwordsRefreshTimer = null;
     clearTimeout(this.coreMlReloadTimer);
@@ -489,6 +597,18 @@ class ParakeetServerManager {
 
   createOnlineStream(options) {
     return this.wsServer.createOnlineStream(options);
+  }
+
+  warmUp(modelName) {
+    if (
+      !modelName ||
+      !this.shouldUseCoreMl(modelName) ||
+      !this.coreMlServer.ready ||
+      this.coreMlServer.modelName !== modelName
+    ) {
+      return Promise.resolve(false);
+    }
+    return this.coreMlServer.warmUp();
   }
 }
 

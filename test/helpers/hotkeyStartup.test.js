@@ -94,6 +94,7 @@ function fixture(
     "./i18nMain": { i18nMain: { t: (key) => key } },
     "./hotkeyList": require("../../src/helpers/hotkeyList"),
     "./hotkeyRepeatGate": require("../../src/helpers/hotkeyRepeatGate"),
+    "./transformSlots": require("../../src/helpers/transformSlots"),
   };
   const context = {
     module: { exports: {} },
@@ -247,6 +248,31 @@ for (const backend of ["Hyprland", "GNOME", "KDE"]) {
     // GNOME cannot bind a modifier-only key, so it falls back to F8 in Tap.
     const registered = backend === "GNOME" ? "F8" : "Control+Alt";
     assert.deepEqual(f.registrations, [{ hotkey: registered, push: false }]);
+  });
+}
+
+// Until registration reads the saved key, the dictation slot holds Control+Super
+// as a placeholder, and the other slots are restored in that window.
+for (const backend of ["KDE", "COSMIC"]) {
+  test(`${backend} startup restores another slot saved as the dictation placeholder`, async () => {
+    const f = fixture(backend, "F9");
+    f.manager.initializeCosmicShortcuts = async () => {
+      f.manager.useCosmic = true;
+      f.manager.cosmicManager = { registerKeybinding: async () => true };
+      return true;
+    };
+    await f.manager.initializeHotkey(f.window, () => {});
+
+    const restored = await f.manager.registerSlot("voiceAgent", "Control+Super", () => {});
+    assert.equal(restored.success, true);
+
+    f.timers.shift().callback();
+    await f.manager.registrationReady;
+    assert.equal(f.manager.currentHotkey, "F9");
+    assert.deepEqual(Array.from(f.manager.getSlotHotkeys("voiceAgent")), ["Control+Super"]);
+
+    const taken = await f.manager.registerSlot("transform:polish", "F9", () => {});
+    assert.equal(taken.conflictSlot, "dictation", "the real dictation key still conflicts");
   });
 }
 
@@ -475,9 +501,11 @@ test("startup checks the registered hotkey when no desktop backend delays it", a
 
 test("startup checks Hold before the control panel opens and the hotkey registers", () => {
   const main = readSource("main.js");
-  const created = main.indexOf("  await windowManager.createMainWindow();\n");
+  const createLine =
+    "  await windowManager.createMainWindow({ reportInitialLoadFailure: false });\n";
+  const created = main.indexOf(createLine);
   assert.notEqual(created, -1);
-  const next = created + "  await windowManager.createMainWindow();\n".length;
+  const next = created + createLine.length;
   assert.ok(main.startsWith("  await checkStartupHold();\n", next));
 });
 
@@ -594,6 +622,70 @@ test("recreating the Windows dictation window after startup failure keeps the sa
   assert.equal(f.manager.getCurrentHotkey(), "F9");
   assert.equal(f.env.DICTATION_KEY, "Control+Super");
   assert.deepEqual(writes, []);
+});
+
+test("Windows startup failure drops listener-only voiceAgent shortcuts, keeps globalShortcut alternates working, and avoids duplicate toasts", async () => {
+  const f = fixture(null, "Control+Super", true, "win32");
+  const writes = [];
+  const voiceAgentTriggered = [];
+  f.env.DICTATION_KEY = "Control+Super";
+  f.manager._persistHotkeyToEnvFile = (hotkey) => writes.push(hotkey);
+  await f.manager.registerSlot("voiceAgent", "RightControl,Control+Shift+Space", (key) => {
+    voiceAgentTriggered.push(key);
+  });
+  await f.manager.registerSlot("translation", "Control+Alt", () => {});
+  await f.manager.initializeHotkey(f.window, () => {});
+  f.notifications.length = 0;
+
+  await triggerWindowsListenerStartupFailure(f, writes);
+
+  assert.deepEqual(Array.from(f.manager.getSlotHotkeys("voiceAgent")), ["Control+Shift+Space"]);
+  assert.deepEqual(Array.from(f.manager.getSlotHotkeys("translation")), []);
+  f.globalShortcuts.get("Control+Shift+Space")();
+  assert.deepEqual(voiceAgentTriggered, ["Control+Shift+Space"]);
+  assert.deepEqual(
+    f.notifications.filter(([event]) => event === "hotkey-registration-failed"),
+    [],
+    "consolidated keyListenerBlocked notice covers dropped listener-only slots without stacked generic toasts"
+  );
+  assert.deepEqual(writes, []);
+});
+
+test("Windows startup recovery waits for a hotkey update already running", async () => {
+  const f = fixture(null, "Control+Super", true, "win32");
+  f.env.DICTATION_KEY = "Control+Super";
+  await f.manager.initializeHotkey(f.window, () => {});
+  f.notifications.length = 0;
+  const update = Promise.withResolvers();
+  const running = f.manager.runExclusive(() => update.promise);
+  const blockedNotices = () =>
+    f.notifications.filter(([event]) => event === "windows-ptt-unavailable").length;
+
+  await triggerWindowsListenerStartupFailure(f, []);
+  assert.equal(blockedNotices(), 0);
+
+  update.resolve();
+  await running;
+  await tick();
+  assert.equal(blockedNotices(), 1);
+});
+
+test("dropping Windows listener-only shortcuts leaves dictation and cancel alone", () => {
+  const { manager } = fixture(null, "Control+Super", true, "win32");
+  for (const slotName of ["dictation", "cancel", "translation"]) {
+    manager.slots.set(slotName, {
+      hotkeys: ["RightControl", "F10"],
+      accelerators: [null, "F10"],
+      callback: () => {},
+    });
+  }
+
+  manager.dropUnavailableWindowsListenerSlots();
+
+  const hotkeys = (slotName) => Array.from(manager.slots.get(slotName).hotkeys);
+  assert.deepEqual(hotkeys("dictation"), ["RightControl", "F10"]);
+  assert.deepEqual(hotkeys("cancel"), ["RightControl", "F10"]);
+  assert.deepEqual(hotkeys("translation"), ["F10"]);
 });
 
 // Runs main.js's native listener setup on Linux and reports `key` as one the

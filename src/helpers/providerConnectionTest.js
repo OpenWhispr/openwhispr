@@ -3,6 +3,7 @@ const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
 
 const { selfHostedSttRequest } = require("./selfHostedSttHeaders.js");
 const { isRefusedRedirect } = require("./providerHttpErrors.js");
+const { resolveCohereApiModel } = require("./cohereModelId.js");
 const ENDPOINTS = {
   openai: "https://api.openai.com/v1/models",
   groq: "https://api.groq.com/openai/v1/models",
@@ -711,7 +712,7 @@ async function testElevenLabsKey(request, fetchImpl) {
 // accepted, without transcribing anything.
 async function testCohereKey(request, model, fetchImpl) {
   const body = new FormData();
-  body.set("model", String(model || "").trim() || "transcribe-2.0");
+  body.set("model", resolveCohereApiModel(model));
   body.set("language", "auto");
   const failure = await probe(
     request.endpoint,

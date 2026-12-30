@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const LOCALES = ["ar", "de", "en", "es", "fr", "it", "ja", "pt", "ru", "zh-CN", "zh-TW"];
+const LOCALES = ["ar", "de", "en", "es", "fr", "it", "ja", "pt", "ru", "uk", "zh-CN", "zh-TW"];
 const KEYS = ["connectedTitle", "connectedBody", "failedTitle", "failedBody"].map(
   (name) => `connectors.gmail.browser.${name}`
 );

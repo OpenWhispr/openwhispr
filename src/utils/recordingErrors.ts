@@ -2,7 +2,7 @@ import { TFunction } from "i18next";
 import { describeProviderError } from "./describeProviderError";
 
 type RecordingError = {
-  code?: string;
+  code?: string | number;
   title: string;
   description?: string;
   messageKey?: string;
@@ -48,7 +48,7 @@ export function getRecordingErrorTitle(error: RecordingError, t: TFunction): str
     return t("hooks.audioRecording.errorTitles.providerRateLimited");
   if (error.code === "OPENROUTER_OUT_OF_CREDITS")
     return t("hooks.audioRecording.errorTitles.outOfCredits");
-  if (error.code?.startsWith("PROVIDER_")) {
+  if (typeof error.code === "string" && error.code.startsWith("PROVIDER_")) {
     return t(
       error.surface === "llm" ? "providerErrors.titles.llm" : "providerErrors.titles.transcription"
     );

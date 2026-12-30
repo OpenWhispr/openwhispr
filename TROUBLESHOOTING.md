@@ -102,7 +102,7 @@
 4. Clear model cache: `rm -rf ~/.cache/openwhispr/whisper-models`
 5. Try cloud transcription as fallback
 
-**GPU acceleration (CUDA / Vulkan):** If the GPU-accelerated whisper-server crashes at startup (unsupported GPU, out of VRAM), OpenWhispr automatically restarts it on CPU, retries the same request, and shows a "using CPU instead" notice — the dictation still completes. GPU acceleration can be toggled off from the GPU card in the transcription model picker. That card also shows the error line that caused the fallback (for example `vk::PhysicalDevice::createDevice: ErrorDeviceLost`); include it, or a screenshot of the card, when you report a GPU problem.
+**GPU acceleration (CUDA / Vulkan):** CUDA and Vulkan runtime packs download directly from GitHub's release asset CDN (`release-assets.githubusercontent.com`). If the GPU-accelerated whisper-server crashes at startup (unsupported GPU, out of VRAM), OpenWhispr automatically restarts it on CPU, retries the same request, and shows a "using CPU instead" notice — the dictation still completes. GPU acceleration can be toggled off from the GPU card in the transcription model picker. That card also shows the error line that caused the fallback (for example `vk::PhysicalDevice::createDevice: ErrorDeviceLost`); include it, or a screenshot of the card, when you report a GPU problem. Recordings longer than two minutes automatically disable decoder context carryover (`max_context=0`) so local Whisper does not loop on repeated phrases.
 
 ### Wayland Clipboard Issues (Linux)
 
@@ -116,11 +116,12 @@
    - Debian/Ubuntu: `sudo apt install wl-clipboard`
    - Fedora/RHEL: `sudo dnf install wl-clipboard`
    - Arch: `sudo pacman -S wl-clipboard`
-2. OpenWhispr chooses a compositor-specific paste method:
+2. OpenWhispr uses `/dev/uinput` natively where permitted (configured out of the box on `.deb` and `.rpm`), or chooses a compositor-specific paste method:
    - Hyprland: `wtype`, then `hyprctl dispatch sendshortcut`
    - Sway and other wlroots compositors: `wtype`
+   - COSMIC: `/dev/uinput` (`Shift+Insert`) or `ydotool` (not `wtype`)
    - GNOME and KDE Plasma: the RemoteDesktop keyboard portal
-   - `ydotool` is a fallback and requires the `ydotoold` daemon
+   - `ydotool` is a fallback and requires the `ydotoold` daemon (the `.deb` package recommends `ydotool` without blocking installation on Debian 13)
 3. Restart OpenWhispr after installing
 
 OpenWhispr tries clipboard methods in order: `wl-copy` (most reliable) → renderer `navigator.clipboard` → X11 fallback.
@@ -160,7 +161,7 @@ When you report the flicker, add `--log-level=debug` on its own line in the same
 2. Make sure the PipeWire user service is running for the current session
 3. Sign out and back in after installing or updating PipeWire packages
 4. Restart OpenWhispr and start meeting transcription again
-5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire
+5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire using the `Music` media role so Bluetooth headphones stay in high-quality A2DP playback mode during meetings
 
 ### GNOME Hold Keeps Recording (Linux)
 
@@ -212,6 +213,33 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 5. For local models: ensure the model is downloaded and llama-server is running
 6. For Metal OOM on macOS: try a smaller local model
 
+### Windows Sandbox Startup Error
+
+**Symptoms:** OpenWhispr won't start on Windows. Older versions show "OpenWhispr Startup Error: Failed to start the application: ERR_FAILED (-2) loading '…\resources\app.asar\src\dist\index.html'". Newer versions show "OpenWhispr can't start" and list the processes Windows stopped, often `GPU: crashed, exit code 0x80000003`.
+
+**Cause:** OpenWhispr runs its windows, graphics and networking in Chromium's sandbox, which needs read access to the OpenWhispr folder for ALL RESTRICTED APPLICATION PACKAGES (`S-1-15-2-2`). An install for just you, under `%LOCALAPPDATA%\Programs\OpenWhispr`, copies that folder's permissions, and they may not include it. Permissions that other apps left behind there can also break the sandbox.
+
+If OpenWhispr is installed in Program Files, the folder already has this permission: Windows gives it to Program Files, and the installer adds it too. No repair is offered, and reinstalling won't help. Report it with the log below.
+
+If the dialog says Smart App Control or an App Control policy blocked part of OpenWhispr, the folder's permissions aren't the cause and no repair is offered. Check Windows Security → App & browser control → Smart App Control, or ask your IT team about App Control policies, and report it with the log below.
+
+**Per-user installs with a GPU or renderer crash (0x80000003)**
+
+If the dialog shows a different error or no process exit, skip the permission changes and report the failure below.
+
+1. Click **Repair permissions and restart** in the error dialog. It adds the permission to the OpenWhispr folder and starts OpenWhispr again.
+2. Or run this in Command Prompt, then start OpenWhispr:
+
+   ```batch
+   icacls "%LOCALAPPDATA%\Programs\OpenWhispr" /grant "*S-1-15-2-2:(OI)(CI)(RX)"
+   ```
+
+   If you installed OpenWhispr somewhere else, use that folder instead.
+
+3. Or install the latest version over the current one. The installer adds the permission on every install and update. A copy that can't start can't update itself, so download the installer from [the releases page](https://github.com/OpenWhispr/openwhispr/releases/latest).
+
+**Still failing?** OpenWhispr always keeps the sandbox on, so there is no option to start without it. Review the log for personal information before sharing it. Attach `%APPDATA%\open-whispr\logs\startup-failure.log`, your Windows version and build, and where OpenWhispr is installed to [issue #2555](https://github.com/OpenWhispr/openwhispr/issues/2555). The log records which processes stopped and their exit codes, and it is written at every log level.
+
 ### Windows-Specific Issues
 
 **No window appears (process running in Task Manager but invisible):**
@@ -219,6 +247,7 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 1. Check the system tray (click the `^` caret) for the OpenWhispr icon
 2. Run with debug logging: `OpenWhispr.exe --log-level=debug`
 3. Try disabling GPU acceleration: `OpenWhispr.exe --disable-gpu`
+4. If OpenWhispr shows an `ERR_FAILED (-2)` or "OpenWhispr can't start" error instead, see [Windows Sandbox Startup Error](#windows-sandbox-startup-error)
 
 **Antivirus / Windows Defender blocking binaries:**
 

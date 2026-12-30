@@ -19,7 +19,11 @@ export function useAgentWindowDrag() {
   return {
     onPointerDown(event: PointerEvent<HTMLElement>) {
       const target = event.target as Element;
-      if (event.button !== 0 || !event.currentTarget.contains(target) || target.closest("button"))
+      if (
+        event.button !== 0 ||
+        !event.currentTarget.contains(target) ||
+        target.closest("button, textarea, input, a, [contenteditable='true']")
+      )
         return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);

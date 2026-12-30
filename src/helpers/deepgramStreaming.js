@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -8,6 +9,7 @@ const {
 const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { getRegistryData } = require("../models/registryData.js");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -371,9 +373,12 @@ class DeepgramStreaming {
         resolve();
       };
 
-      const socket = new WebSocket(url, {
-        headers: { Authorization: authorizationHeader(this.mode, token) },
-      });
+      const socket = new WebSocket(
+        url,
+        withSystemProxyAgent(url, {
+          headers: { Authorization: authorizationHeader(this.mode, token) },
+        })
+      );
       this.warmConnection = socket;
 
       const warmupTimeout = setTimeout(() => {
@@ -792,9 +797,12 @@ class DeepgramStreaming {
         reject(connectTimeoutError("Deepgram WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const socket = new WebSocket(url, {
-        headers: { Authorization: authorizationHeader(this.mode, token) },
-      });
+      const socket = new WebSocket(
+        url,
+        withSystemProxyAgent(url, {
+          headers: { Authorization: authorizationHeader(this.mode, token) },
+        })
+      );
       this.ws = socket;
 
       socket.on("open", () => {
@@ -900,7 +908,7 @@ class DeepgramStreaming {
             const trimmed = transcript.trim();
             if (trimmed) {
               this.finalSegments.push(trimmed);
-              this.accumulatedText = this.finalSegments.join(" ");
+              this.accumulatedText = joinTranscriptSegments(this.finalSegments);
               const offsetStartMs =
                 typeof message.start === "number" && Number.isFinite(message.start)
                   ? message.start * 1000

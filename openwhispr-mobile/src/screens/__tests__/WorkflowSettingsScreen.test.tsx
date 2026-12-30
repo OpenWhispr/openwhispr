@@ -25,6 +25,7 @@ const mockSwitchMode = jest.fn();
 let mockLocalReasoningReady = false;
 const mockPrivateReadiness = jest.fn();
 let mockFocusEffect: (() => (() => void) | undefined) | undefined;
+const mockFocusEffects = new Set<() => (() => void) | undefined>();
 const MockText = require('react-native').Text;
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
@@ -36,6 +37,7 @@ jest.mock('expo-router', () => ({
   // Tests call the latest effect to act out returning to the page.
   useFocusEffect: (effect: () => (() => void) | undefined) => {
     mockFocusEffect = effect;
+    mockFocusEffects.add(effect);
   },
 }));
 const mockLocalReadiness = jest.fn();
@@ -1642,5 +1644,29 @@ describe('Text Cleanup when local GGUF models are available', () => {
     expect(mockSwitchMode).toHaveBeenLastCalledWith('cleanup', 'local');
     expect(selectedMode()).toBe('On-Device');
     leavePage?.();
+  });
+
+  it('shows Unused Cleanup Models storage recovery even when Text Cleanup is turned off', async () => {
+    mockScope = 'cleanup';
+    mockConfig = { cleanupEnabled: false };
+    mockFocusEffects.clear();
+    const storageSpy = jest
+      .spyOn(LocalCleanupModelService, 'getLegacyCleanupStorageBytes')
+      .mockResolvedValue(811_843_616);
+    try {
+      render(<WorkflowSettingsScreen />);
+      await act(async () => {
+        for (const effect of mockFocusEffects) effect();
+      });
+      const row = await screen.findByText('Unused Cleanup Models');
+      expect(screen.getByText('774.2 MB on device · Delete to free up storage.')).toBeTruthy();
+      fireEvent.press(row);
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: '/(account)/model-download',
+        params: { kind: 'cleanup' },
+      });
+    } finally {
+      storageSpy.mockRestore();
+    }
   });
 });

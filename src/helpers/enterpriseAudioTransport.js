@@ -1,9 +1,8 @@
 const https = require("node:https");
-const net = require("node:net");
 const tls = require("node:tls");
 const { Agent } = require("agent-base");
-const { HttpsProxyAgent } = require("https-proxy-agent");
 const WebSocket = require("ws");
+const { connectThroughHttpProxy } = require("./httpProxyTunnel");
 const { runAbortableOperation } = require("./enterpriseProviderErrors");
 
 let systemRoots;
@@ -151,13 +150,6 @@ function createEnterpriseAudioTransport({
           )
         : Promise.resolve({}));
     signal?.throwIfAborted();
-    const targetHost = url.hostname.replace(/^\[|\]$/g, "");
-    // https-proxy-agent drops the target host before the TLS upgrade, so without
-    // these an IP-literal target is verified against the proxy's hostname.
-    const targetIdentity = {
-      ...(net.isIP(targetHost) ? {} : { servername: targetHost }),
-      checkServerIdentity: (_host, cert) => tls.checkServerIdentity(targetHost, cert),
-    };
     const agent = new Agent();
     agent.connect = async (req, options) => {
       let lastError;
@@ -176,26 +168,12 @@ function createEnterpriseAudioTransport({
           )
             throw new Error("Invalid enterprise proxy origin");
           const candidateSignal = AbortSignal.any([attempt.signal, signal].filter(Boolean));
-          const proxyAgent = new HttpsProxyAgent(proxyUrl, {
-            ca,
-            headers,
-            signal: candidateSignal,
-            rejectUnauthorized: true,
-          });
-          proxyAgent.once("proxyConnect", ({ statusCode }) => {
-            // Reject before the agent installs its failed-CONNECT replay on req.
-            if (statusCode !== 200)
-              throw Object.assign(new Error(`Enterprise proxy CONNECT failed (${statusCode})`), {
-                code: "PROXY_FAILED",
-              });
-          });
-          return await proxyAgent.connect(req, {
-            ...options,
-            ...targetIdentity,
-            ca,
-            signal: candidateSignal,
-            rejectUnauthorized: true,
-          });
+          return await connectThroughHttpProxy(
+            req,
+            proxyUrl,
+            { ...options, ca, signal: candidateSignal, rejectUnauthorized: true },
+            headers
+          );
         } catch (error) {
           attempt.abort(error);
           signal?.throwIfAborted();

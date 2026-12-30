@@ -511,3 +511,25 @@ test("shouldSuppressMicSegment preserves bleed-flanked clean_local speech while 
     true
   );
 });
+
+test("history outlives its 30s window while older audio still waits for a decode", () => {
+  let pendingSince = 0;
+  const detector = new MeetingEchoLeakDetector({ oldestPendingAudioAt: () => pendingSince });
+  const reference = fx.makeSeededNoise({ durationMs: 100, amplitude: 0.2, seed: 71 });
+  const record = (from, to) => {
+    for (let at = from; at < to; at += 100) {
+      detector.recordSystemChunk(fx.toInt16Buffer(reference), at);
+    }
+  };
+
+  record(0, 120_000);
+  assert.equal(detector.systemHistory[0].timestampMs, 0);
+
+  pendingSince = 100_000;
+  record(120_000, 121_000);
+  assert.ok(detector.systemHistory[0].timestampMs >= 90_000, "30s is still the minimum");
+
+  pendingSince = Infinity;
+  record(121_000, 160_000);
+  assert.ok(detector.systemHistory[0].timestampMs >= 129_000);
+});

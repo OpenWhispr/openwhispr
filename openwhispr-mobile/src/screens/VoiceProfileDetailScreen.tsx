@@ -9,7 +9,7 @@ import { SpeakerAvatar } from '@/components/notes/SpeakerAvatar';
 import { useNotesStore } from '@/store/useNotesStore';
 import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
-import { iosColor } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { AppFont } from '@/lib/fonts';
 
 const formatDate = (value: string | null): string => {
@@ -38,6 +38,7 @@ function FieldRow({
   onBlur: () => void;
   testID?: string;
 }) {
+  const { palette } = useThemePalette();
   return (
     <View className="min-h-[50px] flex-row items-center px-4">
       <Text className="w-[84px] text-[16px] text-secondaryLabel">{label}</Text>
@@ -47,7 +48,7 @@ function FieldRow({
         onBlur={onBlur}
         onSubmitEditing={onBlur}
         placeholder={placeholder}
-        placeholderTextColor={iosColor('tertiaryLabel')}
+        placeholderTextColor={palette.textTertiary}
         keyboardType={keyboardType}
         autoCapitalize={autoCapitalize}
         autoCorrect={false}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
@@ -7,6 +7,15 @@ import { ConfirmDialog } from "./ui/dialog";
 import ModelCardList, { type ModelCardOption } from "./ui/ModelCardList";
 import { usePanelVisible } from "./ui/usePanelVisible";
 import { useDialogs } from "../hooks/useDialogs";
+import { useComputerProfileResult } from "../hooks/useComputerProfile";
+import { getCachedPlatform } from "../utils/platform";
+import { WindowsControlWarning } from "./WindowsControlWarning";
+import { ControlCalibration, type ControlSample } from "./ControlCalibration";
+import { isDesktopControlReleaseEnabled } from "../config/desktopControlRelease";
+import { classifyMachine } from "../config/localSetup";
+import localSetup from "../models/localSetupTable.json" with { type: "json" };
+import { localToolSupport } from "../models/localToolSupport";
+import { computerControlModels } from "../models/computerControlModels";
 import {
   LOCAL_MODELS_CHANGED_EVENT,
   useModelDownload,
@@ -25,6 +34,7 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import {
   isAgentAllowed,
+  isDesktopControlAllowed,
   isLocalModelAllowedByPolicy,
   isModeAllowedByPolicy,
   localModelRowRefusal,
@@ -83,6 +93,8 @@ export interface LocalModel {
   name: string;
   size: string;
   sizeBytes?: number;
+  draftSizeBytes?: number;
+  supportsTools?: boolean;
   description: string;
   descriptionKey?: string;
   specUrl?: string;
@@ -96,6 +108,78 @@ export interface LocalProvider {
   id: string;
   name: string;
   models: LocalModel[];
+}
+
+function ComputerControlChoices({
+  models,
+  sample,
+  onBrowse,
+}: {
+  models: LocalModel[];
+  sample: ControlSample | null;
+  onBrowse: (modelId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const hintId = useId();
+  const profile = useComputerProfileResult();
+  if (profile === undefined) {
+    return (
+      <p role="status" className="mb-3 text-xs text-secondary">
+        {t("common.loading")}
+      </p>
+    );
+  }
+  const choices = computerControlModels(models, profile);
+  if (!choices) return null;
+  const windows = getCachedPlatform() === "win32";
+  const showHint = windows && choices.some(({ model }) => model.id !== sample?.model);
+  const machine = profile && localSetup.machines[classifyMachine(profile)];
+  const slow = machine && "reason" in machine.assistant && machine.assistant.reason === "tooSlow";
+
+  return (
+    <div className="mb-3 space-y-1.5 rounded-lg border border-default p-3 text-xs text-secondary">
+      <h5 className="font-medium text-primary">{t("models.computerControl.title")}</h5>
+      {windows && <WindowsControlWarning suggestGpu />}
+      <p>{t("models.computerControl.hint")}</p>
+      {!profile?.memoryGb ? (
+        <p>{t("models.computerControl.unknown")}</p>
+      ) : !choices.length ? (
+        <p>{t("models.computerControl.memory")}</p>
+      ) : slow && !windows ? (
+        <p>{t("models.computerControl.slow")}</p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {choices.map(({ model, gb, tier }) => (
+          <button
+            type="button"
+            key={model.id}
+            data-control-suggestion={model.id}
+            aria-describedby={showHint && model.id !== sample?.model ? hintId : undefined}
+            onClick={() => onBrowse(model.id)}
+            className="min-w-0 flex-1 basis-48 rounded-md border border-default px-2 py-1 text-start break-words hover:bg-surface-tertiary focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <span className="block font-medium text-brand" dir="ltr">
+              {model.name}
+            </span>
+            {t("models.computerControl.budget", { gb })}
+            {windows && (
+              <span className="block">
+                {sample?.model === model.id
+                  ? t("models.computerControl.speedMeasured", {
+                      rating: t(`models.controlCalibration.rating.${sample.rating}`),
+                    })
+                  : t("models.computerControl.speedUnknown")}
+              </span>
+            )}
+            {tier === "experimental" && (
+              <span className="block">{t("models.computerControl.experimental")}</span>
+            )}
+          </button>
+        ))}
+      </div>
+      {showHint && <p id={hintId}>{t("models.computerControl.speedHint")}</p>}
+    </div>
+  );
 }
 
 interface LocalModelPickerProps {
@@ -377,9 +461,54 @@ export default function LocalModelPicker({
     : (listedProviders[0]?.id ?? selectedProvider);
   const currentProvider = providers.find((p) => p.id === displayedProviderId);
   const models = currentProvider?.models || [];
+  const showControl =
+    isDesktopControlReleaseEnabled() &&
+    modelType === "llm" &&
+    (selectionScope === "dictationAgent" || selectionScope === "chatIntelligence") &&
+    isDesktopControlAllowed(policy);
+  const candidates =
+    showControl && visible ? allModels.filter((model) => modelAllowed(model.id)) : [];
+  const [sample, setSample] = useState<ControlSample | null>(null);
+  const canCalibrate =
+    downloadedModels?.has(selectedModel) &&
+    candidates.some(
+      (model) =>
+        model.id === selectedModel &&
+        !model.legacy &&
+        localToolSupport(model.id, model.supportsTools).supportsTools
+    );
+  const modelList = useRef<HTMLDivElement>(null);
+  const browseModel = (id: string) => {
+    const provider = listedProviders.find((p) => p.models.some((m) => m.id === id));
+    if (!provider) return;
+    onProviderSelect(provider.id);
+    // Wait for the provider tab to render. Browsing never changes the selected model.
+    requestAnimationFrame(() => {
+      const row = modelList.current?.querySelector(`[data-model-id="${window.CSS.escape(id)}"]`);
+      row?.scrollIntoView({ block: "nearest" });
+      row
+        ?.querySelector<HTMLButtonElement>('button:not([disabled]):not([aria-disabled="true"])')
+        ?.focus({ preventScroll: true });
+    });
+  };
 
   return (
     <div className={className}>
+      {candidates.length > 0 && (
+        <ComputerControlChoices
+          models={candidates}
+          sample={canCalibrate && sample?.model === selectedModel ? sample : null}
+          onBrowse={browseModel}
+        />
+      )}
+      {showControl && canCalibrate && getCachedPlatform() === "win32" && (
+        <ControlCalibration
+          key={`${selectionScope}:${selectedModel}`}
+          scope={selectionScope}
+          model={selectedModel}
+          onRatingChange={setSample}
+        />
+      )}
       <ProviderTabs
         providers={listedProviders}
         selectedId={displayedProviderId}
@@ -413,7 +542,7 @@ export default function LocalModelPicker({
         scope={scope}
         hasSupportedModel={allModels.some((model) => modelAllowed(model.id))}
       />
-      <div className="mt-2">
+      <div ref={modelList} className="mt-2">
         <h5 className={`${styles.header} mb-2`}>{t("common.availableModels")}</h5>
 
         <ModelCardList
@@ -426,7 +555,13 @@ export default function LocalModelPicker({
               specUrl: model.specUrl,
               icon: getProviderIcon(displayedProviderId),
               invertInDark: isMonochromeProvider(displayedProviderId),
-              recommended: model.recommended,
+              recommended: !showControl && model.recommended,
+              detail:
+                showControl && modelAllowed(model.id) && !model.legacy
+                  ? t(
+                      `models.computerControl.${localToolSupport(model.id, model.supportsTools).tier}`
+                    )
+                  : undefined,
               legacy: model.legacy,
               policyBlocked: !modelAllowed(model.id),
               policyRefusal: localModelRowRefusal(usePolicyStore.getState(), scope),

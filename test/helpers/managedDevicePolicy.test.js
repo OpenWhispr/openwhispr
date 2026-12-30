@@ -589,3 +589,27 @@ test("a read that completes after stop does not land", async () => {
   await pending;
   assert.equal(reader.manager.getSnapshot().status, "loading");
 });
+
+test("WipeLocalDataOnLaunch and WipeLocalDataIncludesModels normalize and validate types", () => {
+  const tokenOnly = normalizeDeviceValues({ WipeLocalDataOnLaunch: "offboard-2026-01" });
+  assert.equal(tokenOnly.status, "valid");
+  assert.equal(tokenOnly.managed, true);
+  assert.equal(tokenOnly.wipeLocalDataOnLaunch, "offboard-2026-01");
+  assert.equal(tokenOnly.wipeLocalDataIncludesModels, false);
+
+  // Blank token is treated as unset.
+  assert.equal(normalizeDeviceValues({ WipeLocalDataOnLaunch: "   " }).status, "absent");
+
+  // WipeLocalDataIncludesModels alone does not make a device managed, but keeps its boolean value.
+  const modelsOnly = normalizeDeviceValues({ WipeLocalDataIncludesModels: true });
+  assert.equal(modelsOnly.status, "absent");
+  assert.equal(modelsOnly.managed, false);
+  assert.equal(modelsOnly.wipeLocalDataIncludesModels, true);
+
+  assert.equal(normalizeDeviceValues({ WipeLocalDataIncludesModels: false }).status, "absent");
+
+  // Wrong types fail validation.
+  assert.throws(() => normalizeDeviceValues({ WipeLocalDataOnLaunch: 123 }));
+  assert.throws(() => normalizeDeviceValues({ WipeLocalDataIncludesModels: "true" }));
+  assert.throws(() => normalizeDeviceValues({ WipeLocalDataIncludesModels: null }));
+});

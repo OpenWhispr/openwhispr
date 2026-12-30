@@ -207,6 +207,8 @@ function syncAutostartEntry() {
 }
 
 module.exports = {
+  LINUX_APP_NAME,
+  ensureIconInstalled,
   getDesktopFilePath,
   resolveExecutablePath,
   quoteExecPath,

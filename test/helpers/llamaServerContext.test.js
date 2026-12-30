@@ -1180,6 +1180,38 @@ function makeLadder(shouldFail, { contextSize = 32768 } = {}) {
 
 const BINARIES = { vulkan: "/bin/vulkan", cpu: "/bin/cpu" };
 
+test("llama status only reports an active backend for a live, ready server", () => {
+  const manager = new LlamaServerManager();
+  manager.isAvailable = () => true;
+  manager.modelPath = "/models/main.gguf";
+  manager.activeBackend = "vulkan";
+  manager.process = {};
+  const status = () => {
+    const { running, backend, gpuAccelerated } = manager.getStatus();
+    return { running, backend, gpuAccelerated };
+  };
+  const inactive = { running: false, backend: null, gpuAccelerated: false };
+  assert.deepEqual(status(), inactive);
+  manager.ready = true;
+  assert.equal(manager.getStatus().modelName, "main");
+  assert.deepEqual(status(), { running: true, backend: "vulkan", gpuAccelerated: true });
+
+  // A crash marks the process exited before close drains stdio and clears the handle.
+  manager.process.exitCode = 1;
+  assert.deepEqual(status(), inactive);
+  manager.process = null;
+  manager.ready = false;
+  assert.deepEqual(status(), inactive);
+
+  manager.process = {};
+  manager.ready = true;
+  manager.activeBackend = "cpu";
+  manager._recordGpuFallback("driver unavailable");
+  assert.deepEqual(status(), { running: true, backend: "cpu", gpuAccelerated: false });
+  assert.equal(manager.getStatus().gpuFailed, true);
+  assert.equal(manager.getStatus().gpuFailReason, "driver unavailable");
+});
+
 test("stop during a retry port scan prevents another backend launch", async () => {
   const { manager, attempts, baseArgs, options } = makeLadder(() => true);
   manager.findAvailablePort = async () => {
@@ -1454,4 +1486,269 @@ test("an early unknown port owner doesn't decide a later llama timeout", async (
   assert.match(error?.message ?? "", /llama-server failed to start within 300ms/);
   assert.ok(healthChecks >= 2);
   assert.equal(manager.process, null);
+});
+
+test("#3822: real _startWithBinary classifies Windows Code Integrity exits (0xC0E90002 / 0xC0000428), skips sibling rungs, remembers failure across restarts, and clears on reset", async (t) => {
+  const { EventEmitter } = require("events");
+  const Module = require("module");
+  const llamaServerPath = require.resolve("../../src/helpers/llamaServer.js");
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  t.after(() => {
+    Object.defineProperty(process, "platform", originalPlatform);
+    delete process.env.LLAMA_GPU_FAILED;
+    delete process.env.LLAMA_GPU_FAILED_REASON;
+  });
+
+  for (const ntstatus of [0xc0e90002, 0xc0000428]) {
+    const expectedReason = `exit code 0x${ntstatus.toString(16).toUpperCase()}`;
+    const spawns = [];
+    const origLoad = Module._load;
+    const origCached = require.cache[llamaServerPath];
+    delete require.cache[llamaServerPath];
+    delete process.env.LLAMA_GPU_FAILED;
+    delete process.env.LLAMA_GPU_FAILED_REASON;
+
+    Module._load = function (request, parent, isMain) {
+      if (request === "child_process") {
+        return {
+          ...origLoad.call(this, request, parent, isMain),
+          spawn(binary, args) {
+            spawns.push({
+              binary,
+              ctx: Number(args[args.indexOf("--ctx-size") + 1]),
+              draft: args.includes("-md"),
+            });
+            const isVulkan = binary === "/bin/vulkan";
+            const child = Object.assign(new EventEmitter(), {
+              pid: isVulkan ? 4141 : 4242,
+              killed: false,
+              exitCode: isVulkan ? ntstatus : null,
+              signalCode: null,
+              stdout: new EventEmitter(),
+              stderr: new EventEmitter(),
+              kill() {
+                if (!this.killed) {
+                  this.killed = true;
+                  this.exitCode = 0;
+                  setImmediate(() => this.emit("close", 0, null));
+                }
+              },
+            });
+            if (isVulkan) {
+              // Emit a noisy stderr line before close to prove Code Integrity exit code wins
+              setImmediate(() => {
+                child.stderr.emit("data", Buffer.from("error: optional plugin load warning\n"));
+                child.emit("close", ntstatus, null);
+              });
+            }
+            return child;
+          },
+        };
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+
+    try {
+      const IsolatedLlamaServerManager = require(llamaServerPath);
+      const manager = new IsolatedLlamaServerManager();
+      const recordedFallbacks = [];
+      manager.onGpuFallback = (info) => recordedFallbacks.push(info);
+      manager._buildEnv = () => ({});
+      manager._killCurrentProcess = async () => {
+        manager.process = null;
+      };
+      manager.findAvailablePort = async () => 8221;
+      manager.checkHealth = async () => spawns.at(-1)?.binary === "/bin/cpu";
+      manager.checkPortOwner = async () => "child";
+      manager.draftModelPath = "/models/draft.gguf";
+      const baseArgs = manager._buildBaseArgs("/models/main.gguf", 8221, { contextSize: 32768 });
+
+      await manager._startWithGpuFallback(BINARIES, baseArgs, { contextSize: 32768 }, [
+        "-md",
+        "/models/draft.gguf",
+      ]);
+
+      assert.deepEqual(
+        spawns,
+        [
+          { binary: "/bin/vulkan", ctx: 32768, draft: true },
+          { binary: "/bin/cpu", ctx: 32768, draft: true },
+        ],
+        `0x${ntstatus.toString(16)} skips sibling Vulkan rungs`
+      );
+      assert.equal(manager.activeBackend, "cpu");
+      assert.equal(manager.getStatus().gpuFailed, true);
+      assert.equal(manager.getStatus().gpuFailReason, expectedReason);
+      assert.deepEqual(recordedFallbacks, [{ reason: expectedReason }]);
+
+      // Idle stop preserves the failure, and the next start skips Vulkan without re-spawning it
+      await manager.stop();
+      assert.equal(manager.getStatus().gpuFailed, true);
+      assert.equal(manager.getStatus().gpuFailReason, expectedReason);
+
+      spawns.length = 0;
+      await manager._startWithGpuFallback(BINARIES, baseArgs, { contextSize: 32768 }, [
+        "-md",
+        "/models/draft.gguf",
+      ]);
+      assert.deepEqual(
+        spawns.map((s) => s.binary),
+        ["/bin/cpu"],
+        "remembered failure skips Vulkan on subsequent starts"
+      );
+      assert.equal(manager.getStatus().gpuFailed, true);
+      assert.equal(manager.getStatus().gpuFailReason, expectedReason);
+
+      // A fresh manager after app restart inherits the failure persisted by IPC handlers
+      process.env.LLAMA_GPU_FAILED = "true";
+      process.env.LLAMA_GPU_FAILED_REASON = expectedReason;
+      const restarted = new IsolatedLlamaServerManager();
+      assert.equal(restarted.getStatus().gpuFailed, true);
+      assert.equal(restarted.getStatus().gpuFailReason, expectedReason);
+      delete process.env.LLAMA_GPU_FAILED;
+      delete process.env.LLAMA_GPU_FAILED_REASON;
+
+      // Retry/reset clears the recorded failure so Vulkan is tried again
+      manager.resetGpuDetection();
+      assert.equal(manager.getStatus().gpuFailed, false);
+      assert.equal(manager.getStatus().gpuFailReason, null);
+      manager.process = null;
+    } finally {
+      Module._load = origLoad;
+      delete require.cache[llamaServerPath];
+      if (origCached) require.cache[llamaServerPath] = origCached;
+    }
+  }
+});
+
+test("#3822: multi-rung Vulkan failure records the final fatal Vulkan error and all-rungs-failed still records gpuFailed", async (t) => {
+  t.after(() => {
+    delete process.env.LLAMA_GPU_FAILED;
+    delete process.env.LLAMA_GPU_FAILED_REASON;
+  });
+
+  // Rung 1 (draft) fails with exit code 1; Rung 2 (plain Vulkan) fails with ErrorDeviceLost.
+  // The card should surface ErrorDeviceLost, not the recoverable draft failure.
+  const { manager, baseArgs, options } = makeLadder(() => false);
+  let vulkanTries = 0;
+  manager._startWithBinary = async (binary) => {
+    if (binary === BINARIES.vulkan) {
+      vulkanTries++;
+      if (vulkanTries === 1) {
+        throw Object.assign(new Error("draft unsupported"), { gpuFailureReason: "exit code 1" });
+      }
+      throw Object.assign(new Error("device lost"), {
+        gpuFailureReason: "ggml_vulkan: error ErrorDeviceLost",
+      });
+    }
+  };
+
+  await manager._startWithGpuFallback(BINARIES, baseArgs, options, [
+    "--model-draft",
+    "/d.gguf",
+    "--spec-type",
+    "draft-mtp",
+  ]);
+  assert.equal(manager.activeBackend, "cpu");
+  assert.equal(manager.getStatus().gpuFailed, true);
+  assert.equal(manager.getStatus().gpuFailReason, "ggml_vulkan: error ErrorDeviceLost");
+
+  // If every rung (including CPU) fails, gpuFailed is still recorded
+  manager.resetGpuDetection();
+  manager._startWithBinary = async (binary) => {
+    if (binary === BINARIES.vulkan) {
+      throw Object.assign(new Error("blocked"), {
+        isLaunchError: true,
+        gpuFailureReason: "exit code 0xC0E90002",
+      });
+    }
+    throw new Error("cpu failed too");
+  };
+  await assert.rejects(
+    () => manager._startWithGpuFallback(BINARIES, baseArgs, options, []),
+    /cpu failed too/
+  );
+  assert.equal(manager.getStatus().gpuFailed, true);
+  assert.equal(manager.getStatus().gpuFailReason, "exit code 0xC0E90002");
+});
+
+test("#3822: _startWithBinary waits for stdio close so late stderr is captured in gpuFailureReason", async () => {
+  const { EventEmitter } = require("events");
+  const Module = require("module");
+  const llamaServerPath = require.resolve("../../src/helpers/llamaServer.js");
+  const origLoad = Module._load;
+  const origCached = require.cache[llamaServerPath];
+  delete require.cache[llamaServerPath];
+
+  Module._load = function (request, parent, isMain) {
+    if (request === "child_process") {
+      return {
+        ...origLoad.call(this, request, parent, isMain),
+        spawn() {
+          const child = Object.assign(new EventEmitter(), {
+            pid: 5151,
+            killed: false,
+            exitCode: 1, // Already exited before close drains stderr
+            signalCode: null,
+            stdout: new EventEmitter(),
+            stderr: new EventEmitter(),
+            kill() {
+              this.killed = true;
+            },
+          });
+          setTimeout(() => {
+            child.stderr.emit("data", Buffer.from("ggml_vulkan: error ErrorDeviceLost\n"));
+            child.emit("close", 1, null);
+          }, 20);
+          return child;
+        },
+      };
+    }
+    return origLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    const IsolatedLlamaServerManager = require(llamaServerPath);
+    const manager = new IsolatedLlamaServerManager();
+    manager.port = 8221;
+    manager.checkHealth = async () => false;
+    await assert.rejects(
+      () => manager._startWithBinary("/bin/vulkan", [], {}, 5000),
+      (err) => {
+        assert.equal(err.gpuFailureReason, "ggml_vulkan: error ErrorDeviceLost");
+        return true;
+      }
+    );
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[llamaServerPath];
+    if (origCached) require.cache[llamaServerPath] = origCached;
+  }
+});
+
+test("#3822: a lower Vulkan rung succeeding clears gpuFailed instead of reporting a fallback", async (t) => {
+  t.after(() => {
+    delete process.env.LLAMA_GPU_FAILED;
+    delete process.env.LLAMA_GPU_FAILED_REASON;
+  });
+  const { manager, attempts, baseArgs, options } = makeLadder(() => false);
+  let vulkanTries = 0;
+  manager._startWithBinary = async (binary) => {
+    attempts.push({ binary });
+    if (binary === BINARIES.vulkan && ++vulkanTries === 1) {
+      throw Object.assign(new Error("draft failed"), { gpuFailureReason: "exit code 1" });
+    }
+  };
+
+  await manager._startWithGpuFallback(BINARIES, baseArgs, options, [
+    "--model-draft",
+    "/d.gguf",
+    "--spec-type",
+    "draft-mtp",
+  ]);
+
+  assert.equal(manager.activeBackend, "vulkan");
+  assert.equal(manager.getStatus().gpuFailed, false);
+  assert.equal(manager.getStatus().gpuFailReason, null);
 });

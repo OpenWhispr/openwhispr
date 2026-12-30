@@ -45,6 +45,25 @@ function cleanupModelInUse(availability: LocalCleanupAvailability): string {
     : 'Download a model to enable on-device cleanup.';
 }
 
+function automaticRowDescription(
+  availability: LocalCleanupAvailability,
+  appleReadiness: LocalReasoningReadiness | null,
+  hasExplicitPick: boolean,
+): string {
+  if (Platform.OS === 'ios' && !availability.llamaSupported) {
+    if (availability.appleFmReady) {
+      return hasExplicitPick
+        ? 'Uses Apple Intelligence on this iPhone.'
+        : 'Using Apple Intelligence on this iPhone.';
+    }
+    return appleReadiness
+      ? getLocalReasoningUnavailableMessage(appleReadiness)
+      : 'Enable Apple Intelligence to run on-device cleanup.';
+  }
+  const base = automaticDescription();
+  return hasExplicitPick ? base : `${base} ${cleanupModelInUse(availability)}`;
+}
+
 export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Element | null {
   const [availability, setAvailability] = useState<LocalCleanupAvailability | null>(null);
   const [appleReadiness, setAppleReadiness] = useState<LocalReasoningReadiness | null>(null);
@@ -77,7 +96,6 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
       ? isIOS && availability.appleFmReady
       : availability.llamaSupported && !!availability.downloaded[key];
   const effectivePick = picked && usable(picked) ? picked : undefined;
-  const autoDesc = automaticDescription();
 
   return (
     <SettingsSection title="On-Device Cleanup Model">
@@ -85,7 +103,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
         {...radio(!effectivePick)}
         iconStyle="line"
         title="Automatic"
-        description={effectivePick ? autoDesc : `${autoDesc} ${cleanupModelInUse(availability)}`}
+        description={automaticRowDescription(availability, appleReadiness, Boolean(effectivePick))}
         selected={!effectivePick}
         showChevron={false}
         onPress={() => pickLocalModel('cleanup', undefined)}

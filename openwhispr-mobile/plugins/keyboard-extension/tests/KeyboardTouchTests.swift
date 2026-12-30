@@ -12,6 +12,10 @@ private enum TestEnvironment {
   static var tablet = false
   /// A regular horizontal size class: iPad, or iPhone Duo's inner display on a phone idiom.
   static var regularWidth = false
+  /// The screen the keyboard is on: an iPhone SE's unless a test says otherwise, since the Mac
+  /// these tests run on has a screen no iPhone has. Nil, before the first reset, is the real one.
+  nonisolated static let phoneScreen = CGSize(width: 375, height: 667)
+  static var screen: CGSize?
   static var proxy = TestTextProxy()
   /// hasFullAccess: on, as Mac Catalyst reports it (off would cover the keys with the Full
   /// Access panel).
@@ -37,6 +41,19 @@ private enum TestEnvironment {
       MainActor.assumeIsolated { tablet ? .pad : .phone }
     }
     stub(UIDevice.self, #selector(getter: UIDevice.userInterfaceIdiom), idiomStub)
+    stub(UITraitCollection.self, #selector(getter: UITraitCollection.userInterfaceIdiom), idiomStub)
+    typealias BoundsGetter = @convention(c) (AnyObject, Selector) -> CGRect
+    let boundsSelector = #selector(getter: UIScreen.bounds)
+    let realBounds = unsafeBitCast(
+      method_getImplementation(class_getInstanceMethod(UIScreen.self, boundsSelector)!), to: BoundsGetter.self
+    )
+    let screenStub: @convention(block) (AnyObject) -> CGRect = { receiver in
+      if Thread.isMainThread, let size = MainActor.assumeIsolated({ screen }) {
+        return CGRect(origin: .zero, size: size)
+      }
+      return realBounds(receiver, boundsSelector)
+    }
+    stub(UIScreen.self, boundsSelector, screenStub)
     let fullAccessStub: @convention(block) (AnyObject) -> Bool = { _ in MainActor.assumeIsolated { fullAccess } }
     stub(UIInputViewController.self, #selector(getter: UIInputViewController.hasFullAccess), fullAccessStub)
   }
@@ -46,6 +63,7 @@ private enum TestEnvironment {
     landscape = false
     tablet = false
     regularWidth = false
+    screen = phoneScreen
     proxy = TestTextProxy()
     fullAccess = true
   }
@@ -54,8 +72,21 @@ private enum TestEnvironment {
 /// Stands in for DirectDictationRuntime: records what the keyboard asks of it.
 @MainActor
 private final class FakeDirectDictation: DirectDictationControlling {
-  var canRecordHere = true
-  var canAssistHere = false
+  var requiresDocumentID = false
+  private var recordEligible = true
+  private var assistEligible = false
+  private(set) var assistEligibilityReads = 0
+  var canRecordHere: Bool {
+    get { recordEligible && (!requiresDocumentID || readDocumentID?() != nil) }
+    set { recordEligible = newValue }
+  }
+  var canAssistHere: Bool {
+    get {
+      assistEligibilityReads += 1
+      return assistEligible && (!requiresDocumentID || readDocumentID?() != nil)
+    }
+    set { assistEligible = newValue }
+  }
   var assistantNeedsSetup = false
   var assistantNeedsSignIn = false
   var isAssistantTurn = false
@@ -149,6 +180,12 @@ private final class TestTextProxy: NSObject, UITextDocumentProxy {
   var selectedText: String?
   var documentInputMode: UITextInputMode?
   var documentIdentifier = UUID()
+  /// Simulates an early UIKit appearance before the host field's identifier is connected.
+  var hidesDocumentIdentifier = false
+  override func value(forKey key: String) -> Any? {
+    if key == "documentIdentifier", hidesDocumentIdentifier { return nil }
+    return super.value(forKey: key)
+  }
   var hasText = false
   // Counted, so a test can tell whether the keyboard reads the field's traits.
   private(set) var traitReads = 0
@@ -199,12 +236,28 @@ private final class TestTextProxy: NSObject, UITextDocumentProxy {
     documentContextBeforeInput = String(utf16CodeUnits: before, count: before.count)
     documentContextAfterInput = String(utf16CodeUnits: after, count: after.count)
   }
-  func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
-  func unmarkText() {}
+  /// The provisional text a composing keyboard (pinyin) shows; the next insert replaces it.
+  private(set) var markedText = ""
+  private func dropMarkedText() {
+    if tracksText, !markedText.isEmpty, var before = documentContextBeforeInput, before.hasSuffix(markedText) {
+      before.removeLast(markedText.count)
+      documentContextBeforeInput = before
+    }
+    markedText = ""
+  }
+  func setMarkedText(_ markedText: String, selectedRange: NSRange) {
+    dropMarkedText()
+    self.markedText = markedText
+    guard tracksText else { return }
+    documentContextBeforeInput = (documentContextBeforeInput ?? "") + markedText
+    hasText = !(documentContextBeforeInput ?? "").isEmpty
+  }
+  func unmarkText() { markedText = "" }
   /// When insertText last returned, for the simulator harness's latency measurement.
   private(set) var lastInsertAt: CFTimeInterval = 0
   func insertText(_ text: String) {
     defer { lastInsertAt = CACurrentMediaTime() }
+    dropMarkedText()
     inserted.append(text)
     guard tracksText else { return }
     documentContextBeforeInput = (documentContextBeforeInput ?? "") + text
@@ -212,6 +265,7 @@ private final class TestTextProxy: NSObject, UITextDocumentProxy {
   }
   func deleteBackward() {
     deletes += 1
+    if !markedText.isEmpty { markedText.removeLast() }
     guard tracksText, var before = documentContextBeforeInput, !before.isEmpty else { return }
     before.removeLast()
     documentContextBeforeInput = before
@@ -271,7 +325,35 @@ private extension KeyboardViewController {
   var touchTestPadding: (side: CGFloat, bottom: CGFloat) {
     (metrics.sideMargin, metrics.bottomPadding)
   }
-  var touchTestIsLandscape: Bool { metrics == .landscape }
+  var touchTestIsLandscape: Bool { metrics.isLandscape }
+  /// Which of iPhone Duo's layouts the keyboard took, by name; nil on every other device.
+  var touchTestDuo: String? {
+    switch appliedLayoutInputs?.duo {
+    case .closedPortrait: return "closedPortrait"
+    case .closedLandscape: return "closedLandscape"
+    case .openPortrait: return "openPortrait"
+    case .openLandscape: return "openLandscape"
+    case nil: return nil
+    }
+  }
+  var touchTestSideKeys: (shift: KeyButton, delete: KeyButton, mode: KeyButton, globe: KeyButton, emoji: KeyButton, space: KeyButton) {
+    (shiftButton!, touchTestDeleteKey!, modeButton!, globeButton!, emojiButton!, spaceButton!)
+  }
+  var touchTestMicKey: KeyButton? { micButton }
+  func touchTestPressMicKey() { if let micButton { handleMicKeyDown(micButton) } }
+  func touchTestDragExitMicKey() { if let micButton { handleMicKeyDragExit(micButton) } }
+  func touchTestCancelMicKey() { if let micButton { handleMicKeyCancelled(micButton) } }
+  func touchTestLiftMicKey(with event: UIEvent? = nil) {
+    if let micButton { handleMicKeyTapped(micButton, forEvent: event) }
+  }
+  func touchTestTapMicKey(with event: UIEvent? = nil) {
+    guard let micButton else { return }
+    handleMicKeyDown(micButton)
+    handleMicKeyTapped(micButton, forEvent: event)
+  }
+  var touchTestFullAccessPanelGlobeHidden: Bool? { fullAccessPanelGlobeButton?.isHidden }
+  var touchTestFullAccessPanelDismissed: Bool { didDismissFullAccessPanel }
+  func touchTestCloseFullAccessPanel() { handleFullAccessPanelCloseTapped() }
   var touchTestIsTablet: Bool { metrics == .tablet }
   var touchTestLandscapeKeyHeight: CGFloat { KeyboardMetrics.landscape.keyHeight }
   var touchTestKeyboardHeight: CGFloat { metrics.keyboardHeight }
@@ -298,6 +380,30 @@ private extension KeyboardViewController {
     showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
   }
   func touchTestRegenerate() { enterAgentRegenerating(minUpdatedAtMs: 0) }
+  /// The answer card: Copy as the main action with Insert beside the pager, per version, and
+  /// the capsule back after a note that was still up when the card was hidden.
+  func checkAnswerCard(_ checks: inout TouchChecks) {
+    showAgentReviewCard(AgentResult(
+      versions: ["At 2 PM.", "My next meeting is at 2."], activeIndex: 0, sessionId: "s", jobId: "j",
+      updatedAtMs: nil, dispositions: ["answer", "draft"]))
+    checks.check("answer card: main action copies, insert sits in the bottom bar",
+      agentReviewInsertButton.accessibilityLabel == "Copy" && !agentReviewAnswerInsertButton.isHidden)
+    selectAgentVersion(1)
+    checks.check("answer card: a draft version keeps insert as the main action",
+      agentReviewInsertButton.accessibilityLabel == "Insert" && agentReviewAnswerInsertButton.isHidden)
+    selectAgentVersion(0)
+    flashAgentReviewNote("Copied")
+    enterAgentRegenerating(minUpdatedAtMs: 0)
+    stopWaitingForAgentResult()
+    restoreAgentReviewCard()
+    checks.check("answer card: a note up when the card was hidden is gone when it returns",
+      agentReviewHeaderLabel.isHidden && !agentReviewFollowUpButton.isHidden
+        && agentReviewInsertButton.accessibilityLabel == "Copy")
+    showAgentReviewCard(AgentResult(versions: ["Hi"], activeIndex: 0, sessionId: "s", jobId: "j", updatedAtMs: nil))
+    checks.check("answer card: a later card without dispositions is a draft",
+      agentReviewInsertButton.accessibilityLabel == "Insert" && agentReviewAnswerInsertButton.isHidden)
+    hideAgentReviewCard()
+  }
   func checkRegenerateResume(_ checks: inout TouchChecks) {
     guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
       checks.check("regenerate: the App Group suite opens", false)
@@ -352,11 +458,30 @@ private extension KeyboardViewController {
   func touchTestTapLetter(_ index: Int) { handleCharacterKeyTapped(characterButtons[index]) }
   /// A finger going down on a letter key, then its lift (inside) or its loss (outside, cancelled).
   func touchTestPressLetter(_ index: Int) { handleCharacterKeyDown(characterButtons[index]) }
-  func touchTestLiftLetter(_ index: Int) {
-    handleCharacterKeyTapped(characterButtons[index])
+  func touchTestLiftLetter(_ index: Int, with event: UIEvent? = nil) {
+    handleCharacterKeyTapped(characterButtons[index], forEvent: event)
     handleCharacterKeyReleased(characterButtons[index])
   }
   func touchTestLoseLetter(_ index: Int) { handleCharacterKeyReleased(characterButtons[index]) }
+  func touchTestDragExitLetter(_ index: Int) { handleCharacterKeyDragExit(characterButtons[index]) }
+  func touchTestDragEnterLetter(_ index: Int) { handleCharacterKeyDragEnter(characterButtons[index]) }
+  func touchTestLetterActions(for event: UIControl.Event) -> [String] {
+    characterButtons.first?.actions(forTarget: self, forControlEvent: event) ?? []
+  }
+  func touchTestShiftActions(for event: UIControl.Event) -> [String] {
+    shiftButton?.actions(forTarget: self, forControlEvent: event) ?? []
+  }
+  func touchTestModeActions(for event: UIControl.Event) -> [String] {
+    modeButton?.actions(forTarget: self, forControlEvent: event) ?? []
+  }
+  func touchTestPressMode() { if let key = modeButton { handleModeKeyDown(key) } }
+  func touchTestLiftMode(with event: UIEvent? = nil) { handleModeKeyTapped(modeButton, forEvent: event) }
+  func touchTestReleaseModeOutside() { if let key = modeButton { handleModeKeyReleased(key) } }
+  func touchTestPressShift() { if let key = shiftButton { handleShiftDown(key) } }
+  func touchTestLiftShift(with event: UIEvent? = nil) {
+    handleShiftTapped(shiftButton, forEvent: event)
+  }
+  func touchTestReleaseShiftOutside() { if let key = shiftButton { handleShiftReleased(key) } }
   private var touchTestDeleteKey: KeyButton? {
     func find(_ view: UIView) -> KeyButton? {
       if let key = view as? KeyButton, key.accessibilityLabel == "delete" { return key }
@@ -365,17 +490,106 @@ private extension KeyboardViewController {
     }
     return find(keyboardRowsStack)
   }
-  func touchTestPressDelete() { if let key = touchTestDeleteKey { handleOtherKeyDown(key) } }
+  func touchTestDeleteActions(for event: UIControl.Event) -> [String] {
+    touchTestDeleteKey?.actions(forTarget: self, forControlEvent: event) ?? []
+  }
+  var touchTestDeleteLongPressDuration: TimeInterval? {
+    touchTestDeleteKey?.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first?.minimumPressDuration
+  }
+  var touchTestDeleteIsLongPressed: Bool { touchTestDeleteKey?.isLongPressed == true }
+  func touchTestPressDelete() { if let key = touchTestDeleteKey { handleBackspaceDown(key) } }
+  func touchTestReleaseDeleteOutside() { if let key = touchTestDeleteKey { handleBackspaceReleased(key) } }
+  func touchTestDeleteLongPress(_ state: UIGestureRecognizer.State) {
+    guard let key = touchTestDeleteKey else { return }
+    let press = TestLongPress(target: nil, action: nil)
+    key.addGestureRecognizer(press)
+    defer { key.removeGestureRecognizer(press) }
+    press.state = state
+    handleBackspaceLongPress(press)
+  }
+  func touchTestDeleteWordChunk() { deletePreviousWordChunk() }
+  func touchTestRunRepeatDeleteTick(atCount count: Int) -> TimeInterval? {
+    stopDeleteRepeating()
+    deleteRepeatCount = count
+    performRepeatingDelete()
+    let interval = deleteRepeatTimer != nil ? lastDeleteRepeatInterval : nil
+    stopDeleteRepeating()
+    return interval
+  }
+  var touchTestHasDeleteRepeatTimer: Bool { deleteRepeatTimer != nil }
+  var touchTestHasSuggestionRestTimer: Bool { suggestionRestTimer != nil }
+  func touchTestTapShift() { handleShiftTapped() }
+  private var touchTestPageKey: KeyButton? {
+    func find(_ view: UIView) -> KeyButton? {
+      if let key = view as? KeyButton,
+        key.accessibilityLabel == "more symbols" || key.accessibilityLabel == "numbers",
+        key !== modeButton
+      {
+        return key
+      }
+      for subview in view.subviews { if let found = find(subview) { return found } }
+      return nil
+    }
+    return find(numbersRowsStack) ?? find(symbolsRowsStack)
+  }
+  func touchTestPressPage() { if let key = touchTestPageKey { handlePageKeyDown(key) } }
+  func touchTestLiftPage(with event: UIEvent? = nil) { handlePageKeyTapped(touchTestPageKey, forEvent: event) }
+  func touchTestTapPage() { handlePageKeyTapped() }
+  private func touchTestNumberKey(_ output: String) -> KeyButton? {
+    func find(_ view: UIView) -> KeyButton? {
+      if let key = view as? KeyButton, key.output == output { return key }
+      for subview in view.subviews { if let found = find(subview) { return found } }
+      return nil
+    }
+    return find(numbersRowsStack)
+  }
+  func touchTestPressNumberKey(_ output: String) {
+    if let key = touchTestNumberKey(output) { handleCharacterKeyDown(key) }
+  }
+  func touchTestLiftNumberKey(_ output: String, with event: UIEvent? = nil) {
+    guard let key = touchTestNumberKey(output) else { return }
+    handleCharacterKeyTapped(key, forEvent: event)
+    handleCharacterKeyReleased(key)
+  }
+  func touchTestTapNumberKey(_ output: String) {
+    guard let key = touchTestNumberKey(output) else { return }
+    handleCharacterKeyDown(key)
+    handleCharacterKeyTapped(key)
+    handleCharacterKeyReleased(key)
+  }
+  var touchTestHeldLetterCount: Int { heldLetters.count }
+  var touchTestIsTrackpadTracking: Bool { trackpadGesture.isTracking }
+  func touchTestStartPendingSpaceWithTimer() {
+    commitHeldLetters()
+    stopTrackpadHoldTimer()
+    applyTrackpad(trackpadGesture.began(at: CGPoint(x: 200, y: 250), time: 0))
+    let timer = Timer(timeInterval: TrackpadGesture.holdThreshold, repeats: false) { [weak self] _ in
+      guard let self else { return }
+      self.applyTrackpad(self.trackpadGesture.holdTimerFired(time: ProcessInfo.processInfo.systemUptime))
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    trackpadHoldTimer = timer
+  }
+  var touchTestHasTrackpadTimer: Bool { trackpadHoldTimer != nil }
   func touchTestPressReturn() { if let key = returnButton { handleOtherKeyDown(key) } }
+  func touchTestLiftReturn(with event: UIEvent? = nil) { handleReturnTapped(returnButton, forEvent: event) }
   func touchTestSetFeedback(_ feedback: KeyFeedbackGenerating) { keyFeedback = feedback }
   /// The letter's long press starting, as the accent row would open.
   func touchTestAccentHoldBegins(_ index: Int) {
     let key = characterButtons[index]
     if let letter = key.output?.first { beginAccentHold(on: key, letter: letter) }
   }
+  func touchTestAccentHoldEvent(_ state: UIGestureRecognizer.State, index: Int) {
+    let key = characterButtons[index]
+    let press = TestLongPress(target: nil, action: nil)
+    key.addGestureRecognizer(press)
+    defer { key.removeGestureRecognizer(press) }
+    press.state = state
+    handleAccentHold(press)
+  }
   var touchTestAccentRowOpen: Bool { accentKey != nil }
   func touchTestTapReturn() { handleReturnTapped() }
-  func touchTestTapDelete() { handleBackspaceTapped(touchTestDeleteKey) }
+  func touchTestTapDelete(with event: UIEvent? = nil) { handleBackspaceTapped(touchTestDeleteKey, forEvent: event) }
   func touchTestTapMode() { handleModeKeyTapped() }
   func touchTestQuote(_ character: String) -> String? { smartQuoteSubstitution(for: character) }
   func touchTestUseDirect(_ direct: DirectDictationControlling) {
@@ -412,13 +626,34 @@ private extension KeyboardViewController {
   var touchTestDarwinStartPending: Bool { isDarwinStartPending }
   /// The SwiftUI link over the pill takes the tap and opens OpenWhispr.
   var touchTestPillLinkLive: Bool { dictationLinkHosting?.view.isUserInteractionEnabled == true }
+  var touchTestFollowUpWakeLinkLive: Bool { agentReviewFollowUpWakeLink?.view.isUserInteractionEnabled == true }
   func touchTestTapInsertHeld() { handleInsertHeldTapped() }
   func touchTestTapProcessingCancel() { handleProcessingCancelTapped() }
+  var touchTestProcessingCancelButton: UIButton { processingCancelButton }
   var touchTestProcessingCancelShown: Bool { !processingCancelButton.isHidden }
+  var touchTestPillTitleLineBreakMode: NSLineBreakMode? { recordButton.configuration?.titleLineBreakMode }
+  func touchTestUpdateSuggestionBarVisibility() { updateSuggestionBarVisibility() }
+  var touchTestProcessingCancelFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return processingCancelButton.convert(processingCancelButton.bounds, to: view)
+  }
+  var touchTestAgentFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return agentButton.convert(agentButton.bounds, to: view)
+  }
+  var touchTestStripGuideFrame: CGRect {
+    topBar.layoutIfNeeded()
+    return topBar.convert(stripGuide.layoutFrame, to: view)
+  }
+  var touchTestExcludedRegion: CGRect? { keyboardRowsStack.excludedRegion }
   func touchTestTapConfirm() { handleStopRecordingTapped() }
   func touchTestTapCancel() { handleCancelRecordingTapped() }
   func touchTestDirectWillDisappear() { directKeyboardWillDisappear() }
-  func touchTestShowLongRunning() { showLongRunningRecordState(title: "Transcribing") }
+  func touchTestShowLongRunning(title: String = "Transcribing") { showLongRunningRecordState(title: title) }
+  func touchTestApplyPillTitle(_ title: String) {
+    applyRecordButtonStyle(title: title, image: CachedImages.brandLogoMark)
+  }
+  func touchTestRefreshAgentButton() { refreshAgentButton() }
   func touchTestShowAgentWriting() { showAgentWritingState() }
   func touchTestStartAgentInPlace() { startAgentRecordingInPlace() }
   static var touchTestDirectOwner: KeyboardViewController? {
@@ -426,13 +661,19 @@ private extension KeyboardViewController {
     set { directOwner = newValue }
   }
   var touchTestOptionsButton: KeyButton { optionsButton }
+  var touchTestOptionsIndicatorShown: Bool { !optionsIndicatorDot.isHidden }
+  var touchTestPillAccessibilityLabel: String? { recordButton.accessibilityLabel }
   func touchTestRefreshOptions() { refreshOptionsButton() }
   /// What the options menu's deferred element hands UIKit each time the menu opens.
   func touchTestOptionsMenuElements() -> [UIMenuElement] { makeOptionsMenuElements() }
   /// What the Translate menu's Off and language actions run.
   func touchTestSelectTranslation(_ code: String?) {
     KeyboardHandoffProvider.shared.setTranslationTarget(code)
-    translationTargetDidChange()
+    optionsSelectionDidChange()
+  }
+  func touchTestSelectStyleRule(_ ruleId: String?) {
+    KeyboardHandoffProvider.shared.setActiveStyleRule(ruleId)
+    optionsSelectionDidChange()
   }
   /// The opener the dictation Link hands over; nil before its view has appeared.
   func touchTestSetOpener(_ opener: OpenURLAction?) { openURLAction = opener }
@@ -497,13 +738,47 @@ private enum KeyboardTouchTests {
     checkProductionLayout("landscape with globe", width: 667, globe: true, landscape: true, &checks)
     checkProductionLayout("iPad", width: 1024, tablet: true, &checks)
     checkProductionLayout("iPad floating", width: 320, tablet: true, &checks)
-    checkProductionLayout("iPhone Duo inner", width: 669, regularWidth: true, &checks)
+    // iPhone Duo: the keyboard's width on each screen, each way up.
+    let duoOuter = CGSize(width: 466, height: 678), duoOuterLandscape = CGSize(width: 678, height: 466)
+    let duoInner = CGSize(width: 669, height: 951), duoInnerLandscape = CGSize(width: 951, height: 669)
+    checkProductionLayout(
+      "iPhone Duo outer", width: 452, globe: true, screen: duoOuter, expectedDuo: "closedPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo outer", width: 452, page: .numbers, globe: true, screen: duoOuter, expectedDuo: "closedPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo outer", width: 452, page: .symbols, globe: true, screen: duoOuter, expectedDuo: "closedPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo outer landscape", width: 528, globe: true, landscape: true,
+      screen: duoOuterLandscape, expectedDuo: "closedLandscape", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo inner", width: 655, globe: true, regularWidth: true,
+      screen: duoInner, expectedDuo: "openPortrait", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo inner landscape", width: 801, globe: true, regularWidth: true,
+      screen: duoInnerLandscape, expectedDuo: "openLandscape", &checks
+    )
+    checkProductionLayout(
+      "iPhone Duo inner landscape", width: 801, page: .numbers, globe: true, regularWidth: true,
+      screen: duoInnerLandscape, expectedDuo: "openLandscape", &checks
+    )
+    checkDuoMatchesApple(&checks)
     let fieldTypes: [(UIKeyboardType, String)] = [(.URL, "URL"), (.emailAddress, "email"), (.webSearch, "web search"), (.twitter, "twitter")]
     for (type, name) in fieldTypes {
       let proxy = TestTextProxy()
       proxy.keyboardType = type
       checkProductionLayout("\(name) field", width: 402, proxy: proxy, &checks)
       checkProductionLayout("\(name) field landscape", width: 852, landscape: true, proxy: proxy, &checks)
+      if type == .URL || type == .emailAddress {
+        checkProductionLayout(
+          "iPhone Duo outer \(name) field", width: 452, globe: true, screen: duoOuter,
+          expectedDuo: "closedPortrait", proxy: proxy, &checks
+        )
+      }
     }
     // Return sits beside space, ".com" and "." in these.
     for (type, name) in [(UIKeyboardType.default, "text"), (.URL, "URL"), (.webSearch, "web search")] {
@@ -511,6 +786,7 @@ private enum KeyboardTouchTests {
     }
     checkFieldAwareKeys(&checks)
     checkLayoutChanges(&checks)
+    checkDuoMicKey(&checks)
     checkHostLayout(&checks)
     checkTyping(&checks)
     checkRollover(&checks)
@@ -521,7 +797,9 @@ private enum KeyboardTouchTests {
     checkMeetingHoldsMicrophone(&checks)
     checkMeetingHoldsAssistantMicrophone(&checks)
     KeyboardViewController.checkDirectAssistant(&checks)
+    KeyboardViewController.checkDirectRuntimeLifecycle(&checks)
     checkOptionsButton(&checks)
+    checkActiveStyleRuleKeepsPlainPillTitle(&checks)
     checkTranslationSelectionRefreshesPill(&checks)
     checkKeyboardSettingsRefused(&checks)
     checkTypingHelp(&checks)
@@ -687,12 +965,15 @@ private enum KeyboardTouchTests {
     landscape: Bool = false,
     tablet: Bool = false,
     regularWidth: Bool = false,
+    screen: CGSize = TestEnvironment.phoneScreen,
+    expectedDuo: String? = nil,
     proxy: TestTextProxy? = nil,
     prepare: (KeyboardViewController) -> Void = { _ in },
     _ checks: inout TouchChecks
   ) {
     TestEnvironment.reset()
     defer { TestEnvironment.reset() }
+    TestEnvironment.screen = screen
     TestEnvironment.globe = globe
     TestEnvironment.landscape = landscape
     TestEnvironment.tablet = tablet
@@ -701,9 +982,10 @@ private enum KeyboardTouchTests {
     let controller = KeyboardViewController.makeLaidOutKeyboard(width: width, page: page, prepare: prepare)
     let rows = controller.touchTestRows
     let layout = "\(Int(width)) pt \(name) \(page)"
+    let expectedLandscape = landscape || expectedDuo == "openLandscape"
     checks.check(
       "\(layout): landscape metrics exactly in landscape",
-      (controller.touchTestIsLandscape) == landscape
+      controller.touchTestIsLandscape == expectedLandscape && controller.touchTestDuo == expectedDuo
     )
 
     var keys = [KeyButton]()
@@ -762,7 +1044,7 @@ private enum KeyboardTouchTests {
     // Layout rounds a half-point margin (6.5pt) to the pixel grid: half a pixel either way.
     // These views have no screen, so a pixel is a whole point here.
     let rounding = 0.5 / max(root.contentScaleFactor, 1) + 0.01
-    if !landscape && !controller.touchTestIsTablet {
+    if !expectedLandscape && !controller.touchTestIsTablet {
       let pill = controller.uiTestPillFrame
       let gapBelow = rows.convert(rows.bounds, to: root).minY - pill.maxY
       checks.check(
@@ -861,16 +1143,121 @@ private enum KeyboardTouchTests {
     checks.check("twitter back on letters: @ and # again", shortcuts() == ["@", "#"])
   }
 
+  /// iPhone Duo: every key where Apple's keyboard has it, measured on the iOS 27.3 simulator at
+  /// 3x. Positions are from the screen's left edge and its bottom, so each case names the
+  /// insets iOS gives the keyboard view there.
+  @MainActor
+  static func checkDuoMatchesApple(_ checks: inout TouchChecks) {
+    struct Apple {
+      let name: String
+      let screen: CGSize
+      let regularWidth: Bool, landscape: Bool
+      let inset: (side: CGFloat, bottom: CGFloat)
+      let firstKey: CGFloat, key: CGFloat, pitch: CGFloat
+      let shift: CGFloat, returnKey: (x: CGFloat, width: CGFloat)
+      /// The top row's top and the bottom row's bottom, above the screen's bottom.
+      let rows: (top: CGFloat, bottom: CGFloat), keyHeight: CGFloat
+    }
+    let cases = [
+      Apple(
+        name: "outer", screen: CGSize(width: 466, height: 678), regularWidth: false, landscape: false,
+        inset: (7, 32), firstKey: 18.67, key: 37.5, pitch: 43.5, shift: 50.5, returnKey: (388.33, 59.33),
+        rows: (252, 39), keyHeight: 45
+      ),
+      Apple(
+        name: "outer landscape", screen: CGSize(width: 678, height: 466), regularWidth: false, landscape: true,
+        inset: (75, 16), firstKey: 82, key: 45.2, pitch: 52.1, shift: 60.67, returnKey: (525, 71),
+        rows: (180, 20), keyHeight: 33.33
+      ),
+      Apple(
+        name: "inner", screen: CGSize(width: 669, height: 951), regularWidth: true, landscape: false,
+        inset: (7, 32), firstKey: 18.67, key: 57.8, pitch: 63.67, shift: 76.67, returnKey: (560.67, 90),
+        rows: (267.33, 39), keyHeight: 48.83
+      ),
+      Apple(
+        name: "inner landscape", screen: CGSize(width: 951, height: 669), regularWidth: true, landscape: false,
+        inset: (75, 16), firstKey: 82, key: 72.4, pitch: 79.33, shift: 96.33, returnKey: (757, 112),
+        rows: (218, 20), keyHeight: 42.67
+      ),
+    ]
+    for apple in cases {
+      TestEnvironment.reset()
+      defer { TestEnvironment.reset() }
+      TestEnvironment.globe = true
+      TestEnvironment.regularWidth = apple.regularWidth
+      TestEnvironment.landscape = apple.landscape
+      TestEnvironment.screen = apple.screen
+      let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: apple.screen.width - 2 * apple.inset.side)
+      let height = keyboard.view.bounds.height
+      func frame(_ key: UIView) -> CGRect {
+        key.convert(key.bounds, to: keyboard.view).offsetBy(dx: apple.inset.side, dy: 0)
+      }
+      func above(_ y: CGFloat) -> CGFloat { height - y + apple.inset.bottom }
+      // These views have no screen, so layout rounds to whole points, not to the 3x pixels measured.
+      func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= 1 }
+      let name = "iPhone Duo \(apple.name)"
+      let letters = keyboard.touchTestLetters.map(frame)
+      let side = keyboard.touchTestSideKeys
+      let q = letters[0], w = letters[1], e = letters[2], l = letters[18], m = letters[25]
+      checks.check(
+        "\(name): letters where Apple's are",
+        near(q.minX, apple.firstKey) && near(q.width, apple.key) && near(w.minX - q.minX, apple.pitch)
+          && near(letters[10].minX, apple.firstKey + apple.pitch / 2)
+          && near(letters[19].minX, apple.firstKey + apple.pitch * 1.5)
+      )
+      checks.check(
+        "\(name): rows where Apple's are",
+        near(above(q.minY), apple.rows.top) && near(above(frame(side.space).maxY), apple.rows.bottom)
+          && near(q.height, apple.keyHeight)
+      )
+      let shift = frame(side.shift), delete = frame(side.delete), returnKey = frame(keyboard.touchTestReturn)
+      checks.check(
+        "\(name): shift and delete as wide as Apple's",
+        near(shift.minX, apple.firstKey) && near(shift.width, apple.shift)
+          && near(delete.maxX, letters[9].maxX) && near(delete.width, apple.shift)
+      )
+      checks.check(
+        "\(name): 123, globe and emoji under Q, W and E",
+        near(frame(side.mode).minX, q.minX) && near(frame(side.mode).width, q.width)
+          && near(frame(side.globe).minX, w.minX) && near(frame(side.globe).width, w.width)
+          && near(frame(side.emoji).minX, e.minX) && near(frame(side.emoji).width, e.width)
+          && near(frame(side.space).minX, letters[3].minX)
+      )
+      let mic = keyboard.touchTestMicKey.map(frame) ?? .zero
+      checks.check(
+        "\(name): the mic key under M, space ending under N",
+        near(mic.minX, m.minX) && near(mic.width, m.width) && near(frame(side.space).maxX, letters[24].maxX)
+      )
+      checks.check(
+        "\(name): return where Apple's is",
+        near(returnKey.minX, apple.returnKey.x) && near(returnKey.width, apple.returnKey.width)
+          && near(returnKey.minX, l.minX) && near(returnKey.maxX, letters[9].maxX) && m.maxX < returnKey.minX
+      )
+    }
+  }
+
   @MainActor
   static func checkHostLayout(_ checks: inout TouchChecks) {
     TestEnvironment.reset()
     defer { TestEnvironment.reset() }
 
+    let sharedDefaults = KeyboardHandoffProvider.shared.sharedDefaults()
+    let agentKey = "keyboard_agent_enabled"
+    let savedAgentEnabled = sharedDefaults?.object(forKey: agentKey)
+    defer {
+      if let savedAgentEnabled { sharedDefaults?.set(savedAgentEnabled, forKey: agentKey) }
+      else { sharedDefaults?.removeObject(forKey: agentKey) }
+    }
+    sharedDefaults?.set("1", forKey: agentKey)
+
     for (width, tablet) in [(CGFloat(852), false), (CGFloat(1024), true)] {
       TestEnvironment.tablet = tablet
       TestEnvironment.landscape = !tablet
       let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: width)
-      keyboard.touchTestAgentButton.isHidden = false
+      let optionsFace = keyboard.uiTestOptionsFrame
+      let agentFace = keyboard.touchTestAgentFrame
+      checks.check("\(width)pt: agent button sits to the trailing side of options",
+                   !keyboard.touchTestAgentButton.isHidden && agentFace.minX >= optionsFace.maxX + 7.5)
       for button in [keyboard.touchTestOptionsButton, keyboard.touchTestAgentButton] {
         let face = button.convert(button.bounds, to: keyboard.view)
         let point = CGPoint(x: face.midX, y: face.minY - 6)
@@ -1000,45 +1387,301 @@ private enum KeyboardTouchTests {
     let floating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
     checks.check("floating iPad keyboard: phone metrics", !floating.touchTestIsTablet)
 
-    // iPhone Duo: a phone idiom whose inner display has iPad's size classes takes the iPad
-    // metrics; folded, the outer display is an ordinary phone.
+    // iPhone Duo: a phone that needs the globe key. Its inner display has iPad's size classes
+    // and its outer one is wider than any other iPhone; both take the Duo metrics.
     TestEnvironment.tablet = false
+    TestEnvironment.globe = true
     TestEnvironment.regularWidth = true
-    let duoInner = KeyboardViewController.makeLaidOutKeyboard(width: 669)
-    checks.check("iPhone Duo inner display: iPad metrics", duoInner.touchTestIsTablet && duoInner.touchTestKeyboardHeight == 309)
-    TestEnvironment.regularWidth = false
-    let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 466)
+    TestEnvironment.screen = CGSize(width: 669, height: 951)
+    let duoInner = KeyboardViewController.makeLaidOutKeyboard(width: 655)
     checks.check(
-      "iPhone Duo outer display: phone large metrics (280pt)",
-      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
-    )
-    // Live fold/unfold on an already-open keyboard: outer (466) -> inner upright (669) ->
-    // inner sideways (951, touch reach widens without rebuilding metrics) -> folded back (466).
-    TestEnvironment.regularWidth = true
-    layout(duoOuter, width: 669, height: duoOuter.view.bounds.height)
-    checks.check(
-      "iPhone Duo unfold (466 -> 669): switches to iPad metrics",
-      duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 309
-    )
-    layout(duoOuter, width: 951, height: duoOuter.view.bounds.height)
-    let sidewaysKeyWidth = duoOuter.touchTestLetters[0].bounds.width
-    checks.check(
-      "iPhone Duo inner sideways (951): stays iPad and updates touch reach",
-      duoOuter.touchTestIsTablet
-        && duoOuter.touchTestKeyboardHeight == 309
-        && abs(duoOuter.touchTestLetters[0].hitTestOutsets.left - sidewaysKeyWidth) < 0.5
+      "iPhone Duo inner display: Duo metrics, not iPad's",
+      !duoInner.touchTestIsTablet && duoInner.touchTestDuo == "openPortrait"
     )
     TestEnvironment.regularWidth = false
-    layout(duoOuter, width: 466, height: duoOuter.view.bounds.height)
+    TestEnvironment.screen = CGSize(width: 466, height: 678)
+    let duoOuter = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+    checks.check("iPhone Duo outer display: Duo metrics", duoOuter.touchTestDuo == "closedPortrait")
+    // Live fold/unfold on an already-open keyboard: outer (452) -> inner upright (655) ->
+    // inner sideways (801) -> folded back (452) -> outer sideways (528).
+    TestEnvironment.regularWidth = true
+    TestEnvironment.screen = CGSize(width: 669, height: 951)
+    layout(duoOuter, width: 655, height: duoOuter.view.bounds.height)
+    checks.check("iPhone Duo unfold (452 -> 655): the inner display's keys", duoOuter.touchTestDuo == "openPortrait")
+    layout(duoOuter, width: 801, height: duoOuter.view.bounds.height)
+    let duoSidewaysKeyWidth = duoOuter.touchTestLetters[0].bounds.width
     checks.check(
-      "iPhone Duo fold (951 -> 466): returns to phone large metrics",
-      !duoOuter.touchTestIsTablet && duoOuter.touchTestKeyboardHeight == 280
+      "iPhone Duo inner sideways (801): landscape keys and updated touch reach",
+      duoOuter.touchTestDuo == "openLandscape" && duoOuter.touchTestIsLandscape
+        && abs(duoSidewaysKeyWidth - 72.4) < 0.5
+        && abs(duoOuter.touchTestLetters[0].hitTestOutsets.left - duoSidewaysKeyWidth) < 0.5
     )
+    TestEnvironment.regularWidth = false
+    TestEnvironment.screen = CGSize(width: 466, height: 678)
+    layout(duoOuter, width: 452, height: duoOuter.view.bounds.height)
+    checks.check("iPhone Duo fold (801 -> 452): the outer display's keys", duoOuter.touchTestDuo == "closedPortrait")
+    TestEnvironment.landscape = true
+    TestEnvironment.screen = CGSize(width: 678, height: 466)
+    layout(duoOuter, width: 528, height: duoOuter.view.bounds.height)
+    checks.check("iPhone Duo outer sideways (528): landscape keys", duoOuter.touchTestDuo == "closedLandscape")
+    TestEnvironment.landscape = false
+    // A narrow/floating keyboard on Duo's regular × regular inner display does not take Duo inner metrics.
+    TestEnvironment.regularWidth = true
+    TestEnvironment.screen = CGSize(width: 669, height: 951)
+    let duoFloating = KeyboardViewController.makeLaidOutKeyboard(width: 320)
+    checks.check("iPhone Duo narrow floating width: phone metrics, not openPortrait", duoFloating.touchTestDuo == nil && duoFloating.touchTestMicKey == nil)
+    // Late-settling needsInputModeSwitchKey on Duo switches from tablet/large to Duo and reveals the Full Access panel globe.
+    TestEnvironment.globe = false
+    TestEnvironment.fullAccess = false
+    let duoSettling = KeyboardViewController.makeLaidOutKeyboard(width: 655)
+    let globeHiddenBefore = duoSettling.touchTestFullAccessPanelGlobeHidden == true
+    TestEnvironment.globe = true
+    layout(duoSettling, width: 655, height: duoSettling.view.bounds.height)
+    checks.check(
+      "iPhone Duo late globe settling: switches to Duo, adds mic key, and shows Full Access globe",
+      globeHiddenBefore && duoSettling.touchTestFullAccessPanelGlobeHidden == false
+        && duoSettling.touchTestDuo == "openPortrait" && duoSettling.touchTestMicKey != nil
+    )
+    TestEnvironment.regularWidth = false
+    TestEnvironment.screen = CGSize(width: 466, height: 678)
+    // The mic key hides on field types with their own bottom-row keys, and reappears on Twitter 123/#+=.
+    TestEnvironment.fullAccess = true
+    for type: UIKeyboardType in [.URL, .emailAddress, .webSearch, .twitter] {
+      TestEnvironment.proxy = TestTextProxy()
+      TestEnvironment.proxy.keyboardType = type
+      let fieldBoard = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+      let hiddenOnLetters = fieldBoard.touchTestMicKey?.isHidden == true
+      if type == .twitter {
+        fieldBoard.touchTestTapMode()
+        let shownOnNumbers = fieldBoard.touchTestMicKey?.isHidden == false
+        checks.check("iPhone Duo twitter: mic key hides on letters and returns on 123", hiddenOnLetters && shownOnNumbers)
+      } else {
+        checks.check("iPhone Duo \(type.rawValue): mic key hides with emoji key", hiddenOnLetters)
+      }
+    }
+    TestEnvironment.proxy = TestTextProxy()
+    // The mic key is the pill under another finger: with Full Access off it asks for it.
+    TestEnvironment.fullAccess = false
+    let noAccess = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+    noAccess.touchTestCloseFullAccessPanel()
+    let panelClosed = noAccess.touchTestFullAccessPanelDismissed
+    noAccess.touchTestTapMicKey()
+    checks.check(
+      "iPhone Duo mic key: does what the pill does",
+      noAccess.touchTestMicKey != nil && noAccess.touchTestPillActions == ["handleFullAccessPillTapped"]
+        && panelClosed && !noAccess.touchTestFullAccessPanelDismissed
+    )
+    TestEnvironment.fullAccess = true
+    // A Home-button iPhone has the globe key too, and stays what it was, either way up.
+    TestEnvironment.screen = TestEnvironment.phoneScreen
+    let homeButton = KeyboardViewController.makeLaidOutKeyboard(width: 375)
+    TestEnvironment.landscape = true
+    let homeButtonLandscape = KeyboardViewController.makeLaidOutKeyboard(width: 667)
+    checks.check(
+      "iPhone SE with the globe key: never the Duo keys or its mic key",
+      homeButton.touchTestMicKey == nil && homeButton.touchTestDuo == nil && homeButtonLandscape.touchTestDuo == nil && homeButtonLandscape.touchTestIsLandscape
+    )
+    TestEnvironment.landscape = false
+    TestEnvironment.globe = false
+    // An iPad shows the globe key as well.
+    TestEnvironment.tablet = true
+    TestEnvironment.globe = true
+    let tabletWithGlobe = KeyboardViewController.makeLaidOutKeyboard(width: 1024)
+    checks.check("iPad with the globe key: iPad metrics", tabletWithGlobe.touchTestIsTablet && tabletWithGlobe.touchTestDuo == nil)
+    TestEnvironment.tablet = false
+    TestEnvironment.globe = false
     // A Pro Max in landscape is regular wide but compact high: still the phone landscape layout.
     TestEnvironment.regularWidth = true
     TestEnvironment.landscape = true
     let proMaxLandscape = KeyboardViewController.makeLaidOutKeyboard(width: 956)
     checks.check("Pro Max landscape: landscape metrics, not iPad", !proMaxLandscape.touchTestIsTablet && proMaxLandscape.touchTestIsLandscape)
+  }
+
+  /// iPhone Duo mic key: direct prewarm/cancel/tap, held dictation, handoff URLs, meeting guard
+  /// (including VoiceOver and no double click), busy disabled state, trackpad suppression, rollover.
+  @MainActor
+  static func checkDuoMicKey(_ checks: inout TouchChecks) {
+    TestEnvironment.reset()
+    defer { TestEnvironment.reset() }
+    final class FeedbackCounter: KeyFeedbackGenerating {
+      var clicks = 0
+      func click() { clicks += 1 }
+      func tap() {}
+      func tick() {}
+    }
+    func makeDuoBoard() -> (KeyboardViewController, FakeDirectDictation, FeedbackCounter, TestTextProxy) {
+      TestEnvironment.reset()
+      TestEnvironment.globe = true
+      TestEnvironment.screen = CGSize(width: 466, height: 678)
+      let proxy = TestTextProxy()
+      proxy.tracksText = true
+      TestEnvironment.proxy = proxy
+      let board = KeyboardViewController.makeLaidOutKeyboard(width: 452)
+      let direct = FakeDirectDictation()
+      let feedback = FeedbackCounter()
+      board.touchTestSetFeedback(feedback)
+      board.touchTestUseDirect(direct)
+      board.touchTestRefreshPill()
+      return (board, direct, feedback, proxy)
+    }
+
+    // 1. Direct dictation: touchDown prewarms, dragExit cancels prewarm without blocking tap,
+    //    touchCancel cancels prewarm, touchUpInside starts recording.
+    do {
+      let (board, direct, _, _) = makeDuoBoard()
+      board.touchTestPressMicKey()
+      let prewarmed = direct.prepareCaptures == 1
+      board.touchTestCancelMicKey()
+      let cancelled = direct.cancelPreparedCaptures == 1
+      board.touchTestPressMicKey()
+      board.touchTestDragExitMicKey()
+      let cancelledOnDrag = direct.cancelPreparedCaptures == 2
+      board.touchTestLiftMicKey(with: TestTouchEvent())
+      checks.check(
+        "Duo mic key direct: prewarms on down, cancels on cancel/dragExit, starts on lift after drag-back",
+        prewarmed && cancelled && cancelledOnDrag && direct.starts == 1
+      )
+      direct.push(.idle)
+    }
+
+    // 2. Busy state ("Transcribing"): mic key dims (.notEnabled), plays 0 clicks, fires nothing.
+    do {
+      let (board, direct, feedback, _) = makeDuoBoard()
+      direct.push(.transcribing)
+      let disabledTrait = board.touchTestMicKey?.accessibilityTraits.contains(.notEnabled) == true
+      let clicksBefore = feedback.clicks
+      let startsBefore = direct.starts
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key busy: disabled during Transcribing with no click or action",
+        disabledTrait && feedback.clicks == clicksBefore && direct.starts == startsBefore
+      )
+      direct.push(.idle)
+    }
+
+    // 3. Held dictation: label reflects "Insert dictation", tap inserts held dictation.
+    do {
+      let (board, direct, _, _) = makeDuoBoard()
+      direct.hasHeldDictation = true
+      board.touchTestRefreshPill()
+      let label = board.touchTestMicKey?.accessibilityLabel
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key held dictation: announces and inserts held dictation",
+        label == "Insert dictation" && direct.heldInserts == 1
+      )
+      direct.hasHeldDictation = false
+    }
+
+    // 4. Handoff: opens dictation wake URL, refuses/noOpener shows Open OpenWhispr (including during Tap to open app).
+    do {
+      let (board, direct, _, _) = makeDuoBoard()
+      direct.canRecordHere = false
+      board.touchTestRefreshPill()
+      if #available(iOS 16.0, *) {
+        final class Opened { var urls = [URL]() }
+        let opened = Opened()
+        board.touchTestSetOpener(OpenURLAction { url in
+          opened.urls.append(url)
+          return .handled
+        })
+        board.touchTestTapMicKey()
+        checks.check(
+          "Duo mic key handoff: opens wake URL with intent=dictation",
+          opened.urls.count == 1 && opened.urls[0].absoluteString.contains("intent=dictation")
+        )
+        board.touchTestSetOpener(OpenURLAction { _ in .discarded })
+        board.touchTestTapMicKey()
+        checks.check(
+          "Duo mic key handoff refused: pill shows Open OpenWhispr",
+          board.touchTestPillTitle == "Open OpenWhispr"
+        )
+        // Refusal during "Tap to open app" issue state (isRecordButtonAtRest == false, pillOpensApp == true).
+        direct.push(.failed(.captureUnavailable))
+        board.touchTestTapMicKey()
+        checks.check(
+          "Duo mic key handoff refused during Tap to open app: pill shows Open OpenWhispr",
+          board.touchTestPillTitle == "Open OpenWhispr"
+        )
+      }
+      board.touchTestRefreshPill()
+      board.touchTestSetOpener(nil)
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key handoff without opener: pill shows Open OpenWhispr",
+        board.touchTestPillTitle == "Open OpenWhispr"
+      )
+    }
+
+    // 5. Meeting guard: physical tap plays exactly 1 click (no double click), and VoiceOver tap
+    //    without touchDown still blocks handoff openURLAction over an active meeting.
+    if let defaults = KeyboardHandoffProvider.shared.sharedDefaults() {
+      let leaseKey = MeetingCaptureLease.heartbeatKey
+      let savedLease = defaults.object(forKey: leaseKey)
+      defer {
+        if let savedLease { defaults.set(savedLease, forKey: leaseKey) }
+        else { defaults.removeObject(forKey: leaseKey) }
+        defaults.synchronize()
+      }
+      defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: leaseKey)
+      defaults.synchronize()
+      let (board, direct, feedback, _) = makeDuoBoard()
+      let clicksBefore = feedback.clicks
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key during meeting: single click and shows meeting hint",
+        feedback.clicks == clicksBefore + 1 && board.touchTestPillTitle == MeetingCaptureLease.unavailableHint
+      )
+
+      // Meeting starts after handoff pill was drawn; VoiceOver fires touchUpInside without touchDown.
+      defaults.removeObject(forKey: leaseKey)
+      defaults.synchronize()
+      direct.canRecordHere = false
+      board.touchTestRefreshPill()
+      if #available(iOS 16.0, *) {
+        final class Opened { var count = 0 }
+        let opened = Opened()
+        board.touchTestSetOpener(OpenURLAction { _ in opened.count += 1; return .handled })
+        defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: leaseKey)
+        defaults.synchronize()
+        let voClicksBefore = feedback.clicks
+        board.touchTestLiftMicKey(with: nil)
+        checks.check(
+          "Duo mic key VoiceOver during meeting: blocks handoff openURLAction with single click",
+          opened.count == 0 && feedback.clicks == voClicksBefore + 1
+            && board.touchTestPillTitle == MeetingCaptureLease.unavailableHint
+        )
+      }
+    }
+
+    // 6. Trackpad suppression: no prewarm, click, or start during trackpad or on lift after trackpad ends.
+    do {
+      let (board, direct, feedback, _) = makeDuoBoard()
+      board.viewWillAppear(false)
+      board.touchTestStartPendingSpaceWithTimer()
+      board.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+      let clicksBefore = feedback.clicks
+      board.touchTestPressMicKey()
+      board.touchTestLiftMicKey(with: TestTouchEvent())
+      board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: TrackpadGesture.holdThreshold + 0.1) }
+      board.touchTestLiftMicKey(with: TestTouchEvent())
+      checks.check(
+        "Duo mic key trackpad: suppressed during tracking and on lift after tracking ends",
+        direct.prepareCaptures == 0 && direct.starts == 0 && feedback.clicks == clicksBefore
+      )
+    }
+
+    // 7. Rollover: held letter into mic key flushes the letter before dictation starts.
+    do {
+      let (board, direct, _, proxy) = makeDuoBoard()
+      board.touchTestPressLetter(15) // h
+      board.touchTestTapMicKey()
+      checks.check(
+        "Duo mic key rollover: flushes held letter before starting dictation",
+        proxy.documentContextBeforeInput?.lowercased() == "h" && direct.starts == 1
+      )
+      direct.push(.idle)
+    }
   }
 
   /// Shift, delete and quotes.
@@ -1107,12 +1750,345 @@ private enum KeyboardTouchTests {
     board.touchTestPressLetter(15)
     checks.check("rollover: a letter showing its accent row isn't typed by the next key (\(proxy.inserted))", proxy.inserted.isEmpty)
 
+    // Verify real UIControl & gesture wiring on Backspace, Shift, and letter keys.
     (board, proxy) = keyboard()
+    checks.check(
+      "wiring: backspace routes touchDown/touchUpInside/cancel and 0.42s long-press",
+      board.touchTestDeleteActions(for: .touchDown) == ["handleBackspaceDown:"]
+        && board.touchTestDeleteActions(for: .touchUpInside) == ["handleBackspaceTapped:forEvent:"]
+        && board.touchTestDeleteActions(for: .touchUpOutside) == ["handleBackspaceReleased:"]
+        && board.touchTestDeleteActions(for: .touchCancel) == ["handleBackspaceReleased:"]
+        && board.touchTestDeleteLongPressDuration == 0.42
+    )
+    checks.check(
+      "wiring: shift routes touchDown/touchUpInside/cancel for chording",
+      board.touchTestShiftActions(for: .touchDown) == ["handleShiftDown:"]
+        && board.touchTestShiftActions(for: .touchUpInside) == ["handleShiftTapped:forEvent:"]
+        && board.touchTestShiftActions(for: .touchUpOutside) == ["handleShiftReleased:"]
+        && board.touchTestShiftActions(for: .touchCancel) == ["handleShiftReleased:"]
+    )
+    checks.check(
+      "wiring: mode button routes touchDown/touchUpInside/cancel",
+      board.touchTestModeActions(for: .touchDown) == ["handleModeKeyDown:"]
+        && board.touchTestModeActions(for: .touchUpInside) == ["handleModeKeyTapped:forEvent:"]
+        && board.touchTestModeActions(for: .touchUpOutside) == ["handleModeKeyReleased:"]
+        && board.touchTestModeActions(for: .touchCancel) == ["handleModeKeyReleased:"]
+    )
+    checks.check(
+      "wiring: character keys separate dragExit/dragEnter from terminal release",
+      board.touchTestLetterActions(for: .touchUpInside) == ["handleCharacterKeyTapped:forEvent:", "handleCharacterKeyReleased:"]
+        && board.touchTestLetterActions(for: .touchDragExit) == ["handleCharacterKeyDragExit:"]
+        && board.touchTestLetterActions(for: .touchDragEnter) == ["handleCharacterKeyDragEnter:"]
+        && board.touchTestLetterActions(for: .touchUpOutside) == ["handleCharacterKeyReleased:"]
+    )
+
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
     board.touchTestPressLetter(15)
     board.touchTestPressDelete()
-    checks.check("rollover: delete going down types the held letter first (\(proxy.inserted))", proxy.inserted == ["H"])
+    checks.check(
+      "rollover: delete going down types the held letter first and then deletes it (\(proxy.inserted), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.inserted == ["H"] && proxy.deletes == 1 && proxy.documentContextBeforeInput == ""
+    )
+    board.touchTestTapDelete()
+    checks.check("rollover: lifting delete does not delete a second time (deletes=\(proxy.deletes))", proxy.deletes == 1)
     board.touchTestLiftLetter(15)
     checks.check("rollover: once (\(proxy.inserted))", proxy.inserted == ["H"])
+
+    // Rolling from Backspace into the replacement letter deletes first, then inserts.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Helx"
+    board.touchTestPressDelete()
+    board.touchTestPressLetter(15)
+    board.touchTestLiftLetter(15)
+    board.touchTestTapDelete()
+    checks.check(
+      "rollover: delete-to-letter deletes before inserting the replacement (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "Helh" && proxy.deletes == 1
+    )
+
+    // Backspace touchDown followed by touchUpOutside clears state so a later VoiceOver tap deletes.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Ab"
+    board.touchTestPressDelete()
+    board.touchTestReleaseDeleteOutside()
+    board.touchTestTapDelete()
+    checks.check(
+      "backspace: release outside does not block a later touch-free tap (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "" && proxy.deletes == 2
+    )
+
+    // Rolling from Space into the next word's first letter puts the space before the letter and clears timer.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestPressLetter(15)
+    board.touchTestLiftLetter(15)
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: 0.08) }
+    checks.check(
+      "rollover: space-to-letter inserts the space before the next letter and clears timer (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "Hello h" && !board.touchTestHasTrackpadTimer
+    )
+
+    // Rolling from Space into Shift preserves Shift for the next letter.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.viewWillAppear(false)
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestPressShift()
+    board.touchTestPressLetter(15)
+    board.touchTestLiftShift(with: TestTouchEvent())
+    board.touchTestLiftLetter(15, with: TestTouchEvent())
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: 0.08) }
+    checks.check(
+      "rollover: space-to-shift keeps shift on for the next word (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "Hello H"
+    )
+
+    // Chording Shift + letter mid-sentence capitalises the chorded letter, not the one after it.
+    // QWERTY indexes: w 1, o 8.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "hello "
+    board.viewWillAppear(false)
+    let chordTouch = TestTouchEvent()
+    board.touchTestPressShift()
+    board.touchTestPressLetter(1)
+    board.touchTestLiftShift(with: chordTouch)
+    board.touchTestLiftLetter(1, with: chordTouch)
+    board.touchTestPressLetter(8)
+    board.touchTestLiftLetter(8, with: chordTouch)
+    checks.check(
+      "rollover: shift+letter chording capitalises the held letter (\(proxy.documentContextBeforeInput ?? "nil"))",
+      proxy.documentContextBeforeInput == "hello Wo"
+    )
+
+    // Rolling from Space into a digit on 123 after typing a symbol returns cleanly to letters
+    // without staging or typing the hidden digit on physical touch-up.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestPressNumberKey("6")
+    board.touchTestLiftNumberKey("6", with: TestTouchEvent())
+    checks.check(
+      "rollover: space-to-symbol returning to letters does not stage or type hidden symbol (letters=\(board.uiTestIsLettersMode), held=\(board.touchTestHeldLetterCount), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && board.touchTestHeldLetterCount == 0 && proxy.documentContextBeforeInput == "5 "
+    )
+
+    // Rolling from Space or apostrophe into ABC or #+= on 123 does not double-flip layoutMode
+    // regardless of lift order (natural Space-up-first or reversed ABC-up-first).
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
+    let modeRolloverTouch = TestTouchEvent()
+    board.touchTestPressMode()
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: 0.08) }
+    board.touchTestLiftMode(with: modeRolloverTouch)
+    checks.check(
+      "rollover: space-to-ABC on 123 stays on letters in natural lift order (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 "
+    )
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestTapMode()
+    checks.check(
+      "rollover: space-to-ABC on 123 stays on letters in reversed lift order (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 5 "
+    )
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestPressPage()
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: 0.08) }
+    board.touchTestLiftPage(with: modeRolloverTouch)
+    checks.check(
+      "rollover: space-to-#+= on 123 stays on letters in natural lift order (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 5 5 "
+    )
+    board.touchTestTapMode()
+    board.touchTestTapNumberKey("5")
+    board.touchTestStartPendingSpaceWithTimer()
+    board.touchTestTapPage()
+    checks.check(
+      "rollover: space-to-#+= on 123 stays on letters in reversed lift order (letters=\(board.uiTestIsLettersMode), text=\(proxy.documentContextBeforeInput ?? "nil"))",
+      board.uiTestIsLettersMode && proxy.documentContextBeforeInput == "5 5 5 5 "
+    )
+    board.touchTestTapMode()
+    board.touchTestPressNumberKey("'")
+    board.touchTestPressMode()
+    board.touchTestLiftNumberKey("'", with: modeRolloverTouch)
+    board.touchTestLiftMode(with: modeRolloverTouch)
+    checks.check(
+      "rollover: apostrophe-to-ABC on 123 stays on letters in natural lift order (letters=\(board.uiTestIsLettersMode))",
+      board.uiTestIsLettersMode && (proxy.documentContextBeforeInput?.hasSuffix("\u{2018}") == true || proxy.documentContextBeforeInput?.hasSuffix("'") == true)
+    )
+
+    // Active trackpad mode suppresses new touches at KeyboardRowsStack.hitTest, blocks stray
+    // second-finger key touches and accent holds, and prevents suppressed physical touches from
+    // firing on lift after trackpad ends.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.viewWillAppear(false)
+    let samplePoint = board.touchTestLetters[15].convert(board.touchTestLetters[15].bounds, to: board.touchTestRows)
+    let hitBeforeTrackpad = board.touchTestRows.hitTest(CGPoint(x: samplePoint.midX, y: samplePoint.midY), with: nil)
+    board.touchTestStartPendingSpaceWithTimer()
+    board.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    let hitDuringTrackpad = board.touchTestRows.hitTest(CGPoint(x: samplePoint.midX, y: samplePoint.midY), with: nil)
+    let physicalTouch = TestTouchEvent()
+    board.touchTestPressDelete()
+    board.touchTestPressLetter(15)
+    board.touchTestPressShift()
+    board.touchTestPressMode()
+    board.touchTestPressReturn()
+    board.touchTestAccentHoldBegins(2)
+    checks.check(
+      "trackpad: active tracking suppresses hitTest and ignores stray keys and accent hold (\(proxy.documentContextBeforeInput ?? "nil"))",
+      hitBeforeTrackpad != nil && hitDuringTrackpad == nil
+        && board.touchTestIsTrackpadTracking && proxy.documentContextBeforeInput == "Hello" && proxy.deletes == 0
+        && !board.touchTestAccentRowOpen && !board.touchTestShift && board.uiTestIsLettersMode
+    )
+    // Ending trackpad restores hitTest and lifting those suppressed physical touches must not fire.
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: TrackpadGesture.holdThreshold + 0.1) }
+    let hitAfterTrackpad = board.touchTestRows.hitTest(CGPoint(x: samplePoint.midX, y: samplePoint.midY), with: nil)
+    board.touchTestLiftLetter(15, with: physicalTouch)
+    board.touchTestTapDelete(with: physicalTouch)
+    board.touchTestLiftShift(with: physicalTouch)
+    board.touchTestLiftMode(with: physicalTouch)
+    board.touchTestLiftReturn(with: physicalTouch)
+    checks.check(
+      "trackpad: lifting suppressed physical touches after trackpad end does not fire keys (\(proxy.documentContextBeforeInput ?? "nil"), deletes=\(proxy.deletes), shift=\(board.touchTestShift))",
+      hitAfterTrackpad != nil && proxy.documentContextBeforeInput == "Hello" && proxy.deletes == 0
+        && !board.touchTestShift && board.uiTestIsLettersMode
+    )
+
+    // Keys pressed before trackpad enters do not leak stale tracking-set entries if lifted during trackpad.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.viewWillAppear(false)
+    board.touchTestPressShift()
+    board.touchTestPressReturn()
+    board.touchTestStartPendingSpaceWithTimer()
+    board.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    board.touchTestLiftShift(with: physicalTouch)
+    board.touchTestLiftReturn(with: physicalTouch)
+    board.uiTestTrackpad { $0.ended(at: CGPoint(x: 200, y: 250), time: TrackpadGesture.holdThreshold + 0.1) }
+    let shiftBeforeVoiceOver = board.touchTestShift
+    board.touchTestTapShift() // VoiceOver tap (event == nil) must NOT be swallowed by stale entry.
+    board.touchTestLiftReturn(with: physicalTouch) // Suppressed physical Return must NOT fire from stale entry.
+    checks.check(
+      "trackpad: clears pre-trackpad down sets so VoiceOver shift works and stale Return doesn't fire",
+      board.touchTestShift != shiftBeforeVoiceOver && proxy.documentContextBeforeInput == "Hello"
+    )
+
+    // Non-owner accent hold gestures cannot dismiss another key's active accent popup.
+    (board, proxy) = keyboard()
+    board.touchTestPressLetter(2)
+    board.touchTestAccentHoldBegins(2)
+    board.touchTestAccentHoldEvent(.cancelled, index: 15)
+    checks.check("accent hold: non-owner gesture cancel leaves active popup open", board.touchTestAccentRowOpen)
+    board.touchTestAccentHoldEvent(.cancelled, index: 2)
+    checks.check("accent hold: owner gesture cancel closes active popup", !board.touchTestAccentRowOpen)
+
+    // Trackpad beginning stops any active backspace repeat and hides an open accent popup;
+    // viewWillDisappear cancels both pending timer and active trackpad on the same board.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.touchTestPressLetter(2)
+    board.touchTestAccentHoldBegins(2)
+    board.touchTestDeleteLongPress(.began)
+    let repeatRunningBefore = board.touchTestHasDeleteRepeatTimer && board.touchTestDeleteIsLongPressed && board.touchTestAccentRowOpen
+    board.touchTestStartPendingSpaceWithTimer()
+    let hadPendingTimer = board.touchTestHasTrackpadTimer
+    board.uiTestTrackpad { $0.holdTimerFired(time: TrackpadGesture.holdThreshold) }
+    let deletesBeforeEnd = proxy.deletes
+    board.touchTestDeleteLongPress(.ended)
+    checks.check(
+      "trackpad: beginning stops active repeat delete and hides accent popup",
+      repeatRunningBefore && !board.touchTestHasDeleteRepeatTimer && !board.touchTestDeleteIsLongPressed
+        && !board.touchTestAccentRowOpen && proxy.deletes == deletesBeforeEnd
+    )
+
+    board.viewWillDisappear(false)
+    checks.check(
+      "viewWillDisappear cancels active trackpad, timer, and touch suppression",
+      hadPendingTimer && !board.touchTestIsTrackpadTracking && !board.touchTestHasTrackpadTimer
+        && board.touchTestRows.hitTest(CGPoint(x: samplePoint.midX, y: samplePoint.midY), with: nil) != nil
+    )
+
+    // Drag-exit behavior:
+    // 1. Committed key dragged out and lifted inside must not double-type.
+    (board, proxy) = keyboard()
+    board.touchTestPressLetter(15)
+    board.touchTestPressLetter(2)
+    board.touchTestDragExitLetter(15)
+    board.touchTestDragEnterLetter(15)
+    board.touchTestLiftLetter(15)
+    board.touchTestLiftLetter(2)
+    checks.check("rollover: drag-exit on a committed letter does not double-type (\(proxy.inserted))", proxy.inserted == ["H", "e"])
+    // 2. Uncommitted key dragged off must NOT commit when another key goes down.
+    (board, proxy) = keyboard()
+    board.touchTestPressLetter(15)
+    board.touchTestDragExitLetter(15)
+    board.touchTestPressLetter(2)
+    board.touchTestLiftLetter(2)
+    board.touchTestLoseLetter(15)
+    checks.check("rollover: uncommitted dragged-off letter does not commit on next key (\(proxy.inserted))", proxy.inserted == ["E"])
+    // 3. Uncommitted key dragged off then dragged back inside still types once on lift.
+    (board, proxy) = keyboard()
+    board.touchTestPressLetter(15)
+    board.touchTestDragExitLetter(15)
+    board.touchTestDragEnterLetter(15)
+    board.touchTestLiftLetter(15)
+    checks.check("rollover: dragged-off letter brought back inside types once (\(proxy.inserted))", proxy.inserted == ["H"])
+
+    // Long-press delete continues cleanly from character #2 and resets isLongPressed on end.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    board.touchTestPressDelete()
+    let afterDown = proxy.documentContextBeforeInput
+    board.touchTestDeleteLongPress(.began)
+    let longPressed = board.touchTestDeleteIsLongPressed
+    board.touchTestDeleteLongPress(.ended)
+    checks.check(
+      "backspace long-press: touch-down deletes 1st char and long-press begins on 2nd (\(afterDown ?? "nil") → \(proxy.documentContextBeforeInput ?? "nil"))",
+      afterDown == "Hell" && proxy.documentContextBeforeInput == "Hel" && proxy.deletes == 2
+        && longPressed && !board.touchTestDeleteIsLongPressed
+    )
+
+    // Repeat delete schedules deterministic intervals: 0.10s ramp, 0.06s fast, 0.22s word-boundary
+    // pause (even on tick 17→18), 0.18s word-chunk, and 0.06s fallback in hidden fields.
+    (board, proxy) = keyboard()
+    proxy.tracksText = true
+    proxy.documentContextBeforeInput = "Hello"
+    let rampInterval = board.touchTestRunRepeatDeleteTick(atCount: 1)
+    proxy.documentContextBeforeInput = "Hello"
+    let fastInterval = board.touchTestRunRepeatDeleteTick(atCount: 6)
+    proxy.documentContextBeforeInput = "Hello a"
+    let boundaryPause = board.touchTestRunRepeatDeleteTick(atCount: 1)
+    proxy.documentContextBeforeInput = "Hello a"
+    let tick17Pause = board.touchTestRunRepeatDeleteTick(atCount: 17)
+    proxy.documentContextBeforeInput = "Hello world"
+    let chunkInterval = board.touchTestRunRepeatDeleteTick(atCount: 18)
+    proxy.documentContextBeforeInput = nil
+    let hiddenTick18 = board.touchTestRunRepeatDeleteTick(atCount: 18)
+    checks.check(
+      "backspace repeat: exact intervals ramp=\(String(describing: rampInterval)), fast=\(String(describing: fastInterval)), pause1=\(String(describing: boundaryPause)), pause17=\(String(describing: tick17Pause)), chunk=\(String(describing: chunkInterval)), hidden=\(String(describing: hiddenTick18))",
+      rampInterval == 0.10 && fastInterval == 0.06 && boundaryPause == 0.22
+        && tick17Pause == 0.22 && chunkInterval == 0.18 && hiddenTick18 == 0.06
+    )
 
     // Feedback (click and haptic) comes when a key is touched, as on Apple's keyboard: never
     // again when it types, so taps stay even when rollover types a letter early.
@@ -1130,19 +2106,54 @@ private enum KeyboardTouchTests {
     board.touchTestLiftLetter(15)
     checks.check("feedback: nothing at the lifts (\(feedback.taps))", feedback.taps == 3)
     board.touchTestPressDelete()
-    checks.check("feedback: delete taps as it's touched (\(feedback.taps))", feedback.taps == 4)
+    checks.check("feedback: delete taps as it's touched (\(feedback.taps))", feedback.taps == 4 && proxy.deletes == 1)
     board.touchTestTapDelete()
-    checks.check("feedback: and not again as it deletes (\(feedback.taps))", feedback.taps == 4)
+    checks.check("feedback: and not again on lift (\(feedback.taps))", feedback.taps == 4 && proxy.deletes == 1)
     board.touchTestTapLetter(0)
     checks.check("feedback: a key typed with no touch (VoiceOver) still taps (\(feedback.taps))", feedback.taps == 5)
+    board.touchTestTapDelete()
+    checks.check("feedback: delete with no touch (VoiceOver) still taps and deletes (\(feedback.taps))", feedback.taps == 6 && proxy.deletes == 2)
     let emptyField = TestTextProxy()
     emptyField.enablesReturnKeyAutomatically = true
+    emptyField.tracksText = true
     TestEnvironment.proxy = emptyField
     let greyed = KeyboardViewController.makeLaidOutKeyboard(width: 402)
     let greyedFeedback = CountingKeyFeedback()
     greyed.touchTestSetFeedback(greyedFeedback)
     greyed.touchTestPressReturn()
     checks.check("feedback: a greyed return key gives none", greyedFeedback.taps == 0 && greyedFeedback.clicks == 0)
+    // Rolling a held first character directly into Return on an auto-enabled field commits the
+    // character first so Return enables in time and submits.
+    let rolloverReturnTouch = TestTouchEvent()
+    greyed.touchTestPressLetter(15)
+    greyed.touchTestPressReturn()
+    greyed.touchTestLiftReturn(with: rolloverReturnTouch)
+    greyed.touchTestLiftLetter(15, with: rolloverReturnTouch)
+    checks.check(
+      "rollover: 1-char rollover into Return on auto-enabled field types both (\(emptyField.documentContextBeforeInput ?? "nil"))",
+      emptyField.documentContextBeforeInput == "H\n"
+    )
+    // Lagging host `hasText` on auto-enabled field (even without typing engine): Return pressed
+    // while `hasText` is still false synchronously still submits once `hasText` catches up before lift.
+    let laggingReturnField = TestTextProxy()
+    laggingReturnField.enablesReturnKeyAutomatically = true
+    laggingReturnField.hasText = true // previously reported in this field
+    laggingReturnField.documentContextBeforeInput = "x"
+    TestEnvironment.proxy = laggingReturnField
+    let laggingReturnBoard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+    laggingReturnBoard.viewWillAppear(false)
+    laggingReturnField.hasText = false
+    laggingReturnField.documentContextBeforeInput = ""
+    laggingReturnBoard.touchTestTextDidChange()
+    laggingReturnBoard.touchTestPressLetter(15)
+    laggingReturnBoard.touchTestPressReturn() // commits "H", but `tracksText == false` keeps `hasText == false`
+    laggingReturnField.hasText = true // host IPC catches up before finger lifts
+    laggingReturnBoard.touchTestLiftReturn(with: rolloverReturnTouch)
+    laggingReturnBoard.touchTestLiftLetter(15, with: rolloverReturnTouch)
+    checks.check(
+      "rollover: lagging hasText on auto-enabled Return does not drop lift (\(laggingReturnField.inserted))",
+      laggingReturnField.inserted == ["H", "\n"]
+    )
   }
 
   /// iOS holds back touches near the screen's edges while it checks for a system gesture;
@@ -1338,11 +2349,23 @@ private func checkOptionsButton(_ checks: inout TouchChecks) {
     button.menu?.children.count == 1 && button.menu?.children.first is UIDeferredMenuElement
   )
   let elements = keyboard.touchTestOptionsMenuElements()
+  let typingSubmenus = (elements.count > 2 ? (elements[2] as? UIMenu)?.children : nil) ?? []
   checks.check(
-    "options menu: Tone, Translate to, Keyboard Settings… (got \(elements.map(\.title)))",
-    elements.count == 3 && elements[0] is UIMenu
+    "options menu: Style, Translate to, Language & Keyboard Layout, Keyboard Settings… (got \(elements.map(\.title)))",
+    elements.count == 4 && elements[0] is UIMenu
       && (elements[1] as? UIMenu)?.title == "Translate to"
-      && (elements[2] as? UIAction)?.title == "Keyboard Settings…"
+      && typingSubmenus.map(\.title) == ["Language", "Keyboard Layout"]
+      && (elements[3] as? UIAction)?.title == "Keyboard Settings…"
+  )
+  let visibleRows = elements.flatMap { element -> [UIMenuElement] in
+    if let menu = element as? UIMenu, menu.options.contains(.displayInline) {
+      return menu.children
+    }
+    return [element]
+  }
+  checks.check(
+    "options menu: rows have no leading icons",
+    visibleRows.allSatisfy { $0.image == nil }
   )
   func translateRows() -> [UIMenuElement] {
     let opened = keyboard.touchTestOptionsMenuElements()
@@ -1387,6 +2410,68 @@ private func checkOptionsButton(_ checks: inout TouchChecks) {
   checks.check(
     "options button without Full Access: no menu, dimmed and locked",
     button.menu == nil && button.alpha < 1 && !button.isUserInteractionEnabled
+  )
+}
+
+/// An active custom style rule keeps the resting pill reading "Tap to speak" rather than
+/// appending the rule name, while the options button still reflects the active style.
+@MainActor
+private func checkActiveStyleRuleKeepsPlainPillTitle(_ checks: inout TouchChecks) {
+  TestEnvironment.reset()
+  defer { TestEnvironment.reset() }
+  guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+    checks.check("style rule pill: the App Group suite opens", false)
+    return
+  }
+  let keys = [
+    "keyboard_style_rules", "keyboard_active_style_rule_id",
+    "keyboard_tone_applicable", "keyboard_dictation_tone",
+    "keyboard_translation_target",
+  ]
+  let saved = keys.map { defaults.object(forKey: $0) }
+  defer {
+    for (key, value) in zip(keys, saved) {
+      if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+  }
+  defaults.set(
+    #"[{"id":"rule-whatsapp","name":"WhatsApp","subtitle":"Casual","mode":"custom","tone":null,"customStyle":"Keep it casual","language":null,"translationTarget":null,"translationLabel":null},{"id":"rule-raw","name":"Raw Notes","subtitle":"Raw","mode":"raw","tone":null,"customStyle":null,"language":null,"translationTarget":null,"translationLabel":null}]"#,
+    forKey: keys[0]
+  )
+  defaults.set("rule-whatsapp", forKey: keys[1])
+  defaults.set("1", forKey: keys[2])
+  defaults.set("default", forKey: keys[3])
+  defaults.removeObject(forKey: keys[4])
+
+  let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 375)
+  keyboard.touchTestRefreshPill()
+  keyboard.touchTestRefreshOptions()
+  checks.check(
+    "active custom rule: resting pill stays plain Tap to speak (got \(keyboard.touchTestPillTitle ?? "nil"))",
+    keyboard.touchTestPillTitle == "Tap to speak"
+  )
+  checks.check(
+    "active custom rule: pill accessibilityLabel stays Tap to speak (got \(keyboard.touchTestPillAccessibilityLabel ?? "nil"))",
+    keyboard.touchTestPillAccessibilityLabel == "Tap to speak"
+  )
+  checks.check(
+    "active custom rule: options button still shows style indicator and value (dot=\(keyboard.touchTestOptionsIndicatorShown), value=\(keyboard.touchTestOptionsButton.accessibilityValue ?? "nil"))",
+    keyboard.touchTestOptionsIndicatorShown
+      && keyboard.touchTestOptionsButton.accessibilityValue == "Style WhatsApp"
+  )
+
+  // Selecting a raw rule with tone locked still keeps the resting pill plain while showing the options indicator.
+  defaults.set("0", forKey: keys[2])
+  keyboard.touchTestSelectStyleRule("rule-raw")
+  checks.check(
+    "active raw rule with tone locked: resting pill stays plain Tap to speak (title=\(keyboard.touchTestPillTitle ?? "nil"), a11y=\(keyboard.touchTestPillAccessibilityLabel ?? "nil"))",
+    keyboard.touchTestPillTitle == "Tap to speak"
+      && keyboard.touchTestPillAccessibilityLabel == "Tap to speak"
+  )
+  checks.check(
+    "active raw rule with tone locked: options button still shows style indicator and value (dot=\(keyboard.touchTestOptionsIndicatorShown), value=\(keyboard.touchTestOptionsButton.accessibilityValue ?? "nil"))",
+    keyboard.touchTestOptionsIndicatorShown
+      && keyboard.touchTestOptionsButton.accessibilityValue == "Style Raw Notes"
   )
 }
 
@@ -1729,7 +2814,6 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       MeetingCaptureLease.heartbeatKey,
       "keyboard_recording_job_id",
       "keyboard_recording_active",
-      "keyboard_recording_heartbeat",
       "keyboard_start_requested_at_ms",
       "keyboard_stop_requested",
       "keyboard_stop_requested_at_ms",
@@ -1742,6 +2826,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       "keyboard_pending_transcript_job_id",
       "keyboard_orphaned_raw_transcript",
       "keyboard_orphaned_raw_transcript_job_id",
+      "keyboard_agent_enabled",
+      "keyboard_agent_applicable",
       "keyboard_agent_request",
     ]
     let saved = keys.map { defaults.object(forKey: $0) }
@@ -1753,9 +2839,9 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       defaults.synchronize()
     }
     for key in keys { defaults.removeObject(forKey: key) }
-    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     direct.canRecordHere = true
     keyboard.touchTestRefreshPill()
@@ -1763,7 +2849,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       keyboard.touchTestPillActions == ["handleDarwinRecordTapped"])
 
     // Stale heartbeat (>5s) with background_session_ready still "1": poll switches pill to direct.
-    defaults.set(String(nowMs - 10_000), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs() - 10_000), forKey: "background_session_heartbeat")
     defaults.synchronize()
     keyboard.touchTestPoll()
     checks.check("direct: poll switches pill from stale background heartbeat to direct",
@@ -1771,7 +2857,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
 
     // Background session expires right before tap (before poll runs): Darwin tap starts direct.
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     keyboard.touchTestRefreshPill()
     defaults.set("0", forKey: "background_session_ready")
@@ -1787,7 +2873,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     // Darwin fallback (app died inside the 5s heartbeat window) seamlessly starts direct dictation
     // instead of flashing "Tap to open app" when direct dictation is available.
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     keyboard.touchTestRefreshPill()
     keyboard.touchTestTapDarwinPill()
@@ -1800,21 +2886,25 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       direct.starts == startsBeforeFallback + 1 && !keyboard.touchTestDarwinStartPending && keyboard.touchTestCanvasShown)
 
     // A late remote recording finishing in the app while direct dictation is active is cancelled
-    // rather than adopted over the direct take.
+    // once, clears the active flag so subsequent polls don't spam cancel, and does not write
+    // "transcribing" to shared status.
     defaults.set("1", forKey: "keyboard_recording_active")
-    defaults.set(String(nowMs), forKey: "keyboard_recording_heartbeat")
+    defaults.set("late-job-1", forKey: "keyboard_recording_job_id")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.removeObject(forKey: "keyboard_cancel_requested")
+    defaults.removeObject(forKey: "keyboard_transcription_status")
     defaults.synchronize()
     keyboard.touchTestPoll()
     checks.check("direct: poll cancels late remote recording during active direct take",
-      defaults.string(forKey: "keyboard_cancel_requested") == "1" && keyboard.touchTestCanvasShown)
-    defaults.set("0", forKey: "keyboard_recording_active")
-    defaults.synchronize()
+      defaults.string(forKey: "keyboard_cancel_requested") == "1"
+        && defaults.string(forKey: "keyboard_recording_active") == "0"
+        && defaults.string(forKey: "keyboard_transcription_status") != "transcribing"
+        && keyboard.touchTestCanvasShown)
     direct.push(.idle)
 
     // Darwin fallback inside OpenWhispr (via containing_app_foreground_at_ms when hostIsOwnApp misses)
     // shows "Try again" without opening the app.
-    defaults.set(String(nowMs), forKey: "containing_app_foreground_at_ms")
+    defaults.set(String(nowMs()), forKey: "containing_app_foreground_at_ms")
     defaults.synchronize()
     keyboard.touchTestTriggerDarwinFallback()
     checks.check("direct: self-hosted Darwin fallback via foreground heartbeat reads Try again",
@@ -1822,7 +2912,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     defaults.removeObject(forKey: "containing_app_foreground_at_ms")
 
     // Darwin fallback during a meeting shows the meeting hint rather than "Tap to open app".
-    defaults.set(String(nowMs), forKey: MeetingCaptureLease.heartbeatKey)
+    defaults.set(String(nowMs()), forKey: MeetingCaptureLease.heartbeatKey)
     defaults.synchronize()
     keyboard.touchTestTriggerDarwinFallback()
     checks.check("direct: Darwin fallback during a meeting shows meeting hint",
@@ -1831,7 +2921,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
 
     // When direct dictation is NOT available, Darwin fallback shows a tappable "Tap to open app".
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     direct.canRecordHere = false
     keyboard.touchTestRefreshPill()
@@ -1843,6 +2933,121 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
         && keyboard.touchTestPillOpensApp
         && keyboard.touchTestPillLinkLive
         && keyboard.touchTestPillActions.isEmpty)
+
+    // Stale Darwin tap when direct dictation is NOT available transitions a live Darwin pill
+    // straight into a tappable "Tap to open app".
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    checks.check("direct: stale Darwin precondition wires live Darwin pill",
+      keyboard.touchTestPillTitle == "Tap to speak"
+        && keyboard.touchTestPillActions == ["handleDarwinRecordTapped"]
+        && !keyboard.touchTestPillLinkLive)
+    defaults.set("0", forKey: "background_session_ready")
+    defaults.synchronize()
+    keyboard.touchTestTapDarwinPill()
+    checks.check("direct: stale Darwin tap without direct dictation shows tappable Tap to open app",
+      !keyboard.touchTestDarwinStartPending
+        && keyboard.touchTestPillTitle == "Tap to open app"
+        && keyboard.touchTestPillOpensApp
+        && keyboard.touchTestPillLinkLive
+        && keyboard.touchTestPillActions.isEmpty)
+
+    // Failed Agent Darwin start clears keyboard_agent_request, does not fall back to direct
+    // dictation even when direct dictation is eligible, keeps the dictation wake link off, and
+    // clears plain-dictation tap targets from the "Try again" pill.
+    direct.canRecordHere = true
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.set(#"{"mode":"compose"}"#, forKey: "keyboard_agent_request")
+    defaults.synchronize()
+    let startsBeforeAgentFallback = direct.starts
+    keyboard.touchTestStartAgentInPlace()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: agent Darwin fallback clears request, wake link, and plain dictation targets",
+      defaults.string(forKey: "keyboard_agent_request") == nil
+        && direct.starts == startsBeforeAgentFallback
+        && keyboard.touchTestPillTitle == "Try again"
+        && !keyboard.touchTestPillOpensApp
+        && !keyboard.touchTestPillLinkLive
+        && keyboard.touchTestPillActions.isEmpty)
+
+    // A late-arriving recording for the timed-out Agent job is cancelled instead of being adopted
+    // as a plain dictation recording.
+    let timedOutJobId = defaults.string(forKey: "keyboard_recording_job_id")
+    defaults.set("1", forKey: "keyboard_recording_active")
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.removeObject(forKey: "keyboard_cancel_requested")
+    defaults.synchronize()
+    keyboard.touchTestPoll()
+    checks.check("direct: late recording matching timed-out fallback job is cancelled rather than adopted",
+      timedOutJobId != nil
+        && !keyboard.touchTestCanvasShown
+        && defaults.string(forKey: "keyboard_cancel_requested") == "1"
+        && defaults.string(forKey: "background_session_ready") == "0"
+        && defaults.string(forKey: "keyboard_recording_active") == "0")
+
+    // Self-hosted foreground cold start (containing_app_foreground_at_ms fresh, ready == "0")
+    // survives past 4 poll ticks (480 ms) so cold-starting AVAudioEngine isn't aborted early.
+    defaults.set("0", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "containing_app_foreground_at_ms")
+    defaults.removeObject(forKey: "keyboard_recording_active")
+    defaults.removeObject(forKey: "keyboard_cancel_requested")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
+    for _ in 0..<5 { keyboard.touchTestPoll() }
+    checks.check("direct: self-hosted foreground cold start survives past 480ms poll ticks",
+      keyboard.touchTestDarwinStartPending
+        && defaults.string(forKey: "keyboard_cancel_requested") == nil)
+    keyboard.touchTestTriggerDarwinFallback()
+    defaults.removeObject(forKey: "containing_app_foreground_at_ms")
+
+    // Stale Agent wand tap (warm mic expired before poll) recovers straight to direct assistant.
+    defaults.set("1", forKey: "keyboard_agent_enabled")
+    defaults.set("1", forKey: "keyboard_agent_applicable")
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    direct.canAssistHere = true
+    keyboard.touchTestRefreshPill()
+    defaults.set("0", forKey: "background_session_ready")
+    defaults.synchronize()
+    keyboard.touchTestTapAgentButton()
+    checks.check("direct: stale agent wand tap recovers directly into assistant when eligible",
+      direct.isAssistantTurn && keyboard.touchTestCanvasShown && defaults.string(forKey: "keyboard_agent_request") == nil)
+    direct.push(.idle)
+
+    // Restoring the review card after Darwin fallback arms the follow-up wake link immediately
+    // even while background_session_heartbeat is still <5s old.
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestShowAgentResult()
+    keyboard.touchTestTapFollowUp()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: follow-up fallback arms follow-up wake link while heartbeat is still fresh",
+      keyboard.touchTestReviewShown && keyboard.touchTestFollowUpWakeLinkLive)
+    keyboard.touchTestDismissCard()
+
+    // Follow-up fallback during a meeting flashes the meeting hint rather than "Tap to open app".
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestShowAgentResult()
+    keyboard.touchTestTapFollowUp()
+    defaults.set(String(nowMs()), forKey: MeetingCaptureLease.heartbeatKey)
+    defaults.synchronize()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: follow-up fallback during meeting flashes meeting hint",
+      keyboard.touchTestReviewShown
+        && keyboard.touchTestReviewNote == MeetingCaptureLease.unavailableHint
+        && !keyboard.touchTestFollowUpWakeLinkLive)
+    defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
+    keyboard.touchTestDismissCard()
+
     direct.canRecordHere = true
     keyboard.touchTestRefreshPill()
   }
@@ -2132,6 +3337,7 @@ private extension KeyboardViewController {
     checks.check("app review card: not clobbered by direct result",
       keyboard.isAgentReviewShown && !keyboard.isDirectReview && keyboard.agentReviewTextView.text == "Hi")
     keyboard.handleAgentReviewDismissTapped()
+    keyboard.checkAnswerCard(&checks)
 
     direct.assistantResult = result
     direct.onAssistantResult?(result)
@@ -2139,6 +3345,240 @@ private extension KeyboardViewController {
     keyboard.handleAgentReviewInsertTapped()
     checks.check("revoked draft: never inserted",
       !keyboard.isAgentReviewShown && TestEnvironment.proxy.inserted == ["first"])
+  }
+
+  /// Regression tests for direct runtime lifecycle:
+  /// 1. Lifecycle, keystrokes, memory warnings, and amber-pill taps without Full Access never
+  ///    instantiate `DirectDictationRuntime.shared` or cache an unshared `UserDefaults` suite;
+  ///    flipping Full Access on in-place unlocks direct dictation on the same controller.
+  /// 2. If `DirectDictationRuntime.shared` is ever created with a nil App Group container, it
+  ///    does not leak a WKWebView into `view.subviews`, stays stable while nil, and recovers
+  ///    once a container becomes available (preserving wired callbacks).
+  /// 3. Late `documentIdentifier` arrival refreshes both pill and wand without premature
+  ///    latching before `attachDirectDictation()`, without per-keystroke churn while busy, and
+  ///    across reused controllers; in-place Full Access loss still cancels active prewarm/takes.
+  static func checkDirectRuntimeLifecycle(_ checks: inout TouchChecks) {
+    TestEnvironment.reset()
+    let savedSharedDefaults = KeyboardHandoffProvider.cachedSharedDefaults
+    let originalResolver: ((String) -> URL?)?
+    if #available(iOS 26.0, *) {
+      originalResolver = DirectDictationRuntime.containerURLResolver
+    } else {
+      originalResolver = nil
+    }
+    defer {
+      TestEnvironment.reset()
+      KeyboardHandoffProvider.cachedSharedDefaults = savedSharedDefaults
+      if #available(iOS 26.0, *) {
+        DirectDictationRuntime.resetSharedForTesting()
+        if let originalResolver {
+          DirectDictationRuntime.containerURLResolver = originalResolver
+        }
+      }
+    }
+
+    if #available(iOS 26.0, *) {
+      // 1. Without Full Access, no lifecycle or tap path instantiates DirectDictationRuntime or
+      //    poisons KeyboardHandoffProvider.cachedSharedDefaults.
+      DirectDictationRuntime.resetSharedForTesting()
+      KeyboardHandoffProvider.cachedSharedDefaults = nil
+      TestEnvironment.fullAccess = false
+      let noAccessKeyboard = makeLaidOutKeyboard(width: 402)
+      noAccessKeyboard.viewWillAppear(false)
+      noAccessKeyboard.viewDidAppear(false)
+      noAccessKeyboard.textDidChange(nil)
+      let amberPress = TestLongPress(target: nil, action: nil)
+      amberPress.state = .began
+      noAccessKeyboard.handleRecordButtonPress(amberPress)
+      amberPress.state = .ended
+      noAccessKeyboard.handleRecordButtonPress(amberPress)
+      noAccessKeyboard.refreshRecordButton()
+      noAccessKeyboard.refreshAgentButton()
+      noAccessKeyboard.didReceiveMemoryWarning()
+      noAccessKeyboard.viewWillDisappear(false)
+      checks.check(
+        "direct runtime: no Full Access never instantiates shared runtime",
+        DirectDictationRuntime.sharedIfLoaded == nil
+      )
+      checks.check(
+        "direct runtime: no Full Access never caches App Group UserDefaults",
+        KeyboardHandoffProvider.cachedSharedDefaults == nil
+      )
+      // Flipping Full Access back on for the same controller unlocks directDictation.
+      TestEnvironment.fullAccess = true
+      checks.check(
+        "direct runtime: enabling Full Access on same controller exposes runtime",
+        noAccessKeyboard.directDictation != nil
+      )
+
+      // 2. A runtime initialized while containerURL is nil does not attach an orphaned WKWebView,
+      //    stays stable while nil, and recovers once a container exists (preserving callbacks).
+      DirectDictationRuntime.resetSharedForTesting()
+      let isolatedContainer = FileManager.default.temporaryDirectory
+        .appendingPathComponent("direct-runtime-test-\(UUID().uuidString)", isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: isolatedContainer) }
+
+      DirectDictationRuntime.containerURLResolver = { _ in nil }
+      let missingContainer = DirectDictationRuntime.shared
+      let expectedDocID = UUID()
+      missingContainer.readDocumentID = { expectedDocID }
+      var stateChangesDuringGetter = 0
+      missingContainer.onStateChange = { _ in stateChangesDuringGetter += 1 }
+      missingContainer.keyboardDidAppear()
+      let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+      missingContainer.attach(to: hostView)
+      checks.check(
+        "direct runtime: nil container starts with hasContainer == false and attaches no web view",
+        !missingContainer.hasContainer && !missingContainer.canRecordHere && hostView.subviews.isEmpty
+      )
+      checks.check(
+        "direct runtime: repeated reads while container stays nil reuse same instance",
+        DirectDictationRuntime.shared === missingContainer
+      )
+      DirectDictationRuntime.containerURLResolver = { _ in isolatedContainer }
+      let recovered = DirectDictationRuntime.shared
+      checks.check(
+        "direct runtime: recovers once container URL becomes available without sync state callbacks",
+        recovered !== missingContainer && recovered.hasContainer && stateChangesDuringGetter == 0
+      )
+      checks.check(
+        "direct runtime: repeated reads after recovery reuse recovered instance",
+        DirectDictationRuntime.shared === recovered
+      )
+      checks.check(
+        "direct runtime: recovery preserves wired controller callbacks",
+        recovered.readDocumentID?() == expectedDocID
+      )
+    } else {
+      print("SKIP: direct runtime iOS 26+ checks require iOS 26+ Mac Catalyst runtime")
+    }
+
+    // 3. Late documentID arrival on textDidChange refreshes pill and wand cleanly.
+    TestEnvironment.fullAccess = true
+    guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
+      checks.check("direct runtime lifecycle: App Group suite opens", false)
+      return
+    }
+    let keys = [
+      "keyboard_agent_enabled", "keyboard_agent_applicable",
+      "background_session_ready", "containing_app_foreground_at_ms", MeetingCaptureLease.heartbeatKey,
+    ]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+      for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+    }
+    for key in keys { defaults.removeObject(forKey: key) }
+    defaults.set("1", forKey: "keyboard_agent_enabled")
+    defaults.set("1", forKey: "keyboard_agent_applicable")
+
+    // 3a. textDidChange firing between viewWillAppear and viewDidAppear (before attachDirectDictation)
+    //     must not prematurely latch micDrawnHadDocumentID while readDocumentID is unwired.
+    let direct = FakeDirectDictation()
+    direct.requiresDocumentID = true
+    direct.canAssistHere = true
+    let keyboard = makeLaidOutKeyboard(width: 402)
+    keyboard.directDictationOverride = direct
+    KeyboardViewController.directOwner = nil
+    TestEnvironment.proxy.hidesDocumentIdentifier = true
+    keyboard.refreshRecordButton()
+    keyboard.isKeyboardOnScreen = true
+    TestEnvironment.proxy.hidesDocumentIdentifier = false
+    keyboard.textDidChange(nil)
+    checks.check(
+      "late documentID: textDidChange before attachDirectDictation does not prematurely latch",
+      !keyboard.micDrawnHadDocumentID && keyboard.touchTestPillLinkLive
+    )
+
+    // 3b. Once attached, arriving documentID switches resting pill and wand from handoff to direct.
+    keyboard.touchTestUseDirect(direct)
+    TestEnvironment.proxy.hidesDocumentIdentifier = true
+    keyboard.refreshRecordButton()
+    checks.check(
+      "late documentID: pill starts on handoff while documentID is nil",
+      keyboard.touchTestPillLinkLive && keyboard.touchTestPillOpensApp
+    )
+    checks.check(
+      "late documentID: wand starts on handoff while documentID is nil",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+    )
+
+    TestEnvironment.proxy.hidesDocumentIdentifier = false
+    keyboard.textDidChange(nil)
+    checks.check(
+      "late documentID: textDidChange switches pill to direct once documentID arrives",
+      !keyboard.touchTestPillLinkLive && !keyboard.touchTestPillOpensApp
+        && keyboard.touchTestPillActions == ["handleDirectRecordTapped"]
+    )
+    checks.check(
+      "late documentID: textDidChange switches wand to direct once documentID arrives",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
+    )
+
+    // 3c. Reused controller with non-resting pill (held dictation) and nil documentID on reappear:
+    //     wand refreshes once when documentID arrives and does NOT re-run on subsequent keystrokes.
+    direct.hasHeldDictation = true
+    TestEnvironment.proxy.hidesDocumentIdentifier = true
+    keyboard.refreshRecordButton()
+    checks.check(
+      "late documentID (held): wand starts on handoff while documentID is nil",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+    )
+    TestEnvironment.proxy.hidesDocumentIdentifier = false
+    keyboard.textDidChange(nil)
+    checks.check(
+      "late documentID (held): wand switches to direct on first textDidChange",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
+    )
+    let readsAfterFirst = direct.assistEligibilityReads
+    keyboard.textDidChange(nil)
+    keyboard.textDidChange(nil)
+    checks.check(
+      "late documentID (held): subsequent keystrokes do not re-run refreshAgentButton",
+      direct.assistEligibilityReads == readsAfterFirst
+    )
+    direct.hasHeldDictation = false
+
+    // 3c-ii. While a direct take is active or Voice Assistant is disabled, textDidChange does not
+    //        re-run refreshAgentButton on every keystroke.
+    direct.push(.recording)
+    let readsDuringTake = direct.assistEligibilityReads
+    keyboard.textDidChange(nil)
+    keyboard.textDidChange(nil)
+    checks.check(
+      "active direct take: keystrokes do not churn refreshAgentButton",
+      direct.assistEligibilityReads == readsDuringTake && !keyboard.agentDrawnHadDocumentID
+    )
+    direct.push(.idle)
+
+    defaults.removeObject(forKey: "keyboard_agent_enabled")
+    keyboard.refreshRecordButton()
+    let readsWhileAgentDisabled = direct.assistEligibilityReads
+    keyboard.textDidChange(nil)
+    keyboard.textDidChange(nil)
+    checks.check(
+      "disabled assistant: keystrokes do not churn refreshAgentButton",
+      direct.assistEligibilityReads == readsWhileAgentDisabled && keyboard.agentButton.isHidden
+    )
+    defaults.set("1", forKey: "keyboard_agent_enabled")
+
+    // 3d. In-place Full Access loss still cancels prepared capture and active direct takes.
+    keyboard.refreshRecordButton()
+    keyboard.touchTestTouchDownDirectPill()
+    TestEnvironment.fullAccess = false
+    let cancelsBeforePrewarm = direct.cancelPreparedCaptures
+    keyboard.touchTestTouchCancelDirectPill()
+    checks.check(
+      "full access lost mid-prewarm: touch cancel still cancels prepared capture",
+      direct.cancelPreparedCaptures == cancelsBeforePrewarm + 1
+    )
+    direct.push(.recording)
+    let cancelsBeforeTake = direct.cancels
+    keyboard.handleCancelRecordingTapped()
+    checks.check(
+      "full access lost mid-take: cancel button still cancels active direct take",
+      direct.cancels == cancelsBeforeTake + 1
+    )
+    direct.push(.idle)
   }
 }
 
@@ -2149,4 +3589,15 @@ final class TestLongPress: UILongPressGestureRecognizer {
     get { forcedState }
     set { forcedState = newValue }
   }
+}
+
+/// A physical-touch event whose `allTouches` is non-empty, distinguishing finger lifts from
+/// touch-free VoiceOver/Switch Control activations.
+final class TestTouchEvent: UIEvent {
+  private let syntheticTouches: Set<UITouch>
+  init(touches: Set<UITouch> = [UITouch()]) {
+    syntheticTouches = touches
+    super.init()
+  }
+  override var allTouches: Set<UITouch>? { syntheticTouches }
 }

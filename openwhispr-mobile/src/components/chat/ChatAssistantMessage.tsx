@@ -4,7 +4,6 @@ import * as Clipboard from 'expo-clipboard';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { MarkdownRenderer } from '@/components/notes/MarkdownRenderer';
-import { CHAT_COLORS } from '@/config/colors';
 import { safeHaptics } from '@/lib/utils';
 import type { ChatMessage } from '@/lib/chat/types';
 import { ChatSteps } from './ChatSteps';
@@ -79,8 +78,8 @@ export const ChatAssistantMessage = memo(function ChatAssistantMessage({
                 accessibilityState={{ disabled: missing }}
                 disabled={missing}
                 onPress={() => onOpenNote(source.noteId)}
-                className="min-h-[44px] max-w-full flex-row items-center gap-1.5 rounded-[10px] bg-secondarySystemGroupedBackground px-3 active:opacity-70"
-                style={missing ? [styles.chip, styles.missing] : styles.chip}
+                className="min-h-[44px] max-w-full flex-row items-center gap-1.5 rounded-[10px] border border-border-default bg-surface-primary px-3 active:opacity-70"
+                style={missing ? styles.missing : undefined}
               >
                 <SystemIcon name="doc.text" mdName="FileText" size={14} color="secondaryLabel" />
                 <Text className="shrink text-[14px] text-label" numberOfLines={1}>
@@ -112,6 +111,5 @@ export const ChatAssistantMessage = memo(function ChatAssistantMessage({
 });
 
 const styles = StyleSheet.create({
-  chip: { borderWidth: StyleSheet.hairlineWidth, borderColor: CHAT_COLORS.hairline },
   missing: { opacity: 0.4 },
 });

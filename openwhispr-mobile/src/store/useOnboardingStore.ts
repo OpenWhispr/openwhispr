@@ -12,29 +12,22 @@ import { useConfigStore } from './useConfigStore';
 import type { ProcessingMode } from '@/types';
 
 export type OnboardingStepId =
-  | 'get-started'
   | 'welcome'
   | 'microphone'
   | 'keyboard-intro'
   | 'keyboard-switch'
-  | 'dictation-email'
   | 'voice-agent'
-  | 'tone'
-  | 'privacy-mode'
-  | 'paywall'
   | 'language'
+  | 'privacy-mode'
   | 'private-download'
-  | 'notifications'
   | 'create-account'
   | 'tracking-permission'
-  | 'graduation';
+  | 'paywall';
 
 const KEYBOARD_STEPS: readonly OnboardingStepId[] = [
   'keyboard-intro',
   'keyboard-switch',
-  'dictation-email',
   'voice-agent',
-  'tone',
 ];
 
 function isStepAvailable(step: OnboardingStepId): boolean {
@@ -42,66 +35,72 @@ function isStepAvailable(step: OnboardingStepId): boolean {
 }
 
 export const STEP_ORDER: readonly OnboardingStepId[] = [
-  'get-started',
   'welcome',
   'microphone',
   ...KEYBOARD_STEPS,
-  'privacy-mode',
-  'paywall',
   'language',
+  'privacy-mode',
   'private-download',
-  'notifications',
   'create-account',
   'tracking-permission',
-  'graduation',
+  'paywall',
 ];
 
-const UNCOUNTED_STEPS = new Set<OnboardingStepId>([
-  'get-started',
-  'welcome',
-  'paywall',
-  'create-account',
-  'tracking-permission',
-  'graduation',
-]);
-const BACK_DESTINATIONS: Partial<Record<OnboardingStepId, OnboardingStepId>> = {
-  'voice-agent': 'dictation-email',
-  tone: 'voice-agent',
-  'privacy-mode': 'tone',
-  language: 'privacy-mode',
-  'private-download': 'language',
-};
-
-export function getOnboardingRoute(mode: ProcessingMode | null): OnboardingStepId[] {
-  return STEP_ORDER.filter(isStepAvailable).filter((step) =>
-    step === 'private-download' ? mode === 'private' : step !== 'paywall',
-  );
+export interface OnboardingRouteOptions {
+  returningUser?: boolean;
+  keyboardSkipped?: boolean;
+  paywallHandled?: boolean;
 }
 
-// The optional download shares the language step's number so choosing Local doesn't grow the total.
-const COUNTED_STEPS = STEP_ORDER.filter(
-  (step) => !UNCOUNTED_STEPS.has(step) && step !== 'private-download',
-);
+export function getOnboardingRoute(
+  mode: ProcessingMode | null,
+  options: OnboardingRouteOptions = {},
+): OnboardingStepId[] {
+  const { returningUser = false, keyboardSkipped = false, paywallHandled = false } = options;
+
+  if (returningUser) {
+    const deviceSteps: OnboardingStepId[] = ['welcome', 'microphone'];
+    if (hasOpenWhisprKeyboard() && !keyboardSkipped) {
+      deviceSteps.push('keyboard-intro', 'keyboard-switch');
+    }
+    return deviceSteps;
+  }
+
+  return STEP_ORDER.filter(isStepAvailable).filter((step) => {
+    if (step === 'keyboard-switch' && keyboardSkipped) return false;
+    if (step === 'private-download') return mode === 'private';
+    if (step === 'paywall') return mode !== 'private' && !paywallHandled;
+    return true;
+  });
+}
 
 export function getStepProgress(
   stepId: OnboardingStepId,
+  override?: { mode?: ProcessingMode | null } & OnboardingRouteOptions,
 ): { current: number; total: number } | undefined {
-  const steps = COUNTED_STEPS.filter(isStepAvailable);
-  const index = steps.indexOf(stepId === 'private-download' ? 'language' : stepId);
-  return index < 0 ? undefined : { current: index + 1, total: steps.length };
+  if (stepId === 'welcome') return undefined;
+  const state = useOnboardingStore.getState();
+  const route = getOnboardingRoute(override?.mode ?? state.selectedMode, {
+    returningUser: override?.returningUser ?? state.returningUser,
+    keyboardSkipped: override?.keyboardSkipped ?? state.keyboardSkipped,
+    paywallHandled: override?.paywallHandled ?? state.paywallHandled,
+  });
+  const counted = route.filter((step) => step !== 'welcome');
+  const index = counted.indexOf(stepId);
+  return index < 0 ? undefined : { current: index + 1, total: counted.length };
 }
 
-const PAYWALL_NEXT_STEPS = ['language', 'notifications', 'create-account'] as const;
-export type PaywallNextStep = (typeof PAYWALL_NEXT_STEPS)[number];
+// Maps saved step IDs from v1–v3 installs onto their closest v4 step without replaying setup.
+const LEGACY_STEP_MAP: Record<string, OnboardingStepId> = {
+  'get-started': 'welcome',
+  'security-first': 'welcome',
+  'dictation-email': 'keyboard-switch',
+  tone: 'language',
+  notifications: 'create-account',
+  graduation: 'create-account',
+};
 
-function isPaywallNextStep(step: string | undefined): step is PaywallNextStep {
-  return (PAYWALL_NEXT_STEPS as readonly (string | undefined)[]).includes(step);
-}
-
-// Main ran privacy-mode → language → [private-download] → notifications → graduation → paywall →
-// create-account → tracking-permission, and logged the tutorial and offered the paywall only after
-// graduation. Installs that update partway resume on the new route still owed both.
-const LEGACY_POST_CHOICE_STEPS: readonly OnboardingStepId[] = [
+const LEGACY_POST_CHOICE_STEPS = new Set([
   'language',
   'private-download',
   'notifications',
@@ -109,24 +108,7 @@ const LEGACY_POST_CHOICE_STEPS: readonly OnboardingStepId[] = [
   'paywall',
   'create-account',
   'tracking-permission',
-];
-
-function resumeLegacyChoice(
-  step: OnboardingStepId,
-  mode: ProcessingMode,
-): Pick<
-  OnboardingStore,
-  'currentStep' | 'paywallHandled' | 'paywallNextStep' | 'tutorialCompleted'
-> {
-  const tutorialCompleted =
-    step === 'paywall' || step === 'create-account' || step === 'tracking-permission';
-  const paywallHandled = tutorialCompleted && step !== 'paywall';
-  const resume = step === 'graduation' || step === 'paywall' ? 'create-account' : step;
-  if (mode === 'cloud' && !paywallHandled && isPaywallNextStep(resume)) {
-    return { currentStep: 'paywall', paywallNextStep: resume, paywallHandled, tutorialCompleted };
-  }
-  return { currentStep: resume, paywallNextStep: 'language', paywallHandled, tutorialCompleted };
-}
+]);
 
 interface OnboardingStore {
   hydrated: boolean;
@@ -135,10 +117,12 @@ interface OnboardingStore {
   currentStep: OnboardingStepId;
   selectedMode: ProcessingMode | null;
   paywallHandled: boolean;
-  paywallNextStep: PaywallNextStep;
   tutorialCompleted: boolean;
-  // Set by Reset onboarding: steps that skip themselves when setup is already done show instead.
+  // Set by Replay onboarding: recorded in telemetry so replay completions are distinguished.
   replaying: boolean;
+  // Returning users who sign in on Welcome fast-track through per-device permissions only.
+  returningUser: boolean;
+  keyboardSkipped: boolean;
   keyboardInstalled: boolean;
   trackingAuthorizationRequestAttempted: boolean;
   permissionsGranted: { microphone: boolean; notifications: boolean };
@@ -147,6 +131,8 @@ interface OnboardingStore {
   goNext: (from: OnboardingStepId) => Promise<void>;
   goBack: (from: OnboardingStepId) => Promise<void>;
   chooseMode: (mode: ProcessingMode, from: 'privacy-mode' | 'private-download') => Promise<void>;
+  startReturningUserFastTrack: () => Promise<void>;
+  skipKeyboardSetup: (from: 'keyboard-intro' | 'keyboard-switch') => Promise<void>;
   setKeyboardInstalled: (installed: boolean) => Promise<void>;
   markTrackingAuthorizationRequestAttempted: () => Promise<void>;
   setPermissionGranted: (
@@ -163,12 +149,32 @@ function snapshot(state: OnboardingStore): OnboardingProgress {
     step: state.currentStep,
     selectedMode: state.selectedMode,
     paywallHandled: state.paywallHandled,
-    paywallNextStep: state.paywallNextStep,
     tutorialCompleted: state.tutorialCompleted,
     replaying: state.replaying,
+    returningUser: state.returningUser,
+    keyboardSkipped: state.keyboardSkipped,
     keyboardInstalled: state.keyboardInstalled,
     permissionsGranted: state.permissionsGranted,
   };
+}
+
+function isTerminalStep(state: OnboardingStore): boolean {
+  const route = getOnboardingRoute(state.selectedMode, {
+    returningUser: state.returningUser,
+    keyboardSkipped: state.keyboardSkipped,
+    paywallHandled: state.paywallHandled,
+  });
+  return route.length > 0 && route[route.length - 1] === state.currentStep;
+}
+
+/**
+ * Steps that auto-advance on mount when already satisfied would boomerang the user right back
+ * forward if goBack landed on them. Skip over them cleanly (including during replay).
+ */
+function shouldSkipOnBack(step: OnboardingStepId, state: OnboardingStore): boolean {
+  if (step === 'microphone' && state.permissionsGranted.microphone) return true;
+  if (step === 'keyboard-intro' && state.keyboardInstalled) return true;
+  return false;
 }
 
 let finishInFlight: Promise<void> | null = null;
@@ -195,9 +201,10 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
     currentStep: FIRST_ONBOARDING_STEP,
     selectedMode: null,
     paywallHandled: false,
-    paywallNextStep: 'language',
     tutorialCompleted: false,
     replaying: false,
+    returningUser: false,
+    keyboardSkipped: false,
     keyboardInstalled: false,
     trackingAuthorizationRequestAttempted: false,
     permissionsGranted: { microphone: false, notifications: false },
@@ -212,58 +219,111 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
         return;
       }
       const progress = await OnboardingService.getProgress();
-      // The security screen was folded into welcome; resume there rather than restarting setup.
-      const savedStep = progress.step === 'security-first' ? 'welcome' : progress.step;
-      let step = STEP_ORDER.includes(savedStep as OnboardingStepId)
-        ? (savedStep as OnboardingStepId)
+      const rawStep = progress.step;
+      const version = progress.version ?? 1;
+      const mapped = LEGACY_STEP_MAP[rawStep] ?? rawStep;
+      let step: OnboardingStepId = STEP_ORDER.includes(mapped as OnboardingStepId)
+        ? (mapped as OnboardingStepId)
         : FIRST_ONBOARDING_STEP;
-      const legacy = (progress.version ?? 1) < 2;
-      // Version 2 used this identifier for the combined agent/tone preview.
-      if (progress.version === 2 && step === 'voice-agent') step = 'tone';
-      if (!isStepAvailable(step)) step = 'privacy-mode';
-      const resumed = {
+
+      let selectedMode = progress.selectedMode ?? null;
+      let paywallHandled = progress.paywallHandled === true;
+      let tutorialCompleted = progress.tutorialCompleted === true;
+      const returningUser = progress.returningUser === true;
+      const keyboardSkipped = progress.keyboardSkipped === true;
+
+      if (!isStepAvailable(step)) {
+        step = returningUser ? 'microphone' : 'language';
+      }
+
+      if (version < 4 && LEGACY_POST_CHOICE_STEPS.has(rawStep)) {
+        if (!selectedMode) {
+          if (!useConfigStore.getState().config) await useConfigStore.getState().loadConfig();
+          selectedMode =
+            rawStep === 'private-download'
+              ? 'private'
+              : (useConfigStore.getState().config?.defaultMode ?? 'cloud');
+        }
+        // v1/v2 ran paywall after graduation and never wrote paywallHandled.
+        if (version < 3 && (rawStep === 'create-account' || rawStep === 'tracking-permission')) {
+          paywallHandled = true;
+          tutorialCompleted = true;
+        }
+        // v1/v2/v3 installs mid-paywall still owe create-account & ATT before paywall in v4.
+        if (rawStep === 'paywall') {
+          if (version < 3) tutorialCompleted = true;
+          step = 'create-account';
+        }
+        // v3 graduation was the final step after create-account & ATT; resume at ATT (which
+        // auto-finishes if already attempted) rather than re-asking signup.
+        if (version === 3 && rawStep === 'graduation') {
+          tutorialCompleted = true;
+          step = 'tracking-permission';
+        }
+      }
+
+      set({
         hydrated: true,
         finished: false,
         currentStep: step,
-        selectedMode: progress.selectedMode ?? null,
-        paywallHandled: progress.paywallHandled === true,
-        paywallNextStep: isPaywallNextStep(progress.paywallNextStep)
-          ? progress.paywallNextStep
-          : 'language',
-        tutorialCompleted: progress.tutorialCompleted === true,
+        selectedMode,
+        paywallHandled,
+        tutorialCompleted,
         replaying: progress.replaying === true,
+        returningUser,
+        keyboardSkipped,
         keyboardInstalled: progress.keyboardInstalled,
         trackingAuthorizationRequestAttempted,
         permissionsGranted: progress.permissionsGranted,
-      };
-      if (legacy && LEGACY_POST_CHOICE_STEPS.includes(step)) {
-        if (!useConfigStore.getState().config) await useConfigStore.getState().loadConfig();
-        const mode =
-          step === 'private-download'
-            ? 'private'
-            : (useConfigStore.getState().config?.defaultMode ?? 'cloud');
-        set({ ...resumed, selectedMode: mode, ...resumeLegacyChoice(step, mode) });
-        return;
-      }
-      set(resumed);
+      });
     },
 
     goToStep: async (step) => transition(get().currentStep, { currentStep: step }),
 
     goNext: async (from) => {
       const state = get();
-      if (state.currentStep !== from || state.transitioning) return;
-      const route = getOnboardingRoute(state.selectedMode);
-      const next = from === 'paywall' ? state.paywallNextStep : route[route.indexOf(from) + 1];
-      if (!next || from === 'graduation') return;
-      // Legacy installs can resume past the tone preview, so leaving it or any later step counts.
+      if (state.currentStep !== from || state.transitioning || state.finished) return;
+      const effectiveKeyboardSkipped = from === 'keyboard-intro' ? false : state.keyboardSkipped;
+      const route = getOnboardingRoute(state.selectedMode, {
+        returningUser: state.returningUser,
+        keyboardSkipped: effectiveKeyboardSkipped,
+        paywallHandled: state.paywallHandled,
+      });
+      const currentIndex = route.indexOf(from);
+      const next = currentIndex >= 0 ? route[currentIndex + 1] : undefined;
+
+      // Legacy installs can resume past voice-agent with tutorialCompleted=false; leaving any
+      // step from voice-agent onward (or entering language/privacy-mode) still logs the tutorial once.
       const completesTutorial =
         !state.tutorialCompleted &&
-        (next === 'privacy-mode' || STEP_ORDER.indexOf(from) >= STEP_ORDER.indexOf('tone'));
+        (next === 'language' ||
+          next === 'privacy-mode' ||
+          STEP_ORDER.indexOf(from) >= STEP_ORDER.indexOf('voice-agent') ||
+          (state.returningUser && !next));
+
+      if (!next) {
+        set({ transitioning: true });
+        try {
+          await get().finish();
+          if (completesTutorial && !get().tutorialCompleted) {
+            set({ tutorialCompleted: true });
+            logTutorialCompletion({
+              keyboardInstalled: get().keyboardInstalled,
+              microphonePermissionGranted: get().permissionsGranted.microphone,
+            });
+          }
+        } finally {
+          set({ transitioning: false });
+        }
+        return;
+      }
+
       await transition(from, {
         currentStep: next,
         paywallHandled: state.paywallHandled || from === 'paywall',
         tutorialCompleted: state.tutorialCompleted || completesTutorial,
+        // Advancing normally past keyboard-intro means the user did not defer keyboard setup.
+        ...(from === 'keyboard-intro' ? { keyboardSkipped: false } : {}),
       });
       if (completesTutorial) {
         logTutorialCompletion({
@@ -274,46 +334,118 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
     },
 
     goBack: async (from) => {
-      const previous = BACK_DESTINATIONS[from];
-      if (previous) {
-        // Microphone auto-advances once granted. Welcome is the last interactive screen
-        // before Privacy on platforms without a keyboard tutorial.
-        await transition(from, { currentStep: isStepAvailable(previous) ? previous : 'welcome' });
+      const state = get();
+      if (state.currentStep !== from || state.transitioning || state.finished) return;
+      // Returning from voice-agent after skipping keyboard-switch should bring the user back to
+      // keyboard-switch (when the keyboard is already installed) instead of collapsing to welcome.
+      if (from === 'voice-agent' && state.keyboardSkipped && state.keyboardInstalled) {
+        await transition(from, {
+          currentStep: 'keyboard-switch',
+          keyboardSkipped: false,
+        });
+        return;
       }
+      const route = getOnboardingRoute(state.selectedMode, {
+        returningUser: state.returningUser,
+        keyboardSkipped: state.keyboardSkipped,
+        paywallHandled: state.paywallHandled,
+      });
+      let index = route.indexOf(from) - 1;
+      while (index > 0 && shouldSkipOnBack(route[index], state)) {
+        index -= 1;
+      }
+      if (index < 0) return;
+      const previous = route[index];
+      await transition(from, {
+        currentStep: previous,
+        ...(previous === 'welcome' ? { returningUser: false, keyboardSkipped: false } : {}),
+        ...(previous === 'keyboard-intro' ? { keyboardSkipped: false } : {}),
+      });
     },
 
     chooseMode: async (mode, from) => {
-      const next = from === 'private-download' ? 'notifications' : 'language';
+      const next: OnboardingStepId =
+        from === 'privacy-mode' && mode === 'private' ? 'private-download' : 'create-account';
       await transition(from, {
         selectedMode: mode,
-        paywallNextStep: next,
-        currentStep: mode === 'cloud' && !get().paywallHandled ? 'paywall' : next,
+        currentStep: next,
+      });
+    },
+
+    startReturningUserFastTrack: async () => {
+      const state = get();
+      if (state.currentStep !== 'welcome' || state.transitioning || state.finished) return;
+      await transition('welcome', {
+        returningUser: true,
+        currentStep: 'microphone',
+      });
+    },
+
+    skipKeyboardSetup: async (from) => {
+      const state = get();
+      if (state.currentStep !== from || state.transitioning || state.finished) return;
+      if (state.returningUser) {
+        // Persist completion before mutating in-memory flags so a SecureStore failure leaves
+        // the current step intact and retryable.
+        set({ transitioning: true });
+        try {
+          await get().finish();
+          set({ keyboardSkipped: true });
+          if (!get().tutorialCompleted) {
+            set({ tutorialCompleted: true });
+            logTutorialCompletion({
+              keyboardInstalled: get().keyboardInstalled,
+              microphonePermissionGranted: get().permissionsGranted.microphone,
+            });
+          }
+        } finally {
+          set({ transitioning: false });
+        }
+        return;
+      }
+      await transition(from, {
+        keyboardSkipped: true,
+        currentStep: 'voice-agent',
       });
     },
 
     setKeyboardInstalled: async (installed) => {
-      set({ keyboardInstalled: installed });
+      set((state) => ({
+        keyboardInstalled: installed,
+        keyboardSkipped: installed ? false : state.keyboardSkipped,
+      }));
       await OnboardingService.setProgress(snapshot(get()));
     },
+
     markTrackingAuthorizationRequestAttempted: async () => {
       await OnboardingService.markTrackingAuthorizationRequestAttempted();
       set({ trackingAuthorizationRequestAttempted: true });
     },
+
     setPermissionGranted: async (key, granted) => {
       set((state) => ({ permissionsGranted: { ...state.permissionsGranted, [key]: granted } }));
       await OnboardingService.setProgress(snapshot(get()));
     },
+
     finish: () => {
-      if (get().finished || get().currentStep !== 'graduation') return Promise.resolve();
+      const state = get();
+      if (state.finished) return Promise.resolve();
+      const canFinish =
+        isTerminalStep(state) ||
+        (state.returningUser &&
+          (state.currentStep === 'keyboard-intro' || state.currentStep === 'keyboard-switch'));
+      if (!canFinish) return Promise.resolve();
       if (finishInFlight) return finishInFlight;
       finishInFlight = (async (): Promise<void> => {
         try {
           await OnboardingService.completeOnboarding();
           set({ finished: true });
+          const effectiveMode =
+            get().selectedMode ?? useConfigStore.getState().config?.defaultMode ?? null;
           // The onboarding milestone: only this persisted completion records it,
           // never the tutorial step, a resumed session or hydration.
           recordOnboardingCompleted({
-            mode: get().selectedMode,
+            mode: effectiveMode,
             replay: get().replaying,
             flowVersion: `mobile-onboarding-${ONBOARDING_VERSION}`,
           });
@@ -323,6 +455,7 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
       })();
       return finishInFlight;
     },
+
     reset: async () => {
       await OnboardingService.resetOnboarding();
       const attempted =
@@ -334,9 +467,10 @@ export const useOnboardingStore = create<OnboardingStore>((set, get) => {
         currentStep: FIRST_ONBOARDING_STEP,
         selectedMode: null,
         paywallHandled: false,
-        paywallNextStep: 'language',
         tutorialCompleted: false,
         replaying: true,
+        returningUser: false,
+        keyboardSkipped: false,
         keyboardInstalled: false,
         trackingAuthorizationRequestAttempted: attempted,
         permissionsGranted: { microphone: false, notifications: false },

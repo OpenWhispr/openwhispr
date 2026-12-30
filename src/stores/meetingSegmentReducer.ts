@@ -113,6 +113,7 @@ export function reduceMeetingSegmentEvent(
     text: event.text,
     source: event.source,
     timestamp: event.timestamp,
+    ...(event.endTimestamp !== undefined ? { endTimestamp: event.endTimestamp } : {}),
   });
   const inserted = deps.decorateFinal(raw, event);
   const { segments, index } = insertSegmentByTimestamp(state.segments, inserted);

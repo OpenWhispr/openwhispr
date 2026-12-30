@@ -18,6 +18,7 @@ const LOADERS: Record<string, Loader> = {
   ja: () => import("../data/emoji/ja.json"),
   pt: () => import("../data/emoji/pt.json"),
   ru: () => import("../data/emoji/ru.json"),
+  uk: () => import("../data/emoji/uk.json"),
   "zh-CN": () => import("../data/emoji/zh-CN.json"),
   "zh-TW": () => import("../data/emoji/zh-TW.json"),
 };

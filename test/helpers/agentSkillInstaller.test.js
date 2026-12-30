@@ -242,18 +242,22 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
     error: "invalid",
   });
 
-  // 1. Symlinked SKILL.md file
+  // 1. Symlinked SKILL.md file (requires file symlink privileges on Windows)
   const claudeTargetDir = path.join(homeDir, ".claude", "skills", "openwhispr-cli");
   const outsideFile = path.join(homeDir, "outside.txt");
-  fs.mkdirSync(claudeTargetDir, { recursive: true });
-  fs.writeFileSync(outsideFile, "do not touch", "utf8");
-  fs.symlinkSync(outsideFile, path.join(claudeTargetDir, "SKILL.md"));
+  const { dirLinkType, needsSymlinks } = require("./harness/symlinks");
+  const hasFileSymlinks = !needsSymlinks.skip;
+  if (hasFileSymlinks) {
+    fs.mkdirSync(claudeTargetDir, { recursive: true });
+    fs.writeFileSync(outsideFile, "do not touch", "utf8");
+    fs.symlinkSync(outsideFile, path.join(claudeTargetDir, "SKILL.md"));
+  }
 
   // 2. Symlinked skill directory
   const outsideDir = path.join(homeDir, "outside-skill-dir");
   fs.mkdirSync(outsideDir, { recursive: true });
   fs.mkdirSync(path.join(homeDir, ".agents", "skills"), { recursive: true });
-  fs.symlinkSync(outsideDir, path.join(homeDir, ".agents", "skills", "openwhispr-cli"));
+  fs.symlinkSync(outsideDir, path.join(homeDir, ".agents", "skills", "openwhispr-cli"), dirLinkType);
 
   // 3. Non-file SKILL.md (directory)
   const dirAsSkillFile = path.join(
@@ -268,18 +272,22 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
 
   const status = await getAgentSkillsStatus(opts);
   const byId = Object.fromEntries(status.agents.map((a) => [a.id, a]));
-  assert.equal(byId["claude-code"].statuses["openwhispr-cli"].state, "symlink");
+  if (hasFileSymlinks) {
+    assert.equal(byId["claude-code"].statuses["openwhispr-cli"].state, "symlink");
+  }
   assert.equal(byId.codex.statuses["openwhispr-cli"].state, "symlink");
   assert.equal(byId.opencode.statuses["openwhispr-cli"].state, "invalid");
 
-  assert.deepEqual(
-    installAgentSkill("claude-code", "openwhispr-cli", { ...opts, overwrite: true }),
-    { ok: false, error: "symlink" }
-  );
-  assert.deepEqual(removeAgentSkill("claude-code", "openwhispr-cli", opts), {
-    ok: false,
-    error: "symlink",
-  });
+  if (hasFileSymlinks) {
+    assert.deepEqual(
+      installAgentSkill("claude-code", "openwhispr-cli", { ...opts, overwrite: true }),
+      { ok: false, error: "symlink" }
+    );
+    assert.deepEqual(removeAgentSkill("claude-code", "openwhispr-cli", opts), {
+      ok: false,
+      error: "symlink",
+    });
+  }
   assert.deepEqual(installAgentSkill("codex", "openwhispr-cli", { ...opts, overwrite: true }), {
     ok: false,
     error: "symlink",
@@ -292,32 +300,37 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
     ok: false,
     error: "invalidTarget",
   });
-  assert.equal(fs.readFileSync(outsideFile, "utf8"), "do not touch");
+  if (hasFileSymlinks) {
+    assert.equal(fs.readFileSync(outsideFile, "utf8"), "do not touch");
+  }
 });
 
 test("checkCliOnPath validates POSIX executability, Windows PATHEXT, and ignores extensionless win32 shims", async (t) => {
-  // Non-executable POSIX file & directory named openwhispr must NOT match
-  const badPosixDir = makeTempDir(t, "ow-bad-posix-");
-  fs.writeFileSync(path.join(badPosixDir, "openwhispr"), "#!/bin/sh\n", { mode: 0o644 });
-  const dirBin = makeTempDir(t, "ow-dir-bin-");
-  fs.mkdirSync(path.join(dirBin, "openwhispr"));
-  const badPosix = await checkCliOnPath({
-    platform: "linux",
-    env: { PATH: `${badPosixDir}:${dirBin}` },
-    probeLoginShell: false,
-  });
-  assert.deepEqual(badPosix, { onPath: false, resolvedPath: null });
+  // A Windows temp path has a drive colon, which a POSIX PATH splits on.
+  if (process.platform !== "win32") {
+    // Non-executable POSIX file & directory named openwhispr must NOT match
+    const badPosixDir = makeTempDir(t, "ow-bad-posix-");
+    fs.writeFileSync(path.join(badPosixDir, "openwhispr"), "#!/bin/sh\n", { mode: 0o644 });
+    const dirBin = makeTempDir(t, "ow-dir-bin-");
+    fs.mkdirSync(path.join(dirBin, "openwhispr"));
+    const badPosix = await checkCliOnPath({
+      platform: "linux",
+      env: { PATH: `${badPosixDir}:${dirBin}` },
+      probeLoginShell: false,
+    });
+    assert.deepEqual(badPosix, { onPath: false, resolvedPath: null });
 
-  // Executable POSIX file matches
-  const binDir = makeTempDir(t, "ow-bin-");
-  const posixBin = path.join(binDir, "openwhispr");
-  fs.writeFileSync(posixBin, "#!/bin/sh\n", { mode: 0o755 });
-  const posixResult = await checkCliOnPath({
-    platform: "linux",
-    env: { PATH: `/nonexistent:${binDir}` },
-    probeLoginShell: false,
-  });
-  assert.deepEqual(posixResult, { onPath: true, resolvedPath: posixBin });
+    // Executable POSIX file matches
+    const binDir = makeTempDir(t, "ow-bin-");
+    const posixBin = path.join(binDir, "openwhispr");
+    fs.writeFileSync(posixBin, "#!/bin/sh\n", { mode: 0o755 });
+    const posixResult = await checkCliOnPath({
+      platform: "linux",
+      env: { PATH: `/nonexistent:${binDir}` },
+      probeLoginShell: false,
+    });
+    assert.deepEqual(posixResult, { onPath: true, resolvedPath: posixBin });
+  }
 
   // Extensionless POSIX shim on Windows must NOT match
   const winShimOnlyDir = makeTempDir(t, "ow-winshim-");
@@ -342,6 +355,8 @@ test("checkCliOnPath validates POSIX executability, Windows PATHEXT, and ignores
 });
 
 test("macOS login-shell PATH probe handles sentinels, concurrency, failed probes, and refresh", async (t) => {
+  if (process.platform === "win32") return t.skip("a drive colon splits a POSIX PATH");
+
   resetLoginShellPathCache();
   t.after(() => resetLoginShellPathCache());
 

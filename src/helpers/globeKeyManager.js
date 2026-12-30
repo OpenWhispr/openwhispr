@@ -261,10 +261,13 @@ class GlobeKeyManager extends EventEmitter {
       }
     }, RESTART_RESET_MS);
 
+    let stdoutBuffer = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
-      chunk
-        .split(/\r?\n/)
+      stdoutBuffer += chunk;
+      const parts = stdoutBuffer.split(/\r?\n/);
+      stdoutBuffer = parts.pop() ?? "";
+      parts
         .map((line) => line.trim())
         .filter(Boolean)
         .forEach((line) => {
@@ -274,6 +277,8 @@ class GlobeKeyManager extends EventEmitter {
             this.emit("globe-up");
           } else if (line === "FN_INTERRUPTED") {
             this.emit("globe-interrupted");
+          } else if (line === "ESCAPE_DOWN") {
+            this.emit("escape-down");
           } else if (line.startsWith("RIGHT_MOD_DOWN:")) {
             const modifier = line.replace("RIGHT_MOD_DOWN:", "").trim();
             if (modifier) {
@@ -408,9 +413,32 @@ class GlobeKeyManager extends EventEmitter {
   _checkArchMismatch(binaryPath) {
     try {
       const fd = fs.openSync(binaryPath, "r");
-      const header = Buffer.alloc(8);
-      fs.readSync(fd, header, 0, 8, 0);
+      const header = Buffer.alloc(168);
+      const bytesRead = fs.readSync(fd, header, 0, header.length, 0);
       fs.closeSync(fd);
+      if (bytesRead < 8) {
+        return "Globe listener binary is truncated";
+      }
+
+      const expectedCpu = ARCH_CPU_TYPE[process.arch];
+      const magicBE = header.readUInt32BE(0);
+      if (magicBE === 0xcafebabe) {
+        const sliceCount = Math.min(8, header.readUInt32BE(4));
+        const slices = [];
+        for (let i = 0; i < sliceCount && 8 + (i + 1) * 20 <= bytesRead; i += 1) {
+          slices.push(header.readInt32BE(8 + i * 20));
+        }
+        if (expectedCpu && !slices.includes(expectedCpu)) {
+          return (
+            `Globe listener universal binary lacks a ${process.arch} slice. ` +
+            `Try reinstalling or run \`TARGET_ARCH=${process.arch} npm run compile:globe\`.`
+          );
+        }
+        debugLogger.info("[GlobeKeyManager] Universal binary architecture verified", {
+          arch: process.arch,
+        });
+        return null;
+      }
 
       const magic = header.readUInt32LE(0);
       if (magic !== 0xfeedfacf) {
@@ -418,7 +446,6 @@ class GlobeKeyManager extends EventEmitter {
       }
 
       const cpuType = header.readInt32LE(4);
-      const expectedCpu = ARCH_CPU_TYPE[process.arch];
       if (expectedCpu && cpuType !== expectedCpu) {
         const archNames = { [ARCH_CPU_TYPE.arm64]: "arm64", [ARCH_CPU_TYPE.x64]: "x86_64" };
         const binaryArch = archNames[cpuType] || `unknown(0x${cpuType.toString(16)})`;

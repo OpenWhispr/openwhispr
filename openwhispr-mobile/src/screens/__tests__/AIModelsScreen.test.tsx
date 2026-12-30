@@ -306,3 +306,38 @@ it('lists Chat and Voice Assistant as separate workflows', async () => {
   expect(screen.queryByText('Chat & Voice Assistant')).toBeNull();
   await screen.findByText(/Status: Ready/);
 });
+
+it('does not scan legacy GGUF storage on Android', async () => {
+  Platform.OS = 'android';
+  const { LocalCleanupModelService } = require('@/services/reasoning/LocalCleanupModelService');
+  const storageSpy = jest
+    .spyOn(LocalCleanupModelService, 'getLegacyCleanupStorageBytes')
+    .mockResolvedValueOnce(1_274_396_960);
+  try {
+    render(<AIModelsScreen />);
+    await screen.findByText(/Status: Ready/);
+    expect(storageSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText('Unused Cleanup Models')).toBeNull();
+  } finally {
+    storageSpy.mockRestore();
+  }
+});
+
+it('surfaces a recovery link to Model Downloads when legacy GGUF cleanup files exist on disk', async () => {
+  const { LocalCleanupModelService } = require('@/services/reasoning/LocalCleanupModelService');
+  const storageSpy = jest
+    .spyOn(LocalCleanupModelService, 'getLegacyCleanupStorageBytes')
+    .mockResolvedValueOnce(1_274_396_960);
+  try {
+    render(<AIModelsScreen />);
+    const row = await screen.findByText('Unused Cleanup Models');
+    expect(screen.getByText('1.19 GB on device · Delete to free up storage.')).toBeTruthy();
+    fireEvent.press(row);
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/(account)/model-download',
+      params: { kind: 'cleanup' },
+    });
+  } finally {
+    storageSpy.mockRestore();
+  }
+});

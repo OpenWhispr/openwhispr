@@ -1,9 +1,18 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
-import { View, ScrollView, Pressable, RefreshControl, Alert, ActionSheetIOS } from 'react-native';
+import {
+  View,
+  ScrollView,
+  Pressable,
+  RefreshControl,
+  Alert,
+  ActionSheetIOS,
+  Platform,
+} from 'react-native';
 import { Text } from '@/components/ui/Text';
 
 const SCROLL_PADDING = 16;
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useNoteRowExtras } from '@/hooks/useNoteRowExtras';
 import { useNotesStore } from '@/store/useNotesStore';
 import { NotesTopBar } from '@/components/notes/NotesTopBar';
 import { GroupedList } from '@/components/notes/GroupedList';
@@ -13,6 +22,7 @@ import type { RestoreRow } from '@/components/ui/SwipeableCard';
 import { SectionHeader } from '@/components/notes/SectionHeader';
 import { MoveToFolderSheet } from '@/components/notes/MoveToFolderSheet';
 import { NewFolderSheet } from '@/components/notes/NewFolderSheet';
+import { ImportCallSheet } from '@/components/notes/ImportCallSheet';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Fab, FAB_BOTTOM_PADDING, type FabAction } from '@/components/ui/Fab';
 import { groupNotesByDate } from '@/lib/groupNotesByDate';
@@ -51,6 +61,7 @@ export default function NotesListScreen() {
   } = useNotesStore();
 
   const [newFolderVisible, setNewFolderVisible] = useState(false);
+  const [importCallVisible, setImportCallVisible] = useState(false);
   const routeWorkspaceId = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
@@ -109,6 +120,7 @@ export default function NotesListScreen() {
   });
 
   const buckets = useMemo(() => groupNotesByDate(notes), [notes]);
+  const rowExtras = useNoteRowExtras(notes);
   const totalCount = useMemo(() => {
     if (spaceId == null) return notes.length;
     return (
@@ -180,10 +192,18 @@ export default function NotesListScreen() {
       { id: 'note', label: 'New note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
       { id: 'meeting', label: 'Record meeting', icon: 'mic', mdIcon: 'Mic' },
     ];
+    if (Platform.OS === 'ios') {
+      actions.push({
+        id: 'import-call',
+        label: 'Import call',
+        icon: 'phone.arrow.down.left',
+        mdIcon: 'PhoneIncoming',
+      });
+    }
     if (spaceId != null) {
       actions.push({
         id: 'folder',
-        label: 'New Folder',
+        label: 'New folder',
         icon: 'folder.badge.plus',
         mdIcon: 'FolderPlus',
       });
@@ -240,6 +260,8 @@ export default function NotesListScreen() {
         if (params.folderId) startedIn.folderId = params.folderId;
         else if (params.spaceId) startedIn.spaceId = params.spaceId;
         router.push({ pathname: '/(tabs)/(notes)/meeting-record', params: startedIn });
+      } else if (id === 'import-call') {
+        setImportCallVisible(true);
       } else if (id === 'folder') {
         safeHaptics('light');
         setNewFolderVisible(true);
@@ -375,6 +397,9 @@ export default function NotesListScreen() {
                     onLongPress={() => move.open(note.id)}
                     onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
                     onMove={() => move.open(note.id)}
+                    pushRejected={rowExtras.pushRejectedIds.has(note.id)}
+                    awaitingConnection={rowExtras.awaitingConnectionIds.has(note.id)}
+                    transcriptPreview={rowExtras.transcriptPreviews.get(note.id)}
                   />
                 ))}
               </GroupedList>
@@ -396,6 +421,16 @@ export default function NotesListScreen() {
         onClose={() => setNewFolderVisible(false)}
         onCreate={handleCreateFolderInSpace}
       />
+
+      {Platform.OS === 'ios' ? (
+        <ImportCallSheet
+          visible={importCallVisible}
+          onClose={() => setImportCallVisible(false)}
+          folderId={folderId ?? undefined}
+          spaceId={spaceId ?? undefined}
+          isTeamContext={contentSpaceId != null}
+        />
+      ) : null}
 
       <MoveToFolderSheet {...move.sheetProps} />
     </View>

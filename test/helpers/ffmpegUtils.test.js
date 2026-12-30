@@ -69,6 +69,47 @@ for (const [name, input] of [
   });
 }
 
+test("wavToFloat32Samples decodes what a cut-off WAV still holds", () => {
+  const samples = [1000, -2000, 3000, -4000];
+  const complete = pcm16Mono16kWav(samples);
+  // Drops the last sample and half of the one before it.
+  const decoded = wavToFloat32Samples(complete.subarray(0, complete.length - 3));
+  assert.deepEqual(
+    [0, 1].map((index) => decoded.readFloatLE(index * 4)),
+    [1000 / 32768, -2000 / 32768]
+  );
+  assert.equal(decoded.length, 2 * 4);
+});
+
+test("wavToFloat32Samples decodes a streamed WAV with no known length", () => {
+  const streamed = pcm16Mono16kWav([1000, -2000]);
+  streamed.writeUInt32LE(0xffffffff, 40);
+  const decoded = wavToFloat32Samples(streamed);
+  assert.equal(decoded.length, 2 * 4);
+  assert.deepEqual(
+    [0, 1].map((index) => decoded.readFloatLE(index * 4)),
+    [1000 / 32768, -2000 / 32768]
+  );
+});
+
+test("wavToFloat32Samples handles a 0-sample 44-byte WAV and rejects malformed fmt/bit-depth", () => {
+  const emptyWav = pcm16Mono16kWav([]);
+  assert.equal(emptyWav.length, 44);
+  assert.equal(wavToFloat32Samples(emptyWav).length, 0);
+
+  const truncatedFmt = emptyWav.subarray(0, 28);
+  assert.equal(parseWavFormat(truncatedFmt), null);
+  assert.throws(() => wavToFloat32Samples(truncatedFmt), /Truncated WAV fmt chunk/);
+
+  const zeroBits = Buffer.from(pcm16Mono16kWav([1000]));
+  zeroBits.writeUInt16LE(0, 34);
+  assert.throws(() => wavToFloat32Samples(zeroBits), /Unsupported WAV bit depth: 0/);
+
+  const twentyFourBits = Buffer.from(pcm16Mono16kWav([1000]));
+  twentyFourBits.writeUInt16LE(24, 34);
+  assert.throws(() => wavToFloat32Samples(twentyFourBits), /Unsupported WAV bit depth: 24/);
+});
+
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");

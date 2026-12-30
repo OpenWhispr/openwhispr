@@ -758,3 +758,33 @@ test("getAssignableUnnamedSpeakers and assignSegmentsToSpeakerTarget allow assig
   assert.equal(reassigned[1].speakerLocked, false);
   assert.equal(reassigned[1].speakerStatus, "confirmed");
 });
+
+test("pre-toggle you rows and a post-toggle mic cluster named You collapse into a single You roster chip", async () => {
+  const { extractMeetingSpeakerRoster } = await loadRosterUtils();
+
+  const segments = [
+    { id: "m0", text: "Before toggle", source: "mic", speaker: "you", timestamp: 1 },
+    { id: "s0", text: "Remote speaker", source: "system", speaker: "speaker_0", timestamp: 2 },
+    { id: "m1", text: "After toggle me", source: "mic", speaker: "speaker_1", timestamp: 30 },
+    {
+      id: "m2",
+      text: "After toggle colleague",
+      source: "mic",
+      speaker: "speaker_2",
+      timestamp: 35,
+    },
+  ];
+
+  const roster = extractMeetingSpeakerRoster({
+    segments,
+    speakerMappings: { speaker_1: "You" },
+    youLabel: "You",
+    recorderLabel: "You",
+    formatSpeakerNumber: (n) => `Speaker ${n}`,
+  });
+
+  const selfEntries = roster.entries.filter((e) => e.isSelf);
+  assert.equal(selfEntries.length, 1, "must not duplicate You chip across you and speaker_1");
+  assert.equal(selfEntries[0].turnCount, 2);
+  assert.deepEqual(selfEntries[0].speakerIds.sort(), ["speaker_1", "you"]);
+});

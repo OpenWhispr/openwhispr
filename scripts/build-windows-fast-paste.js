@@ -47,27 +47,31 @@ function isBinaryUpToDate() {
   try {
     const binaryStat = fs.statSync(outputBinary);
     const sourceStat = fs.statSync(cSource);
-    return binaryStat.mtimeMs >= sourceStat.mtimeMs && supportsSelectionCopy(outputBinary);
+    return binaryStat.mtimeMs >= sourceStat.mtimeMs && supportsCurrentCapabilities(outputBinary);
   } catch {
     return false;
   }
 }
 
-function supportsSelectionCopy(binaryPath) {
-  // The capability probe executes the binary, which is only possible on
-  // Windows itself; when cross-packaging, trust the downloaded artifact.
-  if (process.platform !== "win32") {
-    return true;
-  }
+function readCapabilities(binaryPath) {
   try {
     const result = spawnSync(binaryPath, ["--capabilities"], {
       stdio: "pipe",
       windowsHide: true,
     });
-    return result.status === 0 && result.stdout.toString().includes("selection-copy-v1");
+    return result.status === 0 ? result.stdout.toString() : "";
   } catch {
-    return false;
+    return "";
   }
+}
+
+function supportsSelectionCopy(binaryPath) {
+  return readCapabilities(binaryPath).includes("selection-copy-v1");
+}
+
+function supportsCurrentCapabilities(binaryPath) {
+  const caps = readCapabilities(binaryPath);
+  return caps.includes("selection-copy-v1") && caps.includes("annotate-v1");
 }
 
 // A stale binary must never linger at the output path: packaging would ship
@@ -182,11 +186,13 @@ function tryCompile() {
     }
 
     if (result.status === 0 && fs.existsSync(outputBinary)) {
-      if (supportsSelectionCopy(outputBinary)) {
+      if (supportsCurrentCapabilities(outputBinary)) {
         log(`Successfully built with ${compiler.name}`);
         return true;
       }
-      discardStaleBinary(`Binary built with ${compiler.name} lacks selection-copy-v1; discarded`);
+      discardStaleBinary(
+        `Binary built with ${compiler.name} lacks required capabilities (selection-copy-v1, annotate-v1); discarded`
+      );
     }
 
     log(`${compiler.name} compilation failed, trying next...`);

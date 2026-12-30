@@ -26,6 +26,40 @@ const LANGUAGE_INSTRUCTIONS: Record<string, string> = Object.fromEntries(
     .map((l) => [l.code, l.instruction])
 );
 
+const LANGUAGE_INSTRUCTION_BY_LOWER: Record<string, string> = Object.fromEntries(
+  Object.entries(LANGUAGE_INSTRUCTIONS).map(([code, instruction]) => [
+    code.toLowerCase(),
+    instruction,
+  ])
+);
+
+const LANGUAGE_SEARCH_ALIASES: Record<string, string> = {
+  "en-GB": "british great britain england australian new zealand commonwealth irish scottish",
+  "en-US": "american",
+  hi: "hindustani",
+};
+
+/**
+ * Languages matching a picker's search: those whose code or name contains it, then
+ * those with an alias word starting with it, so an alias never outranks a name.
+ */
+export function searchLanguages<T>(
+  languages: readonly T[],
+  query: string,
+  getCodeAndNames: (language: T) => [code: string, ...names: string[]]
+): T[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  const byName: T[] = [];
+  const byAlias: T[] = [];
+  for (const language of languages) {
+    const terms = getCodeAndNames(language);
+    if (terms.some((term) => term.toLocaleLowerCase().includes(normalized))) byName.push(language);
+    else if (` ${LANGUAGE_SEARCH_ALIASES[terms[0]] ?? ""}`.includes(` ${normalized}`))
+      byAlias.push(language);
+  }
+  return [...byName, ...byAlias];
+}
+
 export function getBaseLanguageCode(language: string | null | undefined): string | undefined {
   if (typeof language !== "string") return undefined;
   const base = language.trim().replace(/_/g, "-").split("-")[0].toLowerCase();
@@ -81,7 +115,13 @@ export function getCloudTranscriptionLanguageHint(
 
 export function getLanguageInstruction(language: string | undefined): string {
   if (!language) return "";
-  return LANGUAGE_INSTRUCTIONS[language] || buildGenericInstruction(language);
+  const normalized = language.trim().replace(/_/g, "-");
+  if (!normalized) return "";
+  return (
+    LANGUAGE_INSTRUCTIONS[normalized] ||
+    LANGUAGE_INSTRUCTION_BY_LOWER[normalized.toLowerCase()] ||
+    buildGenericInstruction(normalized)
+  );
 }
 
 function buildGenericInstruction(langCode: string): string {

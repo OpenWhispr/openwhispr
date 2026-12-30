@@ -1,5 +1,12 @@
 import React from 'react';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+
+jest.mock('expo-router/react-navigation', () => ({
+  useNavigation: () => ({ dispatch: jest.fn() }),
+  usePreventRemove: jest.fn(),
+}));
+
 import NoteEditorScreen from '@/screens/NoteEditorScreen';
 import * as Clipboard from 'expo-clipboard';
 import { exportNote } from '@/lib/noteExport';
@@ -18,6 +25,7 @@ import type { Folder, Space } from '@/data';
 const mockUpdateNote = jest.fn();
 const mockDeleteNote = jest.fn();
 const mockRetryMeetingTranscription = jest.fn();
+const mockRetryMeetingSummary = jest.fn(async () => undefined);
 const mockRenameSpeaker = jest.fn();
 const mockMergeSpeakers = jest.fn();
 const mockConfirmSpeakerSuggestion = jest.fn();
@@ -27,6 +35,10 @@ const mockAddLearnedWords = jest.fn();
 const mockGetConflictedNote = jest.fn<ConflictedNote | null, [number]>(() => null);
 const mockResolveConflictKeepMine = jest.fn();
 const mockResolveConflictUseServer = jest.fn();
+const mockParkDraftConflict = jest.fn<boolean, [number, { title?: string; content?: string }]>(
+  () => false,
+);
+const mockResolveConflictKeepBoth = jest.fn<number | null, [number]>(() => 99);
 
 let mockNote: Note;
 let mockSegments: Segment[];
@@ -38,6 +50,7 @@ const mockNotesState = {
   updateNote: mockUpdateNote,
   deleteNote: mockDeleteNote,
   retryMeetingTranscription: mockRetryMeetingTranscription,
+  retryMeetingSummary: mockRetryMeetingSummary,
   isMeetingAwaitingConnection: jest.fn(async (_noteId: number) => false),
   getNoteById: jest.fn((id: number) => (mockNote?.id === id ? mockNote : null)),
   getNoteSegments: jest.fn(() => mockSegments),
@@ -49,6 +62,8 @@ const mockNotesState = {
   getConflictedNote: mockGetConflictedNote,
   resolveConflictKeepMine: mockResolveConflictKeepMine,
   resolveConflictUseServer: mockResolveConflictUseServer,
+  resolveConflictKeepBoth: mockResolveConflictKeepBoth,
+  parkDraftConflict: mockParkDraftConflict,
   transcriptRevision: 0,
   folders: [] as Folder[],
   spaceFolders: [] as Folder[],
@@ -711,5 +726,247 @@ describe('NoteEditorScreen — changes pulled while the note is open', () => {
     screen.rerender(<NoteEditorScreen />);
 
     expect(screen.getByPlaceholderText('Type or dictate…').props.value).toBe('Typed here.');
+  });
+
+  it('parks the pulled text beside an unsaved draft instead of saving over it', () => {
+    jest.useFakeTimers();
+    mockParkDraftConflict.mockReturnValue(true);
+    const screen = render(<NoteEditorScreen />);
+    fireEvent.changeText(screen.getByPlaceholderText('Type or dictate…'), 'Typed here.');
+
+    mockNote = note({ content: 'Edited on desktop.' });
+    mockNotesState.notes = [mockNote];
+    screen.rerender(<NoteEditorScreen />);
+
+    expect(mockParkDraftConflict).toHaveBeenCalledTimes(1);
+    expect(mockParkDraftConflict).toHaveBeenCalledWith(7, { content: 'Typed here.' });
+    expect(screen.getByPlaceholderText('Type or dictate…').props.value).toBe('Typed here.');
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(mockUpdateNote).not.toHaveBeenCalled();
+    screen.unmount();
+    expect(mockUpdateNote).not.toHaveBeenCalled();
+  });
+
+  it('parks an unsaved title with its text when a pull changes the title', () => {
+    jest.useFakeTimers();
+    mockParkDraftConflict.mockReturnValue(true);
+    const screen = render(<NoteEditorScreen />);
+    fireEvent.changeText(screen.getByPlaceholderText('Title'), 'My title');
+
+    mockNote = note({ title: 'Desktop title', content: 'Edited on desktop.' });
+    mockNotesState.notes = [mockNote];
+    screen.rerender(<NoteEditorScreen />);
+
+    // The text was not being edited, so it follows the pull and only the title is parked.
+    expect(mockParkDraftConflict).toHaveBeenCalledWith(7, { title: 'My title' });
+    expect(screen.getByPlaceholderText('Type or dictate…').props.value).toBe('Edited on desktop.');
+    expect(screen.getByPlaceholderText('Title').props.value).toBe('My title');
+  });
+
+  it('still saves the draft when the change under it was not a pulled copy', () => {
+    jest.useFakeTimers();
+    mockParkDraftConflict.mockReturnValue(false);
+    const screen = render(<NoteEditorScreen />);
+    fireEvent.changeText(screen.getByPlaceholderText('Type or dictate…'), 'Typed here.');
+
+    mockNote = note({ content: 'Changed on this device.' });
+    mockNotesState.notes = [mockNote];
+    screen.rerender(<NoteEditorScreen />);
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+
+    expect(mockUpdateNote).toHaveBeenCalledWith(7, { content: 'Typed here.' });
+  });
+
+  it('does not park when the saved note only caught up with the draft', () => {
+    jest.useFakeTimers();
+    const screen = render(<NoteEditorScreen />);
+    fireEvent.changeText(screen.getByPlaceholderText('Type or dictate…'), 'Typed here.');
+
+    mockNote = note({ content: 'Typed here.' });
+    mockNotesState.notes = [mockNote];
+    screen.rerender(<NoteEditorScreen />);
+
+    expect(mockParkDraftConflict).not.toHaveBeenCalled();
+  });
+});
+
+describe('NoteEditorScreen — a meeting whose summary is not there yet', () => {
+  const meeting = (overrides: Partial<Note> = {}): Note =>
+    note({
+      noteType: 'meeting',
+      content: '',
+      diarizationEnabled: 1,
+      transcriptionStatus: 'done',
+      ...overrides,
+    });
+  const open = (overrides: Partial<Note>) => {
+    mockNote = meeting(overrides);
+    mockNotesState.notes = [mockNote];
+    mockSegments = [
+      { id: 1, noteId: 7, startMs: 0, endMs: 1000, text: 'Ship it.', sortOrder: 0 } as Segment,
+    ];
+    return render(<NoteEditorScreen />);
+  };
+
+  it.each(['pending', 'running'])(
+    'opens on the transcript and says the summary is being written while it is %s',
+    (summaryStatus) => {
+      const screen = open({ summaryStatus });
+
+      expect(screen.queryByTestId('summary-in-progress')).toBeNull();
+      fireEvent.press(screen.getByTestId('note-tab-enhanced'));
+
+      expect(screen.getByTestId('summary-in-progress')).toBeTruthy();
+      expect(screen.getByText('Writing summary…')).toBeTruthy();
+      expect(screen.queryByTestId('summary-retry')).toBeNull();
+      expect(screen.getByTestId('note-tab-transcript')).toBeTruthy();
+    },
+  );
+
+  it('offers Retry for a summary that failed, which runs it again', () => {
+    const screen = open({ summaryStatus: 'failed' });
+    fireEvent.press(screen.getByTestId('note-tab-enhanced'));
+
+    expect(screen.getByTestId('summary-failed')).toBeTruthy();
+    expect(screen.queryByTestId('summary-in-progress')).toBeNull();
+    fireEvent.press(screen.getByTestId('summary-retry'));
+
+    expect(mockRetryMeetingSummary).toHaveBeenCalledWith(7);
+  });
+
+  it('shows the summary in place of the status once it is written', () => {
+    const screen = open({ summaryStatus: 'running' });
+    fireEvent.press(screen.getByTestId('note-tab-enhanced'));
+
+    mockNote = meeting({ summaryStatus: null, enhancedContent: 'Decisions: ship it.' });
+    mockNotesState.notes = [mockNote];
+    screen.rerender(<NoteEditorScreen />);
+
+    expect(screen.queryByTestId('summary-in-progress')).toBeNull();
+    expect(screen.getByText('Decisions: ship it.')).toBeTruthy();
+  });
+
+  it('shows no Enhanced tab without a status, or while the transcript is still being made', () => {
+    expect(open({ summaryStatus: null }).queryByTestId('note-tab-enhanced')).toBeNull();
+    expect(
+      open({ summaryStatus: 'running', transcriptionStatus: 'transcribing' }).queryByTestId(
+        'note-tab-enhanced',
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('NoteEditorScreen — the conflict banner shows both versions and keeps both', () => {
+  const park = (server: Partial<RemoteNote> | null = {}) => {
+    mockNote = note({ updatedAt: '2026-08-24 09:00:00' });
+    mockNotesState.notes = [mockNote];
+    mockGetConflictedNote.mockReturnValue({
+      id: 7,
+      title: 'Customer Planning',
+      conflictServerNote: server ? remoteNote(server) : null,
+    });
+  };
+  let alertSpy: jest.SpyInstance;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-08-24T12:00:00.000Z'));
+    alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockResolveConflictKeepBoth.mockReturnValue(99);
+  });
+  afterEach(() => {
+    alertSpy.mockRestore();
+    jest.useRealTimers();
+  });
+
+  it('shows when each version was edited and what it says', () => {
+    park({ content: 'Server\ncontent', updated_at: '2026-08-24T11:30:00.000Z' });
+    const screen = render(<NoteEditorScreen />);
+
+    const mine = within(screen.getByTestId('conflict-banner-mine'));
+    expect(mine.getByText('This device · 3h ago')).toBeTruthy();
+    expect(mine.getByText('Alice owns the launch checklist.')).toBeTruthy();
+    const server = within(screen.getByTestId('conflict-banner-server'));
+    expect(server.getByText('Server copy · 30m ago')).toBeTruthy();
+    expect(server.getByText('Server content')).toBeTruthy();
+  });
+
+  it('says so when the server copy is a deletion', () => {
+    park({ deleted_at: '2026-08-24T11:30:00.000Z' });
+    const screen = render(<NoteEditorScreen />);
+
+    expect(within(screen.getByTestId('conflict-banner-server')).getByText('Deleted')).toBeTruthy();
+  });
+
+  it('offers neither the server version nor Keep both when the server copy is unreadable', () => {
+    park(null);
+    const screen = render(<NoteEditorScreen />);
+
+    expect(screen.queryByTestId('conflict-banner-server')).toBeNull();
+    expect(screen.queryByTestId('conflict-banner-keep-both')).toBeNull();
+    expect(screen.getByTestId('conflict-banner-keep-mine')).toBeTruthy();
+  });
+
+  it('Keep both saves what is on screen, copies it, then shows the server version', () => {
+    park();
+    const screen = render(<NoteEditorScreen />);
+    fireEvent.changeText(screen.getByPlaceholderText('Type or dictate…'), 'Typed, not saved yet.');
+    const order: string[] = [];
+    mockUpdateNote.mockImplementation(() => order.push('save'));
+    mockResolveConflictKeepBoth.mockImplementation(() => {
+      order.push('keep-both');
+      mockNote = note({ title: 'Server title', content: 'Server content' });
+      return 99;
+    });
+
+    act(() => {
+      fireEvent.press(screen.getByTestId('conflict-banner-keep-both'));
+    });
+
+    expect(mockUpdateNote).toHaveBeenCalledWith(7, { content: 'Typed, not saved yet.' });
+    expect(order).toEqual(['save', 'keep-both']);
+    expect(mockResolveConflictKeepBoth).toHaveBeenCalledWith(7);
+    expect(mockResolveConflictUseServer).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('Type or dictate…').props.value).toBe('Server content');
+    expect(alertSpy).toHaveBeenCalledWith('Saved as a new note', expect.any(String));
+
+    // Nothing is left to save over the server version.
+    mockUpdateNote.mockClear();
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(mockUpdateNote).not.toHaveBeenCalled();
+  });
+
+  it('says nothing about a copy when none was made', () => {
+    park();
+    mockResolveConflictKeepBoth.mockReturnValue(null);
+    const screen = render(<NoteEditorScreen />);
+
+    act(() => {
+      fireEvent.press(screen.getByTestId('conflict-banner-keep-both'));
+    });
+
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('parks a conflict instead of overwriting when a sync pull changed the row before flushDraft runs', () => {
+    mockNote = note({ title: 'Initial', content: 'V1' });
+    mockParkDraftConflict.mockReturnValue(true);
+    const screen = render(<NoteEditorScreen />);
+
+    fireEvent.changeText(screen.getByPlaceholderText('Type or dictate…'), 'V1 local');
+    // Simulate pullNotes writing desktop's edit to SQLite before syncEngine reloads the store.
+    mockNote = note({ title: 'Initial', content: 'V2 desktop', pendingSync: 0 });
+
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(mockParkDraftConflict).toHaveBeenCalledWith(7, { content: 'V1 local' });
+    expect(mockUpdateNote).not.toHaveBeenCalled();
   });
 });

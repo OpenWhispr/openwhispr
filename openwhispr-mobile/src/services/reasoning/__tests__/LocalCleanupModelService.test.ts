@@ -1,4 +1,4 @@
-import { AppState, Platform } from 'react-native';
+import { AppState, NativeModules, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   buildTunedCleanupPrompt,
@@ -646,5 +646,66 @@ describe('LocalCleanupModelService', () => {
     await expect(
       LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
     ).rejects.toMatchObject({ code: 'LOCAL_MODEL_MISSING', retryable: false });
+  });
+
+  it('gates GGUF cleanup off on iOS while leaving Android unaffected', async () => {
+    jest.restoreAllMocks();
+    const originalOS = Platform.OS;
+    const originalRNLlama = NativeModules.RNLlama;
+    NativeModules.RNLlama = {};
+    try {
+      Platform.OS = 'ios';
+      expect(LocalCleanupModelService.isAvailable()).toBe(false);
+      await expect(LocalCleanupModelService.downloadModel(modelId)).rejects.toMatchObject({
+        message: 'On-device cleanup models are currently unavailable.',
+        retryable: false,
+      });
+      await expect(
+        LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
+      ).rejects.toMatchObject({
+        message: 'On-device cleanup models are currently unavailable.',
+        retryable: false,
+      });
+      await expect(LocalCleanupModelService.prewarm(modelId)).resolves.toBe(false);
+
+      // Legacy GGUF inspection (including truncated/corrupted files), deletion, and orphaned
+      // partial cleanup still work on iOS without migrating files while disabled.
+      const truncatedBytes = 123_456_789;
+      jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri: string) => ({
+        exists: uri.endsWith(spec.fileName),
+        isDirectory: false,
+        size: uri.endsWith(spec.fileName) ? truncatedBytes : 0,
+        uri,
+        modificationTime: 0,
+      }));
+      await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(
+        truncatedBytes,
+      );
+      expect(FileSystem.moveAsync).not.toHaveBeenCalled();
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+        `file:///docs/cleanup-models/${spec.fileName}.downloading`,
+        { idempotent: true },
+      );
+      await LocalCleanupModelService.deleteModel(modelId);
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+        `file:///docs/cleanup-models/${spec.fileName}`,
+        { idempotent: true },
+      );
+
+      // Android stays completely unaffected by the iOS gate.
+      Platform.OS = 'android';
+      jest.mocked(FileSystem.deleteAsync).mockClear();
+      expect(LocalCleanupModelService.isAvailable()).toBe(true);
+      await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(0);
+      await LocalCleanupModelService.clearOrphanedStagedDownloads();
+      expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = originalOS;
+      if (originalRNLlama === undefined) {
+        delete NativeModules.RNLlama;
+      } else {
+        NativeModules.RNLlama = originalRNLlama;
+      }
+    }
   });
 });

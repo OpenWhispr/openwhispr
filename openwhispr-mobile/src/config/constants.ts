@@ -13,6 +13,12 @@ export const DEFAULT_MODELS = {
   },
 };
 
+/**
+ * Marks cleanup unavailable for a recording without cleanup: the job then skips the fused cloud
+ * cleanup and the separate pass alike, even with the cleanup route it fills in for itself.
+ */
+export const CLEANUP_OFF = 'Cleanup is off for this recording.';
+
 export const STORAGE_KEYS = {
   USER_CONFIG: '@openwhispr:user_config',
   TRANSCRIPTS: '@openwhispr:transcripts',
@@ -20,7 +26,6 @@ export const STORAGE_KEYS = {
   AGENT_SESSIONS: '@openwhispr:agent_sessions',
 };
 
-export const MAX_RECORDING_DURATION = 600000; // 10 minutes in ms
 export const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
 
 // Cloud transcription chunking: the API gateway rejects request bodies larger

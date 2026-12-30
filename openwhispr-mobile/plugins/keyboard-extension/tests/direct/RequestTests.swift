@@ -159,8 +159,34 @@ extension DirectDictationTests {
     expect(R.parseReason(status: 200, body: json(#"{"text":""}"#)) == nil, true, "reason empty text")
     expect(R.parseReason(status: 403, body: json(#"{"text":"x"}"#)) == nil, true, "reason refused")
 
+    testOpenAIRequests()
     testRequestsRefuseLocal()
     testTranslateRequests()
+  }
+
+  static func testOpenAIRequests() {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let audio = dir.appendingPathComponent("audio.m4a")
+    let body = dir.appendingPathComponent("body")
+    try! Data([1, 2, 3]).write(to: audio)
+    let config = DirectDictationConfig.decode(openAIConfig)!
+    let context = DirectRequestContext(config: config, jobId: "job", tone: "default",
+      cookie: "not-a-provider-key", translationTarget: nil, translationLabel: nil, providerKey: "fixture-key")
+    let request = try! DirectDictationRequests.makeTranscribeRequest(context, audioURL: audio, bodyURL: body, boundary: "B")
+    expect(request.url?.absoluteString, "https://api.openai.com/v1/audio/transcriptions", "BYOK pinned endpoint")
+    expect(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-key", "BYOK authorization")
+    expect(request.value(forHTTPHeaderField: "Cookie"), nil, "BYOK no cookie")
+    expect(DirectDictationRequests.transcribeFields(context).map { "\($0.name)=\($0.value)" },
+      ["model=gpt-4o-transcribe", "language=de", "prompt=Gizmo"], "BYOK multipart fields")
+    let file = String(decoding: try! Data(contentsOf: body), as: UTF8.self)
+    expect(file.contains("fixture-key"), false, "BYOK key absent from spool")
+    expect(file.contains("clientTranscriptionId"), false, "BYOK no Cloud fields")
+    let cleanup = try! DirectDictationRequests.makeReasonRequest(context, rawText: "hello")
+    expect(cleanup.url?.absoluteString, "https://api.openai.com/v1/chat/completions", "BYOK cleanup")
+    expect(cleanup.value(forHTTPHeaderField: "Cookie"), nil, "BYOK no cookie in cleanup")
+    expect(DirectDictationRequests.parseReason(status: 200, body: json(#"{"choices":[{"message":{"content":"Hello."}}]}"#), isOpenAI: true), "Hello.", "BYOK parse cleanup")
   }
 
   /// No request, and no upload body, is ever built from a Local snapshot.

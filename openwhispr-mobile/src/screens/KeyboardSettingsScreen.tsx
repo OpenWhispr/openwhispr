@@ -9,7 +9,8 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { Text } from '@/components/ui/Text';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
-import { toneLabel, DEFAULT_KEYBOARD_TONE } from '@/lib/keyboardTone';
+import { activeStyleLabel } from '@/lib/keyboardStyleRules';
+import { reconcileKeyboardToneFromAppGroup } from '@/lib/keyboardToneSync';
 import { translationLabel } from '@/lib/keyboardTranslation';
 import {
   keyboardCanTranslate,
@@ -23,20 +24,24 @@ import {
   keyboardDirectPauseAudioSupported,
 } from '@/lib/keyboardDirectSetting';
 import {
-  KEYBOARD_TYPING_LANGUAGES,
-  KEYBOARD_TYPING_LAYOUTS,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
+  keyboardLeftHandedMode,
+  keyboardLeftHandedModeSupported,
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
+  offeredKeyboardTypingLanguages,
+  offeredKeyboardTypingLayouts,
   reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
+  setKeyboardLeftHandedMode,
   setKeyboardSuggestionsEnabled,
   setKeyboardTypingLanguage,
   setKeyboardTypingLayout,
 } from '@/lib/keyboardTypingSync';
 import { safeHaptics } from '@/lib/utils';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { LiveActivity } from '../../modules/live-activity/src';
 
 const AUTOMATIC = 'automatic';
@@ -80,9 +85,9 @@ function TypingPicker<Value extends string>({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${currentLabel}`}
-        className="flex-row items-center gap-1.5"
+        className="max-w-[200px] flex-row items-center gap-1.5"
       >
-        <Text numberOfLines={1} className="text-[15px] text-secondaryLabel">
+        <Text numberOfLines={1} className="shrink text-[15px] text-secondaryLabel">
           {currentLabel}
         </Text>
         <SystemIcon
@@ -110,22 +115,29 @@ function confirmClearLearnedWords(): void {
 const DIRECT_DICTATION_HELP_TITLE = 'When OpenWhispr still opens';
 
 function explainDirectDictation(supportsPauseAudio: boolean): void {
+  const supportsOpenAI = AppGroupStorage.supportsKeyboardDirectOpenAI;
+  const openAI = supportsOpenAI
+    ? '\n\nWith your own OpenAI key, you can dictate in the keyboard when cleanup also uses that key, uses Apple Intelligence or is off. Your custom cleanup prompt works too. The assistant, translation, custom styles and style language overrides use the app.'
+    : '';
+  const opensFor = supportsOpenAI
+    ? 'other providers, Local Mode Whisper, a custom cleanup prompt with OpenWhispr Cloud cleanup'
+    : 'Bring Your Own Key, Whisper, a custom cleanup prompt';
+  const unlessPaused = supportsPauseAudio ? ' unless Pause audio to dictate is on' : '';
   Alert.alert(
     DIRECT_DICTATION_HELP_TITLE,
-    supportsPauseAudio
-      ? 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing unless Pause audio to dictate is on. You can’t record from the keyboard while OpenWhispr records a meeting.'
-      : 'When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.\n\nThe app still opens for Bring Your Own Key, Whisper, a custom cleanup prompt, or when other audio is playing. You can’t record from the keyboard while OpenWhispr records a meeting.',
+    `When dictation and the voice assistant both use OpenWhispr Cloud, you can use both in the keyboard. In Local Mode, OpenWhispr Ribbon 1 and Parakeet type your words without cleanup and the assistant uses the app.${openAI}\n\nThe app still opens for ${opensFor}, or when other audio is playing${unlessPaused}. You can’t record from the keyboard while OpenWhispr records a meeting.`,
   );
 }
 
 export default function KeyboardSettingsScreen() {
   const config = useConfigStore((state) => state.config);
-  const keyboardTone = config?.keyboardTone ?? DEFAULT_KEYBOARD_TONE;
+  const styleSubtitle = activeStyleLabel(config);
   const translationTarget = config?.keyboardTranslationTarget ?? null;
-  // The keyboard can change the language while OpenWhispr stays in front (dictating into the app
-  // itself), which no foreground event reports, so take its choice whenever this screen shows.
+  // The keyboard can change the style or language while OpenWhispr stays in front (dictating into
+  // the app itself), which no foreground event reports, so take its choice whenever this screen shows.
   useFocusEffect(
     useCallback(() => {
+      reconcileKeyboardToneFromAppGroup().catch(() => {});
       reconcileKeyboardTranslationFromAppGroup().catch(() => {});
       reconcileKeyboardTypingFromAppGroup().catch(() => {});
     }, []),
@@ -238,8 +250,8 @@ export default function KeyboardSettingsScreen() {
           iconStyle="line"
           icon="keyboard"
           mdIcon="Keyboard"
-          title="Keyboard Tone"
-          subtitle={toneLabel(keyboardTone)}
+          title="Tone & Style"
+          subtitle={styleSubtitle}
           onPress={() => router.push('/(account)/keyboard-tone')}
         />
         {keyboardCanTranslate() ? (
@@ -269,32 +281,37 @@ export default function KeyboardSettingsScreen() {
             icon="character.bubble"
             mdIcon="Languages"
             title="Typing language"
-            subtitle="Suggestions and autocorrect work in English, German, Spanish and French"
+            subtitle="Suggestions and autocorrect work in English, German, Spanish and French; pinyin in Simplified Chinese"
             rightElement={
               <TypingPicker
                 label="Typing language"
-                options={KEYBOARD_TYPING_LANGUAGES}
+                options={offeredKeyboardTypingLanguages(keyboardTypingLanguage(config))}
                 value={keyboardTypingLanguage(config)}
                 onChange={setKeyboardTypingLanguage}
               />
             }
             showChevron={false}
           />
-          <SettingsRow
-            iconStyle="line"
-            icon="keyboard"
-            mdIcon="Keyboard"
-            title="Layout"
-            rightElement={
-              <TypingPicker
-                label="Layout"
-                options={KEYBOARD_TYPING_LAYOUTS}
-                value={keyboardTypingLayout(config)}
-                onChange={setKeyboardTypingLayout}
-              />
-            }
-            showChevron={false}
-          />
+          {keyboardTypingLanguage(config) !== 'zh' ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="keyboard"
+              mdIcon="Keyboard"
+              title="Layout"
+              rightElement={
+                <TypingPicker
+                  label="Layout"
+                  options={offeredKeyboardTypingLayouts(
+                    keyboardTypingLanguage(config),
+                    keyboardTypingLayout(config),
+                  )}
+                  value={keyboardTypingLayout(config)}
+                  onChange={setKeyboardTypingLayout}
+                />
+              }
+              showChevron={false}
+            />
+          ) : null}
           <SettingsRow
             iconStyle="line"
             icon="hand.tap"
@@ -325,6 +342,23 @@ export default function KeyboardSettingsScreen() {
             }
             showChevron={false}
           />
+          {keyboardLeftHandedModeSupported() ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="arrow.left.arrow.right"
+              mdIcon="ArrowLeftRight"
+              title="Left-handed mode"
+              description="Move the dictation button to the left, with assistant and settings on the right"
+              rightElement={
+                <SettingsSwitch
+                  accessibilityLabel="Left-handed mode"
+                  value={keyboardLeftHandedMode(config)}
+                  onValueChange={setKeyboardLeftHandedMode}
+                />
+              }
+              showChevron={false}
+            />
+          ) : null}
           <SettingsRow
             iconStyle="line"
             icon="trash"

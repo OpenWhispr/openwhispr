@@ -1,11 +1,12 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { Transcript } from '@/types';
 
 let mockRouteParams: { proCompletion?: string } = {};
 const mockRouterSetParams = jest.fn();
 const mockRegisterSuperwallGate = jest.fn();
+let mockPaywallStatus = 'idle';
 const mockUsageStoreState = { usage: null, load: jest.fn() };
 const mockProcessingModeStoreState = {
   activeMode: 'cloud',
@@ -23,10 +24,11 @@ const mockHandoffStoreState = {
   isTranscribing: false,
 };
 
+const mockRouterPush = jest.fn();
 jest.mock('expo-router', () => ({
   router: {
     setParams: (...args: unknown[]) => mockRouterSetParams(...args),
-    push: jest.fn(),
+    push: jest.fn((...args: unknown[]) => mockRouterPush(...args)),
     replace: jest.fn(),
   },
   useLocalSearchParams: () => mockRouteParams,
@@ -114,12 +116,35 @@ jest.mock('@/hooks/useUsageLimitRecovery', () => ({
   }),
 }));
 jest.mock('@/hooks/useAppInit', () => ({ useAppInit: jest.fn() }));
+jest.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
+const mockSkipReviewThisVisit = jest.fn();
+const mockUseAppReviewPrompt = jest.fn((_input: { busy: boolean; interrupted: boolean }) => ({
+  hideStarCard: false,
+  skipVisit: mockSkipReviewThisVisit,
+}));
+jest.mock('@/hooks/useAppReviewPrompt', () => ({
+  useAppReviewPrompt: (input: { busy: boolean; interrupted: boolean }) =>
+    mockUseAppReviewPrompt(input),
+}));
 jest.mock('@/hooks/useSuperwallGate', () => ({
-  useSuperwallGate: () => ({ register: mockRegisterSuperwallGate }),
+  useSuperwallGate: () => ({
+    register: mockRegisterSuperwallGate,
+    state: { status: mockPaywallStatus },
+  }),
 }));
 jest.mock('@/store/useTranscriptStore', () => ({
   useTranscriptStore: (selector: (state: typeof mockTranscriptStoreState) => unknown) =>
     selector(mockTranscriptStoreState),
+}));
+const mockCreateNote = jest.fn(() => ({ id: 99 }));
+const mockGetPrivateNoteFolderId = jest.fn(() => 7);
+jest.mock('@/store/useNotesStore', () => ({
+  useNotesStore: {
+    getState: () => ({
+      createNote: mockCreateNote,
+      getPrivateNoteFolderId: mockGetPrivateNoteFolderId,
+    }),
+  },
 }));
 jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: Object.assign(
@@ -178,7 +203,17 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/features/WaveformVisualizer', () => ({ ProcessingWaveform: () => null }));
-jest.mock('@/components/features/TranscriptModal', () => ({ TranscriptModal: () => null }));
+let latestTranscriptModalProps: {
+  visible?: boolean;
+  onDismiss?: () => void;
+  onSaveAsNote?: (text: string) => void;
+} = {};
+jest.mock('@/components/features/TranscriptModal', () => ({
+  TranscriptModal: (props: typeof latestTranscriptModalProps) => {
+    latestTranscriptModalProps = props;
+    return null;
+  },
+}));
 let mockKeyboardInstalled = true;
 let mockHasKeyboard = true;
 jest.mock('@/components/features/KeyboardSetupCard', () => ({
@@ -202,6 +237,9 @@ jest.mock('@/components/features/KeyboardFullAccessBanner', () => ({
 jest.mock('@/components/features/HardwareKeyboardNudgeBanner', () => ({
   HardwareKeyboardNudgeBanner: () => null,
 }));
+jest.mock('@/components/features/GitHubStarNudgeBanner', () => ({
+  GitHubStarNudgeBanner: () => null,
+}));
 jest.mock('@/components/ui/SwipeableCard', () => ({
   SwipeableCard: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -214,6 +252,36 @@ jest.mock('@/components/ui/UsageMeter', () => ({ UsageLimitBanner: () => null })
 jest.mock('@/components/ui/GradientGlassSurface', () => ({ GradientGlassSurface: () => null }));
 
 import HomeScreen from '../HomeScreen';
+
+describe('HomeScreen rating prompt', () => {
+  afterEach(() => {
+    mockPaywallStatus = 'idle';
+    mockFileProcessing = false;
+    mockHandoffStoreState.isActive = false;
+  });
+
+  it('may ask on a quiet Home', () => {
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: false });
+  });
+
+  it('is ruled out while an upload runs', () => {
+    mockFileProcessing = true;
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+  });
+
+  it('is ruled out by a keyboard handoff and by a paywall', () => {
+    mockHandoffStoreState.isActive = true;
+    render(<HomeScreen />).unmount();
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+
+    mockHandoffStoreState.isActive = false;
+    mockPaywallStatus = 'presented';
+    render(<HomeScreen />);
+    expect(mockUseAppReviewPrompt).toHaveBeenLastCalledWith({ busy: false, interrupted: true });
+  });
+});
 
 describe('HomeScreen recent transcriptions', () => {
   afterEach(() => {
@@ -238,6 +306,129 @@ describe('HomeScreen recent transcriptions', () => {
     expect(rows[0]).toHaveTextContent('Dictation 30');
     expect(rows[29]).toHaveTextContent(/^Dictation 1$/);
     expect(screen.queryByText('Dictation 0')).toBeNull();
+    expect(screen.getByTestId('home-history-load-more')).toHaveTextContent(
+      'Show older dictations (1 more)',
+    );
+  });
+
+  it('loads older dictations beyond 30 when tapping Show older dictations', () => {
+    mockTranscriptStoreState.transcripts = Array.from(
+      { length: 65 },
+      (_, index): Transcript => ({
+        id: String(index),
+        text: `Dictation ${index}`,
+        createdAt: index,
+        updatedAt: index,
+        provider: 'cloud',
+      }),
+    );
+    render(<HomeScreen />);
+
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(30);
+    expect(screen.getByTestId('home-history-load-more')).toHaveTextContent(
+      'Show older dictations (35 more)',
+    );
+
+    fireEvent.press(screen.getByTestId('home-history-load-more'));
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(60);
+    expect(screen.getByTestId('home-history-load-more')).toHaveTextContent(
+      'Show older dictations (5 more)',
+    );
+
+    fireEvent.press(screen.getByTestId('home-history-load-more'));
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(65);
+    expect(screen.getByText('Dictation 0')).toBeTruthy();
+    expect(screen.queryByTestId('home-history-load-more')).toBeNull();
+  });
+
+  it('saves a transcript as a note and defers iOS navigation until modal onDismiss', () => {
+    jest.clearAllMocks();
+    mockTranscriptStoreState.transcripts = [
+      {
+        id: 't1',
+        text: 'Buy oat milk tomorrow morning',
+        createdAt: 1000,
+        updatedAt: 1000,
+        provider: 'cloud',
+      },
+    ];
+    render(<HomeScreen />);
+
+    fireEvent.press(screen.getByText('Buy oat milk tomorrow morning'));
+    expect(latestTranscriptModalProps.visible).toBe(true);
+
+    act(() => {
+      latestTranscriptModalProps.onSaveAsNote?.('Buy oat milk tomorrow morning');
+      // Rapid second tap must be ignored while modal is closing.
+      latestTranscriptModalProps.onSaveAsNote?.('Buy oat milk tomorrow morning');
+    });
+
+    expect(mockCreateNote).toHaveBeenCalledTimes(1);
+    expect(mockCreateNote).toHaveBeenCalledWith(
+      'Buy oat milk tomorrow morning',
+      'Buy oat milk tomorrow morning',
+      7,
+    );
+    expect(latestTranscriptModalProps.visible).toBe(false);
+    expect(mockRouterPush).not.toHaveBeenCalled();
+
+    act(() => {
+      latestTranscriptModalProps.onDismiss?.();
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/99', { withAnchor: true });
+  });
+
+  it('guards Android Save Note against double-taps and navigates with withAnchor', () => {
+    jest.clearAllMocks();
+    const originalOs = Platform.OS;
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    try {
+      mockTranscriptStoreState.transcripts = [
+        {
+          id: 't-android',
+          text: 'Android reminder note',
+          createdAt: 1000,
+          updatedAt: 1000,
+          provider: 'cloud',
+        },
+      ];
+      render(<HomeScreen />);
+
+      fireEvent.press(screen.getByText('Android reminder note'));
+      act(() => {
+        latestTranscriptModalProps.onSaveAsNote?.('Android reminder note');
+        latestTranscriptModalProps.onSaveAsNote?.('Android reminder note');
+      });
+
+      expect(mockCreateNote).toHaveBeenCalledTimes(1);
+      expect(mockRouterPush).toHaveBeenCalledTimes(1);
+      expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/99', { withAnchor: true });
+    } finally {
+      Object.defineProperty(Platform, 'OS', { value: originalOs, configurable: true });
+    }
+  });
+
+  it('resets pagination back to 30 after history is cleared', () => {
+    const makeItems = (count: number): Transcript[] =>
+      Array.from({ length: count }, (_, index) => ({
+        id: String(index),
+        text: `Dictation ${index}`,
+        createdAt: index,
+        updatedAt: index,
+        provider: 'cloud',
+      }));
+    mockTranscriptStoreState.transcripts = makeItems(65);
+    const view = render(<HomeScreen />);
+
+    fireEvent.press(screen.getByTestId('home-history-load-more'));
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(60);
+
+    mockTranscriptStoreState.transcripts = [];
+    view.rerender(<HomeScreen />);
+
+    mockTranscriptStoreState.transcripts = makeItems(65);
+    view.rerender(<HomeScreen />);
+    expect(screen.getAllByText(/^Dictation \d+$/)).toHaveLength(30);
   });
 });
 
@@ -297,6 +488,7 @@ describe('HomeScreen Dictation tab', () => {
       fireEvent.press(screen.getByTestId('home-upload-button'));
     });
     expect(mockPickAndTranscribeFile).toHaveBeenCalledTimes(1);
+    expect(mockSkipReviewThisVisit).toHaveBeenCalled();
   });
 
   it('says it is transcribing while a file uploads', () => {

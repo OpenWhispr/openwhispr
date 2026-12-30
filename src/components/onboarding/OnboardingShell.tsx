@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { getPlatform } from "../../utils/platform";
 import { useWindowControls } from "../../hooks/useWindowControls";
 import { DitheredHero } from "./DitheredHero";
+import { OnboardingLanguageSwitcher } from "./OnboardingLanguageSwitcher";
 // Imported (not referenced by path) so Vite fingerprints it and it resolves
 // under the packaged app's file:// origin. See .onboarding-canvas.
 import onboardingBackgroundLight from "@/assets/onboarding-bg-light.svg";
@@ -61,10 +62,7 @@ function OnboardingWindowControls() {
     "inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 text-[var(--onboarding-text-secondary)] hover:bg-[var(--onboarding-surface-tertiary)] focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_30%,transparent)]";
 
   return (
-    <div
-      className="absolute right-3 top-3 z-[60] flex items-center gap-1"
-      style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
-    >
+    <div className="flex items-center gap-1">
       <button
         type="button"
         onClick={minimize}
@@ -248,7 +246,18 @@ export default function OnboardingShell({
           aria-hidden="true"
         />
       )}
-      {getPlatform() !== "darwin" && <OnboardingWindowControls />}
+      {/* Physical top-right chrome (dir="ltr") keeps window controls pinned to
+          the corner in OS order and keeps the switcher opposite macOS traffic
+          lights even when Arabic (RTL) is active. */}
+      <div
+        dir="ltr"
+        className="absolute right-3 top-3 z-[60] flex items-center gap-1.5"
+        style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
+        data-no-window-drag=""
+      >
+        <OnboardingLanguageSwitcher compact={compact} />
+        {getPlatform() !== "darwin" && <OnboardingWindowControls />}
+      </div>
 
       <div
         // Normally nothing scrolls here: each step sizes itself to the window and

@@ -2,6 +2,7 @@ const { createAbortError } = require("./abortError");
 const { formatTimestamp } = require("./speakerMerge");
 const { i18nMain } = require("./i18nMain");
 const { AUDIO_POLICY_REFUSAL_CODES } = require("./audioPolicyRefusals");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 // Retry/backoff/concurrency policy for the chunked cloud upload path (#1326).
 // Kept free of electron imports so the rules stay unit-testable.
@@ -154,7 +155,7 @@ function assembleChunkTranscript(
       })
     );
   }
-  const transcript = pieces.join(" ");
+  const transcript = joinTranscriptSegments(pieces);
   return (preserveWhitespace ? transcript : transcript.replace(/\s+/g, " ")).trim();
 }
 

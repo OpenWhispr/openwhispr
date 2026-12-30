@@ -13,7 +13,8 @@ import { SystemIcon } from '@/components/ui/SystemIcon';
 import { WaveformVisualizer } from '@/components/features/WaveformVisualizer';
 import { useAudioRecording } from '@/hooks/useAudioRecording';
 import { useAudioWaveform } from '@/hooks/useAudioWaveform';
-import { BRAND, iosColor } from '@/config/colors';
+import { BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { SpeakerProfileOwnerAlreadyExistsError } from '@/data/local/notesRepository';
 import {
   VOICE_ENROLLMENT_DIARIZER_MODEL_REQUIRED,
@@ -144,6 +145,7 @@ export function VoiceEnrollmentRecorder({
   onCancel,
   now = () => new Date(),
 }: VoiceEnrollmentRecorderProps): React.JSX.Element {
+  const { palette } = useThemePalette();
   const recording = useAudioRecording();
   const { currentAmplitude, waveformData } = useAudioWaveform(
     recording.audioRecorder,
@@ -472,7 +474,7 @@ export function VoiceEnrollmentRecorder({
           value={displayName}
           onChangeText={setDisplayName}
           placeholder="Their name"
-          placeholderTextColor={iosColor('tertiaryLabel')}
+          placeholderTextColor={palette.textTertiary}
           editable={phase === 'ready' || phase === 'failed'}
           testID="voice-enrollment-name"
           className="rounded-xl border border-separator bg-secondarySystemGroupedBackground px-4 py-3 text-[17px] text-label"

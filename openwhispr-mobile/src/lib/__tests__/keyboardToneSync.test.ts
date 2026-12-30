@@ -1,4 +1,14 @@
-import { snapshotKeyboardTone, readKeyboardToneSnapshot } from '@/lib/keyboardToneSync';
+import {
+  snapshotKeyboardTone,
+  readKeyboardToneSnapshot,
+  snapshotKeyboardStyleRule,
+  readKeyboardStyleRuleSnapshot,
+  saveKeyboardStyleRules,
+  setActiveKeyboardStyleRule,
+  setKeyboardTone,
+} from '@/lib/keyboardToneSync';
+import { useConfigStore } from '@/store/useConfigStore';
+import type { KeyboardStyleRule } from '@/types';
 
 const store: Record<string, string> = {};
 
@@ -19,6 +29,10 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     KEYBOARD_RECORDING_TONE: 'keyboard_recording_tone',
     KEYBOARD_RECORDING_TONE_JOB_ID: 'keyboard_recording_tone_job_id',
     KEYBOARD_TONE_APPLICABLE: 'keyboard_tone_applicable',
+    KEYBOARD_STYLE_RULES: 'keyboard_style_rules',
+    KEYBOARD_ACTIVE_STYLE_RULE_ID: 'keyboard_active_style_rule_id',
+    KEYBOARD_RECORDING_STYLE_RULE: 'keyboard_recording_style_rule',
+    KEYBOARD_RECORDING_STYLE_RULE_JOB_ID: 'keyboard_recording_style_rule_job_id',
   },
 }));
 
@@ -64,5 +78,63 @@ describe('keyboardToneSync snapshot', () => {
   it('ignores an invalid stored value', () => {
     store.keyboard_dictation_tone = 'nonsense';
     expect(snapshotKeyboardTone('job-1')).toBe('default');
+  });
+});
+
+describe('keyboardToneSync custom style rules', () => {
+  const slackRule: KeyboardStyleRule = {
+    id: 'rule-slack',
+    name: 'Slack Concise',
+    enabled: true,
+    style: { mode: 'custom', instruction: 'Keep it brief' },
+    overrides: { language: 'en' },
+  };
+
+  it('snapshots and reads an active custom style rule bound to the job id', () => {
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'cloud',
+        keyboardStyleRules: [slackRule],
+        activeKeyboardStyleRuleId: 'rule-slack',
+      },
+    });
+    store.keyboard_active_style_rule_id = 'rule-slack';
+
+    const snapped = snapshotKeyboardStyleRule('job-10');
+    expect(snapped).toEqual(slackRule);
+    expect(readKeyboardStyleRuleSnapshot('job-10')).toEqual(slackRule);
+    expect(readKeyboardStyleRuleSnapshot('job-11')).toBeNull();
+  });
+
+  it('falls back to mirrored App Group rules on cold launch before config hydrates', () => {
+    useConfigStore.setState({ config: null });
+    store.keyboard_style_rules = JSON.stringify([
+      {
+        id: 'rule-slack',
+        name: 'Slack Concise',
+        subtitle: 'Custom style',
+        mode: 'custom',
+        customStyle: 'Keep it brief',
+        language: 'en',
+      },
+    ]);
+    store.keyboard_active_style_rule_id = 'rule-slack';
+
+    expect(snapshotKeyboardStyleRule('job-cold')).toEqual(slackRule);
+    expect(readKeyboardStyleRuleSnapshot('job-cold')).toEqual(slackRule);
+  });
+
+  it('clears the active custom rule when a built-in tone is selected', () => {
+    useConfigStore.setState({ config: { defaultMode: 'cloud' } });
+    saveKeyboardStyleRules([slackRule], 'rule-slack');
+    expect(store.keyboard_active_style_rule_id).toBe('rule-slack');
+    expect(JSON.parse(store.keyboard_style_rules)).toHaveLength(1);
+
+    setKeyboardTone('casual');
+    expect(store.keyboard_dictation_tone).toBe('casual');
+    expect(store.keyboard_active_style_rule_id).toBeUndefined();
+
+    setActiveKeyboardStyleRule('rule-slack');
+    expect(store.keyboard_active_style_rule_id).toBe('rule-slack');
   });
 });

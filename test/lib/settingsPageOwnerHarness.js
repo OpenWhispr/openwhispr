@@ -11,6 +11,7 @@ const STUBBED_SURFACES = [
   "/ui/NixOsPasteInfo",
   "/ui/LanguageSelector",
   "/DeveloperSection",
+  "/import/ImportHubSection",
   "/settings/FourierPilotOption",
   "/settings/GpuDeviceSelector",
   "/settings/HelpSection",
@@ -40,7 +41,7 @@ const SPEECH_MOCKS = {
     export const useSettingsStore = create(set => ({
       isSignedIn: true, customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
       dictationKey: "F8", meetingKey: "F7", voiceAgentKey: "F6", translationKey: "F5",
-      meetingHotkeyLayoutMode: "side-panel",
+      meetingHotkeyLayoutMode: "side-panel", transformHotkeys: {}, customTransforms: [],
       meetingMicChannel: 0,
       setMeetingMicChannel: value => set({ meetingMicChannel: value }),
       setActivationMode: value => set({activationMode: value}),
@@ -100,7 +101,7 @@ const SPEECH_MOCKS = {
     }
   `,
   "/stores/policyStore": `export const usePolicyStore = select => globalThis.__settingsPageOwner.policy(select); usePolicyStore.getState = () => globalThis.__settingsPageOwner.policy.getState();`,
-  "/stores/meetingRecordingStore": `export const stopRecording = () => globalThis.__settingsPageOwner.stopRecording?.(); export const useMeetingRecordingStore = {getState: () => ({isRecording: false})};`,
+  "/stores/meetingRecordingStore": `export const stopRecording = () => globalThis.__settingsPageOwner.stopRecording?.(); export const saveTranscriptsBeforeQuit = async () => true; export const useMeetingRecordingStore = {getState: () => ({isRecording: false})};`,
   "/services/SyncService.js": `export const syncService = { purgeTeamSpacesForSignOut: () => globalThis.__settingsPageOwner.purgeTeamSpaces?.(), scheduleSettingsPush() {} };`,
   "/lib/auth": `
     export const AUTH_URL = "https://auth.example.test";
@@ -167,7 +168,7 @@ const SPEECH_MOCKS = {
 
 async function mountSettingsPageOwner(
   t,
-  { section = "system", extraMocks = {}, speech = false } = {}
+  { section = "system", extraMocks = {}, speech = false, permissionsApi } = {}
 ) {
   const navigatorBefore = speech ? Object.getOwnPropertyDescriptor(globalThis, "navigator") : null;
   const mounted = await mountAuditDom(t);
@@ -214,7 +215,7 @@ async function mountSettingsPageOwner(
     "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({kind: "manual"}); export const getManagedScopeResolution = () => ({kind: "manual"});`,
     "/stores/workspaceStore": `const state = {workspaces: [], loaded: false, refresh: async () => {}}; export const useWorkspaceStore = select => select(state);`,
     "/stores/noteStore.js": `export const useMigration = () => null; export const startMigration = async () => {}; export const loadFolders = () => {}; export const initializeNotesTree = () => {};`,
-    "/stores/meetingRecordingStore": `export const stopRecording = async () => {}; export const useMeetingRecordingStore = {getState: () => ({isRecording: false})};`,
+    "/stores/meetingRecordingStore": `export const stopRecording = async () => {}; export const saveTranscriptsBeforeQuit = async () => true; export const useMeetingRecordingStore = {getState: () => ({isRecording: false})};`,
     "/services/SyncService.js": `export const syncService = {purgeTeamSpacesForSignOut: async () => {}, scheduleSettingsPush() {}};`,
     "/lib/auth": `
       export const AUTH_URL = "https://auth.example.test";
@@ -242,6 +243,11 @@ async function mountSettingsPageOwner(
   if (speech) {
     // The probe above replaces the stubbed picker; the real HotkeysSection mounts.
     delete mockModules["/settings/HotkeysSection"];
+  }
+  if (permissionsApi) {
+    Object.assign(mounted.dom.electronAPI, permissionsApi);
+    delete mockModules["/hooks/usePermissions"];
+    delete mockModules["/ui/PermissionCard"];
   }
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-settings-page-owner-",

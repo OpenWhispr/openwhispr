@@ -77,13 +77,44 @@ export function dictionaryPromptLimit({ provider = "", endpoint = "", model = ""
   return WHISPER_PROMPT_CHARS;
 }
 
+// Transducer/CTC Parakeet models (TDT, TDT-CTC, CTC, RNNT) cannot take a text
+// prompt or hotwords; servers such as vLLM's Parakeet plugin reject `prompt`
+// with HTTP 400. Match `parakeet` as a whole token on the model basename so
+// namespaced IDs (nvidia/parakeet-tdt-0.6b-v3), prefixed exports
+// (sherpa-onnx-nemo-parakeet-...), and Windows paths match without catching
+// unrelated model names.
+const PARAKEET_MODEL_RE = /(?:^|[-_.:])parakeet(?:$|[-_.:])/i;
+
+export function isParakeetModel(model) {
+  if (typeof model !== "string") return false;
+  const basename = model.trim().split(/[/\\]/).at(-1) ?? "";
+  return PARAKEET_MODEL_RE.test(basename);
+}
+
+// Matches 400/422 error bodies where a self-hosted/custom STT server rejects the
+// `prompt` field: vLLM's Parakeet plugin ("Parakeet TDT does not take a text
+// prompt or hotwords."), FastAPI's extra="forbid" errors, "prompts are not
+// supported". Broad on purpose: a false match costs one more request, a missed
+// one fails every dictation.
+const UNSUPPORTED_PROMPT_ERROR_RE =
+  /\bprompts?\b.{0,40}\b(?:(?:not|(?:is|are)n't)\s+(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|unknown|unexpected|forbidden|invalid\s+(?:field|parameter|argument))\b|\b(?:do(?:es)?(?:\s+not|n't)\s+(?:take|accept|support)|unsupported|unknown|unexpected|unrecognized)\b.{0,40}\bprompts?\b/is;
+
+export function isUnsupportedPromptError(status, body) {
+  return (
+    (status === 400 || status === 422) &&
+    typeof body === "string" &&
+    UNSUPPORTED_PROMPT_ERROR_RE.test(body)
+  );
+}
+
 // OpenRouter's multipart /audio/transcriptions accepts `prompt` and drops it,
 // and vocabulary hints reach its models only through provider.options on its
-// JSON body, which dictation does not use. So no dictionary reaches the model
-// there: dictation leaves the whole prompt, Chinese script bias included, out of
-// the request, nothing can echo it back, and the Dictionary view says so.
-export function dictionaryReachesTranscriptionModel(endpoint) {
-  return !isOpenRouterEndpoint(endpoint);
+// JSON body, which dictation does not use. Parakeet models do not accept text
+// prompts at all and self-hosted servers reject them. In either case dictation
+// leaves the whole prompt (Chinese script bias included) out of the request,
+// nothing can echo it back, and the Dictionary view says so.
+export function dictionaryReachesTranscriptionModel(endpoint, { model = "" } = {}) {
+  return !isOpenRouterEndpoint(endpoint) && !isParakeetModel(model);
 }
 
 // Shared words fill a Whisper-style prompt only up to what the decoder reads:

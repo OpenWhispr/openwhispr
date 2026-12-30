@@ -1,4 +1,5 @@
 import type { ReasoningRoutingOptions } from '@/types';
+import { stripWrappingQuotes } from '@/utils/stripWrappingQuotes';
 
 const TITLE_SYSTEM_PROMPT =
   'Generate a concise 3-8 word title for these notes. Return ONLY the title text, nothing else — no quotes, no prefix, no explanation.';
@@ -21,7 +22,6 @@ export function deriveLocalTitle(text: string): string {
     .trim();
 }
 
-const WRAPPING_QUOTES = /^["'“”‘’]+|["'“”‘’]+$/g;
 const HEADING_MARKS = /^#{1,6}\s+/;
 const PAIRED_EMPHASIS = /(\*\*|__)(.+?)\1/g;
 const WRAPPING_MARKS = /^([*_`])(.+)\1$/;
@@ -31,11 +31,11 @@ const WRAPPING_MARKS = /^([*_`])(.+)\1$/;
  * title is shown as plain text, so `**Title**` would keep its asterisks.
  */
 export function cleanGeneratedTitle(raw: string): string {
-  let title = raw.trim().replace(WRAPPING_QUOTES, '').trim();
+  let title = stripWrappingQuotes(raw);
   title = title.replace(HEADING_MARKS, '').replace(PAIRED_EMPHASIS, '$2').trim();
   const wrapped = WRAPPING_MARKS.exec(title);
   if (wrapped) title = wrapped[2].trim();
-  title = title.replace(WRAPPING_QUOTES, '').trim();
+  title = stripWrappingQuotes(title);
   return /^[*_`#\s]*$/.test(title) ? '' : title;
 }
 

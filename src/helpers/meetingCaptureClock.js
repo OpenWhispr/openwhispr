@@ -39,6 +39,22 @@ function createMeetingCaptureClock(bytesPerMs = 48) {
       );
       return offsetMs + (gap?.skippedMs ?? 0);
     },
+    streamOffsetMs(elapsed) {
+      if (!Number.isFinite(elapsed) || elapsed <= 0) return 0;
+      let prevSkipped = 0;
+      for (const gap of gaps) {
+        const beforeGapElapsed = gap.offsetMs + prevSkipped;
+        if (elapsed <= beforeGapElapsed) {
+          return Math.max(0, elapsed - prevSkipped);
+        }
+        const afterGapElapsed = gap.offsetMs + gap.skippedMs;
+        if (elapsed <= afterGapElapsed) {
+          return gap.offsetMs;
+        }
+        prevSkipped = gap.skippedMs;
+      }
+      return Math.max(0, elapsed - prevSkipped);
+    },
   };
 }
 

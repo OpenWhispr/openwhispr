@@ -51,14 +51,14 @@ private enum Palette {
   // glyph shows through Apple's dark one by at most 3). No shadow.
   static let popupBackground = dynamic(light: .white, dark: UIColor(white: 80 / 255, alpha: 1))
 
-  // Brand blue and the warning amber read well on both appearances, so they
-  // stay fixed.
-  static let accent = UIColor(red: 0.03, green: 0.52, blue: 1.00, alpha: 1.0)
-  static let issue = UIColor(red: 1.00, green: 0.62, blue: 0.04, alpha: 1.0)
+  // OpenWhispr brand blue (#4577E9, brand/solid in design/tokens/colors.json) and
+  // warning amber read well on both appearances, so they stay fixed.
+  static let accent = UIColor(red: 0.271, green: 0.467, blue: 0.914, alpha: 1.0)
+  static let issue = UIColor(red: 0.851, green: 0.467, blue: 0.024, alpha: 1.0)
 
-  // Ink for the persistent "Turn on Full Access" pill (#1C1300 on issue amber
-  // = 5.6:1, passes AA). White on the same amber is 2.1:1 and fails. The
-  // transient amber states keep white ink — a 1.2s flash is not something a
+  // Ink for the persistent "Turn on Full Access" pill (#1C1300 on issue amber #D97706
+  // = 5.8:1, passes AA). White on the same amber is 3.2:1 and fails AA for body text.
+  // The transient amber states keep white ink — a 1.2s flash is not something a
   // low-vision user has to read, a permanent notice is.
   static let issueInk = UIColor(red: 0.110, green: 0.075, blue: 0.000, alpha: 1.0)
 
@@ -66,10 +66,10 @@ private enum Palette {
   // cancel button while cleanup runs. Fixed across appearances like accent.
   static let cleanupAccent = UIColor(red: 0.424, green: 0.314, blue: 0.914, alpha: 1.0)
 
-  // App-icon blue gradient (deep cobalt → navy, #2457D6 → #0E3690), sampled
-  // from the OpenWhispr app icon. Used for the "Activate" button.
-  static let brandGradientStart = UIColor(red: 0.141, green: 0.341, blue: 0.839, alpha: 1.0)
-  static let brandGradientEnd = UIColor(red: 0.055, green: 0.212, blue: 0.565, alpha: 1.0)
+  // Desktop Brand Glass blue gradient (#5588F0 → #3466E2), matching the main app
+  // and desktop primary buttons. Used for the "Activate" dictation button.
+  static let brandGradientStart = UIColor(red: 0.333, green: 0.533, blue: 0.941, alpha: 1.0)
+  static let brandGradientEnd = UIColor(red: 0.204, green: 0.400, blue: 0.886, alpha: 1.0)
 }
 
 /// Apple's iOS 26 keycap type, measured at 3x on the iPhone 17 Pro: capitals and digits
@@ -250,7 +250,13 @@ private final class KeyboardRowsStack: UIStackView {
     return expanded.contains(point)
   }
 
+  /// True while the space-bar trackpad owns the keyboard: UIKit only calls `hitTest` for new
+  /// `.began` touches, so returning `nil` blocks stray touches (and their highlights, menus,
+  /// and long-press recognizers) at the root without interrupting the active space-bar touch.
+  var suppressesNewTouches = false
+
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard !suppressesNewTouches else { return nil }
     guard let defaultTarget = super.hitTest(point, with: event) else { return nil }
 
     var nearest: KeyButton?
@@ -525,6 +531,8 @@ private final class PillBackgroundView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     gradientLayer.frame = bounds
     gradientLayer.cornerRadius = layer.cornerRadius
 
@@ -540,6 +548,7 @@ private final class PillBackgroundView: UIView {
     highlightLayer.cornerRadius = layer.cornerRadius
 
     layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+    CATransaction.commit()
   }
 
   func setStyle(_ style: Style) {
@@ -884,7 +893,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private enum Metrics {
-    // The toolbar: options, the centred dictation pill, agent.
+    // The toolbar: options and agent on one side, the pinned dictation pill on the other (mirrored in left-handed mode).
     static let dictationButtonSize: CGFloat = 40
     /// The pill as a mic button beside the suggestions: a 44pt target.
     static let compactPillWidth: CGFloat = 44
@@ -931,8 +940,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     /// Some hosts draw glass above the keyboard. Reserve space inside the view in every host.
     let topPadding: CGFloat
     let stripGapBelow: CGFloat
-    /// The toolbar's side inset, from the keyboard's edge: options and agent sit this far in, plus
-    /// their own 8pt. The bar itself starts at sideMargin, so the strip reaches past it.
+    /// The toolbar's side inset, from the keyboard's edge: leading buttons and the trailing pill
+    /// sit this far in, plus their own 8pt. The bar itself starts at sideMargin, so the strip reaches past it.
     var stripSideInset: CGFloat
     let sideMargin: CGFloat
     let keyGap: CGFloat
@@ -942,14 +951,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let keyCornerRadius: CGFloat
     /// Shift, delete, and the #+= / 123 key on the symbol pages, in letter keys.
     var functionKeys: CGFloat = 1.35
+    /// …plus this many key gaps (iPhone Duo: 1.3w + 0.3g).
+    var functionGaps: CGFloat = 0
     /// 123/ABC and return: 2.5w + 1.5g in portrait, so they end under Z and start under M.
     var bottomKeys: CGFloat = 2.5
     var bottomGaps: CGFloat = 1.5
+    /// Return, where it isn't as wide as that (iPhone Duo: 1.5w + 0.5g, so it starts under L).
+    var returnKeys: CGFloat?
+    var returnGaps: CGFloat?
+    /// A dictation key, one letter wide, between space and return: Apple's mic key (iPhone Duo).
+    var micKey = false
     /// The webSearch "." key, in letter keys.
     var searchShortcutKeys: CGFloat = 1
     /// Return beside it: 1.75w + 0.75g in portrait (63.33pt on the 17 Pro, 70pt on the Pro Max).
     var narrowReturnKeys: CGFloat = 1.75
     var narrowReturnGaps: CGFloat = 0.75
+    var isLandscape = false
+    /// Portrait phone keyboards grow slightly while browsing emoji to fit four rows; landscape
+    /// and wide/tablet layouts already have room or shouldn't take more of the screen.
+    var addsEmojiPortraitExtraHeight = true
     var keycaps = Keycaps.portrait
 
     var keyboardHeight: CGFloat {
@@ -991,7 +1011,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       topPadding: 5, stripGapBelow: 5, stripSideInset: 4,
       sideMargin: 4, keyGap: 6, keyHeight: 27.33, rowGap: 8, bottomPadding: 4,
       keyCornerRadius: 8, functionKeys: 1.33, bottomKeys: 2, bottomGaps: 1,
-      searchShortcutKeys: 0.785, narrowReturnKeys: 1.435, narrowReturnGaps: 0, keycaps: .landscape
+      searchShortcutKeys: 0.785, narrowReturnKeys: 1.435, narrowReturnGaps: 0,
+      isLandscape: true, addsEmojiPortraitExtraHeight: false, keycaps: .landscape
     )
 
     // iPad, docked across the screen: Apple's iPad keyboard isn't modelled, so the phone
@@ -999,10 +1020,37 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     static let tablet = KeyboardMetrics(
       topPadding: 7, stripGapBelow: 11, stripSideInset: 4,
       sideMargin: 6.5, keyGap: 6, keyHeight: 53, rowGap: 11, bottomPadding: 6,
-      keyCornerRadius: 8
+      keyCornerRadius: 8, addsEmojiPortraitExtraHeight: false
     )
 
+    // iPhone Duo, both screens: Apple's keyboard measured on the iOS 27.3 simulator at 3x
+    // (outer screen 466 × 678pt, inner 669 × 951pt). iOS insets the keyboard view from the
+    // screen's sides (7pt in portrait, 75pt in landscape) and bottom (32pt and 16pt), so
+    // the keys start 18.5pt (within 0.5px of Apple's 18.67pt at 3x) and 82pt from the screen's
+    // edge and end 39pt and 20pt above its bottom. Gaps are 6 × 11pt in portrait and 7 × 9pt in
+    // landscape. There is no system bar under the keys: 123, the globe and emoji are a letter
+    // key each, under Q, W and E.
+    static func duo(_ posture: DuoPosture) -> KeyboardMetrics {
+      let keyHeight: CGFloat
+      switch posture {
+      case .closedPortrait: keyHeight = 45
+      case .openPortrait: keyHeight = 48.83
+      case .closedLandscape: keyHeight = 33.25
+      case .openLandscape: keyHeight = 42.75
+      }
+      let landscape = posture == .closedLandscape || posture == .openLandscape
+      return KeyboardMetrics(
+        topPadding: landscape ? 5 : 7, stripGapBelow: landscape ? 5 : 7, stripSideInset: 4,
+        sideMargin: landscape ? 7 : 11.5, keyGap: landscape ? 7 : 6, keyHeight: keyHeight,
+        rowGap: landscape ? 9 : 11, bottomPadding: landscape ? 4 : 7,
+        keyCornerRadius: 8, functionKeys: 1.3, functionGaps: 0.3, bottomKeys: 2, bottomGaps: 1,
+        returnKeys: 1.5, returnGaps: 0.5, micKey: true, narrowReturnKeys: 1.5, narrowReturnGaps: 0.5,
+        isLandscape: landscape, addsEmojiPortraitExtraHeight: posture == .closedPortrait
+      )
+    }
+
     static func current(for inputs: LayoutInputs) -> KeyboardMetrics {
+      if let posture = inputs.duo { return .duo(posture) }
       if inputs.tablet { return .tablet }
       if inputs.landscape { return .landscape }
       let size = KeyboardSize.detect(width: inputs.width)
@@ -1096,13 +1144,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let isDisabled: Bool
   }
 
+  /// Which of iPhone Duo's screens the keyboard is on, and which way up.
+  private enum DuoPosture: Equatable {
+    case closedPortrait, closedLandscape, openPortrait, openLandscape
+  }
+
   /// What the key metrics and the built keys depend on.
   private struct LayoutInputs: Equatable {
     var width: CGFloat
     var landscape: Bool
-    /// needsInputModeSwitchKey: the globe key shows, on Home-button iPhones.
+    /// needsInputModeSwitchKey: the globe key shows, on Home-button iPhones and iPhone Duo.
     var homeButton: Bool
     var tablet: Bool
+    var duo: DuoPosture?
 
     /// Equal but for a sub-point width change, which is only pixel rounding.
     func matches(_ other: LayoutInputs) -> Bool {
@@ -1116,8 +1170,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var metrics: KeyboardMetrics = .regular
 
   private let rootStack = UIStackView()
-  // The toolbar: options, the centred dictation pill, agent. The strip guide is the
-  // pill-high strip at the top of the band, where the buttons centre.
+  // The toolbar: options and agent on the left with a right-pinned dictation pill (mirrored in left-handed mode).
+  // The strip guide is the pill-high strip at the top of the band, where the buttons centre.
   private let topBar = ToolbarView()
   private let stripGuide = UILayoutGuide()
   private var stripTopConstraint: NSLayoutConstraint?
@@ -1126,10 +1180,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let recordButton = UIButton(type: .system)
   private let recordButtonBackground = PillBackgroundView()
   private let processingDots = ProcessingDotsView()
-  // Sits beside the processing pill ("Transcribing"/"Cleaning up") to abandon
-  // the in-flight transcription. Hidden in every other state.
+  // Sits on the inboard side of the processing pill ("Transcribing"/"Cleaning up"/"Writing"
+  // or held dictation) to abandon it. Hidden in every other state and while compacted.
   private let processingCancelButton = UIButton(type: .system)
+  private var wantsProcessingCancel = false
   private let optionsButton = KeyButton(type: .system)
+  private let optionsIndicatorDot: UIView = {
+    let dot = UIView()
+    dot.translatesAutoresizingMaskIntoConstraints = false
+    dot.backgroundColor = Palette.accent
+    dot.layer.cornerRadius = 3.5
+    dot.isUserInteractionEnabled = false
+    dot.isHidden = true
+    return dot
+  }()
   // SwiftUI's opener, handed over by the dictation Link: the only way an extension opens its app.
   private var openURLAction: OpenURLAction?
   private let keyboardRowsStack = KeyboardRowsStack()
@@ -1167,8 +1231,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Where the lexicons are, when not in the extension's bundle (tests, the harness).
   static var typingResourcesOverride: URL?
   /// Lets each test keyboard use its own preferences and device languages.
-  var typingPreferencesOverride: (defaults: UserDefaults, preferredLanguages: [String])?
+  var typingPreferencesOverride: (defaults: UserDefaults, preferredLanguages: [String], region: String?)?
   private let suggestionBar = SuggestionBarView()
+  // Chinese: the pinyin lexicon, decoder and session, in place of the typing engine, and the
+  // candidates they offer, shown over the suggestion bar.
+  private var pinyinEngine: PinyinEngine?
+  private var didLoadPinyinEngine = false
+  private var pinyinDocument: UUID?
+  private var pinyinContextAfter: String?
+  private let candidateBar = PinyinCandidateBarView()
+  private var shownPinyinCandidates: [PinyinCandidate] = []
   private var isSuggestionBarShown = false
   private var suggestionRefreshScheduled = false
   private var lastKeystrokeAt: CFTimeInterval = 0
@@ -1178,12 +1250,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// for its place), not a take in progress, so suggestions may take its place while typing.
   private var isPillIdle = false
   private var pillTitle = ""
-  private var pillCenterConstraint: NSLayoutConstraint?
-  private var pillCompactConstraints: [NSLayoutConstraint] = []
+  private var pillCompactWidthConstraint: NSLayoutConstraint?
   private var pillMinWidthConstraint: NSLayoutConstraint?
+  private var toolbarHorizontalConstraints: [NSLayoutConstraint] = []
+  private var recordClearanceWithAgentConstraint: NSLayoutConstraint?
+  private var recordClearanceWithoutAgentConstraint: NSLayoutConstraint?
+  private var suggestionToolbarWithAgentConstraint: NSLayoutConstraint?
+  private var suggestionToolbarWithoutAgentConstraint: NSLayoutConstraint?
   private var suggestionStripConstraints: [NSLayoutConstraint] = []
   private var suggestionRowConstraints: [NSLayoutConstraint] = []
+  private var globeButton: KeyButton?
   private var emojiButton: KeyButton?
+  /// Apple's mic key, where the metrics have one: it does what the dictation pill does.
+  private var micButton: KeyButton?
   private var letterButtonsByCode: [UInt16: KeyButton] = [:]
   private var hitTargets: HitTargetModel?
   private var swipeDecoder: SwipeDecoder?
@@ -1199,7 +1278,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let accentPopup = AccentPopupView()
   private weak var accentKey: KeyButton?
   /// Letter keys with a finger still on them, in the order they went down (`commitHeldLetters`).
-  private var heldLetters: [(key: KeyButton, committed: Bool)] = []
+  private var heldLetters: [(key: KeyButton, committed: Bool, isInside: Bool, point: CGPoint?)] = []
   /// Key feedback; tests swap in a counter, since a simulator has nothing to feel.
   var keyFeedback: KeyFeedbackGenerating = SystemKeyFeedback()
   private let numberPadStack = UIStackView()
@@ -1246,7 +1325,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let agentReviewCanvas = UIView()
   private let agentReviewHeaderLabel = UILabel()
   private let agentReviewTextView = UITextView()
+  // The card's main action, top right: Insert for a draft, Copy for an answer.
   private let agentReviewInsertButton = UIButton(type: .system)
+  // Insert for an answer, bottom right: an answer is for the user to read, so inserting it comes second.
+  private let agentReviewAnswerInsertButton = UIButton(type: .system)
   private let agentReviewDismissButton = UIButton(type: .system)
   private let agentReviewRegenerateButton = UIButton(type: .system)
   private let agentReviewFollowUpButton = UIButton(type: .system)
@@ -1276,15 +1358,30 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var typedDocument: UUID?
   private var reportingDocument: UUID?
   private var dictationLinkHosting: UIHostingController<DictationLinkView>?
+  private var dictationWakeURL: URL?
   // Detected once at setup (the host is fixed for the extension's lifetime).
   // Avoids calling the heavy private-API host detection on every button refresh.
   private var hostIsOwnApp = false
-  // Records and transcribes in the keyboard when the app isn't running (iOS 26+). Lazy, so the
-  // touch tests can put a fake in before anything reads it.
-  private lazy var directDictation: DirectDictationControlling? = {
-    if #available(iOS 26.0, *) { return DirectDictationRuntime.shared }
+  private var directDictationOverride: DirectDictationControlling?
+  // Records and transcribes in the keyboard when the app isn't running (iOS 26+). Never
+  // instantiates DirectDictationRuntime.shared while Full Access is off, so a pre-Full-Access
+  // load cannot freeze the runtime with a nil App Group container.
+  private var directDictation: DirectDictationControlling? {
+    get {
+      guard hasFullAccess else { return nil }
+      if let override = directDictationOverride { return override }
+      if #available(iOS 26.0, *) { return DirectDictationRuntime.shared }
+      return nil
+    }
+    set { directDictationOverride = newValue }
+  }
+  /// Already-loaded direct dictation runtime (or test fake). Cleanup and status checks use this
+  /// so they never force-initialize `DirectDictationRuntime.shared`.
+  private var loadedDirectDictation: DirectDictationControlling? {
+    if let override = directDictationOverride { return override }
+    if #available(iOS 26.0, *) { return DirectDictationRuntime.sharedIfLoaded }
     return nil
-  }()
+  }
   private var didRequestCancelForCurrentSession = false
 
   private var layoutMode: KeyboardLayoutMode = .letters
@@ -1298,6 +1395,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private var deleteRepeatTimer: Timer?
   private var deleteRepeatCount = 0
+  private var lastDeleteRepeatInterval: TimeInterval?
+  private var isDeleteLongPressActive = false
+  private weak var activeDeleteLongPressButton: KeyButton?
+  /// Timestamp when the keyboard itself deleted the buffer to empty, distinguishing a lagging
+  /// empty-field report after delete-to-empty from an explicit host clear (e.g. chat Send).
+  private var lastDeletedToEmptyAt: CFTimeInterval = 0
   private var issueResetTimer: Timer?
   private var recordingPollTimer: Timer?
   private var waitForTranscriptTimer: Timer?
@@ -1375,6 +1478,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // currently displayed. Switching pages only updates the text view (no App
   // Group writes); insert uses agentReviewVersions[agentReviewActiveIndex].
   private var agentReviewVersions: [String] = []
+  // Which versions answer a question the user asked for themselves, in step with the versions.
+  // A version past its end is a draft.
+  private var agentReviewAnswers: [Bool] = []
+  private var isActiveAgentVersionAnswer: Bool {
+    agentReviewAnswers.indices.contains(agentReviewActiveIndex) && agentReviewAnswers[agentReviewActiveIndex]
+  }
   private var agentReviewActiveIndex = 0
   // The session the shown reply belongs to, so follow-up/regenerate thread onto
   // it. Empty when no card is shown.
@@ -1427,18 +1536,40 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// iPad docked, or iPhone Duo's inner display (a phone idiom with iPad's regular × regular
   /// size classes). Landscape on a Pro Max is regular wide but compact high, so it stays a phone.
   private var isTabletLayout: Bool {
-    if UIDevice.current.userInterfaceIdiom == .pad { return true }
+    if traitCollection.userInterfaceIdiom == .pad { return true }
     return traitCollection.horizontalSizeClass == .regular
       && traitCollection.verticalSizeClass == .regular
   }
 
+  /// iPhone Duo is the one phone that needs the globe key and is larger than a Home-button
+  /// phone: wider than any other iPhone in portrait (the Pro Max is 440pt), taller than any in
+  /// landscape, and regular × regular when open.
+  private func duoPosture(width: CGFloat) -> DuoPosture? {
+    guard traitCollection.userInterfaceIdiom == .phone, needsInputModeSwitchKey else { return nil }
+    if traitCollection.horizontalSizeClass == .regular, traitCollection.verticalSizeClass == .regular {
+      guard width >= 600 else { return nil }
+      return width >= 760 ? .openLandscape : .openPortrait
+    }
+    guard min(screenBounds.width, screenBounds.height) > 440 else { return nil }
+    if isLandscapeLayout { return .closedLandscape }
+    return width >= 400 ? .closedPortrait : nil
+  }
+
+  /// The screen the keyboard is on; its own window is only as large as the keyboard. On
+  /// iPhone Duo that is the screen in use, which UIScreen.main may not be.
+  private var screenBounds: CGRect {
+    view.window?.windowScene?.screen.bounds ?? UIScreen.main.bounds
+  }
+
   private func layoutInputs(width: CGFloat) -> LayoutInputs {
-    LayoutInputs(
+    let duo = duoPosture(width: width)
+    return LayoutInputs(
       width: width,
       landscape: isLandscapeLayout,
       homeButton: needsInputModeSwitchKey,
       // A floating iPad keyboard is phone-sized and takes the phone layout.
-      tablet: isTabletLayout && width >= 600
+      tablet: duo == nil && isTabletLayout && width >= 600,
+      duo: duo
     )
   }
 
@@ -1477,16 +1608,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard size != geometrySize, let geometry = laidOutKeyGeometry() else { return engine }
     geometrySize = size
     engine.corrector.geometry = geometry
+    engine.session.clearTapPoints()
+    for index in heldLetters.indices { heldLetters[index].point = nil }
     hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
-    swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
+    let decoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
+    decoder.setLearnedWords(engine.learnedWords.words)
+    decoder.setContactWords(engine.systemWords.words.values)
+    swipeDecoder = decoder
     return engine
   }
 
   private func applyKeyboardHeight() {
-    // The keys keep their height at the bottom; the card above them takes the extra.
-    let showsCardHeight = isAgentReviewShown || isAgentActionInFlight
-    let keyboardHeight = contentHeight + (showsCardHeight ? Metrics.agentReviewExtraHeight : 0)
-      + emojiSearchExtraHeight
+    // The keys keep their height at the bottom; the taller overlay above them takes the extra.
+    let cardExtra: CGFloat = (isAgentReviewShown || isAgentActionInFlight) ? Metrics.agentReviewExtraHeight : 0
+    let keyboardHeight = contentHeight + max(cardExtra, emojiExtraHeight)
 
     if let keyboardHeightConstraint {
       keyboardHeightConstraint.constant = keyboardHeight
@@ -1507,8 +1642,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// a meeting that started (or stay off after one ended) while the keyboard sat open.
   private var micDrawnForMeeting = false
   private var micDrawnInPlace = false
+  private var micDrawnHadDocumentID = false
   private var agentDrawnForMeeting = false
   private var agentDrawnInPlace = false
+  private var agentDrawnHadDocumentID = false
 
   // Between viewWillAppear and viewWillDisappear: the only time the field may be read from a
   // deferred block.
@@ -1524,10 +1661,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.textDidChange(textInput)
     noteFieldReport()
     syncTypingSessionWithField()
+    syncPinyinSessionWithField()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
-    if isKeyboardOnScreen, Self.directOwner === self { directDictation?.fieldChanged() }
-    _ = consumePendingTranscriptIfAvailable(trigger: "textDidChange")
+    if isKeyboardOnScreen, Self.directOwner === self { loadedDirectDictation?.fieldChanged() }
+    if isKeyboardOnScreen, hasFullAccess, Self.directOwner === self, currentDocumentID != nil {
+      if !micDrawnHadDocumentID, isRecordButtonAtRest {
+        refreshRecordButton()
+      } else if !agentDrawnHadDocumentID, !agentButton.isHidden, !isDirectTakeActive {
+        refreshAgentButton()
+      }
+    }
+    if hasFullAccess {
+      _ = consumePendingTranscriptIfAvailable(trigger: "textDidChange")
+    }
   }
 
   // The field's text and traits may not be known at viewDidLoad, and iOS needn't send
@@ -1539,13 +1686,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     reloadTypingSettings()
     noteFieldReport()
     syncTypingSessionWithField()
+    syncPinyinSessionWithField()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
-    if hasFullAccess {
+    if hasFullAccess, !isDirectTakeActive {
       // Spin up WebKit and any on-device model during the keyboard's slide-in animation rather
       // than waiting for viewDidAppear, so an immediate first tap finds capture ready.
       directDictation?.warmUp()
-      if !isDirectTakeActive { directDictation?.attach(to: view) }
+      directDictation?.attach(to: view)
     }
   }
 
@@ -1609,7 +1757,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
-    directDictation?.releaseLocalModelWhenIdle()
+    loadedDirectDictation?.releaseLocalModelWhenIdle()
     swipeDecoder?.releaseIndex()
   }
 
@@ -1618,13 +1766,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isKeyboardOnScreen = false
     didDisappear = true
     logRecordMarker("viewWillDisappear")
-    heldLetters.removeAll()
+    resetKeyInteractionState()
+    hideEmojiPanel()
     directKeyboardWillDisappear()
     // The process owns direct drafts. Never show a controller's cached text on reappearance.
     if isDirectReview { hideAgentReviewCard() }
-    stopDeleteRepeating()
+    // The letters of a reading left unfinished stay in the field as they are.
+    cancelPinyinComposition()
     suggestionRestTimer?.invalidate()
+    suggestionRestTimer = nil
     fieldSyncTimer?.invalidate()
+    fieldSyncTimer = nil
     issueResetTimer?.invalidate()
     // Read as "an issue owns the pill" (isRecordButtonAtRest); the invalidated timer will never
     // reset the pill, and the review card's early return in viewDidAppear skips the refresh that
@@ -1636,13 +1788,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // wait when the app is still transcribing.
     waitForTranscriptTimer = nil
     waitForAgentResultTimer?.invalidate()
-    agentReviewNoteResetTimer?.invalidate()
+    // A card that outlives the keyboard being hidden (an answer just copied, to paste elsewhere)
+    // comes back with its capsule, not the note whose timer stops here.
+    clearAgentReviewNote()
     stopRecordingPoll()
     stopHandoffObservers()
   }
 
   deinit {
     stopDeleteRepeating()
+    stopTrackpadHoldTimer()
+    suggestionRestTimer?.invalidate()
+    fieldSyncTimer?.invalidate()
     issueResetTimer?.invalidate()
     waitForTranscriptTimer?.invalidate()
     waitForAgentResultTimer?.invalidate()
@@ -1651,27 +1808,33 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stopHandoffObservers()
   }
 
-  @objc private func handleCharacterKeyTapped(_ sender: KeyButton) {
+  @objc private func handleCharacterKeyTapped(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    guard !trackpadGesture.isTracking else { return }
     guard let index = heldLetters.firstIndex(where: { $0.key === sender }) else {
       // Typed with no touch going down first (VoiceOver): the feedback comes now.
-      typeCharacterKey(sender, playsFeedback: true)
+      // A physical touch whose touch-down was suppressed (trackpad, page flip) must not fire on lift.
+      guard event?.allTouches?.isEmpty != false else { return }
+      typeCharacterKey(sender, playsFeedback: true, tapPoint: nil)
       return
     }
     let committed = heldLetters[index].committed
+    let point = heldLetters[index].point
     heldLetters.remove(at: index)
     // It went in when the next key went down.
     if committed { return }
-    typeCharacterKey(sender, playsFeedback: false)
+    typeCharacterKey(sender, playsFeedback: false, tapPoint: point)
   }
 
   /// `playsFeedback`: false when the click and haptic came as the key was touched.
-  private func typeCharacterKey(_ sender: KeyButton, playsFeedback: Bool) {
+  private func typeCharacterKey(_ sender: KeyButton, playsFeedback: Bool, tapPoint: CGPoint? = nil) {
     guard let output = sender.output else { return }
     if playsFeedback { playKeyClick() }
 
     let insertion = layoutMode == .letters && isShiftEnabled ? output.uppercased() : output
-    let text = smartQuoteSubstitution(for: insertion) ?? insertion
-    typeText(text)
+    // Chinese quotation marks come from the pinyin path, which knows which side is open.
+    let text = pinyin != nil
+      ? insertion : smartQuoteSubstitution(for: insertion) ?? insertion
+    typeText(text, at: layoutMode == .letters ? tapPoint : nil)
     if layoutMode != .letters {
       // Apple's apostrophe returns to letters at once ("rock 'n' roll", "'90s").
       if output == "'" { returnToLetters() } else { typedOnSymbolPage = true }
@@ -1681,7 +1844,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // characters). Decided from the field, not the text before the cursor: iOS doesn't
     // report the keyboard's own inserts back in time, and some hosts never report text.
     if layoutMode == .letters && !isCapsLocked {
-      let shiftStaysOn = fieldCapitalization == .allCharacters
+      let shiftStaysOn = fieldCapitalization == .allCharacters && pinyin == nil
       if shiftStaysOn != isShiftEnabled {
         isShiftEnabled = shiftStaysOn
         refreshShiftState()
@@ -1690,9 +1853,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshAfterEdit()
   }
 
-  @objc private func handleCharacterKeyDown(_ sender: KeyButton) {
-    commitHeldLetters()
-    heldLetters.append((key: sender, committed: false))
+  @objc private func handleCharacterKeyDown(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    guard !trackpadGesture.isTracking else { return }
+    let previousMode = layoutMode
+    commitPendingRollover()
+    // Committing a pending space or apostrophe on 123/#+= can return to letters and hide `sender`.
+    guard layoutMode == previousMode else { return }
+    let point = layoutMode == .letters
+      ? event?.touches(for: sender)?.first?.location(in: keyboardRowsStack)
+      : nil
+    heldLetters.append((key: sender, committed: false, isInside: true, point: point))
     // As on Apple's keyboard, the click and haptic come as a key is touched, so they keep an
     // even beat however the fingers overlap. Typing it later plays nothing more.
     playKeyClick()
@@ -1707,45 +1877,117 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
+  @objc private func handleCharacterKeyDragExit(_ sender: KeyButton) {
+    for index in heldLetters.indices where heldLetters[index].key === sender {
+      heldLetters[index].isInside = false
+    }
+    keyPopup.hide(owner: sender, after: 0.05)
+  }
+
+  @objc private func handleCharacterKeyDragEnter(_ sender: KeyButton) {
+    for index in heldLetters.indices where heldLetters[index].key === sender {
+      heldLetters[index].isInside = true
+    }
+  }
+
   @objc private func handleCharacterKeyReleased(_ sender: KeyButton) {
     heldLetters.removeAll { $0.key === sender }
     keyPopup.hide(owner: sender, after: 0.05)
   }
 
-  /// Another key went down: every letter still held types now, in the order they went down,
-  /// as on Apple's keyboard. Fast typing then keeps the order the keys were pressed in,
-  /// whatever order the fingers lift; a letter's own lift later adds nothing. A letter
-  /// showing its accent row is left to it.
-  private func commitHeldLetters() {
-    for index in heldLetters.indices where !heldLetters[index].committed && heldLetters[index].key !== accentKey {
-      heldLetters[index].committed = true
-      typeCharacterKey(heldLetters[index].key, playsFeedback: false)
+  /// Another key went down while the space bar was still held (not yet trackpad mode): type
+  /// the space now so fast two-thumb typing keeps press order.
+  private func commitPendingSpace() {
+    let output = trackpadGesture.commitPendingSpace()
+    if output != .none {
+      stopTrackpadHoldTimer()
+      applyTrackpad(output)
     }
   }
 
-  /// Delete, return and shortcut keys whose touch-down already played the feedback.
-  private var keysPlayedOnTouch = Set<ObjectIdentifier>()
-
-  /// A key other than a letter went down (delete, return, a shortcut).
-  @objc private func handleOtherKeyDown(_ sender: KeyButton) {
+  /// Flushes any pending space tap and held letters in press order before the next key acts.
+  private func commitPendingRollover() {
+    commitPendingSpace()
     commitHeldLetters()
-    // A greyed return key does nothing, as on Apple's keyboard.
-    if sender === returnButton && isReturnKeyDisabled { return }
+  }
+
+  /// Another key went down: every letter still held types now, in the order they went down,
+  /// as on Apple's keyboard. Fast typing then keeps the order the keys were pressed in,
+  /// whatever order the fingers lift; a letter's own lift later adds nothing. A letter
+  /// showing its accent row or dragged outside its key is left alone.
+  private func commitHeldLetters() {
+    for index in heldLetters.indices
+    where !heldLetters[index].committed && heldLetters[index].isInside && heldLetters[index].key !== accentKey {
+      heldLetters[index].committed = true
+      typeCharacterKey(heldLetters[index].key, playsFeedback: false, tapPoint: heldLetters[index].point)
+    }
+  }
+
+  /// Return and shortcut keys whose touch-down already played the feedback.
+  private var keysPlayedOnTouch = Set<ObjectIdentifier>()
+  /// Backspace keys whose touch-down already deleted once, so lifting doesn't delete again.
+  private var backspacesDeletedOnDown = Set<ObjectIdentifier>()
+  /// Shift keys whose touch-down already toggled shift, so lifting doesn't toggle again.
+  private var shiftsHandledOnDown = Set<ObjectIdentifier>()
+  /// Layout mode active when `modeButton` (`123`/`ABC`) went down, preventing double-flips when
+  /// a pending Space or apostrophe already returned to letters before `modeButton` lifts.
+  private var modeButtonDownMode: KeyboardLayoutMode?
+  /// Layout mode active when row-3 `pageKey` (`#+=`/`123`) went down.
+  private var pageButtonDownMode: KeyboardLayoutMode?
+  /// Return key was transiently disabled on touch-down (e.g. lagging host `hasText`); if it
+  /// enables before touch-up, lifting should still submit instead of being dropped.
+  private var returnDisabledOnDown = false
+
+  private func clearTouchTrackingState() {
+    heldLetters.removeAll()
+    keysPlayedOnTouch.removeAll()
+    backspacesDeletedOnDown.removeAll()
+    shiftsHandledOnDown.removeAll()
+    modeButtonDownMode = nil
+    pageButtonDownMode = nil
+    returnDisabledOnDown = false
+  }
+
+  /// A key other than a letter or delete went down (return, a shortcut).
+  @objc private func handleOtherKeyDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    commitPendingRollover()
+    // A greyed return key does nothing, as on Apple's keyboard. Checked after rollover so a
+    // single held character into Return enables the key in time on empty auto-enabled fields.
+    if sender === returnButton && isReturnKeyDisabled {
+      returnDisabledOnDown = true
+      return
+    }
+    if sender === returnButton { returnDisabledOnDown = false }
     keysPlayedOnTouch.insert(ObjectIdentifier(sender))
     playKeyClick()
   }
 
   @objc private func handleOtherKeyReleased(_ sender: KeyButton) {
     keysPlayedOnTouch.remove(ObjectIdentifier(sender))
+    if sender === returnButton { returnDisabledOnDown = false }
   }
 
-  /// The key typed: its feedback, unless its touch already played it (VoiceOver has no touch).
-  private func playTypedKeyFeedback(_ sender: KeyButton?) {
-    if let sender, keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil { return }
+  private func performSingleBackspace() {
     playKeyClick()
+    deleteBackwardOnce()
+    // "Hello. W" ⌫ starts a sentence again.
+    syncShiftWithContextIfNeeded()
+    refreshAfterEdit()
   }
 
-  @objc private func handleShiftTapped() {
+  @objc private func handleBackspaceDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    commitPendingRollover()
+    backspacesDeletedOnDown.insert(ObjectIdentifier(sender))
+    performSingleBackspace()
+  }
+
+  @objc private func handleBackspaceReleased(_ sender: KeyButton) {
+    backspacesDeletedOnDown.remove(ObjectIdentifier(sender))
+  }
+
+  private func performShiftTap() {
     playKeyClick()
     let tap = ShiftKeyTap.after(
       isEnabled: isShiftEnabled, isCapsLocked: isCapsLocked, at: CACurrentMediaTime(),
@@ -1757,27 +1999,58 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshShiftState()
   }
 
+  @objc private func handleShiftDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    commitPendingRollover()
+    shiftsHandledOnDown.insert(ObjectIdentifier(sender))
+    performShiftTap()
+  }
+
+  @objc private func handleShiftReleased(_ sender: KeyButton) {
+    shiftsHandledOnDown.remove(ObjectIdentifier(sender))
+  }
+
+  @objc private func handleShiftTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let handledOnDown = sender.map { shiftsHandledOnDown.remove(ObjectIdentifier($0)) != nil } ?? false
+    guard !trackpadGesture.isTracking, !handledOnDown else { return }
+    guard event?.allTouches?.isEmpty != false else { return }
+    commitPendingRollover()
+    performShiftTap()
+  }
+
   /// A key typed without stamping lastKeystrokeAt (the emoji search field, the double-space
   /// period): the next shift tap is a single tap, not the second of a pair.
   private func endShiftDoubleTap() {
     lastShiftTapAt = nil
   }
 
-  @objc private func handleBackspaceTapped(_ sender: KeyButton? = nil) {
-    playTypedKeyFeedback(sender)
-    deleteBackwardOnce()
-    // "Hello. W" ⌫ starts a sentence again.
-    syncShiftWithContextIfNeeded()
-    refreshAfterEdit()
+  @objc private func handleBackspaceTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let deletedOnDown = sender.map { backspacesDeletedOnDown.remove(ObjectIdentifier($0)) != nil } ?? false
+    guard !trackpadGesture.isTracking, !deletedOnDown else { return }
+    guard event?.allTouches?.isEmpty != false else { return }
+    commitPendingRollover()
+    performSingleBackspace()
   }
 
   @objc private func handleBackspaceLongPress(_ gesture: UILongPressGestureRecognizer) {
     switch gesture.state {
     case .began:
-      (gesture.view as? KeyButton)?.isLongPressed = true
+      guard !trackpadGesture.isTracking else { return }
+      isDeleteLongPressActive = true
+      if let button = gesture.view as? KeyButton {
+        backspacesDeletedOnDown.remove(ObjectIdentifier(button))
+        button.isLongPressed = true
+        activeDeleteLongPressButton = button
+      }
       startDeleteRepeating()
     case .ended, .cancelled, .failed:
-      (gesture.view as? KeyButton)?.isLongPressed = false
+      if let button = gesture.view as? KeyButton {
+        backspacesDeletedOnDown.remove(ObjectIdentifier(button))
+        button.isLongPressed = false
+      }
+      guard isDeleteLongPressActive else { return }
+      isDeleteLongPressActive = false
+      activeDeleteLongPressButton = nil
       stopDeleteRepeating()
       syncShiftWithContextIfNeeded()
       refreshAfterEdit()
@@ -1786,8 +2059,32 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  @objc private func handleModeKeyDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    let previousMode = layoutMode
+    commitPendingRollover()
+    // If committing a pending Space or apostrophe already returned from 123/#+= to letters,
+    // leave `modeButtonDownMode` nil so lifting this finger doesn't flip back to 123.
+    modeButtonDownMode = layoutMode == previousMode ? previousMode : nil
+  }
+
+  @objc private func handleModeKeyReleased(_ sender: KeyButton) {
+    modeButtonDownMode = nil
+  }
+
   /// Bottom row 123/ABC: letters ⇄ numbers.
-  @objc private func handleModeKeyTapped() {
+  @objc private func handleModeKeyTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let downMode = modeButtonDownMode
+    modeButtonDownMode = nil
+    guard !trackpadGesture.isTracking else { return }
+    if let downMode {
+      guard layoutMode == downMode else { return }
+    } else {
+      guard event?.allTouches?.isEmpty != false else { return }
+    }
+    let previousMode = layoutMode
+    commitPendingRollover()
+    guard layoutMode == previousMode else { return }
     playKeyClick()
     layoutMode = layoutMode == .letters ? .numbers : .letters
     typedOnSymbolPage = false
@@ -1797,8 +2094,30 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshShiftState()
   }
 
+  @objc private func handlePageKeyDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    let previousMode = layoutMode
+    commitPendingRollover()
+    pageButtonDownMode = layoutMode == previousMode ? previousMode : nil
+  }
+
+  @objc private func handlePageKeyReleased(_ sender: KeyButton) {
+    pageButtonDownMode = nil
+  }
+
   /// Row 3 #+= / 123: numbers ⇄ symbols.
-  @objc private func handlePageKeyTapped() {
+  @objc private func handlePageKeyTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let downMode = pageButtonDownMode
+    pageButtonDownMode = nil
+    guard !trackpadGesture.isTracking else { return }
+    if let downMode {
+      guard layoutMode == downMode else { return }
+    } else {
+      guard event?.allTouches?.isEmpty != false else { return }
+    }
+    let previousMode = layoutMode
+    commitPendingRollover()
+    guard layoutMode == previousMode, layoutMode == .numbers || layoutMode == .symbols else { return }
     playKeyClick()
     layoutMode = layoutMode == .numbers ? .symbols : .numbers
     refreshVisibleKeyboardMode()
@@ -1825,32 +2144,48 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshShiftState()
   }
 
-  @objc private func handleShortcutTapped(_ sender: KeyButton) {
-    guard let output = sender.output else { return }
-    playTypedKeyFeedback(sender)
-    typeText(output)
+  @objc private func handleShortcutTapped(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    let playedOnDown = keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil
+    guard !trackpadGesture.isTracking, let output = sender.output else { return }
+    if !playedOnDown {
+      guard event?.allTouches?.isEmpty != false else { return }
+      playKeyClick()
+    }
+    if output == ".", let session = pinyin {
+      // Dedicated URL/search "." shortcut stays ASCII rather than converting to Chinese "。".
+      commitPinyinComposition()
+      textDocumentProxy.insertText(".")
+      typedDocument = currentDocumentID
+      session.noteInserted(".")
+    } else {
+      typeText(output)
+    }
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
   }
 
   @objc private func handleNextKeyboardTapped() {
+    guard !trackpadGesture.isTracking else { return }
     playKeyClick()
     advanceToNextInputMode()
   }
 
   @objc private func handleInputModeListButton(_ sender: UIButton, forEvent event: UIEvent) {
+    guard !trackpadGesture.isTracking else { return }
     handleInputModeList(from: sender, with: event)
   }
 
   private func applyDoubleSpacePeriod() -> Bool {
     guard !isEmojiSearching else { return false }
+    // Chinese ends a sentence with its own full stop, from the punctuation keys.
+    guard pinyin == nil else { return false }
     // Space over a selection replaces it with a space, never ". ".
     guard (textDocumentProxy.selectedText ?? "").isEmpty else { return false }
-    let context = textDocumentProxy.documentContextBeforeInput ?? ""
-    let chars = Array(context)
-    guard chars.count >= 2 else { return false }
-    guard chars.last == " " else { return false }
-    let prior = chars[chars.count - 2]
+    let context = currentContextBeforeCursor ?? ""
+    guard context.last == " ",
+      let priorIndex = context.index(context.endIndex, offsetBy: -2, limitedBy: context.startIndex)
+    else { return false }
+    let prior = context[priorIndex]
     guard prior.isLetter || prior.isNumber else { return false }
 
     endShiftDoubleTap()
@@ -1863,7 +2198,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func smartQuoteSubstitution(for character: String) -> String? {
     guard character == "\"" || character == "'", usesSmartQuotes else { return nil }
-    let context = textDocumentProxy.documentContextBeforeInput ?? ""
+    let context = currentContextBeforeCursor ?? ""
     let opening = shouldUseOpeningQuote(context: context)
     if character == "\"" {
       return opening ? "\u{201C}" : "\u{201D}"
@@ -1893,10 +2228,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return false
   }
 
-  @objc private func handleReturnTapped(_ sender: KeyButton? = nil) {
+  @objc private func handleReturnTapped(_ sender: KeyButton? = nil, forEvent event: UIEvent? = nil) {
+    let playedOnDown = sender.map { keysPlayedOnTouch.remove(ObjectIdentifier($0)) != nil } ?? false
+    let wasDisabledOnDown = returnDisabledOnDown
+    returnDisabledOnDown = false
+    guard !trackpadGesture.isTracking else { return }
     // Greyed: Apple's does nothing. Asked fresh, as hasText may have changed since the redraw.
     guard !isReturnKeyDisabled else { return }
-    playTypedKeyFeedback(sender)
+    if !playedOnDown {
+      // Allow touch-free (VoiceOver) taps and physical taps whose host `hasText` caught up after
+      // rollover while Return was transiently disabled; reject touches suppressed by trackpad.
+      guard wasDisabledOnDown || event?.allTouches?.isEmpty != false else { return }
+      playKeyClick()
+    }
     typeText("\n")
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
@@ -2037,10 +2381,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// The agent review overlay: an alpha-swapped card (like recordingCanvas) at
   /// the existing keyboard height. Its top row mirrors the recording canvas (✕
-  /// dismiss / ✓ insert in the corners) with the "Ask for changes" follow-up
-  /// capsule centred between them; a scrollable read-only text view of the
-  /// generated text; a bottom bar with ↻ regenerate leading and the 1/N pager
-  /// centred. The header label is hidden by default and only surfaces to flash a
+  /// dismiss / ✓ insert in the corners, Copy in place of ✓ for an answer) with the
+  /// "Ask for changes" follow-up capsule centred between them; a scrollable read-only
+  /// text view of the generated text; a bottom bar with ↻ regenerate leading, the 1/N
+  /// pager centred and, for an answer, Insert trailing. The header label is hidden by default and only surfaces to flash a
   /// transient note (see flashAgentReviewNote), swapping out with the capsule.
   private func setupAgentReviewCanvas() {
     agentReviewCanvas.backgroundColor = .clear
@@ -2092,6 +2436,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewInsertButton.backgroundColor = Palette.cleanupAccent
     agentReviewInsertButton.tintColor = .white
     agentReviewCanvas.addSubview(agentReviewInsertButton)
+
+    configureIconButton(
+      agentReviewAnswerInsertButton,
+      systemImage: "text.insert",
+      accessibilityLabel: "Insert",
+      action: #selector(handleAgentReviewAnswerInsertTapped)
+    )
+    agentReviewAnswerInsertButton.isHidden = true
+    agentReviewCanvas.addSubview(agentReviewAnswerInsertButton)
 
     configureIconButton(
       agentReviewRegenerateButton,
@@ -2170,7 +2523,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentReviewHeaderLabel.leadingAnchor.constraint(equalTo: agentReviewDismissButton.trailingAnchor, constant: 8),
       agentReviewHeaderLabel.trailingAnchor.constraint(equalTo: agentReviewInsertButton.leadingAnchor, constant: -8),
 
-      // Bottom bar: ↻ regenerate leading, pager centred, bottom-right empty.
+      // Bottom bar: ↻ regenerate leading, pager centred, an answer's Insert trailing.
+      agentReviewAnswerInsertButton.trailingAnchor.constraint(equalTo: agentReviewCanvas.trailingAnchor, constant: -16),
+      agentReviewAnswerInsertButton.centerYAnchor.constraint(equalTo: agentReviewRegenerateButton.centerYAnchor),
+      agentReviewAnswerInsertButton.widthAnchor.constraint(equalToConstant: Metrics.recordingActionButtonSize),
+      agentReviewAnswerInsertButton.heightAnchor.constraint(equalToConstant: Metrics.recordingActionButtonSize),
       agentReviewRegenerateButton.leadingAnchor.constraint(equalTo: agentReviewCanvas.leadingAnchor, constant: 16),
       agentReviewRegenerateButton.bottomAnchor.constraint(equalTo: agentReviewCanvas.bottomAnchor, constant: -12),
       agentReviewRegenerateButton.widthAnchor.constraint(equalToConstant: Metrics.recordingActionButtonSize),
@@ -2187,7 +2544,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentReviewActionStack.leadingAnchor.constraint(
         greaterThanOrEqualTo: agentReviewRegenerateButton.trailingAnchor, constant: 8),
       agentReviewActionStack.trailingAnchor.constraint(
-        lessThanOrEqualTo: agentReviewCanvas.trailingAnchor, constant: -16),
+        lessThanOrEqualTo: agentReviewAnswerInsertButton.leadingAnchor, constant: -8),
 
       // Text view spans between the ✕ top row and the ↻ bottom bar.
       agentReviewTextView.topAnchor.constraint(equalTo: agentReviewDismissButton.bottomAnchor, constant: 10),
@@ -2459,6 +2816,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func showFullAccessPanel(animated: Bool) {
     guard !isFullAccessPanelShown else { return }
+    hideEmojiPanel()
     setupFullAccessPanelIfNeeded()
     fullAccessPanel.isUserInteractionEnabled = true
     view.bringSubviewToFront(fullAccessPanel)
@@ -2503,7 +2861,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The canvas opens while a direct take is still starting; until the mic is live it says so,
   /// since nothing spoken before then is recorded.
   private func refreshRecordingCaption() {
-    if directDictation?.state == .starting {
+    if loadedDirectDictation?.state == .starting {
       recordingCaptionLabel.text = "Starting…"
     } else if isAgentRecordingActive {
       recordingCaptionLabel.text = agentRecordingHint.map { "\u{201C}\($0)\u{201D}" } ?? "Listening"
@@ -2570,8 +2928,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  /// The toolbar: the options menu on the left, the dictation pill centred, the agent wand on
-  /// the right.
+  /// The toolbar: options menu and agent wand on the left with the dictation pill pinned to the
+  /// right edge (mirrored in left-handed mode) so the pill's tap target stays stationary when
+  /// suggestions appear.
   private func setupTopBar() {
     topBar.translatesAutoresizingMaskIntoConstraints = false
     topBar.addLayoutGuide(stripGuide)
@@ -2611,9 +2970,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       processingDots.heightAnchor.constraint(equalToConstant: ProcessingDotsView.preferredSize.height),
     ])
 
-    // X to cancel an in-flight transcription, pinned just past the pill's
-    // trailing edge; shown only in the "Transcribing"/"Cleaning up" states
-    // (see showLongRunningRecordState).
+    // X to cancel an in-flight transcription, pinned just inboard of the pill;
+    // shown only in cancellable states (e.g. Transcribing/Cleaning up/Writing).
     configureIconButton(
       processingCancelButton,
       systemImage: "xmark",
@@ -2634,9 +2992,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     optionsButton.setTitleColor(.label, for: .normal)
     optionsButton.setTitleColor(.label, for: .highlighted)
     optionsButton.showsMenuAsPrimaryAction = true
+    optionsButton.addSubview(optionsIndicatorDot)
+    NSLayoutConstraint.activate([
+      optionsIndicatorDot.widthAnchor.constraint(equalToConstant: 7),
+      optionsIndicatorDot.heightAnchor.constraint(equalToConstant: 7),
+      optionsIndicatorDot.topAnchor.constraint(equalTo: optionsButton.topAnchor, constant: 4),
+      optionsIndicatorDot.trailingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: -4),
+    ])
     refreshOptionsButton()
 
-    // Agent entry button, mirroring the options button on the trailing edge. A press
+    // Agent entry button, sitting inboard of the options button. A press
     // gesture (not a tap target) so it can write the request before the Link
     // overlay fires the handoff — the same coordination the record button uses.
     configureToolbarButton(
@@ -2660,8 +3025,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stripTopConstraint = stripTop
     stripLeadingConstraint = stripLeading
     stripTrailingConstraint = stripTrailing
-    // The pill is centred in the strip and sizes itself to its content, capped so a
-    // long label can't overflow the strip.
+    // The pill is pinned to the right edge (or left edge in left-handed mode) in every state
+    // and sizes itself to its content at rest, capped by its clearance so a long label can't overlap
+    // the options and assistant buttons.
     NSLayoutConstraint.activate([
       stripGuide.heightAnchor.constraint(equalToConstant: Metrics.dictationButtonSize),
       stripTop,
@@ -2669,19 +3035,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       stripLeading,
       stripTrailing,
 
-      optionsButton.leadingAnchor.constraint(equalTo: stripGuide.leadingAnchor, constant: Metrics.toolbarButtonInset),
       optionsButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       optionsButton.widthAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
       optionsButton.heightAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
 
-      agentButton.trailingAnchor.constraint(equalTo: stripGuide.trailingAnchor, constant: -Metrics.toolbarButtonInset),
       agentButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       agentButton.widthAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
       agentButton.heightAnchor.constraint(equalToConstant: Metrics.toolbarButtonSize),
 
       recordButton.centerYAnchor.constraint(equalTo: stripGuide.centerYAnchor),
       recordButton.heightAnchor.constraint(equalToConstant: Metrics.dictationButtonSize),
-      recordButton.widthAnchor.constraint(lessThanOrEqualTo: stripGuide.widthAnchor, constant: -16),
 
       // Background tracks the button's frame exactly.
       recordButtonBackground.leadingAnchor.constraint(equalTo: recordButton.leadingAnchor),
@@ -2689,27 +3052,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       recordButtonBackground.topAnchor.constraint(equalTo: recordButton.topAnchor),
       recordButtonBackground.bottomAnchor.constraint(equalTo: recordButton.bottomAnchor),
 
-      processingCancelButton.leadingAnchor.constraint(equalTo: recordButton.trailingAnchor, constant: 8),
       processingCancelButton.centerYAnchor.constraint(equalTo: recordButton.centerYAnchor),
       processingCancelButton.widthAnchor.constraint(equalToConstant: Metrics.processingCancelSize),
       processingCancelButton.heightAnchor.constraint(equalToConstant: Metrics.processingCancelSize),
     ])
 
-    let pillCenter = recordButton.centerXAnchor.constraint(equalTo: stripGuide.centerXAnchor)
-    pillCenter.isActive = true
-    pillCenterConstraint = pillCenter
     let pillMinWidth = recordButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
-    // Below the cap on the pill's width, which a very long title must still respect.
+    // Below the clearance cap, which a very long title must still respect.
     pillMinWidth.priority = .defaultHigh
     pillMinWidth.isActive = true
     pillMinWidthConstraint = pillMinWidth
-    pillCompactConstraints = [
-      recordButton.widthAnchor.constraint(equalToConstant: Metrics.compactPillWidth),
-      recordButton.trailingAnchor.constraint(
-        equalTo: stripGuide.trailingAnchor,
-        constant: -(2 * Metrics.toolbarButtonInset + Metrics.toolbarButtonSize)
-      ),
-    ]
+    pillCompactWidthConstraint = recordButton.widthAnchor.constraint(equalToConstant: Metrics.compactPillWidth)
+    applyToolbarHandedness()
 
     setupAgentLink()
     refreshAgentButton()
@@ -2749,7 +3103,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// A key's text: through the typing session, which may correct the word it ends.
-  private func typeText(_ text: String) {
+  private func typeText(_ text: String, at tapPoint: CGPoint? = nil) {
     if isEmojiSearching {
       endShiftDoubleTap()
       // The letter keys type the emoji search, not the document.
@@ -2757,6 +3111,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     lastKeystrokeAt = CACurrentMediaTime()
+    if let session = pinyin {
+      typePinyin(text, at: tapPoint, session: session)
+      return
+    }
     guard let session = typing else {
       insertUntracked(text)
       return
@@ -2765,7 +3123,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // A nonreporting host can withhold every callback. Recheck before a boundary can
     // learn or replace the word, even if no field-change notification arrived.
     if let first = text.first, !TypingSession.isWordCharacter(first) { session.policy = fieldPolicy }
-    performEdit(session.insert(text))
+    performEdit(session.insert(text, at: tapPoint))
   }
 
   /// The proxy removes a selection as one operation. Applying a word-sized sequence of
@@ -2786,6 +3144,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// Text the session doesn't decide on.
   private func insertUntracked(_ text: String) {
+    commitPinyinComposition()
     textDocumentProxy.insertText(text)
     typedDocument = currentDocumentID
   }
@@ -2805,12 +3164,24 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     lastKeystrokeAt = CACurrentMediaTime()
+    if let session = pinyin, session.isComposing {
+      session.backspace()
+      showPinyinComposition(session)
+      return
+    }
     let session = typing
-    if let session, replaceSelection(with: "", session: session) { return }
+    if let session, replaceSelection(with: "", session: session) {
+      if session.tail.isEmpty { lastDeletedToEmptyAt = lastKeystrokeAt }
+      return
+    }
     if let edit = session?.backspace() {
       performEdit(edit)
     } else {
       textDocumentProxy.deleteBackward()
+      resyncPinyinAfterDelete()
+    }
+    if session?.tail.isEmpty == true || pinyinEngine?.session.recentContext.isEmpty == true {
+      lastDeletedToEmptyAt = lastKeystrokeAt
     }
   }
 
@@ -2821,11 +3192,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private var showsSuggestionRow: Bool {
-    typingSettings.barStyle == .row && typingSettings.suggestionsEnabled
+    typingSettings.barStyle == .row
+      && (typingSettings.suggestionsEnabled || typingSettings.language.composesReadings)
   }
 
   private var typingDefaults: UserDefaults? {
     typingPreferencesOverride?.defaults ?? KeyboardHandoffProvider.shared.sharedDefaults()
+  }
+
+  private var typingRegion: String? {
+    typingPreferencesOverride.map(\.region) ?? Locale.current.region?.identifier
   }
 
   private func loadTypingSettings() -> TypingSettings {
@@ -2835,8 +3211,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
-  /// Picks up a language, layout, bar style or word suggestions changed in the app (or in another keyboard
-  /// process) since this keyboard last showed.
+  /// Picks up a language, layout, bar style, word suggestions or left-handed mode changed in the
+  /// app (or in another keyboard process) since this keyboard last showed.
   private func reloadTypingSettings() {
     let next = loadTypingSettings()
     applyLearnedWordsClearIfNeeded()
@@ -2844,14 +3220,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let keysChanged = next.language != typingSettings.language || next.layout != typingSettings.layout
       || next.typingHelpEnabled != typingSettings.typingHelpEnabled
       || next.swissFrenchKeys != typingSettings.swissFrenchKeys
+    let handednessChanged = next.leftHandedMode != typingSettings.leftHandedMode
     let barChanged = next.barStyle != typingSettings.barStyle
       || next.suggestionsEnabled != typingSettings.suggestionsEnabled
+      || next.language.composesReadings != typingSettings.language.composesReadings
+      || handednessChanged
     typingSettings = next
     if keysChanged {
+      cancelPinyinComposition()
+      pinyinEngine = nil
+      didLoadPinyinEngine = false
       typingEngine = nil
       didLoadTypingEngine = false
       emojiPanel?.language = typingSettings.language
       if didBuildKeyboard { rebuildKeyboard() }
+      syncShiftWithContextIfNeeded()
+    }
+    if handednessChanged {
+      clearSuggestionBarConstraints()
+      applyToolbarHandedness()
     }
     if barChanged { applySuggestionBarStyle() }
     refreshSuggestions()
@@ -2866,11 +3253,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Loads the typing engine as the keyboard appears rather than on the first key, and has
   /// the word list read ahead in the background, so the first words don't wait on the disk.
   private func preloadTypingEngine() {
-    guard let lexicon = loadedTypingEngine()?.lexicon else { return }
+    guard let lexicon = loadedTypingEngine()?.lexicon ?? loadedPinyinEngine()?.lexicon else { return }
     DispatchQueue.global(qos: .utility).async { lexicon.prefetch() }
   }
 
   private func loadedTypingEngine() -> TypingEngine? {
+    // Chinese is typed through the pinyin engine.
+    guard !typingSettings.language.composesReadings else { return nil }
     if didLoadTypingEngine {
       if let session = typingEngine?.session, currentDocumentID != typingDocument {
         attachTypingSession(session)
@@ -2888,6 +3277,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       language: typingSettings.language, layout: typingSettings.layout, resources: resources, storage: storage
     )
     guard let engine = typingEngine else { return nil }
+    engine.lexicon.writesDoubleS = typingSettings.language.writesDoubleS(in: typingRegion)
     attachTypingSession(engine.session)
     suggestionBar.quotes = typingSettings.language.quotes
     let language = typingSettings.language
@@ -2897,12 +3287,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       else { return nil }
       return self.emojiPreferences?.preferred(for: emoji) ?? emoji.string
     }
+    engine.session.onWordLearned = { [weak self] word in
+      self?.swipeDecoder?.addLearnedWord(word)
+    }
     // iOS text replacements and contact names. Asked once per keyboard; the answer comes
     // later on the main queue. Not in the test harness, which has no system lexicon.
     if Self.typingResourcesOverride == nil {
-      requestSupplementaryLexicon { [weak engine] lexicon in
+      requestSupplementaryLexicon { [weak self, weak engine] lexicon in
         let entries = lexicon.entries.map { (input: $0.userInput, replacement: $0.documentText) }
-        DispatchQueue.main.async { engine?.setSystemEntries(entries) }
+        DispatchQueue.main.async {
+          engine?.setSystemEntries(entries)
+          if let engine { self?.swipeDecoder?.setContactWords(engine.systemWords.words.values) }
+        }
       }
     }
     // The rows were laid out before the engine existed: build the swipe decoder and the
@@ -2918,12 +3314,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     else { return }
     if requested == defaults.string(forKey: "keyboard_learned_words_cleared_applied_ms") {
       typingEngine?.reloadLearnedWords()
+      if let engine = typingEngine { swipeDecoder?.setLearnedWords(engine.learnedWords.words) }
     } else {
       guard let storage = KeyboardHandoffProvider.shared.containerURL() else { return }
       if let engine = loadedTypingEngine() {
         guard engine.clearLearnedWords(storage: storage) else { return }
+        swipeDecoder?.setLearnedWords(engine.learnedWords.words)
       } else {
-        for language in TypingLanguage.allCases {
+        for language in TypingLanguage.alphabetic {
           let store = LearnedWordStore(url: TypingEngine.learnedWordsURL(in: storage, language: language))
           guard store.removeAll() else { return }
         }
@@ -2933,9 +3331,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     learnedWordsClearSeen = requested
   }
 
-  /// What help the field gets: none where it asks for none, in address and number
-  /// keyboards, and for names, passwords and codes.
-  private var fieldPolicy: TypingFieldPolicy {
+  /// What the current text field says about itself.
+  private var fieldTraits: FieldTraits {
     let proxy = textDocumentProxy
     var traits = FieldTraits()
     traits.autocorrectionOff = proxy.autocorrectionType == .no
@@ -2945,6 +3342,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .emailAddress: traits.keyboard = .email
     case .numberPad, .decimalPad, .phonePad, .asciiCapableNumberPad, .numbersAndPunctuation:
       traits.keyboard = .number
+    case .asciiCapable: traits.keyboard = .ascii
     default: traits.keyboard = .standard
     }
     if let contentType = proxy.textContentType ?? nil {
@@ -2957,9 +3355,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       default: break
       }
     }
-    traits.hidesText = proxy.isSecureTextEntry == true || fieldHidesItsText
+    traits.isSecure = proxy.isSecureTextEntry == true
+    traits.hidesText = traits.isSecure || fieldHidesItsText
       || (proxy.hasText && proxy.documentContextBeforeInput == nil && proxy.documentContextAfterInput == nil)
-    var policy = TypingFieldPolicy(traits: traits)
+    return traits
+  }
+
+  /// What help the field gets: none where it asks for none, in address and number
+  /// keyboards, and for names, passwords and codes.
+  private var fieldPolicy: TypingFieldPolicy {
+    var policy = TypingFieldPolicy(traits: fieldTraits)
     if !typingSettings.autocorrectEnabled { policy.autocorrects = false }
     return policy
   }
@@ -2979,10 +3384,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let proxy = textDocumentProxy
     if currentDocumentID != typingDocument {
       attachTypingSession(session)
+      syncShiftWithContextIfNeeded()
       scheduleSuggestionRefresh()
       return
     }
     let policy = fieldPolicy
+    let reactivated = session.policy == .none && policy != .none
     if session.policy != policy {
       session.policy = policy
       scheduleSuggestionRefresh()
@@ -2990,11 +3397,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let after = proxy.documentContextAfterInput
     let moved = after != typingContextAfter || proxy.selectedText?.isEmpty == false
     typingContextAfter = after
+    let now = CACurrentMediaTime()
+    // An already-reporting host explicitly reporting an empty field (e.g. chat Send/Clear) is a
+    // real reset rather than a lagging echo of typing — unless the keyboard itself just deleted
+    // the buffer to empty within the settle window.
+    let clearedByHost = !proxy.hasText
+      && (proxy.documentContextBeforeInput ?? "").isEmpty
+      && reportingDocument != nil
+      && reportingDocument == currentDocumentID
+      && !session.tail.isEmpty
+      && now - lastDeletedToEmptyAt >= Metrics.fieldReportSettleDelay
     // Hosts report the keyboard's own typing back late, sometimes several keys late. While
     // keys are coming in, the session's own record of the text is the right one and a stale
     // report would only wind it back, so reports wait until typing pauses.
-    let sinceKey = CACurrentMediaTime() - lastKeystrokeAt
-    guard moved || sinceKey >= Metrics.fieldReportSettleDelay else {
+    let sinceKey = now - lastKeystrokeAt
+    guard reactivated || moved || clearedByHost || sinceKey >= Metrics.fieldReportSettleDelay else {
       fieldSyncTimer?.invalidate()
       let timer = Timer(timeInterval: Metrics.fieldReportSettleDelay - sinceKey + 0.02, repeats: false) { [weak self] _ in
         self?.syncTypingSessionWithField()
@@ -3008,6 +3425,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if proxy.documentContextBeforeInput != nil || !proxy.hasText {
       session.resync(before: proxy.documentContextBeforeInput ?? "")
     }
+    syncShiftWithContextIfNeeded()
     scheduleSuggestionRefresh()
   }
 
@@ -3025,7 +3443,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       centres: centres,
       pitch: first.bounds.width + metrics.keyGap,
       keySize: first.bounds.size,
-      rowPitch: first.bounds.height + metrics.rowGap
+      rowPitch: first.bounds.height + metrics.rowGap,
+      language: typingSettings.language
     )
   }
 
@@ -3037,12 +3456,32 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard !suggestionRefreshScheduled else { return }
     suggestionRefreshScheduled = true
     DispatchQueue.main.async { [weak self] in
-      self?.suggestionRefreshScheduled = false
-      self?.refreshSuggestions()
+      guard let self else { return }
+      self.suggestionRefreshScheduled = false
+      guard !self.didDisappear else { return }
+      self.refreshSuggestions()
     }
   }
 
   private func refreshSuggestions() {
+    if let session = pinyin {
+      suggestionBar.show([])
+      let candidates: [PinyinCandidate]
+      if session.isComposing {
+        // Marked text has already replaced any selection; always show composition candidates.
+        candidates = session.candidates()
+      } else if typingSettings.suggestionsEnabled, textDocumentProxy.selectedText?.isEmpty != false {
+        candidates = session.predictions()
+      } else {
+        candidates = []
+      }
+      shownPinyinCandidates = candidates
+      candidateBar.isHidden = false
+      candidateBar.show(candidates.map(\.text), highlightsFirst: session.isComposing)
+      updateSuggestionBarVisibility()
+      return
+    }
+    candidateBar.isHidden = true
     let canSuggest = (didLoadTypingEngine || lastKeystrokeAt > 0) && textDocumentProxy.selectedText?.isEmpty != false
     let suggestions = canSuggest ? typing?.suggestions() ?? [] : []
     suggestionBar.show(suggestions)
@@ -3052,21 +3491,33 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// "row": the bar has its own row and always shows. "strip": it takes the pill's place
   /// while a word is being typed, and for a moment after for the next word; at rest the
   /// pill is back. A take in progress always owns the strip. With suggestions turned off in
-  /// the app the strip never shows.
+  /// the app the strip never shows for Latin languages, while Chinese still shows candidates
+  /// during active pinyin composition.
   private func updateSuggestionBarVisibility() {
     suggestionRestTimer?.invalidate()
     suggestionRestTimer = nil
-    guard typingSettings.barStyle == .strip, typingSettings.suggestionsEnabled else {
+    guard typingSettings.barStyle == .strip else {
+      setSuggestionStripShown(false)
+      return
+    }
+    let allowsStrip = typingSettings.suggestionsEnabled || typingSettings.language.composesReadings
+    guard allowsStrip else {
       setSuggestionStripShown(false)
       return
     }
     var shows = false
     // Whether there are suggestions right now doesn't count: the pill moving aside and back
     // with every word that has none looked jumpy. It stays aside for the typing session.
-    if isPillIdle, lastKeystrokeAt > 0, let session = typing, session.policy.suggests {
-      if !session.composing.isEmpty {
+    // Asked only after a key: either engine loads on first use.
+    func composing() -> Bool? {
+      if let session = pinyin { return session.isComposing }
+      guard typingSettings.suggestionsEnabled, let session = typing, session.policy.suggests else { return nil }
+      return !session.composing.isEmpty
+    }
+    if isPillIdle, lastKeystrokeAt > 0, let isComposing = composing() {
+      if isComposing {
         shows = true
-      } else {
+      } else if typingSettings.suggestionsEnabled {
         let remaining = Metrics.suggestionRestDelay - (CACurrentMediaTime() - lastKeystrokeAt)
         if remaining > 0 {
           shows = true
@@ -3088,10 +3539,139 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     applyPillCompactness()
   }
 
-  /// Beside the suggestions the pill is a mic button: icon only, 44pt wide, next to the
-  /// assistant button. Its taps and states are the pill's own.
+  private var isStripCompact: Bool {
+    isSuggestionBarShown && typingSettings.barStyle == .strip
+  }
+
+  private func setProcessingCancelVisible(_ visible: Bool) {
+    wantsProcessingCancel = visible
+    syncProcessingCancelVisibility()
+  }
+
+  private func syncProcessingCancelVisibility() {
+    let shouldHide = !wantsProcessingCancel || isStripCompact
+    guard processingCancelButton.isHidden != shouldHide else { return }
+    processingCancelButton.isHidden = shouldHide
+    syncToolbarClearanceConstraints()
+  }
+
+  /// Positions the toolbar buttons using physical left/right anchors so handedness stays
+  /// consistent regardless of system layout direction: right-handed (default: options + agent left,
+  /// pill right) or left-handed (pill left, agent + options right).
+  private func applyToolbarHandedness() {
+    NSLayoutConstraint.deactivate(toolbarHorizontalConstraints)
+    recordClearanceWithAgentConstraint?.isActive = false
+    recordClearanceWithoutAgentConstraint?.isActive = false
+    toolbarHorizontalConstraints = []
+    recordClearanceWithAgentConstraint = nil
+    recordClearanceWithoutAgentConstraint = nil
+
+    if typingSettings.leftHandedMode {
+      toolbarHorizontalConstraints = [
+        recordButton.leftAnchor.constraint(
+          equalTo: stripGuide.leftAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        processingCancelButton.leftAnchor.constraint(
+          equalTo: recordButton.rightAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        optionsButton.rightAnchor.constraint(
+          equalTo: stripGuide.rightAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+        agentButton.rightAnchor.constraint(
+          equalTo: optionsButton.leftAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+      ]
+      let withAgent = recordButton.rightAnchor.constraint(
+        lessThanOrEqualTo: agentButton.leftAnchor,
+        constant: -Metrics.toolbarButtonInset
+      )
+      withAgent.priority = UILayoutPriority(999)
+      recordClearanceWithAgentConstraint = withAgent
+      let withoutAgent = recordButton.rightAnchor.constraint(
+        lessThanOrEqualTo: optionsButton.leftAnchor,
+        constant: -Metrics.toolbarButtonInset
+      )
+      withoutAgent.priority = UILayoutPriority(999)
+      recordClearanceWithoutAgentConstraint = withoutAgent
+    } else {
+      toolbarHorizontalConstraints = [
+        optionsButton.leftAnchor.constraint(
+          equalTo: stripGuide.leftAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        agentButton.leftAnchor.constraint(
+          equalTo: optionsButton.rightAnchor,
+          constant: Metrics.toolbarButtonInset
+        ),
+        recordButton.rightAnchor.constraint(
+          equalTo: stripGuide.rightAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+        processingCancelButton.rightAnchor.constraint(
+          equalTo: recordButton.leftAnchor,
+          constant: -Metrics.toolbarButtonInset
+        ),
+      ]
+      let withAgent = recordButton.leftAnchor.constraint(
+        greaterThanOrEqualTo: agentButton.rightAnchor,
+        constant: Metrics.toolbarButtonInset
+      )
+      withAgent.priority = UILayoutPriority(999)
+      recordClearanceWithAgentConstraint = withAgent
+      let withoutAgent = recordButton.leftAnchor.constraint(
+        greaterThanOrEqualTo: optionsButton.rightAnchor,
+        constant: Metrics.toolbarButtonInset
+      )
+      withoutAgent.priority = UILayoutPriority(999)
+      recordClearanceWithoutAgentConstraint = withoutAgent
+    }
+    NSLayoutConstraint.activate(toolbarHorizontalConstraints)
+    syncToolbarClearanceConstraints()
+  }
+
+  /// Keeps the suggestion bar and pill clearance aligned with whether the agent button,
+  /// processing cancel button, and left-handed mode are currently active.
+  private func syncToolbarClearanceConstraints() {
+    let showAgent = !agentButton.isHidden
+    let recordClearance = processingCancelButton.isHidden
+      ? Metrics.toolbarButtonInset
+      : Metrics.toolbarButtonInset + Metrics.processingCancelSize + Metrics.toolbarButtonInset
+    let signedRecordClearance = typingSettings.leftHandedMode ? -recordClearance : recordClearance
+
+    var changed = false
+    func setActive(_ constraint: NSLayoutConstraint?, _ active: Bool) {
+      guard let constraint, constraint.isActive != active else { return }
+      constraint.isActive = active
+      changed = true
+    }
+    for constraint in [recordClearanceWithAgentConstraint, recordClearanceWithoutAgentConstraint] {
+      if let constraint, constraint.constant != signedRecordClearance {
+        constraint.constant = signedRecordClearance
+        changed = true
+      }
+    }
+    if showAgent {
+      setActive(recordClearanceWithoutAgentConstraint, false)
+      setActive(recordClearanceWithAgentConstraint, true)
+      setActive(suggestionToolbarWithoutAgentConstraint, false)
+      setActive(suggestionToolbarWithAgentConstraint, true)
+    } else {
+      setActive(recordClearanceWithAgentConstraint, false)
+      setActive(recordClearanceWithoutAgentConstraint, true)
+      setActive(suggestionToolbarWithAgentConstraint, false)
+      setActive(suggestionToolbarWithoutAgentConstraint, true)
+    }
+    if changed { topBar.setNeedsLayout() }
+  }
+
+  /// Beside the suggestions the pill collapses in place at its pinned edge to a 44pt icon
+  /// button. Its taps and states remain the pill's own.
   private func applyPillCompactness() {
-    let compact = isSuggestionBarShown && typingSettings.barStyle == .strip
+    let compact = isStripCompact
     if var config = recordButton.configuration {
       config.title = compact ? nil : pillTitle
       config.imagePadding = compact ? 0 : 7
@@ -3103,21 +3683,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // The full pill is sized by its content, and on a phone it sometimes kept the round
     // button's width with its title back. A floor from the title's own size holds it open.
     pillMinWidthConstraint?.constant = compact ? 0 : fullPillWidth()
-    pillCenterConstraint?.isActive = !compact
-    pillCompactConstraints.forEach { $0.isActive = compact }
+    pillCompactWidthConstraint?.isActive = compact
+    syncProcessingCancelVisibility()
     topBar.setNeedsLayout()
     topBar.touchOutsetTarget = compact ? recordButton : nil
     // Laid out now, in both directions: left to the next pass, the pill kept its old frame
     // for a while (its full title squeezed into the round button on the way back).
-    topBar.layoutIfNeeded()
+    if topBar.bounds.width > 0 { topBar.layoutIfNeeded() }
     refreshPillTouchReservation()
   }
 
   private func fullPillWidth() -> CGFloat {
     let font = UIFont.systemFont(ofSize: 16, weight: .semibold)
-    let title = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
+    let titleWidth = ceil((pillTitle as NSString).size(withAttributes: [.font: font]).width)
     let image = recordButton.configuration?.image.map { ceil($0.size.width) + 7 } ?? 0
-    return Metrics.pillLeadingInset + image + title + 18
+    return Metrics.pillLeadingInset + image + titleWidth + 18
   }
 
   /// The compact pill's target reaches 4pt into the gap above row 1; the rows give that
@@ -3127,7 +3707,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       keyboardRowsStack.excludedRegion = nil
       return
     }
-    topBar.layoutIfNeeded()
+    if rootStack.bounds.width > 0 { rootStack.layoutIfNeeded() }
     let pill = recordButton.convert(recordButton.bounds, to: keyboardRowsStack)
     keyboardRowsStack.excludedRegion = CGRect(
       x: pill.minX, y: pill.maxY, width: pill.width, height: Metrics.compactPillTouchOutset
@@ -3137,30 +3717,70 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func setupSuggestionBar() {
     suggestionBar.translatesAutoresizingMaskIntoConstraints = false
     suggestionBar.onPick = { [weak self] suggestion in self?.handleSuggestionPicked(suggestion) }
+    candidateBar.frame = suggestionBar.bounds
+    candidateBar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    candidateBar.isHidden = true
+    candidateBar.onPick = { [weak self] index in self?.handlePinyinCandidatePicked(index) }
+    suggestionBar.addSubview(candidateBar)
     applySuggestionBarStyle()
   }
 
-  private func applySuggestionBarStyle() {
+  private func clearSuggestionBarConstraints() {
     NSLayoutConstraint.deactivate(suggestionStripConstraints + suggestionRowConstraints)
+    suggestionStripConstraints = []
+    suggestionRowConstraints = []
+    suggestionToolbarWithAgentConstraint?.isActive = false
+    suggestionToolbarWithoutAgentConstraint?.isActive = false
+    suggestionToolbarWithAgentConstraint = nil
+    suggestionToolbarWithoutAgentConstraint = nil
+  }
+
+  private func applySuggestionBarStyle() {
+    clearSuggestionBarConstraints()
     suggestionBar.removeFromSuperview()
     isSuggestionBarShown = false
     switch typingSettings.barStyle {
     case .strip:
       topBar.addSubview(suggestionBar)
       suggestionBar.isHidden = true
-      let trailing = suggestionBar.trailingAnchor.constraint(
-        equalTo: stripGuide.trailingAnchor,
-        constant: -(2 * Metrics.toolbarButtonInset + Metrics.toolbarButtonSize + Metrics.compactPillWidth + 6)
-      )
+      let pillEdge: NSLayoutConstraint
+      if typingSettings.leftHandedMode {
+        suggestionToolbarWithAgentConstraint = suggestionBar.rightAnchor.constraint(
+          equalTo: agentButton.leftAnchor,
+          constant: -6
+        )
+        suggestionToolbarWithoutAgentConstraint = suggestionBar.rightAnchor.constraint(
+          equalTo: optionsButton.leftAnchor,
+          constant: -6
+        )
+        pillEdge = suggestionBar.leftAnchor.constraint(
+          equalTo: stripGuide.leftAnchor,
+          constant: Metrics.toolbarButtonInset + Metrics.compactPillWidth + 6
+        )
+      } else {
+        suggestionToolbarWithAgentConstraint = suggestionBar.leftAnchor.constraint(
+          equalTo: agentButton.rightAnchor,
+          constant: 6
+        )
+        suggestionToolbarWithoutAgentConstraint = suggestionBar.leftAnchor.constraint(
+          equalTo: optionsButton.rightAnchor,
+          constant: 6
+        )
+        pillEdge = suggestionBar.rightAnchor.constraint(
+          equalTo: stripGuide.rightAnchor,
+          constant: -(Metrics.toolbarButtonInset + Metrics.compactPillWidth + 6)
+        )
+      }
+      pillEdge.priority = UILayoutPriority(999)
       suggestionStripConstraints = [
-        suggestionBar.leadingAnchor.constraint(equalTo: optionsButton.trailingAnchor, constant: 6),
-        trailing,
+        pillEdge,
         suggestionBar.topAnchor.constraint(equalTo: stripGuide.topAnchor),
         suggestionBar.bottomAnchor.constraint(equalTo: stripGuide.bottomAnchor),
       ]
       NSLayoutConstraint.activate(suggestionStripConstraints)
+      syncToolbarClearanceConstraints()
     case .row:
-      guard typingSettings.suggestionsEnabled else { break }
+      guard typingSettings.suggestionsEnabled || typingSettings.language.composesReadings else { break }
       suggestionBar.isHidden = false
       rootStack.insertArrangedSubview(suggestionBar, at: 0)
       rootStack.setCustomSpacing(0, after: suggestionBar)
@@ -3169,17 +3789,298 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     applyRootPadding()
     applyPillCompactness()
+    if isEmojiPanelShown { syncEmojiChromeVisibility() }
     rootHeightConstraint?.constant = contentHeight
     if isViewLoaded { view.setNeedsLayout() }
   }
 
   private func handleSuggestionPicked(_ suggestion: Suggestion) {
-    guard let session = typing, session.policy.suggests, textDocumentProxy.selectedText?.isEmpty != false else { return }
+    guard !trackpadGesture.isTracking,
+      let session = typing, session.policy.suggests,
+      textDocumentProxy.selectedText?.isEmpty != false
+    else { return }
+    // When tapping an emoji suggestion mid-word while Space is pending ("Pizza" + Space + 🍕),
+    // commit the space first so the emoji appends after the word instead of replacing it.
+    // All other picks either replace the composing word/swipe or append after an existing space,
+    // so an overlapping pending space is discarded rather than double-inserted.
+    if suggestion.kind == .emoji && !session.composing.isEmpty {
+      commitPendingSpace()
+    } else if trackpadGesture.commitPendingSpace() != .none {
+      stopTrackpadHoldTimer()
+    }
+    commitHeldLetters()
     playKeyClick()
     lastKeystrokeAt = CACurrentMediaTime()
     performEdit(session.accept(suggestion))
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
+  }
+
+  // MARK: - Chinese (pinyin)
+
+  /// Whether pinyin composition is active for the current language and field (without
+  /// eagerly loading the lexicon on checks like `shouldAutoCapitalize`).
+  private var canComposePinyinHere: Bool {
+    typingSettings.language.composesReadings
+      && !isEmojiSearching
+      && hasFullAccess
+      && typingSettings.typingHelpEnabled
+      && fieldTraits.allowsReadingComposition
+  }
+
+  /// The pinyin session, when the typing language is Chinese and the field accepts Chinese.
+  /// Nil in a password, address, ASCII-only or number field, which gets the Latin letters as typed.
+  private var pinyin: PinyinSession? {
+    guard typingSettings.language.composesReadings, !isEmojiSearching, let engine = loadedPinyinEngine()
+    else { return nil }
+    if !engine.session.isComposing, !fieldTraits.allowsReadingComposition { return nil }
+    return engine.session
+  }
+
+  private func loadedPinyinEngine() -> PinyinEngine? {
+    guard typingSettings.language.composesReadings else { return nil }
+    if !didLoadPinyinEngine {
+      guard hasFullAccess, typingSettings.typingHelpEnabled else { return nil }
+      didLoadPinyinEngine = true
+      guard let resources = Self.typingResourcesOverride ?? Bundle.main.resourceURL else { return nil }
+      pinyinEngine = PinyinEngine(layout: typingSettings.layout, resources: resources)
+      pinyinEngine?.decoder.parameters.allowsSlips = typingSettings.autocorrectEnabled
+      pinyinDocument = currentDocumentID
+      pinyinContextAfter = textDocumentProxy.documentContextAfterInput
+      pinyinEngine?.session.resync(before: textDocumentProxy.documentContextBeforeInput ?? "")
+    }
+    guard let engine = pinyinEngine else { return nil }
+    if currentDocumentID != pinyinDocument {
+      attachPinyinSession(engine.session)
+    }
+    // As `engineForCurrentLayout`: the keys as laid out, for slips, swipes and hit targets.
+    let size = keyboardRowsStack.bounds.size
+    if size != geometrySize, let geometry = laidOutKeyGeometry() {
+      geometrySize = size
+      engine.decoder.geometry = geometry
+      engine.session.clearTapPoints()
+      for index in heldLetters.indices { heldLetters[index].point = nil }
+      hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
+      swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
+    }
+    return engine
+  }
+
+  private func attachPinyinSession(_ session: PinyinSession) {
+    fieldSyncTimer?.invalidate()
+    pinyinDocument = currentDocumentID
+    pinyinContextAfter = textDocumentProxy.documentContextAfterInput
+    session.cancel()
+    shownPinyinCandidates = []
+    candidateBar.show([], highlightsFirst: false)
+    session.resync(before: textDocumentProxy.documentContextBeforeInput ?? "")
+  }
+
+  /// A key's text in Chinese: a letter joins the reading, the space bar takes the best
+  /// candidate, return takes the letters as they are, and anything else takes the best
+  /// candidate and then goes in itself, punctuation in its Chinese form.
+  private func typePinyin(_ text: String, at tapPoint: CGPoint?, session: PinyinSession) {
+    let proxy = textDocumentProxy
+    // Long-pressing u → ü types v in pinyin (lü/nü).
+    let normalized = text == "ü" ? "v" : text
+    if PinyinSession.isReadingLetter(normalized), let letter = normalized.utf16.first {
+      if !session.isComposing, proxy.selectedText?.isEmpty == false { proxy.deleteBackward() }
+      if !session.insert(letter, at: tapPoint) {
+        // The reading is as long as one may be: what it stands for goes in first.
+        commitPinyinComposition()
+        session.insert(letter, at: tapPoint)
+      }
+      showPinyinComposition(session)
+      return
+    }
+    if session.isComposing {
+      if text == "\n" {
+        proxy.insertText(session.commitRaw())
+        typedDocument = currentDocumentID
+        return
+      }
+      commitPinyinComposition()
+      if text == " " { return }
+    }
+    let context = session.recentContext.isEmpty ? (proxy.documentContextBeforeInput ?? "") : session.recentContext
+    let isQuote = text == "\"" || text == "'"
+    let insertion = (isQuote && proxy.smartQuotesType == .no)
+      ? text
+      : PinyinEngine.punctuation(for: text, before: context)
+    proxy.insertText(insertion)
+    typedDocument = currentDocumentID
+    session.noteInserted(insertion)
+  }
+
+  /// Shows the reading being typed as marked text, which the field replaces when a
+  /// candidate is taken.
+  private func showPinyinComposition(_ session: PinyinSession) {
+    let marked = session.markedText
+    textDocumentProxy.setMarkedText(marked, selectedRange: NSRange(location: marked.utf16.count, length: 0))
+    if marked.isEmpty { textDocumentProxy.unmarkText() }
+    typedDocument = currentDocumentID
+  }
+
+  /// Puts a taken candidate into the field, and marks the letters it left over.
+  private func insertPinyin(_ text: String, session: PinyinSession) {
+    textDocumentProxy.insertText(text)
+    typedDocument = currentDocumentID
+    if session.isComposing { showPinyinComposition(session) }
+  }
+
+  /// Takes the best reading of everything typed. Before anything else goes into the field
+  /// or the cursor moves. Returns the replaced marked text and committed text when any.
+  @discardableResult
+  private func commitPinyinComposition() -> (marked: String, committed: String)? {
+    guard let session = pinyinEngine?.session, session.isComposing else { return nil }
+    let marked = session.markedText
+    var committed = ""
+    while session.isComposing {
+      guard let text = session.commitBest() else {
+        let raw = session.commitRaw()
+        textDocumentProxy.insertText(raw)
+        committed += raw
+        break
+      }
+      textDocumentProxy.insertText(text)
+      committed += text
+    }
+    typedDocument = currentDocumentID
+    return (marked, committed)
+  }
+
+  /// A character went from before the cursor: what comes next follows what is left.
+  private func resyncPinyinAfterDelete(_ count: Int = 1) {
+    guard let session = pinyinEngine?.session, !session.isComposing else { return }
+    if !session.recentContext.isEmpty {
+      session.noteDeletedBackward(count)
+    } else if let before = textDocumentProxy.documentContextBeforeInput {
+      session.resync(before: before)
+    } else if !textDocumentProxy.hasText {
+      session.resync(before: "")
+    }
+  }
+
+  /// Forgets the reading and leaves its letters in the field.
+  private func cancelPinyinComposition() {
+    guard let session = pinyinEngine?.session else { return }
+    if session.isComposing {
+      session.cancel()
+      textDocumentProxy.unmarkText()
+    }
+    shownPinyinCandidates = []
+    candidateBar.show([], highlightsFirst: false)
+  }
+
+  private func handlePinyinCandidatePicked(_ index: Int) {
+    guard !trackpadGesture.isTracking, shownPinyinCandidates.indices.contains(index),
+      let session = pinyin
+    else { return }
+    guard session.isComposing || textDocumentProxy.selectedText?.isEmpty != false else { return }
+    if trackpadGesture.commitPendingSpace() != .none { stopTrackpadHoldTimer() }
+    let candidate = shownPinyinCandidates[index]
+    let rawBefore = session.rawText
+    commitHeldLetters()
+    // If rollover typed additional letters that overflowed and committed the composition out
+    // from under this candidate, do not re-insert the stale candidate.
+    if candidate.consumed > 0,
+      session.letters.count < candidate.consumed || !session.rawText.hasPrefix(rawBefore)
+    {
+      refreshAfterEdit()
+      return
+    }
+    playKeyClick()
+    lastKeystrokeAt = CACurrentMediaTime()
+    if candidate.replaces > 0 {
+      for _ in 0..<candidate.replaces { textDocumentProxy.deleteBackward() }
+    }
+    insertPinyin(session.pick(candidate), session: session)
+    refreshAfterEdit()
+  }
+
+  /// A swipe in Chinese spells one word's pinyin: the likeliest word with that reading goes
+  /// in, and homophone alternatives appear in the candidate bar. A reading being typed is
+  /// taken first only when the swipe matches a word.
+  private func commitPinyinSwipe(path: [CGPoint], session: PinyinSession) {
+    guard let engine = pinyinEngine, let decoder = swipeDecoder else { return }
+    var length: CGFloat = 0
+    for (from, to) in zip(path, path.dropFirst()) { length += hypot(to.x - from.x, to.y - from.y) }
+    let isShort = length < 1.5 * engine.decoder.geometry.pitch
+    let contextID = session.isComposing
+      ? (session.candidates().first?.lastID ?? session.previousID)
+      : session.previousID
+    let words = isShort ? [] : decoder.decode(path: path, previousID: contextID, limit: 8)
+    guard let best = words.first else {
+      if let start = path.first, let key = keyboardRowsStack.hitTest(start, with: nil) as? KeyButton,
+        let code = key.output?.utf16.first, letterButtonsByCode[code] === key
+      {
+        typeCharacterKey(key, playsFeedback: false, tapPoint: start)
+      }
+      return
+    }
+    commitPinyinComposition()
+    playKeyClick()
+    lastKeystrokeAt = CACurrentMediaTime()
+    textDocumentProxy.insertText(best)
+    typedDocument = currentDocumentID
+    session.noteSwiped(best, alternatives: Array(words.dropFirst()))
+    if isShiftEnabled && !isCapsLocked {
+      isShiftEnabled = false
+      refreshShiftState()
+    }
+    refreshAfterEdit()
+  }
+
+  /// The field's text or cursor may have changed under the keyboard. A reading being typed
+  /// keeps the context it started with unless the field changed, was cleared, or the cursor
+  /// moved away from the marked text.
+  private func syncPinyinSessionWithField() {
+    guard didLoadPinyinEngine, let session = pinyinEngine?.session else { return }
+    let proxy = textDocumentProxy
+    if currentDocumentID != pinyinDocument {
+      attachPinyinSession(session)
+      syncShiftWithContextIfNeeded()
+      scheduleSuggestionRefresh()
+      return
+    }
+    let after = proxy.documentContextAfterInput
+    let moved = after != pinyinContextAfter || proxy.selectedText?.isEmpty == false
+    pinyinContextAfter = after
+    let now = CACurrentMediaTime()
+    let sinceKey = now - lastKeystrokeAt
+    let clearedByHost = !proxy.hasText
+      && (proxy.documentContextBeforeInput ?? "").isEmpty
+      && reportingDocument != nil
+      && reportingDocument == currentDocumentID
+      && now - lastDeletedToEmptyAt >= Metrics.fieldReportSettleDelay
+    if sinceKey < Metrics.fieldReportSettleDelay {
+      // Wait for host reports to settle before cancelling composition or resyncing context,
+      // and schedule one deferred recheck so clears/moves within the settle window aren't lost.
+      fieldSyncTimer?.invalidate()
+      let timer = Timer(timeInterval: Metrics.fieldReportSettleDelay - sinceKey + 0.02, repeats: false) { [weak self] _ in
+        self?.syncPinyinSessionWithField()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      fieldSyncTimer = timer
+      return
+    }
+    if session.isComposing {
+      let marked = session.markedText
+      let droppedMarked: Bool
+      if let before = proxy.documentContextBeforeInput {
+        droppedMarked = !before.hasSuffix(marked)
+      } else {
+        droppedMarked = false
+      }
+      guard moved || clearedByHost || droppedMarked else { return }
+      session.cancel()
+      shownPinyinCandidates = []
+      candidateBar.show([], highlightsFirst: false)
+    }
+    if proxy.documentContextBeforeInput != nil || !proxy.hasText {
+      session.resync(before: proxy.documentContextBeforeInput ?? "")
+    }
+    scheduleSuggestionRefresh()
   }
 
   /// The field's identifier, or nil while iOS has none to give. Swift declares it
@@ -3211,14 +4112,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return typedDocument == document && reportingDocument != document
   }
 
-  private static let toneMenuItems: [(value: String, title: String)] = [
-    ("default", "Default"),
-    ("formal", "Formal"),
-    ("casual", "Casual"),
-    ("very_casual", "Very Casual"),
-    ("excited", "Excited"),
-  ]
-
   // slider.horizontal.3 reads as "settings for this" on every iOS the extension supports (15.1+).
   private static let optionsIcon = UIImage(systemName: "slider.horizontal.3")
 
@@ -3231,7 +4124,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       optionsButton.menu = nil
       optionsButton.isUserInteractionEnabled = false
       optionsButton.alpha = 0.4
-      showOptionsBadge(for: nil, languages: [])
+      showOptionsBadge(for: nil, languages: [], styleIndicator: false)
       return
     }
     // Built each time it opens: the app (or this keyboard in another app) can change the
@@ -3244,8 +4137,39 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     optionsButton.isUserInteractionEnabled = true
     // Keyboard Settings and Default/Off are always usable, so the button never dims here.
     optionsButton.alpha = 1.0
-    let translation = KeyboardHandoffProvider.shared.translationSection()
-    showOptionsBadge(for: translation.selected, languages: translation.all)
+    let provider = KeyboardHandoffProvider.shared
+    syncOptionsBadge(style: provider.styleSection(), translation: provider.translationSection())
+  }
+
+  private func syncOptionsBadge(
+    style: KeyboardOptionsMenu.StyleSection,
+    translation: KeyboardOptionsMenu.TranslateSection
+  ) {
+    let effectiveRule = style.effectiveActiveRule
+    let effective = KeyboardOptionsMenu.effectiveTranslation(
+      storedTarget: translation.selected,
+      activeRule: effectiveRule,
+      languages: translation.all,
+      applicable: !translation.locked
+    )
+    let styleIndicator = KeyboardOptionsMenu.hasActiveStyleIndicator(
+      activeRule: style.activeRule, tone: style.activeTone, toneApplicable: !style.toneLocked
+    )
+    let activeStyleName: String?
+    if let rule = effectiveRule {
+      activeStyleName = rule.name
+    } else if !style.toneLocked && style.activeTone != "default" {
+      activeStyleName = style.activeLabel
+    } else {
+      activeStyleName = nil
+    }
+    showOptionsBadge(
+      for: effective?.code,
+      labelOverride: effective?.label,
+      languages: translation.all,
+      styleIndicator: styleIndicator,
+      activeStyleName: activeStyleName
+    )
   }
 
   /// The options menu's rows, read from the App Group as the menu opens. The badge follows
@@ -3253,53 +4177,118 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func makeOptionsMenuElements() -> [UIMenuElement] {
     let provider = KeyboardHandoffProvider.shared
     let translation = provider.translationSection()
-    showOptionsBadge(for: translation.selected, languages: translation.all)
+    let style = provider.styleSection()
+    syncOptionsBadge(style: style, translation: translation)
     let settings = UIAction(title: "Keyboard Settings…") { [weak self] _ in
       self?.openKeyboardSettings()
     }
-    return [makeToneMenu(provider), makeTranslateMenu(translation), settings]
+    reloadTypingSettings()
+    let typingChildren = typingSettings.language.composesReadings
+      ? [makeTypingLanguageSubmenu()]
+      : [makeTypingLanguageSubmenu(), makeTypingLayoutSubmenu()]
+    let typingGroup = UIMenu(
+      options: .displayInline,
+      children: typingChildren
+    )
+    return [
+      makeStyleMenu(style),
+      makeTranslateMenu(translation, activeRule: style.effectiveActiveRule),
+      typingGroup,
+      settings,
+    ]
   }
 
-  private func makeToneMenu(_ provider: KeyboardHandoffProvider) -> UIMenu {
-    let current = provider.currentTone()
-    let applicable = provider.isToneApplicable()
+  private func makeStyleMenu(_ section: KeyboardOptionsMenu.StyleSection) -> UIMenu {
+    let lockImage = section.toneLocked ? UIImage(systemName: "lock.fill") : nil
+    let effectiveRule = section.effectiveActiveRule
+    var children: [UIMenuElement] = []
+
+    if !section.rules.isEmpty {
+      let ruleActions: [UIAction] = section.rules.map { rule in
+        let locked = section.toneLocked && rule.requiresCleanupTone
+        let action = UIAction(
+          title: rule.name,
+          subtitle: rule.subtitle.isEmpty ? nil : rule.subtitle,
+          image: locked ? lockImage : nil,
+          state: effectiveRule?.id == rule.id ? .on : .off
+        ) { [weak self] _ in
+          KeyboardHandoffProvider.shared.setActiveStyleRule(rule.id)
+          self?.optionsSelectionDidChange()
+        }
+        if locked { action.attributes = [.disabled] }
+        return action
+      }
+      children.append(UIMenu(title: "Custom Rules", options: .displayInline, children: ruleActions))
+    }
 
     // When tone isn't applicable (private mode, or cleanup off) the styled tones
-    // live behind Cloud. Lock every tone but Default so it reads as gated rather
+    // live behind Cloud. Lock every tone but Balanced so it reads as gated rather
     // than broken, and say why in the submenu's title.
-    let lockImage = applicable ? nil : UIImage(systemName: "lock.fill")
-    let actions: [UIAction] = Self.toneMenuItems.map { item in
-      let locked = !applicable && item.value != "default"
+    let toneActions: [UIAction] = KeyboardOptionsMenu.toneItems.map { item in
+      let locked = section.toneLocked && item.value != "default"
+      let isSelectedTone =
+        effectiveRule == nil
+        && (section.toneLocked ? item.value == "default" : item.value == section.activeTone)
       let action = UIAction(
         title: item.title,
         image: locked ? lockImage : nil,
-        state: item.value == current ? .on : .off
+        state: isSelectedTone ? .on : .off
       ) { [weak self] _ in
         KeyboardHandoffProvider.shared.setTone(item.value)
-        self?.refreshOptionsButton()
+        self?.optionsSelectionDidChange()
       }
       if locked { action.attributes = [.disabled] }
       return action
     }
-    return UIMenu(title: applicable ? "Tone" : "Tones are off in Local Mode", children: actions)
+    children.append(UIMenu(options: .displayInline, children: toneActions))
+
+    let manageAction = UIAction(title: "Manage Styles…") { [weak self] _ in
+      self?.openKeyboardSettings(screen: "style")
+    }
+    children.append(UIMenu(options: .displayInline, children: [manageAction]))
+
+    let title = section.toneLocked ? "Styles require Cloud cleanup" : "Style"
+    if #available(iOS 16.0, *) {
+      return UIMenu(title: title, subtitle: section.activeLabel, children: children)
+    }
+    return UIMenu(title: title, children: children)
   }
 
-  private func makeTranslateMenu(_ section: KeyboardOptionsMenu.TranslateSection) -> UIMenu {
-    // Off stays enabled when locked, so a stored language can always be cleared.
-    let off = UIAction(title: "Off", state: section.selected == nil ? .on : .off) { [weak self] _ in
+  /// Selecting a style rule, tone, or translation target can change the badge and
+  /// direct path eligibility, so refresh both the options button and the resting pill.
+  private func optionsSelectionDidChange() {
+    refreshOptionsButton()
+    if isRecordButtonAtRest { refreshRecordButton() }
+  }
+
+  private func makeTranslateMenu(
+    _ section: KeyboardOptionsMenu.TranslateSection,
+    activeRule: KeyboardStyleRuleItem?
+  ) -> UIMenu {
+    let ruleOverride = activeRule?.translationTarget.flatMap { $0.isEmpty ? nil : $0 }
+    let effectiveTarget: String? =
+      ruleOverride == "off"
+      ? nil
+      : (ruleOverride != nil && !section.locked ? ruleOverride : section.selected)
+    let overriddenByRule = !section.locked && ruleOverride != nil
+    let disableManual = section.locked || overriddenByRule
+
+    // Off stays enabled when locked (unless an active rule controls translation).
+    let off = UIAction(title: "Off", state: effectiveTarget == nil ? .on : .off) { [weak self] _ in
       KeyboardHandoffProvider.shared.setTranslationTarget(nil)
-      self?.translationTargetDidChange()
+      self?.optionsSelectionDidChange()
     }
+    if overriddenByRule { off.attributes = [.disabled] }
     let languageAction = { [weak self] (language: TranslationLanguage) -> UIAction in
       let action = UIAction(
         title: language.label,
         image: section.locked ? UIImage(systemName: "lock.fill") : nil,
-        state: language.code == section.selected ? .on : .off
+        state: language.code == effectiveTarget ? .on : .off
       ) { _ in
         KeyboardHandoffProvider.shared.setTranslationTarget(language.code)
-        self?.translationTargetDidChange()
+        self?.optionsSelectionDidChange()
       }
-      if section.locked { action.attributes = [.disabled] }
+      if disableManual { action.attributes = [.disabled] }
       return action
     }
     var children: [UIMenuElement] = [off]
@@ -3310,43 +4299,48 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if !section.all.isEmpty {
       children.append(UIMenu(title: "All languages", children: section.all.map(languageAction)))
     }
-    return UIMenu(
-      title: section.locked ? "Set up translation in OpenWhispr" : "Translate to", children: children
-    )
-  }
-
-  /// The target decides whether the direct path can take a dictation at all (it stands down for
-  /// a translation it can't run), so the pill's route is re-read too. Only at rest: a take,
-  /// a remote recording, a processing pill or a timed issue state owns the pill until it ends,
-  /// and refreshRecordButton() would tear that state down.
-  private func translationTargetDidChange() {
-    refreshOptionsButton()
-    if isRecordButtonAtRest { refreshRecordButton() }
+    let menuTitle = section.locked ? "Set up translation in OpenWhispr" : "Translate to"
+    if #available(iOS 16.0, *), let activeRule, overriddenByRule {
+      return UIMenu(title: menuTitle, subtitle: "Set by \(activeRule.name)", children: children)
+    }
+    return UIMenu(title: menuTitle, children: children)
   }
 
   private var isRecordButtonAtRest: Bool {
     !isDirectTakeActive && !isRemoteRecordingActive && !isDarwinStartPending
       && !isAgentRecordingActive && !isAgentGenerating && !isAgentReviewShown
-      && issueResetTimer == nil && waitForTranscriptTimer == nil && processingCancelButton.isHidden
+      && issueResetTimer == nil && waitForTranscriptTimer == nil && !wantsProcessingCancel
   }
 
   /// A translation target replaces the icon with its badge ("ES"), so the button says what
   /// dictation will do before the user speaks. Off goes back to the icon.
-  private func showOptionsBadge(for target: String?, languages: [TranslationLanguage]) {
+  private func showOptionsBadge(
+    for target: String?,
+    labelOverride: String? = nil,
+    languages: [TranslationLanguage],
+    styleIndicator: Bool = false,
+    activeStyleName: String? = nil
+  ) {
+    optionsIndicatorDot.isHidden = !styleIndicator
+    var a11yParts: [String] = []
+    if let activeStyleName, !activeStyleName.isEmpty {
+      a11yParts.append("Style \(activeStyleName)")
+    }
     if let badge = KeyboardOptionsMenu.badge(for: target) {
       optionsButton.setImage(nil, for: .normal)
       optionsButton.setTitle(badge, for: .normal)
-      let label = languages.first { $0.code == target }?.label ?? badge
-      optionsButton.accessibilityValue = "Translating to \(label)"
+      let label = labelOverride ?? languages.first { $0.code == target }?.label ?? badge
+      a11yParts.append("Translating to \(label)")
     } else {
       optionsButton.setTitle(nil, for: .normal)
       optionsButton.setImage(Self.optionsIcon, for: .normal)
-      optionsButton.accessibilityValue = nil
     }
+    optionsButton.accessibilityValue = a11yParts.isEmpty ? nil : a11yParts.joined(separator: ", ")
   }
 
-  private func openKeyboardSettings() {
-    guard let url = URL(string: "\(Self.appUrlScheme)://keyboard-settings") else { return }
+  private func openKeyboardSettings(screen: String? = nil) {
+    let query = screen.map { "?screen=\($0)" } ?? ""
+    guard let url = URL(string: "\(Self.appUrlScheme)://keyboard-settings\(query)") else { return }
     guard let openURLAction else {
       logRecordMarker("openKeyboardSettings.noOpener")
       showOpenAppToChangeSettings()
@@ -3397,21 +4391,30 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Link overlay is enabled only for the handoff path — an in-place tap goes
   /// through requestStart() in the press handler instead.
   private func refreshAgentButton() {
-    let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
-    agentDrawnForMeeting = meetingRecording
-    // isAgentEnabled() already fails closed on a dead App Group; stating it
-    // makes the intent greppable rather than incidental.
+    // Check Full Access before reading the App Group so a pre-Full-Access draw never caches an
+    // unshared UserDefaults suite or initializes DirectDictationRuntime without a container.
     guard hasFullAccess else {
+      agentDrawnForMeeting = false
+      agentDrawnInPlace = false
+      agentDrawnDirect = false
+      agentDrawnHadDocumentID = false
       agentButton.isHidden = true
+      syncToolbarClearanceConstraints()
       agentLinkHosting?.view.isUserInteractionEnabled = false
       return
     }
+    let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
+    agentDrawnForMeeting = meetingRecording
+    let recordsInPlace = canRecordInPlace(logStale: false)
+    agentDrawnInPlace = recordsInPlace
     let provider = KeyboardHandoffProvider.shared
     let enabled = provider.isAgentEnabled()
     agentButton.isHidden = !enabled
+    syncToolbarClearanceConstraints()
     // The SwiftUI Link handles the tap independently of our gesture recognizer.
     agentButton.isUserInteractionEnabled = !isDirectTakeActive
     guard enabled, !isDirectTakeActive else {
+      agentDrawnHadDocumentID = false
       agentLinkHosting?.view.isUserInteractionEnabled = false
       return
     }
@@ -3419,14 +4422,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let applicable = provider.isAgentApplicable()
     agentButton.alpha = applicable ? 1.0 : 0.4
 
-    let recordsInPlace = provider.isBackgroundSessionReady()
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
-    agentDrawnInPlace = recordsInPlace
     // With the app gone, the keyboard can run the assistant itself for Cloud users, as it
     // dictates: the tap records here and nothing opens.
     let needsSetup = !recordsInPlace && (directDictation?.assistantNeedsSetup == true)
     agentDrawnDirect = !recordsInPlace && (directDictation?.canAssistHere ?? false)
+    agentDrawnHadDocumentID = currentDocumentID != nil
     agentButton.accessibilityLabel = needsSetup ? "Open keyboard settings" : "Ask the voice assistant"
     // The Link fires only for a usable, applicable, hand-off tap. When it isn't
     // applicable the press handler shows the upgrade pill and swallows the tap;
@@ -3438,9 +4438,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func setupDictationLink() {
     let provider = KeyboardHandoffProvider.shared
-    provider.storeHostReturnInfo(from: self)
+    if hasFullAccess {
+      provider.storeHostReturnInfo(from: self)
+    }
 
     guard let url = makeKeyboardWakeURL(intent: "dictation") else { return }
+    dictationWakeURL = url
 
     let hosting = UIHostingController(rootView: DictationLinkView(url: url) { [weak self] openURL in
       self?.openURLAction = openURL
@@ -3517,7 +4520,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The key pitch when a touch here may start a swipe: on a letter key, on the letters
   /// page, in a field that gets typing help. Nil otherwise.
   private func swipePitch(forTouchAt point: CGPoint) -> CGFloat? {
-    guard typingSettings.swipeEnabled,
+    if let engine = loadedPinyinEngine() {
+      guard !trackpadGesture.isTracking, typingSettings.swipeEnabled, pinyin != nil,
+        layoutMode == .letters, !isNumberPadShown, !isShiftEnabled, swipeDecoder != nil, !isEmojiSearching,
+        let key = keyboardRowsStack.hitTest(point, with: nil) as? KeyButton,
+        let code = key.output?.utf16.first, letterButtonsByCode[code] === key
+      else { return nil }
+      return engine.decoder.geometry.pitch
+    }
+    guard !trackpadGesture.isTracking, typingSettings.swipeEnabled,
       layoutMode == .letters, !isNumberPadShown, let engine = loadedTypingEngine(),
       engine.session.policy.suggests, swipeDecoder != nil,
       let key = keyboardRowsStack.hitTest(point, with: nil) as? KeyButton,
@@ -3545,6 +4556,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func commitSwipe(path: [CGPoint]) {
+    guard !trackpadGesture.isTracking else { return }
+    if let session = pinyin {
+      commitPinyinSwipe(path: path, session: session)
+      return
+    }
     guard let engine = loadedTypingEngine(), let decoder = swipeDecoder else { return }
     let session = engine.session
     let context = isEmojiSearching ? nil : session.nextLetterContext()
@@ -3563,7 +4579,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let code = key.output?.utf16.first, letterButtonsByCode[code] === key
       {
         // The touch that became this short swipe already played the feedback.
-        typeCharacterKey(key, playsFeedback: false)
+        typeCharacterKey(key, playsFeedback: false, tapPoint: start)
       }
       return
     }
@@ -3591,6 +4607,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Dynamic hit targets, for touches whose nearest key is a letter, in fields that get
   /// typing help. Nil keeps the nearest key.
   private func resolveLetterKey(at point: CGPoint, nearest: KeyButton) -> KeyButton? {
+    if typingSettings.language.composesReadings {
+      guard typingSettings.smartTargetsEnabled, layoutMode == .letters, !isEmojiSearching, !isShiftEnabled,
+        let session = pinyin, let model = hitTargets,
+        let code = nearest.output?.utf16.first, letterButtonsByCode[code] === nearest
+      else { return nil }
+      let context = session.nextLetterContext()
+      guard let letter = model.letter(at: point, prefix: context.prefix, previousID: context.previousID)
+      else { return nil }
+      return letterButtonsByCode[letter]
+    }
     guard typingSettings.smartTargetsEnabled,
       layoutMode == .letters, let engine = engineForCurrentLayout(), let model = hitTargets,
       let code = nearest.output?.utf16.first, letterButtonsByCode[code] === nearest,
@@ -3609,18 +4635,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func letterAccents(for letter: Character) -> [Character] {
     KeyRows.accents(
       for: letter,
-      hasDedicatedUmlauts: typingSettings.language == .german && !typingSettings.swissFrenchKeys,
+      hasDedicatedUmlauts: letterRows[0].contains("ü"),
       language: typingSettings.swissFrenchKeys ? nil : typingSettings.language
     )
   }
 
   /// What holding a symbol key offers: the marks Spanish opens a question or an exclamation
-  /// with, and the quotation marks Spanish and French use.
+  /// with, and the quotation marks German, Spanish and French use.
   private func symbolAlternates(for output: String) -> [String] {
     switch (typingSettings.language, output) {
     case (.spanish, "?"): return ["\u{00BF}"]
     case (.spanish, "!"): return ["\u{00A1}"]
-    case (.spanish, "\""), (.french, "\""): return ["\u{00AB}", "\u{00BB}"]
+    case (.german, "\""), (.spanish, "\""), (.french, "\""):
+      return [typingSettings.language.quotes.open, typingSettings.language.quotes.close]
     default: return []
     }
   }
@@ -3629,15 +4656,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard let key = gesture.view as? KeyButton, let letter = key.output?.first else { return }
     switch gesture.state {
     case .began:
+      guard !trackpadGesture.isTracking else { return }
       beginAccentHold(on: key, letter: letter)
     case .changed:
+      guard accentKey === key else { return }
       accentPopup.select(at: gesture.location(in: accentPopup))
     case .ended:
+      guard accentKey === key else { return }
       let picked = accentPopup.selected
       accentPopup.hide()
       accentKey = nil
-      if let picked { typeAccent(picked) }
+      if !trackpadGesture.isTracking, let picked { typeAccent(picked) }
     case .cancelled, .failed:
+      guard accentKey === key else { return }
       accentPopup.hide()
       accentKey = nil
     default:
@@ -3647,6 +4678,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// Opens the accent row over a held letter key.
   private func beginAccentHold(on key: KeyButton, letter: Character) {
+    guard !trackpadGesture.isTracking else { return }
     // Already typed because another key went down while it was held.
     guard !heldLetters.contains(where: { $0.key === key && $0.committed }) else { return }
     let options: [String]
@@ -3680,7 +4712,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if layoutMode != .letters {
       typedOnSymbolPage = true
     } else if !isCapsLocked, !isNumberPadShown {
-      let shiftStaysOn = fieldCapitalization == .allCharacters
+      let shiftStaysOn = fieldCapitalization == .allCharacters && pinyin == nil
       if shiftStaysOn != isShiftEnabled {
         isShiftEnabled = shiftStaysOn
         refreshShiftState()
@@ -3691,15 +4723,33 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   // MARK: Space-bar trackpad
 
+  private func stopTrackpadHoldTimer() {
+    trackpadHoldTimer?.invalidate()
+    trackpadHoldTimer = nil
+  }
+
+  /// Cancels pending or active trackpad state without reading the proxy or scheduling refreshes
+  /// (safe during teardown in `viewWillDisappear` and `rebuildKeyboard`).
+  private func teardownTrackpad() {
+    stopTrackpadHoldTimer()
+    keyboardRowsStack.suppressesNewTouches = false
+    if trackpadGesture.cancelled() == .ended {
+      setKeyLabelsFaded(false)
+    }
+    trackpadLeftKnownText = false
+    trackpadCursor = nil
+  }
+
   /// Keyboard and Switch Control activations can arrive without a physical touch.
   @objc private func handleSpaceActivation(_ sender: KeyButton, forEvent event: UIEvent?) {
+    guard !trackpadGesture.isTracking else { return }
     if event?.allTouches?.isEmpty != false { handleSpaceTapped() }
   }
 
   @objc private func handleSpaceTouch(_ sender: KeyButton, forEvent event: UIEvent?) {
     guard let event else { return }
-    guard let touch = event.allTouches?.first(where: { $0.view === sender || $0.view?.isDescendant(of: sender) == true })
-      ?? event.allTouches?.first
+    guard let touch = event.touches(for: sender)?.first
+      ?? event.allTouches?.first(where: { $0.view === sender || $0.view?.isDescendant(of: sender) == true })
     else { return }
     let point = touch.location(in: view)
     let time = touch.timestamp
@@ -3707,7 +4757,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .began:
       commitHeldLetters()
       playKeyClick()
-      trackpadHoldTimer?.invalidate()
+      stopTrackpadHoldTimer()
       applyTrackpad(trackpadGesture.began(at: point, time: time))
       // A still finger sends no events, so the hold is timed here.
       let timer = Timer(timeInterval: TrackpadGesture.holdThreshold, repeats: false) { [weak self] _ in
@@ -3719,10 +4769,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .moved, .stationary:
       applyTrackpad(trackpadGesture.moved(to: point, time: time))
     case .ended:
-      trackpadHoldTimer?.invalidate()
+      stopTrackpadHoldTimer()
       applyTrackpad(trackpadGesture.ended(at: point, time: time))
     default:
-      trackpadHoldTimer?.invalidate()
+      stopTrackpadHoldTimer()
       applyTrackpad(trackpadGesture.cancelled())
     }
   }
@@ -3735,11 +4785,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // The touch played the feedback as it began.
       handleSpaceTapped(playsFeedback: false)
     case .began:
+      keyboardRowsStack.suppressesNewTouches = true
+      cancelDeleteLongPress()
+      swipeRecognizer.isEnabled = false
+      swipeRecognizer.isEnabled = true
+      swipeTrail.show([], color: Palette.accent)
+      clearTouchTrackingState()
       keyPopup.hide()
+      accentPopup.hide()
+      accentKey = nil
       keyFeedback.tick()
       setKeyLabelsFaded(true)
       trackpadLeftKnownText = false
-      trackpadCursor = makeTrackpadCursor()
+      let committedPinyin = commitPinyinComposition()
+      trackpadCursor = makeTrackpadCursor(replacingPinyin: committedPinyin)
     case let .move(steps, lines):
       let now = CACurrentMediaTime()
       if trackpadLeftKnownText {
@@ -3762,12 +4821,29 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           trackpadLeftKnownTextAt = now
         }
       }
-      if offset != 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: offset) }
+      if offset != 0 {
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+      }
     case .ended:
+      keyboardRowsStack.suppressesNewTouches = false
       setKeyLabelsFaded(false)
-      // The host reports the new cursor late; the drag's own model says where it is.
-      if let cursor = trackpadCursor, !trackpadLeftKnownText, didLoadTypingEngine {
-        typingEngine?.session.resync(before: cursor.before)
+      // The host reports the new cursor late; the drag's own model says where it is unless
+      // the drag crossed a paragraph boundary into text the model hasn't seen yet.
+      if didLoadTypingEngine {
+        if let cursor = trackpadCursor, !trackpadLeftKnownText {
+          typingEngine?.session.resync(before: cursor.before, preservingTruncation: cursor.isAtStart)
+        } else if let before = textDocumentProxy.documentContextBeforeInput {
+          typingEngine?.session.resync(before: before)
+        } else {
+          typingEngine?.session.reset()
+        }
+      }
+      if didLoadPinyinEngine {
+        if let cursor = trackpadCursor, !trackpadLeftKnownText {
+          pinyinEngine?.session.resync(before: cursor.before)
+        } else {
+          pinyinEngine?.session.resync(before: textDocumentProxy.documentContextBeforeInput ?? "")
+        }
       }
       trackpadLeftKnownText = false
       trackpadCursor = nil
@@ -3776,9 +4852,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  private func makeTrackpadCursor() -> TrackpadCursorModel {
-    TrackpadCursorModel(
-      before: textDocumentProxy.documentContextBeforeInput ?? "",
+  private func makeTrackpadCursor(
+    replacingPinyin: (marked: String, committed: String)? = nil
+  ) -> TrackpadCursorModel {
+    var before = textDocumentProxy.documentContextBeforeInput ?? ""
+    // On async hosts, documentContextBeforeInput may still hold the old marked pinyin right
+    // after commitPinyinComposition(); replace that suffix so cursor offsets match live text.
+    if let replacing = replacingPinyin, !replacing.marked.isEmpty, before.hasSuffix(replacing.marked) {
+      before.removeLast(replacing.marked.count)
+      before.append(replacing.committed)
+    }
+    return TrackpadCursorModel(
+      before: before,
       after: textDocumentProxy.documentContextAfterInput ?? "",
       // The field's width and font can't be read; body text in a full-width field
       // fits about a character per 10pt.
@@ -3815,33 +4900,87 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return button
   }
 
-  private func typingLanguageMenu() -> UIMenu {
-    let languages: [(TypingLanguage, String)] = [
-      (.english, "English"), (.german, "Deutsch"), (.spanish, "Español"), (.french, "Français"),
-    ]
-    let layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
+  private var activeTypingLanguageTitle: String {
+    if typingSettings.swissFrenchKeys { return "Français (Suisse)" }
+    if !typingSettings.typingHelpEnabled { return "Other" }
+    switch typingSettings.language {
+    case .english: return "English"
+    case .german: return "Deutsch"
+    case .spanish: return "Español"
+    case .french: return "Français"
+    case .chinese: return "简体拼音"
+    }
+  }
+
+  private var activeTypingLayoutTitle: String {
+    switch typingSettings.layout {
+    case .qwerty: return "QWERTY"
+    case .qwertz: return "QWERTZ"
+    case .qwertzWithoutUmlauts: return "QWERTZ (no umlaut keys)"
+    case .azerty: return "AZERTY"
+    }
+  }
+
+  private func makeTypingLanguageActions() -> [UIAction] {
     let hasHelp = typingSettings.typingHelpEnabled
-    var languageActions = languages.map { language, title in
+    let isSwissFrench = typingSettings.swissFrenchKeys
+    func languageAction(_ language: TypingLanguage, _ title: String) -> UIAction {
       UIAction(title: title, state: hasHelp && language == typingSettings.language ? .on : .off) { [weak self] _ in
         self?.pickTypingLanguage(language)
       }
     }
-    let isSwissFrench = typingSettings.swissFrenchKeys
-    languageActions.append(
+    return [
+      languageAction(.english, "English"),
+      languageAction(.german, "Deutsch"),
+      languageAction(.spanish, "Español"),
+      languageAction(.french, "Français"),
       UIAction(title: "Français (Suisse)", state: isSwissFrench ? .on : .off) { [weak self] _ in
         self?.pickSwissFrench()
-      }
-    )
-    languageActions.append(
+      },
+      languageAction(.chinese, "简体拼音"),
       UIAction(title: "Other (no typing help)", state: hasHelp || isSwissFrench ? .off : .on) { [weak self] _ in
         self?.pickOtherTypingLanguage()
-      }
-    )
-    let layoutActions = layouts.map { layout, title in
+      },
+    ]
+  }
+
+  private func makeTypingLayoutActions() -> [UIAction] {
+    var layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
+    // Only German has umlaut keys to leave out.
+    if typingSettings.language == .german || typingSettings.layout == .qwertzWithoutUmlauts {
+      layouts.insert((.qwertzWithoutUmlauts, "QWERTZ (no umlaut keys)"), at: 2)
+    }
+    return layouts.map { layout, title in
       UIAction(title: title, state: layout == typingSettings.layout ? .on : .off) { [weak self] _ in
         self?.pickKeyLayout(layout)
       }
     }
+  }
+
+  private func makeTypingLanguageSubmenu() -> UIMenu {
+    if #available(iOS 16.0, *) {
+      return UIMenu(
+        title: "Language",
+        subtitle: activeTypingLanguageTitle,
+        children: makeTypingLanguageActions()
+      )
+    }
+    return UIMenu(title: "Language", children: makeTypingLanguageActions())
+  }
+
+  private func makeTypingLayoutSubmenu() -> UIMenu {
+    if #available(iOS 16.0, *) {
+      return UIMenu(
+        title: "Keyboard Layout",
+        subtitle: activeTypingLayoutTitle,
+        children: makeTypingLayoutActions()
+      )
+    }
+    return UIMenu(title: "Keyboard Layout", children: makeTypingLayoutActions())
+  }
+
+  func typingLanguageMenu() -> UIMenu {
+    let hasHelp = typingSettings.typingHelpEnabled
     let aids: [(String, String, Bool)] = [
       ("Swipe typing", TypingSettings.swipeKey, typingSettings.swipeEnabled),
       ("Smart key targets", TypingSettings.smartTargetsKey, typingSettings.smartTargetsEnabled),
@@ -3852,18 +4991,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         self?.setTypingAid(key, enabled: !isOn)
       }
     }
-    return UIMenu(title: "Typing", options: .displayInline, children: [
-      UIMenu(title: "", options: .displayInline, children: languageActions),
-      UIMenu(title: "", options: .displayInline, children: layoutActions),
-      // The switches have nothing to switch without typing help.
-      UIMenu(title: "", options: .displayInline, children: hasHelp ? aidActions : []),
-    ])
+    var sections: [UIMenu] = [
+      UIMenu(title: "", options: .displayInline, children: makeTypingLanguageActions()),
+    ]
+    if !typingSettings.language.composesReadings {
+      sections.append(UIMenu(title: "", options: .displayInline, children: makeTypingLayoutActions()))
+    }
+    // The switches have nothing to switch without typing help.
+    sections.append(UIMenu(title: "", options: .displayInline, children: hasHelp ? aidActions : []))
+    return UIMenu(title: "Typing", options: .displayInline, children: sections)
   }
 
   private func setTypingAid(_ key: String, enabled: Bool) {
     typingDefaults?.set(enabled ? "1" : "0", forKey: key)
     reloadTypingSettings()
     if didLoadTypingEngine { typingEngine?.session.policy = fieldPolicy }
+    if didLoadPinyinEngine, let engine = pinyinEngine {
+      engine.decoder.parameters.allowsSlips = typingSettings.autocorrectEnabled
+      engine.session.invalidateCache()
+      refreshSuggestions()
+    }
   }
 
   private func pickTypingLanguage(_ language: TypingLanguage) {
@@ -3887,8 +5034,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleEmojiKeyTapped() {
+    guard !trackpadGesture.isTracking else { return }
+    commitPendingRollover()
     playKeyClick()
-    showEmojiPanel()
+    if isEmojiSearching {
+      endEmojiSearch()
+    } else {
+      showEmojiPanel()
+    }
   }
 
   private func loadedEmojiCatalog() -> EmojiCatalog? {
@@ -3903,14 +5056,53 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return emojiCatalog
   }
 
-  /// While the emoji search is open the keyboard is taller by what the search strip needs
-  /// beyond the toolbar it covers; the keys keep their height at the bottom.
-  private var emojiSearchExtraHeight: CGFloat {
-    guard isEmojiSearching else { return 0 }
-    return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
+  /// Extra keyboard height while the emoji panel or search strip is open.
+  /// While searching, the keyboard grows by what the search strip needs beyond the toolbar;
+  /// while browsing emoji in portrait on phones, it grows slightly to fit four spacious rows
+  /// beneath the search bar and section header, matching native iOS (unless the suggestion
+  /// row already adds that space to `contentHeight`).
+  private var emojiExtraHeight: CGFloat {
+    if isEmojiSearching {
+      return max(0, EmojiPanelView.searchHeight - (contentHeight - keyboardRowsHeight - metrics.bottomPadding))
+    }
+    if isEmojiPanelShown, metrics.addsEmojiPortraitExtraHeight {
+      return max(0, EmojiPanelView.portraitExtraHeight - (showsSuggestionRow ? Metrics.suggestionRowHeight : 0))
+    }
+    return 0
   }
 
   private var keyboardRowsHeight: CGFloat { 4 * metrics.keyHeight + 3 * metrics.rowGap }
+
+  /// Tears down any in-flight key touch state (repeating delete, swipe, popups, trackpad)
+  /// before hiding or dismissing the key rows so background timers or swipes never fire into
+  /// the document.
+  private func resetKeyInteractionState() {
+    keyPopup.hide()
+    accentPopup.hide()
+    accentKey = nil
+    swipeRecognizer.isEnabled = false
+    swipeRecognizer.isEnabled = true
+    swipeTrail.show([], color: Palette.accent)
+    clearTouchTrackingState()
+    cancelDeleteLongPress()
+    teardownTrackpad()
+  }
+
+  private func syncEmojiChromeVisibility() {
+    let hidesTopChrome = isEmojiPanelShown
+    topBar.alpha = hidesTopChrome ? 0 : 1
+    topBar.isUserInteractionEnabled = !hidesTopChrome
+    topBar.accessibilityElementsHidden = hidesTopChrome
+    suggestionBar.alpha = hidesTopChrome ? 0 : 1
+    suggestionBar.isUserInteractionEnabled = !hidesTopChrome
+    suggestionBar.accessibilityElementsHidden = hidesTopChrome
+
+    let hidesKeys = isEmojiPanelShown && !isEmojiSearching
+    keyboardRowsStack.alpha = hidesKeys ? 0 : 1
+    keyboardRowsStack.isUserInteractionEnabled = !hidesKeys
+    keyboardRowsStack.accessibilityElementsHidden = hidesKeys
+    refreshMicKey()
+  }
 
   private func showEmojiPanel() {
     guard !isEmojiPanelShown, let catalog = loadedEmojiCatalog(), let preferences = emojiPreferences else { return }
@@ -3924,16 +5116,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       panel.translatesAutoresizingMaskIntoConstraints = false
       emojiPanel = panel
     }
-    keyPopup.hide()
+    resetKeyInteractionState()
     isEmojiPanelShown = true
     view.addSubview(panel)
+    syncEmojiChromeVisibility()
     layoutEmojiPanel()
-    keyboardRowsStack.alpha = 0
-    keyboardRowsStack.isUserInteractionEnabled = false
-    panel.reloadRecents()
+    applyKeyboardHeight()
+    // Off-window (headless tests) didMoveToWindow() did not run; on-window it already reloaded.
+    if panel.window == nil { panel.reloadRecents() }
   }
 
-  /// The panel covers the key rows; while searching it is a strip above them, over the toolbar.
+  /// While browsing, the panel takes over the full keyboard surface; while searching, it is
+  /// a strip above the letter keys.
   private func layoutEmojiPanel() {
     guard let panel = emojiPanel, panel.superview != nil else { return }
     NSLayoutConstraint.deactivate(emojiPanelConstraints)
@@ -3948,7 +5142,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       emojiPanelConstraints = [
         panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
         panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        panel.topAnchor.constraint(equalTo: keyboardRowsStack.topAnchor),
+        panel.topAnchor.constraint(equalTo: view.topAnchor),
         panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       ]
     }
@@ -3957,24 +5151,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func hideEmojiPanel() {
     guard isEmojiPanelShown else { return }
-    if isEmojiSearching { endEmojiSearch() }
+    if isEmojiSearching {
+      resetKeyInteractionState()
+      isEmojiSearching = false
+      emojiPanel?.endSearch()
+    }
     isEmojiPanelShown = false
     emojiPanel?.removeFromSuperview()
-    keyboardRowsStack.alpha = 1
-    keyboardRowsStack.isUserInteractionEnabled = true
-    refreshAfterEdit()
+    syncEmojiChromeVisibility()
+    applyKeyboardHeight()
+    if !didDisappear { refreshAfterEdit() }
   }
 
   private func beginEmojiSearch() {
     guard isEmojiPanelShown, !isEmojiSearching, let panel = emojiPanel else { return }
     isEmojiSearching = true
     panel.beginSearch()
-    // The letter keys come back to type the query; the toolbar steps aside for the strip.
-    keyboardRowsStack.alpha = 1
-    keyboardRowsStack.isUserInteractionEnabled = true
-    topBar.alpha = 0
-    topBar.isUserInteractionEnabled = false
+    syncEmojiChromeVisibility()
     if layoutMode != .letters { returnToLetters() }
+    refreshReturnKey()
     layoutEmojiPanel()
     applyKeyboardHeight()
     view.setNeedsLayout()
@@ -3982,12 +5177,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func endEmojiSearch() {
     guard isEmojiSearching, let panel = emojiPanel else { return }
+    resetKeyInteractionState()
     isEmojiSearching = false
     panel.endSearch()
-    topBar.alpha = 1
-    topBar.isUserInteractionEnabled = true
-    keyboardRowsStack.alpha = 0
-    keyboardRowsStack.isUserInteractionEnabled = false
+    syncEmojiChromeVisibility()
+    refreshReturnKey()
     layoutEmojiPanel()
     applyKeyboardHeight()
     view.setNeedsLayout()
@@ -4057,7 +5251,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handlePadKeyTapped(_ sender: KeyButton) {
-    guard let output = sender.output else { return }
+    guard !trackpadGesture.isTracking, let output = sender.output else { return }
     playKeyClick()
     typeText(output)
     refreshAfterEdit()
@@ -4067,14 +5261,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let backspace = makeKeyButton(display: nil, imageSystemName: "delete.left", role: .utility)
     backspace.imageOffsetY = metrics.keycaps.edgeGlyphOffset
     backspace.accessibilityLabel = "delete"
-    backspace.addTarget(self, action: #selector(handleBackspaceTapped(_:)), for: .touchUpInside)
-    backspace.addTarget(self, action: #selector(handleOtherKeyDown(_:)), for: .touchDown)
-    backspace.addTarget(self, action: #selector(handleOtherKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
+    backspace.addTarget(self, action: #selector(handleBackspaceTapped(_:forEvent:)), for: .touchUpInside)
+    backspace.addTarget(self, action: #selector(handleBackspaceDown(_:)), for: .touchDown)
+    backspace.addTarget(self, action: #selector(handleBackspaceReleased(_:)), for: [.touchUpOutside, .touchCancel])
     let longPress = UILongPressGestureRecognizer(
       target: self,
       action: #selector(handleBackspaceLongPress(_:))
     )
-    longPress.minimumPressDuration = 0.35
+    longPress.minimumPressDuration = 0.42
     backspace.addGestureRecognizer(longPress)
     return backspace
   }
@@ -4120,12 +5314,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keyPopup.hide()
     accentPopup.hide()
     accentKey = nil
-    stopDeleteRepeating()
-    trackpadHoldTimer?.invalidate()
-    trackpadHoldTimer = nil
-    applyTrackpad(trackpadGesture.cancelled())
+    cancelDeleteLongPress()
+    teardownTrackpad()
     swipeTrail.show([], color: Palette.accent)
-    heldLetters.removeAll()
+    clearTouchTrackingState()
     for stack in [keyboardRowsStack, lettersRowsStack, numbersRowsStack, symbolsRowsStack, numberPadStack] {
       stack.arrangedSubviews.forEach { view in
         stack.removeArrangedSubview(view)
@@ -4138,7 +5330,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hitTargets = nil
     swipeDecoder = nil
     geometrySize = .zero
+    globeButton = nil
     emojiButton = nil
+    micButton = nil
     shortcutButtons.removeAll()
     bottomRowConstraints = BottomRowConstraints()
     appliedBottomRowLayout = nil
@@ -4191,7 +5385,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func applyRootPadding() {
-    // When the toolbar is first, its bounds must include the side buttons' expanded targets.
+    // When the toolbar is first, its bounds must include the toolbar buttons' expanded targets.
     let suggestionsFirst = typingSettings.barStyle == .row
     stripTopConstraint?.constant = suggestionsFirst ? 0 : metrics.topPadding
     rootStack.directionalLayoutMargins = NSDirectionalEdgeInsets(
@@ -4234,6 +5428,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       stripLeadingConstraint?.constant = stripEdgeOffset
       stripTrailingConstraint?.constant = -stripEdgeOffset
     }
+
+    fullAccessPanelGlobeButton?.isHidden = !inputs.homeButton
 
     guard didBuildKeyboard else { return }
     if metricsChanged || keysBuiltWithGlobe != inputs.homeButton {
@@ -4297,7 +5493,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// Keyboard types that never expose an emoji key on any page.
+  private var fieldDisallowsEmoji: Bool {
+    if wantsNumberPad { return true }
+    switch textDocumentProxy.keyboardType {
+    case .URL?, .emailAddress?, .webSearch?: return true
+    default: return false
+    }
+  }
+
   private func refreshFieldAwareKeys() {
+    if isEmojiPanelShown, fieldDisallowsEmoji {
+      hideEmojiPanel()
+    }
     if wantsNumberPad != isNumberPadShown
       || (isNumberPadShown && builtNumberPadType != textDocumentProxy.keyboardType)
     {
@@ -4310,8 +5518,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private var isReturnKeyDisabled: Bool {
+    // During emoji search or active pinyin composition, Return always acts (closes search or
+    // commits the raw Latin letters) even when a host reports `hasText == false`.
+    if isEmojiSearching || pinyinEngine?.session.isComposing == true { return false }
     // A field that hides its text can't show it's empty, so its return key stays usable.
-    textDocumentProxy.enablesReturnKeyAutomatically == true && !textDocumentProxy.hasText && !fieldHidesItsText
+    // Check live `currentContextBeforeCursor` too so a rollover/rapid tap into Return sees text
+    // already typed even before the host proxy updates `hasText`.
+    return textDocumentProxy.enablesReturnKeyAutomatically == true
+      && !textDocumentProxy.hasText
+      && currentContextBeforeCursor?.isEmpty != false
+      && !fieldHidesItsText
   }
 
   private func refreshReturnKey() {
@@ -4377,6 +5593,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     let showsEmoji = layout.shortcuts.isEmpty
     emojiButton?.isHidden = !showsEmoji
+    // Fields with their own bottom-row keys give them the mic key's room too.
+    micButton?.isHidden = !showsEmoji
     NSLayoutConstraint.deactivate(showsEmoji ? emojiKeyConstraints.withoutEmoji : emojiKeyConstraints.withEmoji)
     NSLayoutConstraint.activate(showsEmoji ? emojiKeyConstraints.withEmoji : emojiKeyConstraints.withoutEmoji)
     spaceButton.isHidden = !layout.showsSpace
@@ -4435,12 +5653,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       case "'": button.accessibilityLabel = "apostrophe"
       default: break
       }
-      button.addTarget(self, action: #selector(handleCharacterKeyTapped(_:)), for: .touchUpInside)
-      button.addTarget(self, action: #selector(handleCharacterKeyDown(_:)), for: .touchDown)
+      button.addTarget(self, action: #selector(handleCharacterKeyTapped(_:forEvent:)), for: .touchUpInside)
+      button.addTarget(self, action: #selector(handleCharacterKeyDown(_:forEvent:)), for: .touchDown)
+      button.addTarget(self, action: #selector(handleCharacterKeyDragExit(_:)), for: .touchDragExit)
+      button.addTarget(self, action: #selector(handleCharacterKeyDragEnter(_:)), for: .touchDragEnter)
       button.addTarget(
         self,
         action: #selector(handleCharacterKeyReleased(_:)),
-        for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
+        for: [.touchUpInside, .touchUpOutside, .touchCancel]
       )
       if registersLetters {
         characterButtons.append(button)
@@ -4469,7 +5689,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func addLettersThirdRow(_ keys: [(display: String, output: String)], to stack: UIStackView) {
     let shift = makeKeyButton(display: nil, imageSystemName: "shift", role: .utility)
     shift.imageOffsetY = metrics.keycaps.edgeGlyphOffset
-    shift.addTarget(self, action: #selector(handleShiftTapped), for: .touchUpInside)
+    shift.addTarget(self, action: #selector(handleShiftTapped(_:forEvent:)), for: .touchUpInside)
+    shift.addTarget(self, action: #selector(handleShiftDown(_:)), for: .touchDown)
+    shift.addTarget(self, action: #selector(handleShiftReleased(_:)), for: [.touchUpOutside, .touchCancel])
     shiftButton = shift
     addThirdRow(leadingKey: shift, keys: makeKeyStack(keys, registersLetters: true), to: stack, isLetters: true)
   }
@@ -4483,7 +5705,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     } else {
       pageKey.titleLabel?.font = KeyFont.pageLabel
     }
-    pageKey.addTarget(self, action: #selector(handlePageKeyTapped), for: .touchUpInside)
+    pageKey.addTarget(self, action: #selector(handlePageKeyTapped(_:forEvent:)), for: .touchUpInside)
+    pageKey.addTarget(self, action: #selector(handlePageKeyDown(_:)), for: .touchDown)
+    pageKey.addTarget(self, action: #selector(handlePageKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
     addThirdRow(
       leadingKey: pageKey, keys: makeKeyStack(Self.punctuationRow, registersLetters: false), to: stack
     )
@@ -4506,9 +5730,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let span = isLetters ? CGFloat(keys.arrangedSubviews.count) : 7
     NSLayoutConstraint.activate([
       leadingKey.leadingAnchor.constraint(equalTo: rowContainer.leadingAnchor),
-      widthOfKeys(leadingKey, keys: metrics.functionKeys),
+      widthOfKeys(leadingKey, keys: metrics.functionKeys, gaps: metrics.functionGaps),
       backspace.trailingAnchor.constraint(equalTo: rowContainer.trailingAnchor),
-      widthOfKeys(backspace, keys: metrics.functionKeys),
+      widthOfKeys(backspace, keys: metrics.functionKeys, gaps: metrics.functionGaps),
       keys.centerXAnchor.constraint(equalTo: rowContainer.centerXAnchor),
       // The symbol pages' five keys span seven ten-key widths; letter rows match their key count.
       widthOfKeys(keys, keys: span, gaps: span - 1, letters: isLetters),
@@ -4533,11 +5757,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     bottomRow = row
 
     let modeButton = makeKeyButton(display: layoutMode == .letters ? "123" : "ABC", role: .utility)
-    modeButton.addTarget(self, action: #selector(handleModeKeyTapped), for: .touchUpInside)
+    modeButton.addTarget(self, action: #selector(handleModeKeyTapped(_:forEvent:)), for: .touchUpInside)
+    modeButton.addTarget(self, action: #selector(handleModeKeyDown(_:)), for: .touchDown)
+    modeButton.addTarget(self, action: #selector(handleModeKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
     self.modeButton = modeButton
 
     // After 123, as Apple's; with it showing, 123 and the globe share one 123 width.
     let globeButton = makeNextKeyboardButton()
+    self.globeButton = globeButton
 
     let emojiButton = makeEmojiButton()
     self.emojiButton = emojiButton
@@ -4547,7 +5774,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // reports every touch phase rather than a tap.
     spaceButton.addTarget(self, action: #selector(handleSpaceTouch(_:forEvent:)), for: .allTouchEvents)
     spaceButton.addTarget(self, action: #selector(handleSpaceActivation(_:forEvent:)), for: .touchUpInside)
-    spaceButton.accessibilityAction = { [weak self] in self?.handleSpaceTapped() }
+    spaceButton.accessibilityAction = { [weak self] in
+      guard let self, !self.trackpadGesture.isTracking else { return }
+      self.handleSpaceTapped()
+    }
     spaceButton.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
     spaceButton.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
     // Blank, as Apple's is; the OpenWhispr logo sits in the dictation pill.
@@ -4556,7 +5786,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     let shortcuts = (0..<3).map { _ in
       let button = makeKeyButton(display: nil, role: .utility)
-      button.addTarget(self, action: #selector(handleShortcutTapped(_:)), for: .touchUpInside)
+      button.addTarget(self, action: #selector(handleShortcutTapped(_:forEvent:)), for: .touchUpInside)
       button.addTarget(self, action: #selector(handleOtherKeyDown(_:)), for: .touchDown)
       button.addTarget(self, action: #selector(handleOtherKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
       return button
@@ -4564,12 +5794,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     shortcutButtons = shortcuts
 
     let returnButton = makeKeyButton(display: nil, imageSystemName: "return.left", role: .utility)
-    returnButton.addTarget(self, action: #selector(handleReturnTapped(_:)), for: .touchUpInside)
+    returnButton.addTarget(self, action: #selector(handleReturnTapped(_:forEvent:)), for: .touchUpInside)
     returnButton.addTarget(self, action: #selector(handleOtherKeyDown(_:)), for: .touchDown)
     returnButton.addTarget(self, action: #selector(handleOtherKeyReleased(_:)), for: [.touchUpOutside, .touchCancel])
     self.returnButton = returnButton
 
-    ([modeButton, globeButton, emojiButton, spaceButton] + shortcuts + [returnButton])
+    let micButton = metrics.micKey ? makeMicButton() : nil
+    self.micButton = micButton
+
+    ([modeButton, globeButton, emojiButton, spaceButton] + shortcuts + [micButton, returnButton].compactMap { $0 })
       .forEach(row.addArrangedSubview)
 
     // Keys that can hide in the stack get 999 widths, so the stack's own zero-width
@@ -4589,7 +5822,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         return constraint
       },
       returnWidth: widthOfKeys(
-        returnButton, keys: metrics.bottomKeys, gaps: metrics.bottomGaps, priority: hideable
+        returnButton, keys: metrics.returnKeys ?? metrics.bottomKeys,
+        gaps: metrics.returnGaps ?? metrics.bottomGaps, priority: hideable
       ),
       narrowReturnWidth: widthOfKeys(
         returnButton, keys: metrics.narrowReturnKeys, gaps: metrics.narrowReturnGaps, priority: hideable
@@ -4612,6 +5846,133 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       ]
     )
     halfBottomKey(globeButton).isActive = true
+    if let micButton {
+      widthOfKeys(micButton, keys: 1, priority: hideable).isActive = true
+      refreshMicKey()
+    }
+  }
+
+  private var isMicKeyDisabled: Bool {
+    if isEmojiSearching { return true }
+    if dictationLinkHosting?.view.isUserInteractionEnabled == true { return false }
+    return (recordButton.actions(forTarget: self, forControlEvent: .touchUpInside) ?? []).isEmpty
+  }
+
+  private func refreshMicKey() {
+    guard let micButton else { return }
+    let isDisabled = isMicKeyDisabled
+    // Keep isEnabled/isUserInteractionEnabled true so KeyboardRowsStack never leaks taps on
+    // a greyed mic key to Space or Return, matching refreshReturnKey().
+    micButton.accessibilityTraits = isDisabled ? [.button, .notEnabled] : .button
+    if isDisabled {
+      micButton.normalBackground = Palette.keyDisabledBackground
+      micButton.pressedBackground = nil
+      micButton.tintColor = Palette.keyDisabledText
+      micButton.accessibilityLabel = "Dictate"
+      micButton.accessibilityHint = nil
+    } else {
+      micButton.normalBackground = Palette.keyBackground
+      micButton.pressedBackground = Palette.keyPressedBackground
+      micButton.tintColor = Palette.keyText
+      switch pillTitle {
+      case "Insert dictation", "Turn on Full Access":
+        micButton.accessibilityLabel = pillTitle
+      default:
+        micButton.accessibilityLabel = "Dictate"
+      }
+      micButton.accessibilityHint = recordButton.accessibilityHint
+    }
+  }
+
+  private func refreshRecordButtonIfMeetingChanged() {
+    if hasFullAccess, isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
+      refreshRecordButton()
+    }
+  }
+
+  private func makeMicButton() -> KeyButton {
+    let button = makeKeyButton(display: nil, imageSystemName: "mic", role: .utility)
+    button.accessibilityLabel = "Dictate"
+    button.addTarget(self, action: #selector(handleMicKeyDown(_:)), for: .touchDown)
+    button.addTarget(self, action: #selector(handleMicKeyDragExit(_:)), for: .touchDragExit)
+    button.addTarget(self, action: #selector(handleMicKeyCancelled(_:)), for: [.touchUpOutside, .touchCancel])
+    button.addTarget(self, action: #selector(handleMicKeyTapped(_:forEvent:)), for: .touchUpInside)
+    return button
+  }
+
+  /// The mic key is the dictation pill under another finger: each touch goes to whatever the
+  /// pill would do with it now (start, insert a held dictation, ask for Full Access).
+  @objc private func handleMicKeyDown(_ sender: KeyButton) {
+    guard !trackpadGesture.isTracking else { return }
+    refreshRecordButtonIfMeetingChanged()
+    guard !isMicKeyDisabled else { return }
+    handleOtherKeyDown(sender)
+    performPillActions(for: .touchDown)
+  }
+
+  /// What the pill has registered for `event` right now, dispatched directly without reflection.
+  private func performPillActions(for event: UIControl.Event) {
+    for action in recordButton.actions(forTarget: self, forControlEvent: event) ?? [] {
+      switch action {
+      case "handleFullAccessPillTapped": handleFullAccessPillTapped()
+      case "handleInsertHeldTapped": handleInsertHeldTapped()
+      case "handleMeetingRecordingTapped": handleMeetingRecordingTap(playsFeedback: false)
+      case "handleDarwinRecordTapped": handleDarwinRecordTap(playsFeedback: false)
+      case "handleDirectRecordTapped": handleDirectRecordTap(playsFeedback: false)
+      case "handleDirectRecordTouchDown": handleDirectRecordTouchDown()
+      case "handleDirectRecordTouchCancel": handleDirectRecordTouchCancel()
+      default: assertionFailure("Unhandled recordButton action: \(action)")
+      }
+    }
+  }
+
+  @objc private func handleMicKeyDragExit(_ sender: KeyButton) {
+    performPillActions(for: .touchCancel)
+  }
+
+  @objc private func handleMicKeyCancelled(_ sender: KeyButton) {
+    handleOtherKeyReleased(sender)
+    performPillActions(for: .touchCancel)
+  }
+
+  private func showMicOpenAppFallback() {
+    if isRecordButtonAtRest || pillOpensApp {
+      showIssueState(title: "Open OpenWhispr")
+    }
+  }
+
+  @objc private func handleMicKeyTapped(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+    let playedOnDown = keysPlayedOnTouch.remove(ObjectIdentifier(sender)) != nil
+    guard !trackpadGesture.isTracking else { return }
+    if !playedOnDown {
+      // Allow touch-free (VoiceOver/Switch Control) activation; drop physical touches whose
+      // down was suppressed by trackpad mode or a disabled mic key.
+      guard event?.allTouches?.isEmpty != false else { return }
+      refreshRecordButtonIfMeetingChanged()
+      guard !isMicKeyDisabled else { return }
+      commitPendingRollover()
+      playKeyClick()
+    } else {
+      guard !isMicKeyDisabled else { return }
+    }
+    // The pill opens the app through the link laid over it, which a key can't press.
+    guard dictationLinkHosting?.view.isUserInteractionEnabled == true else {
+      performPillActions(for: .touchUpInside)
+      return
+    }
+    if micBlockedByMeeting(playsFeedback: false) { return }
+    guard let openURLAction, let url = dictationWakeURL ?? makeKeyboardWakeURL(intent: "dictation") else {
+      logRecordMarker("handleMicKeyTapped.noOpener")
+      showMicOpenAppFallback()
+      return
+    }
+    isAgentRecordingActive = false
+    KeyboardHandoffProvider.shared.markHandoffIntent(agent: false)
+    openURLAction(url) { [weak self] accepted in
+      guard !accepted, let self else { return }
+      self.logRecordMarker("handleMicKeyTapped.refused")
+      self.showMicOpenAppFallback()
+    }
   }
 
   private func makeNextKeyboardButton() -> KeyButton {
@@ -4711,7 +6072,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Follows the field's autocapitalization type, as Apple's keyboard does (URL and email
   /// fields start lowercase).
   private func shouldAutoCapitalize() -> Bool {
-    fieldCapitalization.capitalizesNext(after: textDocumentProxy.documentContextBeforeInput)
+    // Pinyin is typed in lower case; shift is for a Latin capital.
+    if canComposePinyinHere { return false }
+    return fieldCapitalization.capitalizesNext(after: currentContextBeforeCursor)
   }
 
   private var fieldCapitalization: AutoCapitalization {
@@ -4723,9 +6086,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// Text before the cursor, preferring the loaded session's live buffer over the host proxy
+  /// (which can lag behind rapid edits). Uses `typingEngine` directly so reading context in
+  /// `viewWillAppear` never loads the engine early, and falls back to the proxy when the field
+  /// changed, a long document's trimmed `tail` empties, or typing help is inactive.
+  private var currentContextBeforeCursor: String? {
+    if didLoadTypingEngine, currentDocumentID == typingDocument,
+       let session = typingEngine?.session, session.policy != .none,
+       !session.tail.isEmpty || !session.tailTruncated {
+      return session.tail
+    }
+    return textDocumentProxy.documentContextBeforeInput
+  }
+
   private func startDeleteRepeating() {
     stopDeleteRepeating()
-    deleteRepeatCount = 0
+    // Touch-down already deleted the first character; repeating continues from the second.
+    deleteRepeatCount = 1
     performRepeatingDelete()
   }
 
@@ -4733,33 +6110,72 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     deleteRepeatTimer?.invalidate()
     deleteRepeatTimer = nil
     deleteRepeatCount = 0
+    lastDeleteRepeatInterval = nil
+  }
+
+  private func cancelDeleteLongPress() {
+    isDeleteLongPressActive = false
+    activeDeleteLongPressButton?.isLongPressed = false
+    activeDeleteLongPressButton = nil
+    stopDeleteRepeating()
+  }
+
+  static func deleteRepeatInterval(
+    forCount count: Int,
+    pauseAtWordBoundary: Bool,
+    didDeleteWordChunk: Bool
+  ) -> TimeInterval {
+    if pauseAtWordBoundary { return 0.22 }
+    if didDeleteWordChunk { return 0.18 }
+    if count < 6 { return 0.10 }
+    return 0.06
   }
 
   private func performRepeatingDelete() {
     playKeyClick()
-    if deleteRepeatCount >= 24 && deleteRepeatCount % 6 == 0 {
-      deletePreviousWordChunk()
-    } else if deleteRepeatCount == 0 {
-      deleteBackwardOnce()
-    } else if isEmojiSearching {
+    var pauseAtWordBoundary = false
+    var didDeleteWordChunk = false
+    if isEmojiSearching {
+      endShiftDoubleTap()
       emojiPanel?.deleteSearchBackward()
     } else {
-      textDocumentProxy.deleteBackward()
-      typing?.noteDeletedBackward()
+      // Keep the settle window active during repeat so lagging host `textDidChange` reports
+      // do not rewind `session.tail` while deleting.
+      lastKeystrokeAt = CACurrentMediaTime()
+      if let session = pinyinEngine?.session, session.isComposing {
+        session.backspace()
+        showPinyinComposition(session)
+        refreshSuggestions()
+      } else if deleteRepeatCount >= 18, !typingSettings.language.composesReadings,
+        currentContextBeforeCursor?.last.map(PinyinSession.isChinese) != true
+      {
+        didDeleteWordChunk = deletePreviousWordChunk()
+      } else {
+        if let before = currentContextBeforeCursor,
+          let deleted = before.last, !deleted.isWhitespace,
+          let priorIndex = before.index(before.endIndex, offsetBy: -2, limitedBy: before.startIndex)
+        {
+          pauseAtWordBoundary = before[priorIndex].isWhitespace
+        }
+        textDocumentProxy.deleteBackward()
+        typing?.noteDeletedBackward()
+        resyncPinyinAfterDelete()
+      }
+      if typingEngine?.session.tail.isEmpty == true || pinyinEngine?.session.recentContext.isEmpty == true {
+        lastDeletedToEmptyAt = lastKeystrokeAt
+      }
     }
     deleteRepeatCount += 1
-    scheduleNextDeleteRepeat()
+    scheduleNextDeleteRepeat(pauseAtWordBoundary: pauseAtWordBoundary, didDeleteWordChunk: didDeleteWordChunk)
   }
 
-  private func scheduleNextDeleteRepeat() {
-    let interval: TimeInterval
-    if deleteRepeatCount < 6 {
-      interval = 0.09
-    } else if deleteRepeatCount < 18 {
-      interval = 0.06
-    } else {
-      interval = 0.035
-    }
+  private func scheduleNextDeleteRepeat(pauseAtWordBoundary: Bool, didDeleteWordChunk: Bool) {
+    let interval = Self.deleteRepeatInterval(
+      forCount: deleteRepeatCount,
+      pauseAtWordBoundary: pauseAtWordBoundary,
+      didDeleteWordChunk: didDeleteWordChunk
+    )
+    lastDeleteRepeatInterval = interval
 
     deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) {
       [weak self] _ in
@@ -4770,22 +6186,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  private func deletePreviousWordChunk() {
-    if isEmojiSearching {
-      emojiPanel?.deleteSearchBackward()
-      return
-    }
-    guard let context = textDocumentProxy.documentContextBeforeInput, !context.isEmpty else {
+  @discardableResult
+  private func deletePreviousWordChunk() -> Bool {
+    guard let context = currentContextBeforeCursor, !context.isEmpty else {
       textDocumentProxy.deleteBackward()
       typing?.noteDeletedBackward()
-      return
+      return false
     }
 
-    let suffix = Array(context.reversed())
     var deleteCount = 0
     var hasSeenWordCharacter = false
 
-    for character in suffix {
+    for character in context.reversed() {
       if character.isWhitespace || character.isPunctuation {
         if hasSeenWordCharacter { break }
       } else {
@@ -4798,6 +6210,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       textDocumentProxy.deleteBackward()
     }
     typing?.noteDeletedBackward(max(1, deleteCount))
+    return true
   }
 
   private func startRecordingPoll() {
@@ -4973,7 +6386,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       agentRecordingHeaderText = nil
       agentRecordingHint = nil
       agentActionMinUpdatedAtMs = nil
-      processingCancelButton.isHidden = true
+      setProcessingCancelVisible(false)
       KeyboardHandoffProvider.shared.clearAgentRequest()
       KeyboardHandoffProvider.shared.clearTranscriptionStatus()
       if isAgentActionInFlight, !agentReviewVersions.isEmpty {
@@ -5084,6 +6497,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(
       self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
     )
+    refreshMicKey()
   }
 
   private func refreshRecordButton() {
@@ -5114,16 +6528,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // detection, not the App Group, so it can be true here and would otherwise
     // offer "Tap to speak" into a dead recorder.
     guard hasFullAccess else {
-      directDictation?.cancelPreparedCapture()
+      micDrawnForMeeting = false
+      micDrawnInPlace = false
+      micDrawnHadDocumentID = false
+      loadedDirectDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
+      recordButton.addTarget(
+        self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
+      )
       applyRecordButtonStyle(
         title: "Turn on Full Access",
         systemImage: "exclamationmark.triangle.fill",
         solidBackground: Palette.issue,
         foreground: Palette.issueInk
-      )
-      recordButton.addTarget(
-        self, action: #selector(handleFullAccessPillTapped), for: .touchUpInside
       )
       // Unanimated before the window exists (viewDidLoad path): the panel should
       // be the first frame, not a flash of keys that then fade.
@@ -5143,7 +6560,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hideFullAccessPanel(animated: false)
 
     // A take the keyboard is recording or transcribing itself owns the pill until it ends.
-    if isDirectTakeActive, let direct = directDictation {
+    if isDirectTakeActive, let direct = loadedDirectDictation {
       // The reset above cleared them; an instruction for the assistant keeps its canvas.
       if isDirectAssistantTurn {
         isAgentRecordingActive = true
@@ -5157,12 +6574,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // A dictation that ended while the keyboard was covered and could not be typed by itself
     // (iOS gave the field a new ID and the text before the cursor changed): the pill offers it,
     // and the X discards it.
-    if Self.directOwner === self, let direct = directDictation, direct.hasHeldDictation {
+    if Self.directOwner === self, let direct = loadedDirectDictation, direct.hasHeldDictation {
       direct.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       recordButton.addTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
-      applyRecordButtonStyle(title: "Insert dictation", systemImage: "text.insert", solidBackground: Palette.accent)
-      processingCancelButton.isHidden = false
+      applyRecordButtonStyle(
+        title: "Insert dictation",
+        systemImage: "text.insert",
+        solidBackground: Palette.accent,
+        showsProcessingCancel: true
+      )
       resetVoiceMeterBars()
       refreshAgentButton()
       logRecordMarker("refreshRecordButton.heldDictation")
@@ -5180,7 +6601,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let containingAppForeground = KeyboardHandoffProvider.shared.isContainingAppForeground()
     let selfHosted = hostIsOwnApp || containingAppForeground
     let recordsInPlace = backgroundReady || selfHosted
-    // With the app gone, the keyboard can still record and transcribe itself for Cloud users.
+    // With the app gone, the keyboard can still record and transcribe itself.
     // An alive app keeps its own path, which runs the full pipeline.
     let recordsDirect = !recordsInPlace && (directDictation?.canRecordHere ?? false)
     // A meeting the app is recording holds the microphone: every route below would take it (the
@@ -5189,12 +6610,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
     micDrawnForMeeting = meetingRecording
     micDrawnInPlace = recordsInPlace
+    micDrawnHadDocumentID = currentDocumentID != nil
     let route = MeetingCaptureLease.micTapRoute(
       meetingRecording: meetingRecording, recordsInPlace: recordsInPlace, recordsDirect: recordsDirect
     )
     dictationLinkHosting?.view.isUserInteractionEnabled = route == .handoff
     if route != .direct {
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
     }
 
     switch route {
@@ -5211,7 +6633,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     // The pill reads the same either way: when the keyboard can't record here (the on-device
-    // model is still loading, music is playing, a model or route only the app runs), the tap
+    // model can't load locally, music is playing, a model or route only the app runs), the tap
     // opens OpenWhispr through the link over the pill and the app takes the dictation.
     applyRecordButtonStyle(
       title: "Tap to speak", image: CachedImages.brandLogoMark, opensApp: route == .handoff
@@ -5228,22 +6650,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The resting pill's tap while the app records a meeting. The meeting may have ended since
   /// the pill was drawn; then the pill is redrawn for the route that is open again.
   @objc private func handleMeetingRecordingTapped() {
+    handleMeetingRecordingTap(playsFeedback: true)
+  }
+
+  private func handleMeetingRecordingTap(playsFeedback: Bool) {
     guard !isDirectTakeActive, !isAgentGenerating else { return }
     logRecordMarker("handleMeetingRecordingTapped")
     guard KeyboardHandoffProvider.shared.isMeetingRecording() else {
       refreshRecordButton()
       return
     }
-    playKeyClick()
+    if playsFeedback { playKeyClick() }
     showMeetingRecordingHint()
   }
 
   /// True, after showing the hint, when a meeting the app is recording holds the microphone.
   /// Every tap that would start audio asks this first, so none posts the start notification,
   /// starts a take of its own or leaves a pending start behind.
-  private func micBlockedByMeeting() -> Bool {
+  private func micBlockedByMeeting(playsFeedback: Bool = true) -> Bool {
     guard KeyboardHandoffProvider.shared.isMeetingRecording() else { return false }
-    playKeyClick()
+    if playsFeedback { playKeyClick() }
     showMeetingRecordingHint()
     return true
   }
@@ -5260,21 +6686,32 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
+  private func canRecordInPlace(logStale: Bool = true) -> Bool {
+    let provider = KeyboardHandoffProvider.shared
+    return provider.isBackgroundSessionReady(logStale: logStale)
+      || hostIsOwnApp
+      || provider.isContainingAppForeground()
+  }
+
   /// Called by the poll: a meeting started or ended, or the app's warm background session came
   /// or went while the keyboard sat open. Only a resting pill is redrawn; a take, a pending start
   /// or a timed state redraws when it ends.
   private func syncMicWithMeetingLease() {
+    guard hasFullAccess else { return }
     let provider = KeyboardHandoffProvider.shared
     let meetingRecording = provider.isMeetingRecording()
-    let recordsInPlace = provider.isBackgroundSessionReady(logStale: false)
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
+    let recordsInPlace = canRecordInPlace(logStale: false)
     if (meetingRecording != micDrawnForMeeting || recordsInPlace != micDrawnInPlace), isRecordButtonAtRest {
       refreshRecordButton()
     } else if meetingRecording != agentDrawnForMeeting || recordsInPlace != agentDrawnInPlace {
       refreshAgentButton()
       // The review card's follow-up wake link opens the app to record, so it follows too.
       if isAgentReviewShown { refreshAgentReviewControls() }
+    } else if isAgentReviewShown, !isDirectReview,
+              let regenLink = agentReviewRegenerateWakeLink,
+              regenLink.view.isUserInteractionEnabled == provider.isAppHeartbeatFresh() {
+      // Regenerate tracks app heartbeat freshness even after ready=0 already dropped recordsInPlace.
+      refreshAgentReviewControls()
     }
   }
 
@@ -5305,18 +6742,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
     dictationLinkHosting?.view.isUserInteractionEnabled = false
     // Cleanup uses the desktop accent purple to match the widget; the other
-    // long-running states stay on the brand blue.
+    // long-running states stay on the brand blue. "Inserting" is too brief and
+    // effect-less to cancel; only the waiting states offer the X.
     applyRecordButtonStyle(
       title: title,
       systemImage: "ellipsis",
-      solidBackground: title == "Cleaning up" ? Palette.cleanupAccent : Palette.accent
+      solidBackground: title == "Cleaning up" ? Palette.cleanupAccent : Palette.accent,
+      showsProcessingCancel: title == "Transcribing" || title == "Cleaning up"
     )
-    // "Inserting" is too brief and effect-less to cancel; only the waiting
-    // states offer the X.
-    processingCancelButton.isHidden = !(title == "Transcribing" || title == "Cleaning up")
   }
 
   private func showIssueState(title: String, opensApp: Bool = false) {
@@ -5350,7 +6786,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Full Access state needs dark ink for contrast on amber.
     foreground: UIColor = .white,
     // "Tap to speak" hands off to the app instead of recording here.
-    opensApp: Bool = false
+    opensApp: Bool = false,
+    // Shows the inboard cancel X (hidden automatically while compacted beside suggestions).
+    showsProcessingCancel: Bool = false
   ) {
     pillOpensApp = opensApp
     // The "ellipsis" states (Processing/Starting/Stopping) use the animated dots
@@ -5362,6 +6800,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // background view behind the content provides it.
     var config = UIButton.Configuration.plain()
     config.title = title
+    config.titleLineBreakMode = .byTruncatingTail
     if useDots {
       config.image = CachedImages.processingDotsSpacer
     } else if let image {
@@ -5382,8 +6821,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.configuration = config
     pillTitle = title
     isPillIdle = title == "Tap to speak" || title == "Insert dictation"
-    applyPillCompactness()
+    wantsProcessingCancel = showsProcessingCancel
+    let wasSuggestionBarShown = isSuggestionBarShown
     updateSuggestionBarVisibility()
+    if isSuggestionBarShown == wasSuggestionBarShown {
+      applyPillCompactness()
+    }
 
     // Transient/issue states pass a solid
     // colour; everything else (incl. "Tap to speak") uses the adaptive pill.
@@ -5406,10 +6849,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       processingDots.isHidden = true
     }
 
-    // Cancel is only valid mid-transcription; every other style hides it. The
-    // cancellable states re-show it after this call (showLongRunningRecordState).
-    processingCancelButton.isHidden = true
-
     recordButton.accessibilityLabel = title
     switch title {
     case _ where opensApp:
@@ -5419,6 +6858,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     default:
       recordButton.accessibilityHint = "Starts dictation"
     }
+    refreshMicKey()
   }
 
   @objc private func handleRecordButtonPress(_ gesture: UILongPressGestureRecognizer) {
@@ -5427,9 +6867,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       setRecordButtonPressed(true)
       // At touch-down, before the link over the pill can open the app on touch-up: a meeting
       // that started since the pill was drawn turns the link off now rather than at the next poll.
-      if isRecordButtonAtRest, KeyboardHandoffProvider.shared.isMeetingRecording() != micDrawnForMeeting {
-        refreshRecordButton()
-      }
+      refreshRecordButtonIfMeetingChanged()
     case .ended:
       setRecordButtonPressed(false)
       // When the pill opens the app, the tap itself is handled by the SwiftUI link
@@ -5437,12 +6875,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // the app can recover the handoff when the deep link never reaches JS
       // (cold-launch getInitialURL races deliver null and the tap dies).
       if dictationLinkHosting?.view.isUserInteractionEnabled == true {
+        commitPinyinComposition()
         isAgentRecordingActive = false
         KeyboardHandoffProvider.shared.markHandoffIntent(agent: false)
       }
     case .cancelled, .failed:
       setRecordButtonPressed(false)
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
     default:
       break
     }
@@ -5470,7 +6909,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
       // Only disarm on touch-down if a meeting started since the wand was drawn — never re-arm
       // the Link mid-touch, since UIKit already hit-tested on touchesBegan.
-      if !agentDrawnForMeeting, KeyboardHandoffProvider.shared.isMeetingRecording() {
+      if hasFullAccess, !agentDrawnForMeeting, KeyboardHandoffProvider.shared.isMeetingRecording() {
         agentDrawnForMeeting = true
         agentLinkHosting?.view.isUserInteractionEnabled = false
       }
@@ -5494,7 +6933,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// in-place requestStart when the background session is warm, else a deep-link
   /// handoff (the Link overlay opens the URL; here we only stamp intent).
   private func handleAgentButtonTapped() {
-    guard !isDarwinStartPending, !isRemoteRecordingActive, !isAgentGenerating, !isDirectTakeActive else { return }
+    guard hasFullAccess, !isDarwinStartPending, !isRemoteRecordingActive, !isAgentGenerating, !isDirectTakeActive else { return }
     let provider = KeyboardHandoffProvider.shared
     guard provider.isAgentEnabled() else { return }
 
@@ -5523,14 +6962,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     playKeyClick()
 
-    let recordsInPlace = provider.isBackgroundSessionReady()
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
+    let recordsInPlace = canRecordInPlace()
 
     if !recordsInPlace, directDictation?.assistantNeedsSetup == true {
       openKeyboardSettings()
       return
     }
+
+    // Commit any active pinyin composition before reading surrounding context for the assistant.
+    let committedPinyin = commitPinyinComposition()
 
     // Capture from the live proxy before any handoff drops focus. selectedText is
     // usually nil outside our own app (degrade silently); context only on opt-in.
@@ -5538,7 +6978,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     var contextBefore: String?
     var contextAfter: String?
     if provider.agentSharesContext() {
-      contextBefore = textDocumentProxy.documentContextBeforeInput
+      var before = textDocumentProxy.documentContextBeforeInput
+      if let committed = committedPinyin, !committed.marked.isEmpty,
+        var current = before, current.hasSuffix(committed.marked)
+      {
+        current.removeLast(committed.marked.count)
+        current.append(committed.committed)
+        before = current
+      }
+      contextBefore = before
       contextAfter = textDocumentProxy.documentContextAfterInput
     }
 
@@ -5549,7 +6997,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // The keyboard's own route: the handoff link is off, so this tap is all there is. No request
     // is written for the app, or its next recording would be taken for this instruction.
-    if !recordsInPlace, agentDrawnDirect {
+    // Also recover directly if the warm session expired before the 120 ms poll refreshed the wand.
+    let linkArmed = agentLinkHosting?.view.isUserInteractionEnabled == true
+    if !recordsInPlace, agentDrawnDirect || (!linkArmed && directDictation?.canAssistHere == true) {
       guard let direct = directDictation, direct.canAssistHere else {
         // Other audio (when pausing isn't enabled) or a call started since the wand was drawn:
         // the next tap opens the app.
@@ -5572,7 +7022,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // When the app isn't alive, only write the handoff request if the SwiftUI Link was actually
     // enabled at touch-down; otherwise refresh so the next tap opens the app without poisoning
     // keyboard_agent_request or isAgentRecordingActive.
-    let linkArmed = agentLinkHosting?.view.isUserInteractionEnabled == true
     guard recordsInPlace || linkArmed else {
       logRecordMarker("handleAgentButtonTapped.handoffLinkDisarmed")
       refreshAgentButton()
@@ -5606,9 +7055,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// the agent header because isAgentRecordingActive is set. `caption` overrides
   /// the recording-canvas header (a follow-up passes "Describe your changes").
   private func startAgentRecordingInPlace(caption: String? = nil) {
+    isAgentRecordingActive = true
     agentRecordingHeaderText = caption
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
 
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false
@@ -5644,9 +7094,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func insertSmartText(_ text: String) {
     guard !text.isEmpty else { return }
 
-    let context = textDocumentProxy.documentContextBeforeInput ?? ""
+    let committedPinyin = commitPinyinComposition()
+    var context = textDocumentProxy.documentContextBeforeInput ?? ""
+    if let committed = committedPinyin, !committed.marked.isEmpty, context.hasSuffix(committed.marked) {
+      context.removeLast(committed.marked.count)
+      context.append(committed.committed)
+    }
+    let joinsChinese =
+      text.first.map(PinyinSession.isChinese) == true
+      || context.last.map(PinyinSession.isChinese) == true
     let needsLeadingSpace =
       !context.isEmpty
+      && !joinsChinese
       && !context.hasSuffix(" ")
       && !context.hasSuffix("\n")
       && !text.hasPrefix("\n")
@@ -5656,6 +7115,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let insertion = needsLeadingSpace ? " \(text)" : text
     insertUntracked(insertion)
     typing?.noteInserted(insertion)
+    pinyinEngine?.session.noteInserted(insertion)
     // Shift follows the text (it was synced before the text arrived).
     syncShiftWithContextIfNeeded()
     refreshAfterEdit()
@@ -5732,8 +7192,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // A dead app can't ack the start: after a force-quit the heartbeat
       // freezes and goes stale within seconds, and an interruption drops the
       // ready flag. Bail to the handoff fallback then, instead of stranding
-      // the user on "Starting" for the full timeout.
-      if darwinStartPendingTicks >= 4, !provider.isBackgroundSessionReady() {
+      // the user on "Starting" for the full timeout. Use canRecordInPlace() so
+      // a self-hosted foreground cold start (ready=0 while warming) gets the full wait.
+      if darwinStartPendingTicks >= 4, !canRecordInPlace() {
         logRecordMarker("poll.pendingAbortNotReady", extra: "ticks=\(darwinStartPendingTicks)")
         handleDarwinStartFallback()
         return
@@ -5749,11 +7210,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let active = provider.isRecordingActive()
 
     if active && !isRemoteRecordingActive {
-      if isDirectTakeActive {
-        // A late Darwin start finished in the app after we already fell back to direct dictation:
-        // cancel the runaway app recording rather than adopting it over the active direct take.
-        logRecordMarker("poll.cancelRemoteDuringDirect")
+      let activeJobId = provider.currentRecordingJobId()
+      let isCancelledJob =
+        cancelledProcessingJobId != nil && activeJobId == cancelledProcessingJobId
+      if isDirectTakeActive || isCancelledJob {
+        // A late Darwin start finished in the app after we already fell back or timed out:
+        // cancel the runaway app recording rather than adopting it.
+        logRecordMarker(
+          isDirectTakeActive ? "poll.cancelRemoteDuringDirect" : "poll.cancelRemoteAfterFallback"
+        )
+        cancelledProcessingJobId = activeJobId
+        provider.clearBackgroundSessionReady()
         provider.requestCancel()
+        provider.forceClearActiveFlag()
         return
       }
       isRemoteRecordingActive = true
@@ -5801,7 +7270,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // The pill's targets go, so a press in progress would never report its end.
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
 
     showRecordingCanvas()
     logRecordMarker("enterRecordingMode")
@@ -5905,7 +7374,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   @objc private func handleStopRecordingTapped() {
     if isDirectTakeActive {
-      directDictation?.confirm()
+      loadedDirectDictation?.confirm()
       return
     }
     didRequestStopForCurrentSession = true
@@ -5928,7 +7397,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   @objc private func handleCancelRecordingTapped() {
     if isDirectTakeActive {
-      directDictation?.cancel()
+      loadedDirectDictation?.cancel()
       return
     }
     didRequestStopForCurrentSession = true
@@ -5955,10 +7424,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// remember the job so a late transcript can't slip in, and return to idle.
   @objc private func handleProcessingCancelTapped() {
     if isDirectTakeActive {
-      directDictation?.cancel()
+      loadedDirectDictation?.cancel()
       return
     }
-    if let direct = directDictation, direct.hasHeldDictation {
+    if let direct = loadedDirectDictation, direct.hasHeldDictation {
       direct.discardHeld()
       refreshRecordButton()
       return
@@ -6011,14 +7480,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func directKeyboardWillDisappear() {
     guard Self.directOwner === self else {
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
       return
     }
-    directDictation?.keyboardWillDisappear()
+    loadedDirectDictation?.keyboardWillDisappear()
   }
 
   private var isDirectTakeActive: Bool {
-    switch directDictation?.state {
+    switch loadedDirectDictation?.state {
     case .starting?, .recording?, .transcribing?, .writing?: return true
     default: return false
     }
@@ -6045,7 +7514,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     direct.onLocalModelReadyChange = { [weak self] in self?.directLocalModelReadyChanged() }
     direct.onStateChange = { [weak self] state in self?.renderDirectState(state) }
     direct.onLevel = { [weak self] level in
-      guard let self, self.directDictation?.state == .recording else { return }
+      guard let self, self.loadedDirectDictation?.state == .recording else { return }
       // Levels arrive per audio chunk (about 47 a second). The bars move one step per
       // update and were paced for the app's 0.12 s poll, so the loudest level of each
       // such window drives one step.
@@ -6077,10 +7546,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// wasn't made (it is only made for an eligible keyboard), and it can be released or swapped
   /// while the keyboard shows. Attach now, and redraw a resting pill so it says what a tap does.
   private func directLocalModelReadyChanged() {
-    guard Self.directOwner === self, hasFullAccess, let direct = directDictation else { return }
+    guard Self.directOwner === self, hasFullAccess, !isDirectTakeActive, let direct = directDictation else { return }
     direct.attach(to: view)
-    // A take, a handoff or the review card owns the pill; a timed state redraws it when it ends.
-    guard !isDirectTakeActive, !isRemoteRecordingActive, !isDarwinStartPending, !isAgentReviewShown,
+    // A handoff or the review card owns the pill; a timed state redraws it when it ends.
+    guard !isRemoteRecordingActive, !isDarwinStartPending, !isAgentReviewShown,
       issueResetTimer == nil, waitForTranscriptTimer == nil, waitForAgentResultTimer == nil
     else { return }
     refreshRecordButton()
@@ -6095,7 +7564,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // captioned "Starting…" until the mic is live, with no "Starting" pill flash; Bluetooth
       // routes take ~1.5-2 s to bring up HFP and keep the indicator so users don't speak before
       // the headset link is live.
-      if directDictation?.isStartingOverBluetooth == true {
+      if loadedDirectDictation?.isStartingOverBluetooth == true {
         clearRecordButtonTargets()
         showTransientRecordState(
           title: "Starting", systemImage: "ellipsis",
@@ -6126,7 +7595,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .failed(let failure):
       hideRecordingCanvas()
       resetVoiceMeterBars()
-      processingCancelButton.isHidden = true
+      setProcessingCancelVisible(false)
       if isDirectAssistantTurn {
         endDirectAssistantTurn(failure: failure)
       } else {
@@ -6136,7 +7605,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
     case .idle:
       resetVoiceMeterBars()
-      processingCancelButton.isHidden = true
+      setProcessingCancelVisible(false)
       // The assistant's card just went up (its result arrives before the state): it owns the
       // screen, and hiding the canvas would bring the keys back over it.
       if isAgentReviewShown, !isDirectAssistantTurn { return }
@@ -6205,12 +7674,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     directAssistantHint = nil
     agentRecordingHeaderText = nil
     agentRecordingHint = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
   }
 
   private func dismissDirectAssistantIfPresent() {
-    if let sessionId = directDictation?.assistantResult?.sessionId {
-      directDictation?.dismissAssistant(sessionId: sessionId)
+    if let sessionId = loadedDirectDictation?.assistantResult?.sessionId {
+      loadedDirectDictation?.dismissAssistant(sessionId: sessionId)
     }
   }
 
@@ -6255,7 +7724,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     recordButton.removeTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
     logRecordMarker("handleInsertHeldTapped")
     directDictation?.insertHeld()
-    // Finished text is typed at once; a Cloud take not yet sent shows Transcribing first.
+    // Finished text is typed at once; a take not yet sent shows Transcribing first.
     if !isDirectTakeActive { refreshRecordButton() }
   }
 
@@ -6278,10 +7747,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleDirectRecordTouchCancel() {
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
   }
 
-  @discardableResult
   private func startDirectDictationIfEligible() -> Bool {
     guard let direct = directDictation, direct.canRecordHere else { return false }
     clearRecordButtonTargets()
@@ -6302,48 +7770,54 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleDirectRecordTapped() {
+    handleDirectRecordTap(playsFeedback: true)
+  }
+
+  private func handleDirectRecordTap(playsFeedback: Bool) {
     guard !isDirectTakeActive, !isAgentGenerating else {
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
       return
     }
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: Self.directPrewarmCancelEvents)
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     logRecordMarker("handleDirectRecordTapped")
     // A meeting may have started since the pill was drawn.
-    if micBlockedByMeeting() {
-      directDictation?.cancelPreparedCapture()
+    if micBlockedByMeeting(playsFeedback: playsFeedback) {
+      loadedDirectDictation?.cancelPreparedCapture()
       return
     }
     // Other audio (when pausing isn't enabled) or a call may have started since the pill was
     // drawn, so eligibility is rechecked at the tap.
+    commitPinyinComposition()
     if !startDirectDictationIfEligible() {
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
       refreshRecordButton()
     }
   }
 
   @objc private func handleDarwinRecordTapped() {
+    handleDarwinRecordTap(playsFeedback: true)
+  }
+
+  private func handleDarwinRecordTap(playsFeedback: Bool) {
     guard !isDarwinStartPending, !isRemoteRecordingActive, !isDirectTakeActive, !isAgentGenerating else { return }
     // A meeting may have started since the pill was drawn: no start notification, no pending start.
-    if micBlockedByMeeting() {
+    if micBlockedByMeeting(playsFeedback: playsFeedback) {
       logRecordMarker("handleDarwinRecordTapped.meetingRecording")
       return
     }
 
     let provider = KeyboardHandoffProvider.shared
-    let recordsInPlace = provider.isBackgroundSessionReady()
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
-    if !recordsInPlace {
+    if !canRecordInPlace() {
       logRecordMarker("handleDarwinRecordTapped.notInPlace")
       if !startDirectDictationIfEligible() {
         refreshRecordButton()
+        clearRecordButtonTargets()
+        showIssueState(title: "Tap to open app", opensApp: true)
       }
       return
     }
 
     clearRecordButtonTargets()
+    commitPinyinComposition()
 
     provider.clearAgentRequest()
     isAgentRecordingActive = false
@@ -6375,8 +7849,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // Invalidate a native start still waiting for local startup, so it cannot record after this timeout.
     let provider = KeyboardHandoffProvider.shared
+    let wasAgentSession = isAgentRecordingActive || isAgentActionInFlight
+    cancelledProcessingJobId = provider.currentRecordingJobId()
     provider.cancelProcessingJob()
     provider.clearBackgroundSessionReady()
+    provider.clearAgentRequest()
+    if wasAgentSession {
+      agentRecordingHeaderText = nil
+      agentRecordingHint = nil
+    }
     let selfHosted = hostIsOwnApp || provider.isContainingAppForeground()
     let meetingRecording = provider.isMeetingRecording()
 
@@ -6386,7 +7867,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isAgentActionInFlight = false
       isAgentRecordingActive = false
       restoreAgentReviewCard()
-      flashAgentReviewNote(selfHosted ? "Try again" : "Tap to open app")
+      flashAgentReviewNote(
+        meetingRecording
+          ? MeetingCaptureLease.unavailableHint
+          : (selfHosted ? "Try again" : "Tap to open app")
+      )
       logRecordMarker("handleDarwinStartFallback.restoreCard")
       return
     }
@@ -6394,6 +7879,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isAgentActionInFlight = false
     isAgentRecordingActive = false
     agentReviewVersions = []
+    agentReviewAnswers = []
     if meetingRecording {
       showMeetingRecordingHint()
       logRecordMarker("handleDarwinStartFallback.meetingRecording")
@@ -6404,9 +7890,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     refreshRecordButton()
-    let canOpenApp = !selfHosted
-    if canOpenApp { clearRecordButtonTargets() }
-    showIssueState(title: selfHosted ? "Try again" : "Tap to open app", opensApp: canOpenApp)
+    // For a failed dictation start outside OpenWhispr, make the issue pill open the app for dictation.
+    // For a failed agent start, keep the dictation wake link off (the wand button's own agent wake
+    // link is already armed by refreshRecordButton() above) so tapping the pill does not silently
+    // convert an Agent request into plain Dictation.
+    let canOpenApp = !selfHosted && !wasAgentRecording
+    if canOpenApp || wasAgentRecording { clearRecordButtonTargets() }
+    showIssueState(title: canOpenApp ? "Tap to open app" : "Try again", opensApp: canOpenApp)
     logRecordMarker("handleDarwinStartFallback")
   }
 
@@ -6491,14 +7981,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
     dictationLinkHosting?.view.isUserInteractionEnabled = false
     applyRecordButtonStyle(
       title: "Writing",
       systemImage: "ellipsis",
-      solidBackground: Palette.cleanupAccent
+      solidBackground: Palette.cleanupAccent,
+      showsProcessingCancel: true
     )
-    processingCancelButton.isHidden = false
   }
 
   /// Belt-and-suspenders poll (Darwin delivery of agent_ready/agent_error isn't
@@ -6592,7 +8082,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isAgentGenerating = false
     isAgentActionInFlight = false
     agentActionMinUpdatedAtMs = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     dismissDirectAssistantIfPresent()
     showAgentReviewCard(result)
   }
@@ -6605,7 +8095,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stopWaitingForAgentResult()
     isAgentGenerating = false
     agentActionMinUpdatedAtMs = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     KeyboardHandoffProvider.shared.clearTranscriptionStatus()
     KeyboardHandoffProvider.shared.clearAgentRequest()
     // session_expired means the session TTL lapsed — retrying the same session
@@ -6637,7 +8127,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     stopWaitingForAgentResult()
     isAgentGenerating = false
     agentActionMinUpdatedAtMs = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     KeyboardHandoffProvider.shared.clearTranscriptionStatus()
     KeyboardHandoffProvider.shared.clearAgentRequest()
     if isAgentActionInFlight, !agentReviewVersions.isEmpty {
@@ -6659,6 +8149,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     agentReviewHeaderLabel.text = text
     agentReviewHeaderLabel.isHidden = false
     agentReviewFollowUpButton.isHidden = true
+    UIAccessibility.post(notification: .announcement, argument: text)
     agentReviewNoteResetTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
       guard let self, self.isAgentReviewShown else { return }
       self.agentReviewHeaderLabel.isHidden = true
@@ -6669,6 +8160,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// Ends a transient note at once, putting the "Ask for changes" capsule back in its slot.
+  private func clearAgentReviewNote() {
+    agentReviewNoteResetTimer?.invalidate()
+    agentReviewHeaderLabel.isHidden = true
+    agentReviewFollowUpButton.isHidden = false
+  }
+
   /// Shows the card on the given result, adopting its versions and (newest)
   /// active index. Seeds the local pager/session state the middle controls act on.
   private func showAgentReviewCard(_ result: AgentResult, direct: Bool = false) {
@@ -6677,19 +8175,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isDirectReview = direct
     applyKeyboardHeight()
     agentReviewVersions = result.versions
+    agentReviewAnswers = result.dispositions.map { $0 == "answer" }
     agentReviewActiveIndex = result.activeIndex
     agentReviewSessionId = result.sessionId
-    // Clear any transient note left over from a prior session so the capsule (not
-    // a stale header note) shows on a fresh card.
-    agentReviewNoteResetTimer?.invalidate()
-    agentReviewHeaderLabel.isHidden = true
-    agentReviewFollowUpButton.isHidden = false
+    // The capsule (not a stale header note) shows on a fresh card.
+    clearAgentReviewNote()
     displayActiveAgentVersion()
     refreshAgentReviewControls()
     // Reset any lingering transient state on the (now hidden) record button.
     issueResetTimer?.invalidate()
     issueResetTimer = nil
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
 
     agentReviewCanvas.isUserInteractionEnabled = true
     UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: {
@@ -6712,6 +8208,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func refreshAgentReviewControls() {
     let count = agentReviewVersions.count
     let showPager = count > 1
+    // An answer is read, not sent: its main action copies it, and Insert moves to the bottom bar.
+    let isAnswer = isActiveAgentVersionAnswer
+    agentReviewInsertButton.setImage(UIImage(systemName: isAnswer ? "doc.on.doc" : "checkmark"), for: .normal)
+    agentReviewInsertButton.accessibilityLabel = isAnswer ? "Copy" : "Insert"
+    agentReviewAnswerInsertButton.isHidden = !isAnswer
     agentReviewPagerPrevButton.isHidden = !showPager
     agentReviewPagerNextButton.isHidden = !showPager
     agentReviewPagerLabel.isHidden = !showPager
@@ -6729,13 +8230,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // A card the keyboard wrote itself asks for its changes here too: the app never saw that
     // session, so neither link opens it.
     let appAlive = isDirectReview || KeyboardHandoffProvider.shared.isAppHeartbeatFresh()
+    let canRecordFollowUp = isDirectReview || canRecordInPlace(logStale: false)
     agentReviewRegenerateWakeLink?.view.isUserInteractionEnabled = !appAlive
     // The follow-up wake opens the app to record; never over a meeting (the regenerate wake
     // records nothing). The app's heartbeat reads stale for the whole meeting (holding the
     // capture lease stops it), so without this the wake link would take the tap; with it off,
     // the button's own handler shows the meeting hint.
     agentReviewFollowUpWakeLink?.view.isUserInteractionEnabled =
-      !appAlive && !KeyboardHandoffProvider.shared.isMeetingRecording()
+      !canRecordFollowUp && !KeyboardHandoffProvider.shared.isMeetingRecording()
   }
 
   /// Fades the card out. Fully dismisses (clearState: true) after insert/dismiss;
@@ -6749,6 +8251,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isDirectReview = false
       agentReviewTextView.text = ""
       agentReviewVersions = []
+      agentReviewAnswers = []
       agentReviewActiveIndex = 0
       agentReviewSessionId = ""
     }
@@ -6765,9 +8268,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hideEmojiPanel()
     isAgentReviewShown = true
     applyKeyboardHeight()
+    // A note flashed just before the card was hidden never reset itself (its timer only acts on a
+    // shown card), so the capsule comes back here.
+    clearAgentReviewNote()
     displayActiveAgentVersion()
     refreshAgentReviewControls()
-    processingCancelButton.isHidden = true
+    setProcessingCancelVisible(false)
     agentReviewCanvas.isUserInteractionEnabled = true
     UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut, animations: {
       self.agentReviewCanvas.alpha = 1
@@ -6791,7 +8297,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func finishAgentReview() {
     if isDirectReview {
-      directDictation?.dismissAssistant(sessionId: agentReviewSessionId)
+      loadedDirectDictation?.dismissAssistant(sessionId: agentReviewSessionId)
     } else {
       KeyboardHandoffProvider.shared.clearAgentResult()
       KeyboardHandoffProvider.shared.clearTranscriptionStatus()
@@ -6799,9 +8305,27 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hideAgentReviewCard()
   }
 
-  /// ✓ insert: drop the generated text into the field (natively replacing a
-  /// still-live selection), flash "Inserted", clear the result, return to idle.
+  /// The card's main action. A draft is inserted. An answer is copied and the card stays, so it
+  /// can still be read, changed or inserted.
   @objc private func handleAgentReviewInsertTapped() {
+    guard isActiveAgentVersionAnswer else {
+      insertActiveAgentVersion()
+      return
+    }
+    guard validateReview() else { return }
+    playKeyClick()
+    UIPasteboard.general.string = agentReviewTextView.text ?? ""
+    logRecordMarker("handleAgentReviewInsertTapped.copy")
+    flashAgentReviewNote("Copied")
+  }
+
+  @objc private func handleAgentReviewAnswerInsertTapped() {
+    insertActiveAgentVersion()
+  }
+
+  /// Insert: drop the generated text into the field (natively replacing a
+  /// still-live selection), flash "Inserted", clear the result, return to idle.
+  private func insertActiveAgentVersion() {
     guard validateReview() else { return }
     let text = agentReviewTextView.text ?? ""
     playKeyClick()
@@ -6899,7 +8423,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if isDirectTakeActive { hideAgentReviewCard() }
       return
     }
-    guard provider.isAppHeartbeatFresh() else {
+    guard canRecordInPlace() else {
       refreshAgentReviewControls()
       return
     }
@@ -6980,16 +8504,39 @@ private struct AgentResult {
   let sessionId: String
   let jobId: String
   let updatedAtMs: Double?
+  /// "draft" or "answer" per version, as the app wrote them. Empty when it wrote none (an older
+  /// app, or a card the keyboard wrote itself): every version is then a draft.
+  var dispositions: [String] = []
 }
 
 /// What a dictation the keyboard sends itself translates into (`DirectDictationRuntime`'s
 /// `readTranslation`): the effective target and its English label, nil when either is missing.
 func directDictationTranslation() -> (code: String, label: String)? {
   let provider = KeyboardHandoffProvider.shared
-  guard let code = provider.translationTarget(),
-    let label = provider.translationLanguages().first(where: { $0.code == code })?.label
-  else { return nil }
-  return (code: code, label: label)
+  let translation = provider.translationSection()
+  let style = provider.styleSection()
+  return KeyboardOptionsMenu.effectiveTranslation(
+    storedTarget: translation.selected,
+    activeRule: style.effectiveActiveRule,
+    languages: translation.all,
+    applicable: !translation.locked
+  )
+}
+
+/// Active custom style rule for `DirectDictationRuntime`'s `readStyleRule`.
+func directDictationStyleRule() -> DirectStyleRule? {
+  guard let rule = KeyboardHandoffProvider.shared.styleSection().effectiveActiveRule else {
+    return nil
+  }
+  return DirectStyleRule(
+    id: rule.id,
+    mode: rule.mode,
+    tone: rule.tone,
+    customStyle: rule.customStyle,
+    language: rule.language,
+    translationTarget: rule.translationTarget,
+    translationLabel: rule.translationLabel
+  )
 }
 
 private struct KeyboardHandoffProvider {
@@ -7045,6 +8592,8 @@ private struct KeyboardHandoffProvider {
   private let transcriptionStatusUpdatedAtMsKey = "keyboard_transcription_status_updated_at_ms"
   private let dictationToneKey = "keyboard_dictation_tone"
   private let toneApplicableKey = "keyboard_tone_applicable"
+  private let styleRulesKey = "keyboard_style_rules"
+  private let activeStyleRuleIdKey = "keyboard_active_style_rule_id"
   // Translation: the app writes the language list and whether translation is available; the
   // target is shared (Off is the key's absence); only the keyboard writes its recents.
   private let translationTargetKey = "keyboard_translation_target"
@@ -7152,8 +8701,15 @@ private struct KeyboardHandoffProvider {
     return trimmed.isEmpty ? nil : trimmed
   }
 
+  fileprivate static var cachedSharedDefaults: UserDefaults?
+
   /// The App Group's defaults; nil without Full Access.
-  func sharedDefaults() -> UserDefaults? { UserDefaults(suiteName: appGroupId) }
+  func sharedDefaults() -> UserDefaults? {
+    if let cached = Self.cachedSharedDefaults { return cached }
+    guard let suite = UserDefaults(suiteName: appGroupId) else { return nil }
+    Self.cachedSharedDefaults = suite
+    return suite
+  }
 
   /// The app is recording a meeting: its capture-lease heartbeat is fresh. Nothing in the
   /// keyboard may start audio then (see MeetingCaptureLease).
@@ -7181,7 +8737,40 @@ private struct KeyboardHandoffProvider {
     guard Self.toneValues.contains(tone),
           let defaults = UserDefaults(suiteName: appGroupId) else { return }
     defaults.set(tone, forKey: dictationToneKey)
+    defaults.removeObject(forKey: activeStyleRuleIdKey)
     defaults.synchronize()
+  }
+
+  func styleRules() -> [KeyboardStyleRuleItem] {
+    KeyboardOptionsMenu.decodeStyleRules(sharedDefaults()?.string(forKey: styleRulesKey))
+  }
+
+  func activeStyleRule() -> KeyboardStyleRuleItem? {
+    KeyboardOptionsMenu.activeStyleRule(
+      storedRuleId: sharedDefaults()?.string(forKey: activeStyleRuleIdKey),
+      rules: styleRules()
+    )
+  }
+
+  func setActiveStyleRule(_ ruleId: String?) {
+    guard let defaults = sharedDefaults() else { return }
+    if let ruleId, !ruleId.isEmpty {
+      defaults.set(ruleId, forKey: activeStyleRuleIdKey)
+    } else {
+      defaults.removeObject(forKey: activeStyleRuleIdKey)
+    }
+    defaults.synchronize()
+  }
+
+  func styleSection() -> KeyboardOptionsMenu.StyleSection {
+    let defaults = sharedDefaults()
+    let rules = KeyboardOptionsMenu.decodeStyleRules(defaults?.string(forKey: styleRulesKey))
+    return KeyboardOptionsMenu.styleSection(
+      storedRuleId: defaults?.string(forKey: activeStyleRuleIdKey),
+      storedTone: currentTone(),
+      rules: rules,
+      toneApplicable: isToneApplicable()
+    )
   }
 
   func isToneApplicable() -> Bool {
@@ -7239,7 +8828,7 @@ private struct KeyboardHandoffProvider {
 
   /// The dictation agent is off entirely unless the app has mirrored enabled=1.
   func isAgentEnabled() -> Bool {
-    UserDefaults(suiteName: appGroupId)?.string(forKey: agentEnabledKey) == "1"
+    sharedDefaults()?.string(forKey: agentEnabledKey) == "1"
   }
 
   /// Applicable = the voice assistant can run: an account for Cloud, or its own
@@ -7276,7 +8865,7 @@ private struct KeyboardHandoffProvider {
   /// used for recording-active). While the agent is generating, a stale/missing
   /// heartbeat means the app process died mid-job and no result is coming.
   func isAppHeartbeatFresh() -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId),
+    guard let defaults = sharedDefaults(),
           let raw = defaults.string(forKey: backgroundSessionHeartbeatKey),
           let heartbeatMs = Double(raw) else { return false }
     return Date().timeIntervalSince1970 * 1000 - heartbeatMs <= 5_000
@@ -7388,6 +8977,9 @@ private struct KeyboardHandoffProvider {
     // Session identity drives follow-up/regenerate; fall back to the job id for
     // legacy writes that predate the session field.
     let sessionId = (object["sessionId"] as? String) ?? jobId
+    // Used only when it lines up with the versions.
+    let written = object["dispositions"] as? [String] ?? []
+    let dispositions = written.count == versions.count ? written : []
 
     let activeJobId = defaults.string(forKey: recordingJobIdKey)
     if let activeJobId, !activeJobId.isEmpty, !jobId.isEmpty, activeJobId != jobId,
@@ -7401,7 +8993,8 @@ private struct KeyboardHandoffProvider {
       activeIndex: clampedIndex,
       sessionId: sessionId,
       jobId: jobId,
-      updatedAtMs: updatedAtMs
+      updatedAtMs: updatedAtMs,
+      dispositions: dispositions
     )
   }
 
@@ -7439,7 +9032,7 @@ private struct KeyboardHandoffProvider {
   }
 
   func isRecordingActive() -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
+    guard let defaults = sharedDefaults() else { return false }
     guard defaults.string(forKey: recordingActiveKey) == "1" else { return false }
 
     // The host app writes a heartbeat every 1s while alive. If it's missing
@@ -7461,12 +9054,13 @@ private struct KeyboardHandoffProvider {
   }
 
   func forceClearActiveFlag() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.set("0", forKey: recordingActiveKey)
+    defaults.synchronize()
   }
 
   func clearBackgroundSessionReady() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.set("0", forKey: backgroundSessionReadyKey)
     defaults.synchronize()
   }
@@ -7495,22 +9089,26 @@ private struct KeyboardHandoffProvider {
   }
 
   func requestCancel() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
+    let stoppedAt = String(Int64(Date().timeIntervalSince1970 * 1000))
     defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
-    requestStop()
+    defaults.set(stoppedAt, forKey: stopRequestedAtMsKey)
+    defaults.set("1", forKey: stopRequestedKey)
+    defaults.synchronize()
+    postDarwinNotification(Self.darwinStopNotificationName)
     KeyboardLog.echo("MARKER provider.requestCancel")
   }
 
   func currentRecordingJobId() -> String? {
-    UserDefaults(suiteName: appGroupId)?.string(forKey: recordingJobIdKey)
+    sharedDefaults()?.string(forKey: recordingJobIdKey)
   }
 
   /// Cancel during the transcription phase (recording already stopped). Raises
   /// the cancel flag the app polls at its checkpoints and clears any transcript
   /// already written for this job, leaving the status idle.
   func cancelProcessingJob() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
     defaults.removeObject(forKey: pendingTranscriptKey)
@@ -7608,7 +9206,7 @@ private struct KeyboardHandoffProvider {
   }
 
   func isBackgroundSessionReady(logStale: Bool = true) -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
+    guard let defaults = sharedDefaults() else { return false }
     guard defaults.string(forKey: backgroundSessionReadyKey) == "1" else { return false }
 
     guard let rawHeartbeat = defaults.string(forKey: backgroundSessionHeartbeatKey),
@@ -7636,7 +9234,7 @@ private struct KeyboardHandoffProvider {
   /// fails the freshness check, so another host app never reads a false positive.
   /// Private-API host bundle-id detection is unreliable, so this is the signal.
   func isContainingAppForeground() -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
+    guard let defaults = sharedDefaults() else { return false }
     guard let raw = defaults.string(forKey: "containing_app_foreground_at_ms"),
           let atMs = Double(raw) else { return false }
     let ageMs = Date().timeIntervalSince1970 * 1000 - atMs
@@ -7774,10 +9372,15 @@ extension KeyboardViewController: EmojiPanelDelegate {
 
   func emojiPanelDidTapLetters(_ panel: EmojiPanelView) {
     playKeyClick()
+    if layoutMode != .letters { returnToLetters() }
     hideEmojiPanel()
   }
 
   func emojiPanelDidTapSearch(_ panel: EmojiPanelView) { beginEmojiSearch() }
 
   func emojiPanelDidCancelSearch(_ panel: EmojiPanelView) { endEmojiSearch() }
+
+  func emojiPanelDidTriggerFeedback(_ panel: EmojiPanelView) {
+    if typingSettings.hapticsEnabled { keyFeedback.tick() }
+  }
 }

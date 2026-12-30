@@ -472,7 +472,7 @@ test("a transfer sends the new owner and toasts the transfer", async (t) => {
   await view.clickPrimary();
 
   assert.deepEqual(globalThis.__removeCalls, [
-    ["w1", { userIds: ["u-liam", "u-alex"], transferTo: "u-zoe" }],
+    ["w1", { userIds: ["u-liam", "u-alex"], transferTo: "u-zoe", wipeDevices: false }],
   ]);
   assert.equal(globalThis.__toasts.length, 1);
   assert.equal(
@@ -494,7 +494,9 @@ test("a removal without content sends no new owner and toasts the count", async 
 
   await view.clickPrimary();
 
-  assert.deepEqual(globalThis.__removeCalls, [["w1", { userIds: ["u-liam", "u-alex"] }]]);
+  assert.deepEqual(globalThis.__removeCalls, [
+    ["w1", { userIds: ["u-liam", "u-alex"], wipeDevices: false }],
+  ]);
   assert.equal(globalThis.__toasts[0].title, 'workspaces.removeMembers.done|{"count":2}');
   assert.deepEqual(view.removed, [["u-liam", "u-alex"]]);
 });
@@ -555,12 +557,15 @@ test("a lost transfer reply says the outcome is unconfirmed", async (t) => {
   await view.act(() => reject());
 
   assert.deepEqual(globalThis.__removeCalls, [
-    ["w1", { userIds: ["u-liam"], transferTo: "u-self" }],
+    ["w1", { userIds: ["u-liam"], transferTo: "u-self", wipeDevices: false }],
   ]);
   // The reply was lost, so the reassignment may have happened; the line says only that it's unknown.
   assert.match(view.text(), /!workspaces\.removeMembers\.transferUnconfirmed/);
   // The same action retries, so the button keeps its label.
-  assert.equal(globalThis.__actionDialogProps.primary.label, "workspaces.removeMembers.transferConfirm");
+  assert.equal(
+    globalThis.__actionDialogProps.primary.label,
+    "workspaces.removeMembers.transferConfirm"
+  );
   assert.equal(globalThis.__actionDialogProps.primary.tone, "destructive");
   assert.equal(globalThis.__toasts.length, 0);
 });
@@ -644,7 +649,7 @@ test("a vanished new owner falls back to you and keeps the dialog open", async (
   await view.clickPrimary();
 
   assert.deepEqual(globalThis.__removeCalls, [
-    ["w1", { userIds: ["u-liam"], transferTo: "u-zoe" }],
+    ["w1", { userIds: ["u-liam"], transferTo: "u-zoe", wipeDevices: false }],
   ]);
   const text = view.text();
   assert.match(
@@ -653,7 +658,10 @@ test("a vanished new owner falls back to you and keeps the dialog open", async (
   );
   assert.equal(pickerText(text), `workspaces.removeMembers.you|{"name":"${isolated("Ronnie")}"}`);
   assert.deepEqual(globalThis.__refreshMembersCalls, ["w1"]);
-  assert.equal(globalThis.__actionDialogProps.primary.label, "workspaces.removeMembers.transferConfirm");
+  assert.equal(
+    globalThis.__actionDialogProps.primary.label,
+    "workspaces.removeMembers.transferConfirm"
+  );
 });
 
 for (const [error, line] of [
@@ -936,7 +944,10 @@ test("the picker stays open to changes after other failures", async (t) => {
 
   await view.clickPrimary();
 
-  assert.equal(globalThis.__actionDialogProps.primary.label, "workspaces.removeMembers.transferConfirm");
+  assert.equal(
+    globalThis.__actionDialogProps.primary.label,
+    "workspaces.removeMembers.transferConfirm"
+  );
   assert.equal(globalThis.__triggerProps.disabled, false);
 });
 
@@ -980,4 +991,74 @@ test("other preview failures still offer the plain confirm", async (t) => {
     assert.equal(props.primary.label, 'workspaces.removeMembers.confirm|{"count":2}');
     assert.notEqual(props.primary.disabled, true, failure.message);
   }
+});
+
+test("managed preview sends wipeDevices: true by default when confirmed", async (t) => {
+  const { mount, opened } = await loadDialog(t);
+  globalThis.__previewImpl = async () => ({
+    ...preview([]),
+    can_wipe_devices: true,
+  });
+  globalThis.__removeImpl = async () => ({ removed: ["u-liam"], already_removed: [] });
+  const view = await mount(opened([LIAM]));
+
+  await view.clickPrimary();
+
+  assert.deepEqual(globalThis.__removeCalls, [["w1", { userIds: ["u-liam"], wipeDevices: true }]]);
+});
+
+test("unticking the wipe checkbox sends wipeDevices: false, and failed preview shows it checked", async (t) => {
+  const { mount, opened, CloudApiError } = await loadDialog(t);
+  const findCheckbox = (node) => {
+    if (node.attributes?.role === "checkbox") return node;
+    for (const child of node.childNodes ?? []) {
+      const found = findCheckbox(child);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  globalThis.__previewImpl = async () => ({ ...preview([]), can_wipe_devices: true });
+  globalThis.__removeImpl = async () => ({ removed: ["u-liam"], already_removed: [] });
+  const view = await mount(opened([LIAM]));
+
+  const box = findCheckbox(view.container);
+  assert.equal(box.attributes["aria-checked"], "true");
+  const reactProps = Object.entries(box).find(([k]) => k.startsWith("__reactProps$"))[1];
+  await view.act(() => reactProps.onClick());
+  assert.equal(findCheckbox(view.container).attributes["aria-checked"], "false");
+  await view.clickPrimary();
+  assert.deepEqual(globalThis.__removeCalls, [["w1", { userIds: ["u-liam"], wipeDevices: false }]]);
+
+  // Failed preview shows the checkbox checked; rateLimited keeps it editable, failed locks it.
+  globalThis.__previewImpl = async () => {
+    throw new Error("offline");
+  };
+  globalThis.__removeImpl = async () => {
+    throw new CloudApiError("Slow down", 429, "rate_limited");
+  };
+  const retryView = await mount(opened([LIAM]));
+  assert.equal(findCheckbox(retryView.container).attributes["aria-checked"], "true");
+  await retryView.clickPrimary();
+  assert.equal(findCheckbox(retryView.container).attributes.disabled, undefined);
+
+  globalThis.__removeImpl = async () => {
+    throw new Error("network lost");
+  };
+  await retryView.clickPrimary();
+  assert.equal(findCheckbox(retryView.container).attributes.disabled, "");
+
+  // When every selected member is already removed, the wipe checkbox is hidden.
+  globalThis.__previewImpl = async () => ({
+    members: [],
+    already_removed: ["u-liam"],
+    transfer_required: false,
+    can_wipe_devices: true,
+  });
+  const alreadyGoneView = await mount(opened([LIAM]));
+  assert.equal(findCheckbox(alreadyGoneView.container), null);
+
+  // With someone still to remove, it stays.
+  const partlyGoneView = await mount(opened([LIAM, ALEX]));
+  assert.equal(findCheckbox(partlyGoneView.container).attributes["aria-checked"], "true");
 });

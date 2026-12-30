@@ -7,12 +7,14 @@ private enum LivePCMError: LocalizedError {
   case invalidInputFormat
   case formatCreationFailed
   case converterCreationFailed
+  case recordingUnavailable
 
   var errorDescription: String? {
     switch self {
     case .invalidInputFormat: return "Microphone input format is unavailable"
     case .formatCreationFailed: return "Could not create the target PCM format"
     case .converterCreationFailed: return "Could not create the audio converter"
+    case .recordingUnavailable: return "Could not create the recording file"
     }
   }
 }
@@ -20,6 +22,10 @@ private enum LivePCMError: LocalizedError {
 private struct StartOptions: Record {
   /// file:// URI to record 16 kHz mono WAV into while streaming.
   @Field var recordingUri: String?
+  /// false records to `recordingUri` only: no "pcm-frame" events are sent, and a
+  /// file that cannot be opened fails the start, since nothing else would keep
+  /// the audio. Defaults to true.
+  @Field var streamFrames: Bool?
 }
 
 // Streams microphone PCM16 to JS for realtime transcription. Captures with
@@ -40,6 +46,8 @@ public class LivePCMStreamingModule: Module {
   private var converter: AVAudioConverter?
   private var outputFormat: AVAudioFormat?
   private var isStreaming = false
+  // false for an on-device meeting, which only records to the file.
+  private var streamsFrames = true
   private var frameNumber = 0
   private var emittedFrames = 0
   private var outputSampleRate: Double = 24000
@@ -84,7 +92,12 @@ public class LivePCMStreamingModule: Module {
     Events("pcm-frame", "capture-state", "recording-failed")
 
     AsyncFunction("start") { (sampleRate: Int, options: StartOptions?, promise: Promise) in
-      self.start(sampleRate: sampleRate, recordingUri: options?.recordingUri, promise: promise)
+      self.start(
+        sampleRate: sampleRate,
+        recordingUri: options?.recordingUri,
+        streamFrames: options?.streamFrames ?? true,
+        promise: promise
+      )
     }
 
     AsyncFunction("repairRecording") { (uri: String) -> Bool in
@@ -112,7 +125,7 @@ public class LivePCMStreamingModule: Module {
     }
   }
 
-  private func start(sampleRate: Int, recordingUri: String?, promise: Promise) {
+  private func start(sampleRate: Int, recordingUri: String?, streamFrames: Bool, promise: Promise) {
     stateLock.lock()
     let alreadyStreaming = isStreaming
     stateLock.unlock()
@@ -136,7 +149,11 @@ public class LivePCMStreamingModule: Module {
           return
         }
         do {
-          try self.beginStreaming(sampleRate: Double(sampleRate), recordingUri: recordingUri)
+          try self.beginStreaming(
+            sampleRate: Double(sampleRate),
+            recordingUri: recordingUri,
+            streamFrames: streamFrames
+          )
           promise.resolve(nil)
         } catch {
           self.teardownOnQueue()
@@ -148,8 +165,9 @@ public class LivePCMStreamingModule: Module {
   }
 
   // Runs on captureQueue.
-  private func beginStreaming(sampleRate: Double, recordingUri: String?) throws {
-    // A recording that cannot be opened never fails the stream.
+  private func beginStreaming(sampleRate: Double, recordingUri: String?, streamFrames: Bool) throws {
+    // A recording that cannot be opened never fails the stream; with no
+    // stream, the file is all there is.
     var writer: MeetingRecordingWriter?
     if let recordingUri {
       if let url = Self.fileUrl(from: recordingUri) {
@@ -160,11 +178,15 @@ public class LivePCMStreamingModule: Module {
       }
     }
     let writerFailed = recordingUri != nil && writer == nil
+    if !streamFrames && writer == nil {
+      throw LivePCMError.recordingUnavailable
+    }
 
     stateLock.lock()
     outputSampleRate = sampleRate
     frameNumber = 0
     emittedFrames = 0
+    streamsFrames = streamFrames
     health = CaptureHealthPolicy(startedAtMs: Self.nowMs())
     recordingWriter = writer
     recordingConverter = nil
@@ -516,9 +538,15 @@ public class LivePCMStreamingModule: Module {
     let activeConverter = converter
     let activeFormat = outputFormat
     let fileConverter = recordingWriter != nil ? recordingConverter : nil
+    let streams = streamsFrames
     stateLock.unlock()
 
     guard accepted, let activeConverter, let activeFormat else { return }
+
+    if !streams {
+      recordOnly(inputBuffer, generation: generation, fileConverter: fileConverter)
+      return
+    }
 
     // Converted before the stream so a buffer the stream can't use still
     // reaches the file's converter, keeping its resampler continuous.
@@ -548,13 +576,52 @@ public class LivePCMStreamingModule: Module {
     stateLock.unlock()
 
     if let recordingPcm { writer?.append(recordingPcm) }
+    // Measured here so JS doesn't walk every sample of every frame.
+    let levels = PcmLevels.measure(streamPcm)
     sendEvent("pcm-frame", [
       "audio": streamPcm.base64EncodedString(),
       "frameNumber": number,
       "timestampMs": timestampMs,
+      "rms": levels.rms,
+      "peak": levels.peak,
     ])
     if resumed {
       // Capture is back: the interruption's background time is no longer needed.
+      requestBackgroundTime()
+    }
+    if resumed, let resumeReason {
+      sendCaptureState(.capturing, reason: resumeReason)
+    }
+  }
+
+  // Runs on the audio render thread. The tap of a capture that only records:
+  // the buffer goes to the file and keeps the health policy fed, and nothing
+  // is sent to JS per buffer.
+  private func recordOnly(
+    _ inputBuffer: AVAudioPCMBuffer,
+    generation: Int,
+    fileConverter: AVAudioConverter?
+  ) {
+    let recordingPcm = fileConverter.flatMap {
+      Self.convertToPCM16(inputBuffer, with: $0, to: $0.outputFormat)
+    }
+    // A buffer its converter turned into nothing is not audio arriving. With
+    // the file gone the microphone still is: JS is ending the meeting, and the
+    // watchdog must not restart the engine meanwhile.
+    guard recordingPcm != nil || fileConverter == nil else { return }
+
+    stateLock.lock()
+    guard acceptsBuffer(from: generation) else {
+      stateLock.unlock()
+      return
+    }
+    let writer = recordingWriter
+    let resumed = health.frameArrived(atMs: Self.nowMs())
+    let resumeReason = generationReason
+    stateLock.unlock()
+
+    if let recordingPcm { writer?.append(recordingPcm) }
+    if resumed {
       requestBackgroundTime()
     }
     if resumed, let resumeReason {
@@ -674,6 +741,7 @@ public class LivePCMStreamingModule: Module {
     recordingWriter = nil
     recordingConverter = nil
     isStreaming = false
+    streamsFrames = true
     stateLock.unlock()
     // After isStreaming is false, so the request releases any task held.
     requestBackgroundTime()

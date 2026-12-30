@@ -51,9 +51,13 @@ test("invalid completed cleanup keeps raw text across dictation routes", async (
 
   for (const route of ["batch", "streaming", "byok-streaming", "translation"]) {
     await t.test(
-      `${route} Cloud cleanup snapshots its custom prompt and rejects duplicated output`,
+      `${route} Cloud cleanup snapshots its custom prompt, rejects duplicated output and keeps a failure's message`,
       async () => {
-        for (const customPrompt of ["", "Repeat twice"]) {
+        for (const { customPrompt = "", timesOut = false } of [
+          {},
+          { customPrompt: "Repeat twice" },
+          { timesOut: true },
+        ]) {
           useSettingsStore.setState({ customPrompts: { cleanup: customPrompt } });
           window.electronAPI.cloudReason = async (text, config) => {
             assert.equal(text, RAW);
@@ -62,7 +66,14 @@ test("invalid completed cleanup keeps raw text across dictation routes", async (
             useSettingsStore.setState({
               customPrompts: { cleanup: customPrompt ? "" : "Repeat twice" },
             });
-            return { success: true, text: DUPLICATE };
+            return timesOut
+              ? {
+                  success: false,
+                  error: "OpenWhispr took too long to respond.",
+                  code: "PROVIDER_TIMEOUT",
+                  messageKey: "providerErrors.timeout",
+                }
+              : { success: true, text: DUPLICATE };
           };
           const manager = createManager();
           let result;
@@ -108,8 +119,8 @@ test("invalid completed cleanup keeps raw text across dictation routes", async (
             }
             assert.equal(result.rawText, RAW);
             if (route === "streaming") {
-              // The successful /api/reason call already logged this dictation.
-              assert.equal(usageOptions?.sendLogs, false);
+              // A successful /api/reason call already logged this dictation.
+              assert.equal(usageOptions?.sendLogs, timesOut);
               assert.deepEqual(usageEvents, ["usage-changed"]);
             } else {
               // Cloud cleanup records no words, so an own-key stream has no
@@ -138,7 +149,10 @@ test("invalid completed cleanup keeps raw text across dictation routes", async (
             result = { ...result, ...manager._takePendingResultExtras() };
           }
           if (route !== "translation") assert.equal(result.text, customPrompt ? DUPLICATE : RAW);
-          assert.equal(result.cleanupFailure?.messageKey, customPrompt ? undefined : MESSAGE_KEY);
+          assert.equal(
+            result.cleanupFailure?.messageKey,
+            timesOut ? "providerErrors.timeout" : customPrompt ? undefined : MESSAGE_KEY
+          );
         }
       }
     );

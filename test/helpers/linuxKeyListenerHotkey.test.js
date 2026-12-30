@@ -122,7 +122,7 @@ test("LinuxKeyManager.isRecognizedHotkey matches linux-key-listener.c's table an
 // map used to be dropped, leaving the hotkey's modifiers alone to start dictation.
 test(
   "the key listener watches every key the picker stores and refuses names it doesn't know",
-  { skip: process.platform !== "linux", timeout: 60_000 },
+  { skip: process.platform !== "linux" && "compiles a Linux helper", timeout: 60_000 },
   (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "linux-key-listener-hotkey-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

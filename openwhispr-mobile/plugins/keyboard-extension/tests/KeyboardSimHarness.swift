@@ -373,6 +373,8 @@ private enum SimHarness {
       var checks = TouchChecks()
       KeyboardTouchTests.checkHostLayout(&checks)
       checkTypingHelp(&checks)
+      // Restore the simulator's real screen before live activation and screenshot checks.
+      TestEnvironment.screen = nil
       checkEmojiButtonActivation(&checks)
       log("Typing UI checks on iOS \(UIDevice.current.systemVersion): \(checks.count - checks.failures.count)/\(checks.count) passed")
       checks.failures.forEach { log("FAIL: \($0)") }
@@ -393,12 +395,22 @@ private enum SimHarness {
 }
 
 final class SimHarnessAppDelegate: UIResponder, UIApplicationDelegate {
+  func application(
+    _ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+    configuration.delegateClass = SimHarnessSceneDelegate.self
+    return configuration
+  }
+}
+
+/// Apps built with the iOS 27 SDK don't launch without a scene.
+final class SimHarnessSceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
 
-  func application(
-    _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    let window = UIWindow(frame: UIScreen.main.bounds)
+  func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+    guard let scene = scene as? UIWindowScene else { return }
+    let window = UIWindow(windowScene: scene)
     let root = UIViewController()
     root.view.backgroundColor = .systemBackground
     window.rootViewController = root
@@ -415,7 +427,6 @@ final class SimHarnessAppDelegate: UIResponder, UIApplicationDelegate {
         SimHarness.run(arguments: arguments, output: output)
       }
     }
-    return true
   }
 }
 

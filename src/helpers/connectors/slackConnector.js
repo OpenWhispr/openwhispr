@@ -115,6 +115,12 @@ function threadFits(target, thread) {
   return target.id === thread.channelId;
 }
 
+// Only a channel post's card lets the user choose another of their channels;
+// a thread reply and a direct message keep the destination they were prepared with.
+function channelPickable({ target, thread }) {
+  return target.kind === "channel" && !thread;
+}
+
 function failureMessage(errorCode, label = "", fallback = "Slack didn't accept the message.") {
   switch (errorCode) {
     case "not_in_channel":
@@ -417,12 +423,31 @@ function createSlackConnector({ api, auth, directory, credentials }) {
   // more try after refreshing the bound login, then a reconnect.
   async function lookupWithRefresh(lookup, binding, access) {
     const first = await lookup(access);
-    if (!RETRY_AFTER_REFRESH.has(first.error)) return first;
+    if (!RETRY_AFTER_REFRESH.has(first.error)) return { ...first, access };
     const refreshed = await auth.getAccessToken(binding, { forceRefresh: true });
     if (!refreshed.ok) return { error: refreshed.errorCode };
     const second = await lookup(refreshed);
-    if (!RETRY_AFTER_REFRESH.has(second.error)) return second;
+    if (!RETRY_AFTER_REFRESH.has(second.error)) return { ...second, access: refreshed };
     return { error: refusedAgain(binding).errorCode };
+  }
+
+  // The channel the user picked on the card, found again among the bound
+  // login's channels. Not one of them (another workspace's, one the user
+  // left, a person or a DM) is no candidate.
+  async function findPickedChannel(channelId, binding, access) {
+    if (!/^[CG]/.test(channelId) || !SLACK_ID.test(channelId)) return {};
+    const cacheKey = loginCacheKey(binding, access.credential);
+    // An id names its channel as a link does.
+    const found = await findTargetWithRefresh(
+      { kind: "link", query: channelId },
+      binding,
+      access,
+      cacheKey
+    );
+    if (found.error) return { error: found.error };
+    return found.candidate?.kind === "channel"
+      ? { candidate: found.candidate, access: found.access }
+      : {};
   }
 
   function findTargetWithRefresh(parsed, binding, access, cacheKey) {
@@ -479,8 +504,11 @@ function createSlackConnector({ api, auth, directory, credentials }) {
 
   return {
     id: "slack",
-    // The card edits only the message text; the destination stays as prepared.
-    actions: { send_message: { kind: "approval", editable: { body: "text" } } },
+    // The card edits the message text and, for a channel post, which of the
+    // user's channels it goes to (`channel`, the picked id).
+    actions: {
+      send_message: { kind: "approval", editable: { body: "text", channel: "line" } },
+    },
 
     async getStatus() {
       const entry = credentials.read(credentials.activeAccountId(), "slack");
@@ -610,8 +638,35 @@ function createSlackConnector({ api, auth, directory, credentials }) {
           accountLabel: credential.userName,
           workspaceLabel: credential.teamName,
           body: text,
+          ...(channelPickable({ target, thread }) ? { channel: target.id } : {}),
           ...(thread ? { notes: [replyInThreadNote(thread.threadTs)] } : {}),
         },
+      };
+    },
+
+    // What a channel post's card offers to switch to: the channels the bound
+    // login is in, from the cache prepare reads. Never another login's.
+    async destinations(action, payload, { binding } = {}) {
+      if (action !== "send_message" || !channelPickable(payload)) {
+        return { status: "ok", destinations: [] };
+      }
+      const access = await auth.getAccessToken(binding);
+      if (!access.ok) return { status: "failed", errorCode: access.errorCode };
+      const result = await lookupWithRefresh(
+        async (current) => {
+          const channels = await directory.channels(
+            current.token,
+            loginCacheKey(binding, current.credential)
+          );
+          return channels.ok ? { items: channels.items } : { error: channels.errorCode };
+        },
+        binding,
+        access
+      );
+      if (result.error) return { status: "failed", errorCode: result.error };
+      return {
+        status: "ok",
+        destinations: result.items.map(({ id, label }) => ({ id, label })),
       };
     },
 
@@ -619,7 +674,8 @@ function createSlackConnector({ api, auth, directory, credentials }) {
       if (action !== "send_message") {
         return { state: "failed", errorCode: "unknown_action", message: "Unknown Slack action." };
       }
-      const { target, thread } = payload;
+      const { thread } = payload;
+      let { target } = payload;
       const text = withoutHiddenCharacters(
         typeof edits.body === "string" ? edits.body : payload.text
       );
@@ -640,8 +696,34 @@ function createSlackConnector({ api, auth, directory, credentials }) {
         };
       }
 
-      let channel = target.id;
+      // Another channel picked on the card goes out only if the bound login
+      // is still in it; a thread reply or DM ignores the edit.
       let current = access;
+      const picked =
+        channelPickable(payload) && edits.channel !== undefined && edits.channel !== target.id;
+      if (picked) {
+        const found = await findPickedChannel(edits.channel, binding, current);
+        if (found.error) {
+          return {
+            state: "failed",
+            errorCode: found.error,
+            message: failureMessage(found.error, "", "Couldn't reach Slack. Nothing was sent."),
+          };
+        }
+        if (!found.candidate) {
+          return {
+            state: "failed",
+            errorCode: "not_in_channel",
+            message: failureMessage("not_in_channel", "the channel picked on the card"),
+          };
+        }
+        if (found.access) current = found.access;
+        target = { kind: "channel", id: found.candidate.id, label: found.candidate.label };
+      }
+      // Who the receipt and the model name, when the card changed it.
+      const sentTo = picked ? { destinationLabel: target.label } : {};
+
+      let channel = target.id;
       if (target.kind === "user" || target.kind === "group") {
         // Opening a DM creates it in Slack, so it happens only after the user
         // pressed Send (spec §5 invariant 2). A group's id lists its people.
@@ -712,6 +794,7 @@ function createSlackConnector({ api, auth, directory, credentials }) {
             result.data.ts,
             threaded ? threadTs : undefined
           ),
+          ...sentTo,
           ...(thread && !threaded ? { outsideThread: true } : {}),
         };
       }
@@ -726,6 +809,7 @@ function createSlackConnector({ api, auth, directory, credentials }) {
         state: "unknown",
         errorCode: result.errorCode,
         checkUrl: `https://app.slack.com/client/${posted.access.credential.teamId}/${channel}`,
+        ...sentTo,
       };
     },
 

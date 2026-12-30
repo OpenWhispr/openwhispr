@@ -479,3 +479,171 @@ test("startStreamingRecording hides opened Live Transcript preview when start fa
     { kind: "hide" },
   ]);
 });
+
+// A Gemini dictation with its socket and uploads under the test's control.
+async function startGeminiDictation(
+  t,
+  { mode, finalize, stopText = "", recording = true, loudness = 6000, upload }
+) {
+  const frameSender = { current: null };
+  const { window, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-gemini-drop-",
+    settingsKey: "__geminiDropSettings",
+    settings: {
+      useLocalWhisper: false,
+      cloudTranscriptionMode: mode,
+      cloudTranscriptionProvider: "gemini",
+      cloudTranscriptionModel: "gemini-3.5-transcribe-live",
+      isSignedIn: mode === "openwhispr",
+      preferredLanguage: "en",
+      toneStyleEnabled: false,
+      customPrompts: {},
+    },
+  });
+  installFakeStreamingAudioGraph(window, { onFrameRef: frameSender });
+
+  const emit = {};
+  const listen = (name) => (callback) => {
+    emit[name] = callback;
+    return () => {};
+  };
+  const seen = { sent: 0, finalizes: 0, uploads: [], errors: [], completions: [], failed: [] };
+  Object.assign(window.electronAPI, {
+    geminiStreamingStart: async () => ({ success: true, usedWarmConnection: true }),
+    geminiStreamingSend: () => (seen.sent += 1),
+    geminiStreamingFinalize: async () => {
+      seen.finalizes += 1;
+      return finalize();
+    },
+    geminiStreamingStop: async () => ({ success: true, text: stopText }),
+    onGeminiPartialTranscript: listen("partial"),
+    onGeminiFinalTranscript: listen("final"),
+    onGeminiError: listen("error"),
+    onGeminiSessionEnd: listen("sessionEnd"),
+    updateDictationPreview: async () => ({ success: true }),
+    hideDictationPreview: async () => ({ success: true }),
+    completeDictationPreview: async () => ({ success: true }),
+    dismissDictationPreview: async () => ({ success: true }),
+  });
+
+  const uploadVia = (route) => async (blob) => {
+    seen.uploads.push({ route, audio: await blob.text() });
+    return upload();
+  };
+  const manager = stubStreamingManager(createManager, {
+    collectStreamingFallbackAudio: async () =>
+      recording ? new Blob(["the whole recording"], { type: "audio/webm" }) : null,
+    processWithOpenWhisprCloud: uploadVia("cloud"),
+    processWithOpenAIAPI: uploadVia("byok"),
+    saveFailedTranscription: async (message, _code, _metadata, kept) => {
+      seen.failed.push({ message, transcript: kept.transcript });
+      return true;
+    },
+    onTranscriptionComplete: (result) => seen.completions.push(result.text),
+    onError: (error) => seen.errors.push(error),
+  });
+
+  assert.equal(await manager.startStreamingRecording(), true);
+  const speak = () => {
+    const frame = new Int16Array(1600).fill(loudness).buffer;
+    for (let i = 0; i < 6; i += 1) frameSender.current(frame);
+  };
+  const drop = (text) => {
+    emit.sessionEnd({ text });
+    emit.error("Connection lost (code: 1006)");
+  };
+  speak();
+  return { manager, emit, seen, speak, drop };
+}
+
+for (const mode of ["byok", "openwhispr"]) {
+  test(`${mode} Gemini: a drop mid-recording pastes everything that was said`, async (t) => {
+    const { manager, emit, seen, speak, drop } = await startGeminiDictation(t, {
+      mode,
+      finalize: () => ({ success: true, text: "Before the drop." }),
+      stopText: "Before the drop.",
+      upload: () => ({ text: "Before the drop. And after it." }),
+    });
+    emit.final("Before the drop.");
+    drop("Before the drop.");
+    const sentBeforeDrop = seen.sent;
+    assert.equal(manager.isStreaming, true, "the recording carries on");
+    assert.deepEqual(seen.errors, []);
+    speak();
+    assert.equal(seen.sent, sentBeforeDrop);
+
+    assert.equal(await manager.stopStreamingRecording(), true);
+    assert.equal(seen.finalizes, 0);
+    assert.deepEqual(seen.uploads, [
+      { route: mode === "byok" ? "byok" : "cloud", audio: "the whole recording" },
+    ]);
+    assert.deepEqual(seen.completions, ["Before the drop. And after it."]);
+    assert.deepEqual(seen.errors, []);
+  });
+
+  test(`${mode} Gemini: a socket lost while stopping uploads the recording`, async (t) => {
+    const { manager, emit, seen } = await startGeminiDictation(t, {
+      mode,
+      finalize: () => ({ success: false, error: "Connection lost" }),
+      stopText: "Only the start",
+      upload: () => ({ text: "Only the start, then the end." }),
+    });
+    emit.partial("Only the start");
+
+    assert.equal(await manager.stopStreamingRecording(), true);
+    assert.equal(seen.finalizes, 1);
+    assert.equal(seen.uploads.length, 1);
+    assert.deepEqual(seen.completions, ["Only the start, then the end."]);
+  });
+
+  test(`${mode} Gemini: what was heard before a drop outlives a failed upload`, async (t) => {
+    const { manager, emit, seen, drop } = await startGeminiDictation(t, {
+      mode,
+      finalize: () => ({ success: true, text: "" }),
+      stopText: "Before the drop, and a half",
+      upload: () => {
+        throw new Error("fetch failed");
+      },
+    });
+    emit.partial("Before the drop, and a half");
+    drop("Before the drop, and a half");
+
+    assert.equal(await manager.stopStreamingRecording(), true);
+    assert.equal(seen.uploads.length, 1);
+    assert.equal(seen.errors.length, 1);
+    assert.equal(seen.errors[0].transcript, "Before the drop, and a half");
+    assert.deepEqual(seen.failed, [
+      { message: "fetch failed", transcript: "Before the drop, and a half" },
+    ]);
+  });
+}
+
+test("byok Gemini: speech too quiet for the speech gate still uploads once it was heard", async (t) => {
+  for (const heard of ["Barely audible", ""]) {
+    const { manager, seen, drop } = await startGeminiDictation(t, {
+      mode: "byok",
+      finalize: () => ({ success: true, text: "" }),
+      stopText: heard,
+      loudness: 5,
+      upload: () => ({ text: "Barely audible speech." }),
+    });
+    drop(heard);
+    assert.equal(await manager.stopStreamingRecording(), true);
+    assert.equal(seen.uploads.length, heard ? 1 : 0, "only silence is skipped");
+    assert.deepEqual(seen.completions, [heard ? "Barely audible speech." : ""]);
+  }
+});
+
+test("byok Gemini: with no recording to upload, a dropped session pastes what it heard", async (t) => {
+  const { manager, seen, drop } = await startGeminiDictation(t, {
+    mode: "byok",
+    finalize: () => ({ success: true, text: "" }),
+    stopText: "Before the drop.",
+    recording: false,
+    upload: () => assert.fail("nothing to upload"),
+  });
+  drop("Before the drop.");
+
+  assert.equal(await manager.stopStreamingRecording(), true);
+  assert.deepEqual(seen.completions, ["Before the drop."]);
+});

@@ -133,6 +133,8 @@ jest.mock('@/lib/keyboardToneSync', () => ({
   startKeyboardToneSync: () => () => undefined,
   snapshotKeyboardTone: jest.fn(),
   readKeyboardToneSnapshot: jest.fn(() => null),
+  snapshotKeyboardStyleRule: jest.fn(() => null),
+  readKeyboardStyleRuleSnapshot: jest.fn(() => null),
 }));
 const mockSnapshotKeyboardTranslation = jest.fn((..._args: unknown[]) => null);
 // The translation sync reads the dictionary store through the direct-dictation inputs, which
@@ -305,6 +307,14 @@ jest.mock('@/lib/appsflyer', () => ({ initAppsFlyer: () => undefined }));
 jest.mock('@/sync/syncEngine', () => ({ initSyncTriggers: () => undefined }));
 jest.mock('@/lib/keyboardFullAccessProbe', () => ({
   startKeyboardFullAccessProbe: () => () => undefined,
+}));
+jest.mock('@/lib/sharedCallImport', () => ({
+  isConfigHydrated: () => true,
+  startSharedCallImportOutbox: () => () => undefined,
+  startSharedCallImportOwnerSync: () => () => undefined,
+}));
+jest.mock('@/lib/sharedCallImportLink', () => ({
+  consumePendingSharedImportId: () => null,
 }));
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   eraseProviderCredentialsFromPreviousInstall: async () => undefined,

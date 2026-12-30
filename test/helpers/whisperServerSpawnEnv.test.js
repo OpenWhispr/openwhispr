@@ -89,7 +89,7 @@ test("puts FFmpeg's folder first on PATH with the platform's separator", () => {
 // as an executable.
 test(
   "starts whisper-server with buildWhisperSpawnEnv's environment",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32" && "spawns a shell-script stand-in" },
   async (t) => {
     const fs = require("node:fs");
     const os = require("node:os");

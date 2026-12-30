@@ -5,6 +5,11 @@ const {
   resolveCohereLanguage,
   groupWordsIntoSegments,
 } = require("../../src/helpers/cohereTranscription");
+const {
+  COHERE_DEFAULT_MODEL,
+  migrateLegacyCohereModelId,
+  resolveCohereApiModel,
+} = require("../../src/helpers/cohereModelId.js");
 
 const AUDIO = Buffer.from("fake-audio-bytes");
 const WAV_AUDIO = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ");
@@ -32,7 +37,7 @@ test("posts multipart audio with Bearer auth and puts all form fields before fil
   const result = await transcribeWithCohere(
     {
       audioBuffer: AUDIO,
-      model: "transcribe-2.0-nano",
+      model: "cohere-transcribe-2.0-nano",
       fileName: "memo.wav",
       contentType: "audio/wav",
       language: "de",
@@ -54,13 +59,50 @@ test("posts multipart audio with Bearer auth and puts all form fields before fil
   assert.equal(calls[0].init.redirect, "error");
   const form = calls[0].init.body;
   assert.deepEqual([...form.keys()], ["model", "language", "file"]);
-  assert.equal(form.get("model"), "transcribe-2.0-nano");
+  assert.equal(form.get("model"), "cohere-transcribe-2.0-nano");
   assert.equal(form.get("language"), "de");
   const file = form.get("file");
   assert.equal(file.name, "memo.wav");
   assert.equal(file.type, "audio/wav");
   assert.equal(Buffer.from(await file.arrayBuffer()).toString(), "fake-audio-bytes");
-  assert.deepEqual(result, { text: "hello world", model: "transcribe-2.0-nano" });
+  assert.deepEqual(result, { text: "hello world", model: "cohere-transcribe-2.0-nano" });
+});
+
+test("normalizes legacy unprefixed and padded Cohere model IDs consistently", async () => {
+  assert.equal(COHERE_DEFAULT_MODEL, "cohere-transcribe-2.0");
+  assert.equal(migrateLegacyCohereModelId("transcribe-2.0"), "cohere-transcribe-2.0");
+  assert.equal(migrateLegacyCohereModelId(" transcribe-2.0-nano "), "cohere-transcribe-2.0-nano");
+  assert.equal(migrateLegacyCohereModelId("cohere-transcribe-2.0"), "cohere-transcribe-2.0");
+  assert.equal(migrateLegacyCohereModelId("whisper-1"), "whisper-1");
+  assert.equal(migrateLegacyCohereModelId("toString"), "toString");
+  assert.equal(migrateLegacyCohereModelId("constructor"), "constructor");
+  assert.equal(migrateLegacyCohereModelId(""), "");
+  assert.equal(migrateLegacyCohereModelId(null), "");
+
+  assert.equal(resolveCohereApiModel("transcribe-2.0"), "cohere-transcribe-2.0");
+  assert.equal(resolveCohereApiModel(" transcribe-2.0-nano "), "cohere-transcribe-2.0-nano");
+  assert.equal(resolveCohereApiModel(""), "cohere-transcribe-2.0");
+  assert.equal(resolveCohereApiModel("   "), "cohere-transcribe-2.0");
+  assert.equal(resolveCohereApiModel(undefined), "cohere-transcribe-2.0");
+  assert.equal(resolveCohereApiModel("cohere-transcribe-2.0-nano"), "cohere-transcribe-2.0-nano");
+  assert.equal(resolveCohereApiModel("cohere-transcribe-03-2026"), "cohere-transcribe-03-2026");
+  assert.equal(resolveCohereApiModel("toString"), "toString");
+
+  const legacy = makeFetch(200, { text: "legacy ok" });
+  const legacyResult = await transcribeWithCohere(
+    { audioBuffer: AUDIO, model: " transcribe-2.0-nano ", fileName: "a.wav", apiKey: "k" },
+    legacy.fetchImpl
+  );
+  assert.equal(legacy.calls[0].init.body.get("model"), "cohere-transcribe-2.0-nano");
+  assert.deepEqual(legacyResult, { text: "legacy ok", model: "cohere-transcribe-2.0-nano" });
+
+  const blankModel = makeFetch(200, { text: "default ok" });
+  const blankResult = await transcribeWithCohere(
+    { audioBuffer: AUDIO, model: "   ", fileName: "a.wav", apiKey: "k" },
+    blankModel.fetchImpl
+  );
+  assert.equal(blankModel.calls[0].init.body.get("model"), "cohere-transcribe-2.0");
+  assert.deepEqual(blankResult, { text: "default ok", model: "cohere-transcribe-2.0" });
 });
 
 test("converts webm dictation recordings to wav and defaults model and language", async () => {
@@ -77,7 +119,7 @@ test("converts webm dictation recordings to wav and defaults model and language"
   assert.equal(convertCalls.length, 1);
   const form = calls[0].init.body;
   assert.deepEqual([...form.keys()], ["model", "language", "file"]);
-  assert.equal(form.get("model"), "transcribe-2.0");
+  assert.equal(form.get("model"), "cohere-transcribe-2.0");
   assert.equal(form.get("language"), "auto");
   const file = form.get("file");
   assert.equal(file.name, "audio.wav");
@@ -187,6 +229,17 @@ test("classifies HTTP errors and malformed bodies", async () => {
     (error) => error.code === "PROVIDER_RATE_LIMITED"
   );
 
+  const notFound = makeFetch(404, { message: "model not found" });
+  await assert.rejects(
+    transcribeWithCohere(
+      { audioBuffer: AUDIO, model: "transcribe-2.0-nano", fileName: "a.wav", apiKey: "k" },
+      notFound.fetchImpl
+    ),
+    (error) =>
+      error.code === "PROVIDER_MODEL_NOT_FOUND" &&
+      error.messageParams?.model === "cohere-transcribe-2.0-nano"
+  );
+
   const malformed = makeFetch(200, { unexpected: true });
   await assert.rejects(
     transcribeWithCohere(
@@ -203,7 +256,7 @@ test("blank transcript normalizes to empty string and honors AbortSignal", async
     { audioBuffer: AUDIO, fileName: "a.wav", apiKey: "k" },
     blank.fetchImpl
   );
-  assert.deepEqual(result, { text: "", model: "transcribe-2.0" });
+  assert.deepEqual(result, { text: "", model: "cohere-transcribe-2.0" });
 
   const controller = new AbortController();
   controller.abort();

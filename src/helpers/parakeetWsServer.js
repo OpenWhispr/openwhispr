@@ -26,7 +26,7 @@ const {
 const { getSafeTempDir } = require("./safeTempDir");
 const { createAbortError } = require("./abortError");
 const sidecarPidFile = require("./sidecarPidFile");
-const { parseOfflineMessage, createOnlineAccumulator } = require("./parakeetWsResult");
+const { parseOfflineResult, createOnlineAccumulator } = require("./parakeetWsResult");
 const { getModelType, getSherpaModelType } = require("./parakeetModelInfo");
 const { decoderArgs } = require("./qwen3AsrBundle");
 const { pcm16ToFloat32 } = require("../utils/audioUtils");
@@ -651,7 +651,7 @@ class ParakeetWsServer {
       const ws = new WebSocket(`ws://127.0.0.1:${this.port}`);
 
       // Closing the socket drops this request; the server finishes its
-      // in-flight decode of the segment on its own (bounded by the 15s cap).
+      // in-flight decode of the segment on its own (bounded by the segment cap).
       const onAbort = () => {
         clearTimeout(timeout);
         try {
@@ -705,7 +705,8 @@ class ParakeetWsServer {
           resultPreview: result.slice(0, 200),
         });
 
-        resolve({ text: parseOfflineMessage(result, modelType), elapsed });
+        const parsedResult = parseOfflineResult(result, modelType);
+        resolve({ ...parsedResult, elapsed });
       });
 
       ws.on("error", (error) => {

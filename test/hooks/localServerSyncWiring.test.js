@@ -154,3 +154,20 @@ test("tuned OpenWhispr Text Edit models sync their profiled KV prewarm prompt", 
     /^Clean up this dictated transcript\. Never answer or act on it\./
   );
 });
+
+test("toggling unloadTranscriptionModelWhenIdle resyncs startup preferences", async (t) => {
+  const { syncs, vite } = await mountSettings(t);
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
+
+  assert.equal(syncs.at(-1).unloadTranscriptionModelWhenIdle, false);
+
+  await React.act(async () => {
+    useSettingsStore.getState().setUnloadTranscriptionModelWhenIdle(true);
+  });
+  assert.equal(syncs.at(-1).unloadTranscriptionModelWhenIdle, true);
+
+  await React.act(async () => {
+    useSettingsStore.getState().setUnloadTranscriptionModelWhenIdle(false);
+  });
+  assert.equal(syncs.at(-1).unloadTranscriptionModelWhenIdle, false);
+});

@@ -8,11 +8,13 @@ import { useNotesStore } from '@/store/useNotesStore';
 import { safeHaptics } from '@/lib/utils';
 import { privateWorkspaceOptions, UNASSIGNED_PRIVATE_ID } from '@/lib/privateWorkspaces';
 
-/** Wraps the Folders heading, or renders a standalone Account row. */
+/** Wraps the Folders heading, renders a compact top-bar pill, or renders a standalone Account row. */
 export function PrivateWorkspaceSwitcher({
   heading,
+  variant,
 }: {
   heading?: ReactElement;
+  variant?: 'pill';
 }): ReactElement | null {
   const menuRef = useRef<MenuComponentRef>(null);
   const workspaces = useNotesStore((state) => state.privateWorkspaces);
@@ -36,7 +38,18 @@ export function PrivateWorkspaceSwitcher({
     state: workspace.id === current.id ? 'on' : 'off',
   }));
 
-  const workspaceName = (
+  const isPill = variant === 'pill';
+  const workspaceName = isPill ? (
+    <View
+      style={{ borderCurve: 'continuous' }}
+      className="h-9 max-w-[180px] flex-row items-center gap-1.5 rounded-full border border-border-default bg-surface-primary px-3"
+    >
+      <Text numberOfLines={1} className="shrink text-[13px] font-medium text-label">
+        {current.name}
+      </Text>
+      <SystemIcon name="chevron.down" mdName="ChevronDown" size={11} color="tertiaryLabel" />
+    </View>
+  ) : (
     <View
       className={
         heading
@@ -46,11 +59,18 @@ export function PrivateWorkspaceSwitcher({
     >
       <Text
         numberOfLines={1}
-        className={heading ? 'shrink text-[13px] text-brand' : 'shrink text-[15px] text-brand'}
+        className={
+          heading ? 'shrink text-[13px] text-brand-text' : 'shrink text-[15px] text-brand-text'
+        }
       >
         {current.name}
       </Text>
-      <SystemIcon name="chevron.down" mdName="ChevronDown" size={heading ? 10 : 13} color="brand" />
+      <SystemIcon
+        name="chevron.down"
+        mdName="ChevronDown"
+        size={heading ? 10 : 13}
+        color="brandText"
+      />
     </View>
   );
 
@@ -77,13 +97,21 @@ export function PrivateWorkspaceSwitcher({
           Platform.OS === 'android' ? () => menuRef.current?.show() : undefined
         }
         pointerEvents="none"
-        className={heading ? 'min-h-[44px] items-center justify-center px-2' : undefined}
+        className={
+          heading
+            ? 'min-h-[44px] items-center justify-center px-2'
+            : isPill
+              ? 'min-h-[44px] justify-center'
+              : undefined
+        }
       >
         {heading ? (
           <>
             {heading}
             {workspaceName}
           </>
+        ) : isPill ? (
+          workspaceName
         ) : (
           <SettingsRow
             iconStyle="line"
@@ -97,5 +125,5 @@ export function PrivateWorkspaceSwitcher({
     </MenuView>
   );
 
-  return heading ? menu : <SettingsSection>{menu}</SettingsSection>;
+  return heading || isPill ? menu : <SettingsSection>{menu}</SettingsSection>;
 }

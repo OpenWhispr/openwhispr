@@ -52,8 +52,9 @@ for (const deleted of [false, true]) {
     applyFromCloud(ctx.library, entry);
     const folder = path.join(ctx.skillsDir, "linked");
     const target = path.join(path.dirname(ctx.skillsDir), "linked-target");
+    const { dirLinkType } = require("../harness/symlinks");
     fs.renameSync(folder, target);
-    fs.symlinkSync(target, folder, process.platform === "win32" ? "junction" : "dir");
+    fs.symlinkSync(target, folder, dirLinkType);
     ctx.library.scan();
 
     assert.equal(
@@ -181,23 +182,22 @@ test("a skill that needs fixing, or isn't there, is not exported", (t) => {
 test("a skill with a path the cloud can't store is not exported", (t) => {
   const ctx = setup(t);
   if (!ctx) return;
-  writeFolder(ctx.skillsDir, "odd-path", {
-    "SKILL.md": skillText("odd-path"),
-    "references/a\\b.md": "x",
-  });
   writeFolder(ctx.skillsDir, "long-path", {
     "SKILL.md": skillText("long-path"),
     [`references/${"d/".repeat(260)}a.md`]: "x",
   });
-  writeFolder(ctx.skillsDir, "unsafe-path", {
-    "SKILL.md": skillText("unsafe-path"),
-    "references/why?.md": "x",
-  });
+  // Windows can't create either name: a backslash separates folders and "?" is refused.
+  const posixPaths = process.platform === "win32" ? {} : { odd: "a\\b.md", unsafe: "why?.md" };
+  for (const [name, file] of Object.entries(posixPaths))
+    writeFolder(ctx.skillsDir, `${name}-path`, {
+      "SKILL.md": skillText(`${name}-path`),
+      [`references/${file}`]: "x",
+    });
   ctx.library.scan();
 
-  assert.equal(ctx.library.exportForCloud("odd-path"), null);
   assert.equal(ctx.library.exportForCloud("long-path"), null);
-  assert.equal(ctx.library.exportForCloud("unsafe-path"), null);
+  for (const name of Object.keys(posixPaths))
+    assert.equal(ctx.library.exportForCloud(`${name}-path`), null);
 });
 
 test("a skill folder that is a link is never exported", (t) => {
@@ -205,9 +205,10 @@ test("a skill folder that is a link is never exported", (t) => {
   if (!ctx) return;
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-outside-"));
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const { dirLinkType } = require("../harness/symlinks");
   fs.writeFileSync(path.join(outside, "SKILL.md"), skillText("linked"));
   fs.mkdirSync(ctx.skillsDir, { recursive: true });
-  fs.symlinkSync(outside, path.join(ctx.skillsDir, "linked"), "dir");
+  fs.symlinkSync(outside, path.join(ctx.skillsDir, "linked"), dirLinkType);
 
   assert.equal(ctx.library.exportForCloud("linked"), null);
 });
@@ -418,9 +419,10 @@ test("a skill waiting to be put back after a replace keeps its state", (t) => {
 test("a skill whose files can't be read is never replaced or removed from the cloud", (t) => {
   const ctx = setup(t);
   if (!ctx) return;
+  const { dirLinkType } = require("../harness/symlinks");
   applyFromCloud(ctx.library, cloudSkill("recap", [utf8("SKILL.md", skillText("recap"))]));
   writeFolder(ctx.skillsDir, "recap", { "notes/mine.md": "Mine.\n" });
-  fs.symlinkSync(os.tmpdir(), path.join(ctx.skillsDir, "recap", "linked"));
+  fs.symlinkSync(os.tmpdir(), path.join(ctx.skillsDir, "recap", "linked"), dirLinkType);
   ctx.library.scan();
   t.mock.method(debugLogger, "warn", () => {});
 

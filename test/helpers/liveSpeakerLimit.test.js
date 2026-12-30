@@ -10,6 +10,14 @@ test("a count set on the stepper is exact, even below the speakers found", () =>
   });
 });
 
+test("a count set with Shared mic on keeps two places for the room", () => {
+  const limit = (config) => resolveLiveSpeakerLimit({ sharedMic: true, ...config }).maxSpeakers;
+  assert.equal(limit({ expectedCount: 3, explicit: true }), 1);
+  assert.equal(limit({ expectedCount: 5, explicit: true }), 3);
+  assert.equal(limit({ expectedCount: 3 }), 2);
+  assert.equal(limit({ expectedCount: 2, auto: true }), 7);
+});
+
 test("a count from attendees never drops below the speakers found", () => {
   assert.deepEqual(resolveLiveSpeakerLimit({ expectedCount: 3 }, 0), {
     maxSpeakers: 2,

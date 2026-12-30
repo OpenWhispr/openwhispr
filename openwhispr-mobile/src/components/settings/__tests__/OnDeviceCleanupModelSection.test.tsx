@@ -13,6 +13,7 @@ const IDLE_DOWNLOADS = (): Record<DownloadableModelKey, ModelDownloadEntry> => (
   'openwhispr-ribbon-1': { status: 'idle', progress: 0 },
   'parakeet-v2': { status: 'idle', progress: 0 },
   'parakeet-v3': { status: 'idle', progress: 0 },
+  'parakeet-110m': { status: 'idle', progress: 0 },
   'whisper-base': { status: 'idle', progress: 0 },
   'openwhispr-text-edit-0.8b-v1-q8_0': { status: 'idle', progress: 0 },
   'openwhispr-text-edit-2b-v1-q4_k_m': { status: 'idle', progress: 0 },
@@ -144,5 +145,36 @@ it('shows live download progress and error states on non-downloaded cleanup rows
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/(account)/model-download',
     params: { kind: 'cleanup', download: 'openwhispr-text-edit-4b-v1-q4_k_m' },
+  });
+});
+
+describe('when GGUF cleanup is unavailable (llamaSupported: false)', () => {
+  beforeEach(() => {
+    mockAvailability = {
+      llamaSupported: false,
+      downloaded: {
+        'openwhispr-text-edit-0.8b-v1-q8_0': false,
+        [TEXT_EDIT_2B]: false,
+        'openwhispr-text-edit-4b-v1-q4_k_m': false,
+      },
+      appleFmReady: true,
+      totalMemoryBytes: null,
+    };
+  });
+
+  it('shows a single non-redundant Apple Intelligence description on supported iOS', async () => {
+    render(<OnDeviceCleanupModelSection picked={undefined} />);
+    expect(await screen.findByText('Using Apple Intelligence on this iPhone.')).toBeTruthy();
+  });
+
+  it('shows the hardware-specific message on unsupported iPhones instead of asking to enable it', async () => {
+    mockAvailability.appleFmReady = false;
+    mockAppleReadiness = { status: 'unsupportedDevice', tokenCounting: false };
+    render(<OnDeviceCleanupModelSection picked={undefined} />);
+    const matches = await screen.findAllByText(
+      'On-Device AI needs an iPhone with Apple Intelligence (iPhone 15 Pro or later).',
+    );
+    expect(matches.length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/Enable Apple Intelligence/)).toBeNull();
   });
 });

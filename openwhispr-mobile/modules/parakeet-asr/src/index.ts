@@ -1,8 +1,11 @@
-import { requireNativeModule } from 'expo';
+import { EventEmitter, requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
-/** Shipped CoreML/FluidAudio TDT speech variants (Parakeet v2/v3 and OpenWhispr Ribbon 1). */
-export type ParakeetVersion = 'v2' | 'v3' | 'ribbon-1';
+/**
+ * Shipped CoreML/FluidAudio TDT speech variants (Parakeet v2/v3, Parakeet TDT-CTC 110M and
+ * OpenWhispr Ribbon 1).
+ */
+export type ParakeetVersion = 'v2' | 'v3' | 'ribbon-1' | '110m';
 
 /** Word-piece timing from the TDT decoder. Times are seconds from the start of the clip. */
 export interface ParakeetTokenTiming {
@@ -15,7 +18,7 @@ export interface ParakeetTokenTiming {
 export interface ParakeetTranscribeOptions {
   /**
    * Base ISO-639-1 code feeding the v3 decoder's language filter. Omit for auto language ID.
-   * Ignored for v2 (English-only).
+   * Ignored for v2 and 110m (English-only).
    */
   language?: string;
   /** Include word-piece timings in the result (used for meeting diarization word timestamps). */
@@ -100,6 +103,14 @@ interface NativeParakeetASR {
     expectedBytes: number | null,
   ): Promise<void>;
   cleanupModelsDirectory(): Promise<string>;
+  downloadFile?: (
+    id: string,
+    url: string,
+    destinationUri: string,
+    expectedBytes: number | null,
+  ) => Promise<void>;
+  cancelDownload?: (id: string) => Promise<void>;
+  existingCleanupModelsDirectory?: () => Promise<string | null>;
   deleteModel(version: ParakeetVersion): Promise<void>;
   modelSizeBytes(version: ParakeetVersion): Promise<number>;
   deviceInfo(): Promise<DeviceInfo>;
@@ -114,6 +125,16 @@ interface NativeParakeetASR {
   stopMemorySampling(): Promise<MemorySample>;
 }
 
+type ParakeetDownloadProgressEvent = {
+  id: string;
+  bytesWritten: number;
+  totalBytes: number;
+};
+
+type ParakeetEvents = {
+  onDownloadProgress: (event: ParakeetDownloadProgressEvent) => void;
+};
+
 // iOS-only (FluidAudio runs on the Neural Engine). Returns null off-iOS or when the native module
 // is not linked (e.g. Expo Go), so callers degrade gracefully instead of crashing.
 const NativeModule: NativeParakeetASR | null = (() => {
@@ -124,6 +145,10 @@ const NativeModule: NativeParakeetASR | null = (() => {
     return null;
   }
 })();
+
+const NativeEvents = NativeModule
+  ? new EventEmitter<ParakeetEvents>(NativeModule as unknown as never)
+  : null;
 
 function requireNative(): NativeParakeetASR {
   if (!NativeModule) {
@@ -173,6 +198,63 @@ export const ParakeetASR = {
   /** Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
   async cleanupModelsDirectory(): Promise<string | null> {
     return NativeModule ? NativeModule.cleanupModelsDirectory() : null;
+  },
+
+  /**
+   * True when the installed native iOS binary exposes the multi-stream FastModelDownloader bridge.
+   * Guarded separately from `isAvailable()` so JS OTA updates on older binaries fall back cleanly
+   * to `expo-file-system`.
+   */
+  isFastDownloaderAvailable(): boolean {
+    return (
+      NativeModule !== null &&
+      typeof NativeModule.downloadFile === 'function' &&
+      typeof NativeModule.cancelDownload === 'function'
+    );
+  },
+
+  /**
+   * High-throughput foreground multi-stream HTTP Range downloader on iOS (off main thread,
+   * 200 ms throttled progress, disk-backed `.partial.parts` resume).
+   */
+  async downloadFile(
+    id: string,
+    url: string,
+    destinationUri: string,
+    expectedBytes?: number,
+    onProgress?: (bytesWritten: number, totalBytes: number) => void,
+  ): Promise<void> {
+    const mod = requireNative();
+    if (typeof mod.downloadFile !== 'function') {
+      throw new Error('FastModelDownloader is not available in this native build.');
+    }
+    const sub =
+      onProgress && NativeEvents
+        ? NativeEvents.addListener('onDownloadProgress', (event) => {
+            if (event.id === id) {
+              onProgress(event.bytesWritten, event.totalBytes);
+            }
+          })
+        : null;
+    try {
+      await mod.downloadFile(id, url, destinationUri, expectedBytes ?? null);
+    } finally {
+      sub?.remove();
+    }
+  },
+
+  async cancelDownload(id: string): Promise<void> {
+    if (NativeModule && typeof NativeModule.cancelDownload === 'function') {
+      await NativeModule.cancelDownload(id);
+    }
+  },
+
+  /** Existing Application Support/CleanupModels directory without creating it, or null if absent. */
+  async existingCleanupModelsDirectory(): Promise<string | null> {
+    if (!NativeModule) return null;
+    return typeof NativeModule.existingCleanupModelsDirectory === 'function'
+      ? NativeModule.existingCleanupModelsDirectory()
+      : NativeModule.cleanupModelsDirectory();
   },
 
   async deleteModel(version: ParakeetVersion): Promise<void> {

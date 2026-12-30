@@ -15,7 +15,11 @@ const MIME_EXTENSION: Record<string, string> = {
   'audio/mpeg': 'mp3',
   'audio/mp3': 'mp3',
   'audio/ogg': 'ogg',
-  'audio/opus': 'opus',
+  'audio/x-ogg': 'ogg',
+  'audio/oga': 'ogg',
+  'application/ogg': 'ogg',
+  'audio/opus': 'ogg',
+  'audio/x-opus': 'ogg',
   'audio/wav': 'wav',
   'audio/wave': 'wav',
   'audio/webm': 'webm',
@@ -106,6 +110,9 @@ export function isBackfillRetryDue(retry: BackfillRetry, nowMs: number): boolean
   return nowMs - retry.lastAttemptAt >= backfillRetryDelayMs(retry.attempts);
 }
 
+const backfillWindow = ({ startMs, endMs, replayTail }: AudioWindow): AudioWindow =>
+  replayTail === true ? { startMs, endMs, replayTail } : { startMs, endMs };
+
 const writePendingBackfill = async (
   noteId: number,
   windows: AudioWindow[],
@@ -117,7 +124,7 @@ const writePendingBackfill = async (
     uri,
     JSON.stringify({
       version: PENDING_BACKFILL_VERSION,
-      windows: windows.map(({ startMs, endMs }) => ({ startMs, endMs })),
+      windows: windows.map(backfillWindow),
       ...extra,
       ...(retry ? { attempts: retry.attempts, lastAttemptAt: retry.lastAttemptAt } : {}),
     }),
@@ -191,7 +198,7 @@ export async function readPendingBackfillState(
     if (parsed?.version !== PENDING_BACKFILL_VERSION || !Array.isArray(parsed.windows)) return null;
     if (!parsed.windows.every(isWindow)) return null;
     const state: PendingBackfillState = {
-      windows: parsed.windows.map(({ startMs, endMs }) => ({ startMs, endMs })),
+      windows: parsed.windows.map(backfillWindow),
       attempts: Math.floor(nonNegativeNumber(parsed.attempts)),
       lastAttemptAt: nonNegativeNumber(parsed.lastAttemptAt),
       ...(Array.isArray(parsed.unlabelled) && parsed.unlabelled.every(isWindow)
@@ -242,7 +249,7 @@ export function isWavAudioFile(input: {
   audioFileName?: string | null;
   audioMimeType?: string | null;
 }): boolean {
-  const mime = input.audioMimeType?.trim().toLowerCase();
+  const mime = input.audioMimeType?.split(';')[0]?.trim().toLowerCase();
   if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') return true;
 
   const fileName = input.audioFileName ?? input.audioUrl ?? '';
@@ -255,11 +262,12 @@ export function extensionForAudio(input: {
   audioFileName?: string | null;
   audioMimeType?: string | null;
 }): string {
-  const mime = input.audioMimeType?.trim().toLowerCase();
+  const mime = input.audioMimeType?.split(';')[0]?.trim().toLowerCase();
   if (mime && MIME_EXTENSION[mime]) return MIME_EXTENSION[mime];
 
   const fileName = input.audioFileName ?? input.audioUrl ?? '';
   const extension = fileName.split('?')[0]?.split('#')[0]?.split('.').pop()?.toLowerCase();
+  if (extension === 'opus' || extension === 'oga') return 'ogg';
   return extension && /^[a-z0-9]{1,8}$/.test(extension) ? extension : 'm4a';
 }
 

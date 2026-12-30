@@ -1,4 +1,5 @@
 const { randomUUID } = require("node:crypto");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const MAX_TURN_MS = 10000;
 const END_SILENCE_MS = 750;
@@ -181,12 +182,7 @@ class OpenAILiveMeetingTurns {
 
   publishPartial() {
     try {
-      this.onPartial(
-        [...this.items.values()]
-          .map((item) => item.partial)
-          .filter(Boolean)
-          .join(" ")
-      );
+      this.onPartial(joinTranscriptSegments([...this.items.values()].map((item) => item.partial)));
     } catch {
       // The live preview may disappear while the recording is stopping.
     }

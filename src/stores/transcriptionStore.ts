@@ -63,6 +63,17 @@ function ensureIpcListeners() {
     }
   }
 
+  if (window.electronAPI?.onTranscriptionsChanged) {
+    const dispose = window.electronAPI.onTranscriptionsChanged(() => {
+      void initializeTranscriptions().catch((error) => {
+        console.error("Failed to reload transcription history after import:", error);
+      });
+    });
+    if (typeof dispose === "function") {
+      disposers.push(dispose);
+    }
+  }
+
   if (window.electronAPI?.onDatabaseAccountScopeChanged) {
     // History holds whose rows main's database has in view: a token rotation
     // keeps them, and so does signing out of a device only one account has used.

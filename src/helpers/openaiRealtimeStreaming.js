@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -10,6 +11,7 @@ const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getHostedTranscriptionLanguageHint,
 } = require("../utils/languageSupport.ts");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { computeChunkStats } = require("./meetingMicGate");
 const { MEETING_MIC_ACTIVITY_RMS, toInt16Samples } = require("../utils/audioUtils");
@@ -197,7 +199,9 @@ class OpenAIRealtimeStreaming {
   }
 
   getFullTranscript() {
-    return this.completedSegments.join(" ");
+    // Chinese turns arrive as short runs, sometimes one character each, so a
+    // plain space join would space out every character (#3196).
+    return joinTranscriptSegments(this.completedSegments);
   }
 
   async connect(options = {}) {
@@ -310,7 +314,10 @@ class OpenAIRealtimeStreaming {
     try {
       ws = createSocket
         ? await createSocketWithTimeout(createSocket, this.connectTimeoutMs, setupController)
-        : new WebSocket(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+        : new WebSocket(
+            url,
+            withSystemProxyAgent(url, { headers: { Authorization: `Bearer ${apiKey}` } })
+          );
       if (setupController.signal.aborted) {
         ws.close();
         setupController.signal.throwIfAborted();

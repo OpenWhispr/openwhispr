@@ -29,7 +29,7 @@ const mac = (o) => ({
   appleChip: { generation: 5, tier: "Pro" },
   memoryGb: 48,
   graphicsName: null,
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
@@ -43,7 +43,7 @@ const pc = (o) => ({
   appleChip: null,
   memoryGb: 16,
   graphicsName: "Intel Iris Xe",
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
@@ -412,7 +412,7 @@ test("Windows 16 GB: the assistant reads as not enough memory, with no figures, 
   assert.ok(assistant.textContent.includes(`${K}unavailable.exceedsMemory`), "no figures quoted");
   assert.ok(!assistant.textContent.includes(`${K}unavailable.memoryComputer`));
   assert.ok(!assistant.textContent.includes(`${K}description.`));
-  assert.ok(!assistant.textContent.includes("2.7 GB"), "an unavailable row shows no size");
+  assert.doesNotMatch(assistant.textContent, /\d\s*(?:MB|GB)\b/, "an unavailable row shows no size");
   const leaf = (text) => (n) =>
     n.textContent === text && n.childNodes.every((child) => child.nodeType === 3);
   const [heading] = elements(assistant, leaf(`${K}unavailable.notEnoughMemory`));
@@ -530,7 +530,7 @@ test("Proceed mid-download hands the rest to the background, which finishes it",
 });
 
 test("a model on disk is ready at Proceed even while its graphics pack downloads", async (t) => {
-  const profile = pc({ formFactor: "desktop", memoryGb: 32, nvidia: rtx });
+  const profile = pc({ formFactor: "desktop", memoryGb: 32, gpu: rtx });
   const s = await mount(t, { profile, onDisk: { parakeet: [DICTATION] } });
   await s.click(s.button());
   await s.finish(CLEANUP);
@@ -891,11 +891,11 @@ test("nothing is turned off to fit before the inventory has loaded", async (t) =
   assert.equal(ticks(s.row("dictation")).length + ticks(s.row("cleanup")).length, 2);
 });
 
-test("NVIDIA cleanup row size includes the graphics pack, which is never named", async (t) => {
+test("GPU cleanup row size includes the graphics pack, which is never named", async (t) => {
   const profile = pc({
     formFactor: "desktop",
     memoryGb: 32,
-    nvidia: rtx,
+    gpu: rtx,
     graphicsName: rtx.name,
     processorName: "AMD Ryzen 7 7700",
   });
@@ -905,7 +905,7 @@ test("NVIDIA cleanup row size includes the graphics pack, which is never named",
     spokenLanguages: ["de"],
     mapPlan: (p) => ({ ...p, graphicsPack: p.graphicsPack && { ...p.graphicsPack, bytes: 5e8 } }),
   });
-  assert.ok(s.plan.graphicsPack, "an NVIDIA plan carries the pack");
+  assert.ok(s.plan.graphicsPack, "a GPU plan carries the pack");
   const cleanup = s.plan.rows.find((r) => r.id === "cleanup");
   const assistant = s.plan.rows.find((r) => r.id === "assistant");
   const withPack = s.setup.rowSizeLabel(cleanup, s.plan.graphicsPack);
@@ -922,6 +922,35 @@ test("NVIDIA cleanup row size includes the graphics pack, which is never named",
     s.row("assistant").textContent.includes(s.setup.rowSizeLabel(assistant, s.plan.graphicsPack))
   );
   assert.ok(s.row("cleanup").textContent.includes(s.setup.rowSizeLabel(cleanup, null)));
+});
+
+test("Windows 32 GB with AMD Radeon RX 9070 offers the assistant and cleanup on", async (t) => {
+  const rx9070 = { name: "AMD Radeon RX 9070", vramMb: 16384 };
+  const profile = pc({
+    formFactor: "desktop",
+    memoryGb: 32,
+    gpu: rx9070,
+    graphicsName: rx9070.name,
+    processorName: "AMD Ryzen 7 9800X3D",
+  });
+  const s = await mount(t, { profile });
+  assert.equal(s.plan.machineType, "pc-gpu");
+  assert.ok(s.plan.graphicsPack);
+  assert.equal(s.switchOf("cleanup").attributes["aria-checked"], "true");
+  assert.equal(s.switchOf("assistant").attributes["aria-checked"], "true");
+  assert.ok(!s.row("assistant").textContent.includes(`${K}unavailable.notEnoughMemory`));
+  assert.ok(s.container.textContent.includes("AMD Radeon RX 9070"));
+});
+
+test("ComputerCard falls back to profile.gpu.name when graphicsName is null", async (t) => {
+  const profile = pc({
+    formFactor: "desktop",
+    memoryGb: 32,
+    graphicsName: null,
+    gpu: { name: "AMD GPU", vramMb: 16384 },
+  });
+  const s = await mount(t, { profile });
+  assert.ok(s.container.textContent.includes("AMD GPU"));
 });
 
 test("the placeholder holds the card's frame and can say the policy didn't load", async (t) => {

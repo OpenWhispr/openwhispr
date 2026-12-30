@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, type ReactElement } from 'react';
-import { View, ScrollView, Alert, ActionSheetIOS, RefreshControl } from 'react-native';
+import { View, ScrollView, Alert, ActionSheetIOS, Platform, RefreshControl } from 'react-native';
 
 const SCROLL_PADDING = 16;
 import { router } from 'expo-router';
@@ -9,6 +9,7 @@ import { GroupedList } from '@/components/notes/GroupedList';
 import { FolderRow } from '@/components/notes/FolderRow';
 import { SectionHeader } from '@/components/notes/SectionHeader';
 import { NewFolderSheet } from '@/components/notes/NewFolderSheet';
+import { ImportCallSheet } from '@/components/notes/ImportCallSheet';
 import { SpacesSection } from '@/components/notes/SpacesSection';
 import { PrivateWorkspaceSwitcher } from '@/components/notes/PrivateWorkspaceSwitcher';
 import { safeHaptics } from '@/lib/utils';
@@ -16,6 +17,7 @@ import { confirmDestructive } from '@/lib/alerts';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { Fab, FAB_BOTTOM_PADDING, type FabAction } from '@/components/ui/Fab';
+import { AccountAvatarButton } from '@/components/ui/AccountAvatarButton';
 import { readableColumn } from '@/components/ui/readableColumn';
 import { CalendarConnectCard } from '@/components/notes/CalendarConnectCard';
 import { CalendarSyncNotice } from '@/components/notes/CalendarSyncNotice';
@@ -25,15 +27,33 @@ import { ComingUpSection } from '@/components/notes/ComingUpSection';
 import { useTodaysMeetings } from '@/hooks/useTodaysMeetings';
 import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 
-const FAB_ACTIONS: FabAction[] = [
-  { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
-  { id: 'meeting', label: 'Record meeting', icon: 'mic', mdIcon: 'Mic' },
-  { id: 'folder', label: 'New Folder', icon: 'folder.badge.plus', mdIcon: 'FolderPlus' },
-];
+const NEW_NOTE_FAB_ACTION: FabAction = {
+  id: 'note',
+  label: 'New note',
+  icon: 'square.and.pencil',
+  mdIcon: 'SquarePen',
+};
 
-function renderWorkspaceTitle(heading: ReactElement): ReactElement {
-  return <PrivateWorkspaceSwitcher heading={heading} />;
-}
+const RECORD_MEETING_FAB_ACTION: FabAction = {
+  id: 'meeting',
+  label: 'Record meeting',
+  icon: 'mic',
+  mdIcon: 'Mic',
+};
+
+const IMPORT_CALL_FAB_ACTION: FabAction = {
+  id: 'import-call',
+  label: 'Import call',
+  icon: 'phone.arrow.down.left',
+  mdIcon: 'PhoneIncoming',
+};
+
+const NEW_FOLDER_FAB_ACTION: FabAction = {
+  id: 'folder',
+  label: 'New folder',
+  icon: 'folder.badge.plus',
+  mdIcon: 'FolderPlus',
+};
 
 export default function FoldersScreen(): ReactElement {
   const {
@@ -51,6 +71,7 @@ export default function FoldersScreen(): ReactElement {
     deleteFolderSafe,
   } = useNotesStore();
   const [newFolderVisible, setNewFolderVisible] = useState(false);
+  const [importCallVisible, setImportCallVisible] = useState(false);
   const [connectSheetVisible, setConnectSheetVisible] = useState(false);
   const calendarCard = useCalendarConnectCard();
   const today = useTodaysMeetings();
@@ -149,6 +170,8 @@ export default function FoldersScreen(): ReactElement {
         handleCompose();
       } else if (id === 'meeting') {
         router.push('/(tabs)/(notes)/meeting-record');
+      } else if (id === 'import-call') {
+        setImportCallVisible(true);
       } else if (id === 'folder') {
         handleNewFolder();
       }
@@ -156,12 +179,22 @@ export default function FoldersScreen(): ReactElement {
     [handleCompose, handleNewFolder],
   );
 
+  const fabActions = useMemo<FabAction[]>(
+    () => [
+      NEW_NOTE_FAB_ACTION,
+      RECORD_MEETING_FAB_ACTION,
+      ...(Platform.OS === 'ios' ? [IMPORT_CALL_FAB_ACTION] : []),
+      NEW_FOLDER_FAB_ACTION,
+    ],
+    [],
+  );
+
   return (
     <View className="flex-1 bg-systemBackground">
       <NotesTopBar
-        title="Folders"
-        wrapTitle={renderWorkspaceTitle}
+        left={<PrivateWorkspaceSwitcher variant="pill" />}
         onSearchPress={() => router.push('/(tabs)/(notes)/search')}
+        rightExtra={<AccountAvatarButton />}
       />
       <ScrollView
         contentContainerStyle={[
@@ -214,7 +247,7 @@ export default function FoldersScreen(): ReactElement {
         icon="plus"
         mdIcon="Plus"
         accessibilityLabel="Create"
-        actions={FAB_ACTIONS}
+        actions={fabActions}
         onActionPress={handleFabAction}
       />
 
@@ -228,6 +261,10 @@ export default function FoldersScreen(): ReactElement {
         onClose={() => setNewFolderVisible(false)}
         onCreate={handleCreateFolder}
       />
+
+      {Platform.OS === 'ios' ? (
+        <ImportCallSheet visible={importCallVisible} onClose={() => setImportCallVisible(false)} />
+      ) : null}
     </View>
   );
 }

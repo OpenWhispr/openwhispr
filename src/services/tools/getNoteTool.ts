@@ -47,6 +47,10 @@ export function createGetNoteTool(scope: NoteScope): ToolDefinition {
           type: "number",
           description: "The note ID to retrieve",
         },
+        title_only: {
+          type: "boolean",
+          description: "Return only the ID and title for a title change. Omit for other edits.",
+        },
         transcript_query: {
           type: "string",
           maxLength: MAX_QUERY_LENGTH,
@@ -103,6 +107,14 @@ export function createGetNoteTool(scope: NoteScope): ToolDefinition {
         }
 
         await scope.protectNotes?.([note]);
+        if (args.title_only === true && !transcriptOnly) {
+          const title = withoutAttendeesFence(note.title);
+          return {
+            success: true,
+            data: { id: note.id, title },
+            displayText: `Retrieved note: "${title}"`,
+          };
+        }
 
         // Saved names only relabel speakers; without them the transcript still reads.
         const mappings = await window.electronAPI.getSpeakerMappings?.(id).catch(() => []);

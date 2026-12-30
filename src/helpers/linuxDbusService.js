@@ -1,4 +1,5 @@
 const debugLogger = require("./debugLogger");
+const { isValidTransformId, parseTransformSlot, toTransformSlot } = require("./transformSlots");
 
 const DBUS_SERVICE_NAME = "com.openwhispr.App";
 const DBUS_OBJECT_PATH = "/com/openwhispr/App";
@@ -10,9 +11,14 @@ const SLOT_DBUS_METHOD = Object.freeze({
   meeting: "ToggleMeeting",
   voiceAgent: "ToggleVoiceAgent",
   translation: "ToggleTranslation",
+  annotate: "ToggleAnnotate",
 });
 
 function buildToggleCommand(slotName = "dictation") {
+  const transformId = parseTransformSlot(slotName);
+  if (transformId) {
+    return `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.RunTransform string:${transformId}`;
+  }
   const method = SLOT_DBUS_METHOD[slotName] || "Toggle";
   return `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${method}`;
 }
@@ -20,6 +26,10 @@ function buildToggleCommand(slotName = "dictation") {
 // cosmic-comp executes Action::Spawn via `/bin/sh -c`, so fall back to systemd's
 // `busctl` on distros (Fedora COSMIC, NixOS) where `dbus-tools` isn't preinstalled.
 function buildCosmicToggleCommand(slotName = "dictation") {
+  const transformId = parseTransformSlot(slotName);
+  if (transformId) {
+    return `${buildToggleCommand(slotName)} 2>/dev/null || busctl --user --expect-reply=no call ${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE} RunTransform s ${transformId} 2>/dev/null || true`;
+  }
   const method = SLOT_DBUS_METHOD[slotName] || "Toggle";
   return `${buildToggleCommand(slotName)} 2>/dev/null || busctl --user --expect-reply=no call ${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE} ${method} 2>/dev/null || true`;
 }
@@ -43,13 +53,16 @@ class LinuxDbusService {
       meeting: null,
       voiceAgent: null,
       translation: null,
+      annotate: null,
     };
     this.defaultCallbacks = {
       dictation: null,
       meeting: null,
       voiceAgent: null,
       translation: null,
+      annotate: null,
     };
+    this.defaultTransformCallback = null;
     this.handlers = {
       startDictation: null,
       stopDictation: null,
@@ -60,15 +73,27 @@ class LinuxDbusService {
   }
 
   setSlotCallback(slotName, callback) {
-    if (slotName in this.callbacks) {
+    if (slotName in this.callbacks || parseTransformSlot(slotName)) {
       this.callbacks[slotName] = callback;
     }
   }
 
+  clearSlotCallback(slotName) {
+    if (parseTransformSlot(slotName)) {
+      delete this.callbacks[slotName];
+    } else if (slotName in this.callbacks) {
+      this.callbacks[slotName] = null;
+    }
+  }
+
   setDefaultSlotCallback(slotName, callback) {
-    if (slotName in this.defaultCallbacks) {
+    if (slotName in this.defaultCallbacks || parseTransformSlot(slotName)) {
       this.defaultCallbacks[slotName] = callback;
     }
+  }
+
+  setDefaultTransformCallback(callback) {
+    this.defaultTransformCallback = callback;
   }
 
   setHandlers(handlers = {}) {
@@ -185,13 +210,27 @@ class LinuxDbusService {
         ToggleMeeting: () => invokeToggle("meeting"),
         ToggleVoiceAgent: () => invokeToggle("voiceAgent"),
         ToggleTranslation: () => invokeToggle("translation"),
+        ToggleAnnotate: () => invokeToggle("annotate"),
+        RunTransform: (transformId) => {
+          if (!isValidTransformId(transformId)) return;
+          const slot = toTransformSlot(transformId);
+          this.onHotkeyEvent?.(slot, "press");
+          const cb = this.callbacks[slot] || this.defaultCallbacks[slot];
+          if (typeof cb === "function") {
+            cb();
+            return;
+          }
+          if (typeof this.defaultTransformCallback === "function") {
+            this.defaultTransformCallback(transformId);
+          }
+        },
         GetStatus: () => String(this.handlers.getStatus?.() || "idle"),
       };
 
       const methodSignatures = Object.fromEntries(
         Object.keys(exportedMethods).map((name) => [
           name,
-          name === "GetStatus" ? ["", "s"] : ["", ""],
+          name === "GetStatus" ? ["", "s"] : name === "RunTransform" ? ["s", ""] : ["", ""],
         ])
       );
 

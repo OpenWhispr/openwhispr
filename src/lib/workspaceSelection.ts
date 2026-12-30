@@ -5,7 +5,8 @@ export function manageableWorkspaces(workspaces: Workspace[]): Workspace[] {
   return workspaces.filter((workspace) => workspaceCan(workspace, "create_spaces"));
 }
 
-type ScopedSpace = Pick<SpaceItem, "kind" | "workspace_id">;
+type ScopedSpace = Pick<SpaceItem, "kind" | "workspace_id"> &
+  Partial<Pick<SpaceItem, "is_default_private">>;
 
 function isListedWorkspace(workspaceId: string, workspaces: Workspace[]): boolean {
   return workspaces.some((workspace) => workspace.id === workspaceId);
@@ -30,7 +31,13 @@ export function isSpaceInWorkspaceScope(
   defaultWorkspaceId: string | null
 ): boolean {
   if (space.kind === "private") {
-    if (space.workspace_id != null) return space.workspace_id === activeWorkspaceId;
+    if (space.workspace_id != null) {
+      if (activeWorkspaceId != null) return space.workspace_id === activeWorkspaceId;
+      // While no workspace is active and no workspace list is loaded (e.g. offline
+      // or workspace load failed), keep the account's default private space reachable
+      // instead of leaving the Private section empty and unclickable.
+      return workspaces.length === 0 && space.is_default_private === 1;
+    }
     return defaultWorkspaceId == null || activeWorkspaceId === defaultWorkspaceId;
   }
   // An active id the list doesn't hold yet (still loading, just left) scopes nothing.

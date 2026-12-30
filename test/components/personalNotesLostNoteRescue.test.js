@@ -43,12 +43,8 @@ const MOCKS = {
   "./NotesStructureIntroDialog": `export default () => null;`,
   "./ActionManagerDialog": `export default () => null;`,
   "./AddNotesToFolderDialog": `export default () => null;`,
-  "./NotesOnboarding": `export default () => null;`,
   "/hooks/useActionProcessing": `
     export const useActionProcessing = () => ({ state: "idle", actionName: null, runAction() {} });
-  `,
-  "/hooks/useNotesOnboarding": `
-    export const useNotesOnboarding = () => ({ isComplete: true, complete() {} });
   `,
   "/hooks/useTeamSpacesCapability": `export const useTeamSpacesCapability = () => false;`,
   "/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: null });`,
@@ -75,6 +71,7 @@ const MOCKS = {
     export const revealContainer = () => {};
     export const createFolder = async () => ({ success: false });
     export const getNoteFromStore = () => note();
+    export const markNoteDeletedHere = () => () => {};
     export const markNoteEdited = () => {};
     export const openNote = (copy) => globalThis.__opened.push(copy);
     export const wasNoteDeletedHere = (id) => globalThis.__deletedHere.has(id);
@@ -93,6 +90,7 @@ const RECORDING_STORE = `
     diarizationSessionId: null,
     sessionDiarizationEnabled: true,
     sessionExpectedCount: 2,
+    sessionSharedMic: false,
     userTouchedStepper: false,
     transcript: "",
   }));
@@ -101,7 +99,7 @@ const RECORDING_STORE = `
   export const startRecording = async () => true;
   export const stopRecording = async () => ({ stopped: false });
   export const lockSpeaker = () => {};
-  export const setSessionDiarizationEnabled = () => {};
+  export const setSessionSharedMic = () => {};
   export const setSessionExpectedCount = () => {};
   export const markRecordingNoteDeletedByUser = (id) => {
     globalThis.__recordingDeletes.push(["marked", id]);
@@ -116,7 +114,7 @@ const TEAM = { id: 2, kind: "team", name: "Engineering" };
 // `stored` is the row main holds for the note: null once it is gone.
 async function mountView(t, { stored = null, accountId = OWNER, recording = false } = {}) {
   const calls = [];
-  const state = { stored, accountId, nextId: 500, deleteSucceeds: true };
+  const state = { stored, accountId, nextId: 500, deleteSucceeds: true, copies: new Map() };
   let root;
   globalThis.__note = NOTE;
   globalThis.__spaces = [PRIVATE, TEAM];
@@ -145,20 +143,28 @@ async function mountView(t, { stored = null, accountId = OWNER, recording = fals
     window: {
       electronAPI: {
         getNoteWriteGuard: async () => ({ accountId: state.accountId, authGeneration: 1 }),
-        getNote: async (id) => (id === NOTE.id ? state.stored : null),
+        getNote: async (id) => (id === NOTE.id ? state.stored : (state.copies.get(id) ?? null)),
         updateNote: async (id, updates) => {
           calls.push(["update", id, updates]);
           if (id === NOTE.id) return { success: false, error: "Note not found" };
-          return { success: true, note: { id, ...updates } };
+          const note = { ...state.copies.get(id), id, ...updates };
+          state.copies.set(id, note);
+          return { success: true, note };
         },
         saveNote: async (...args) => {
           calls.push(["save", ...args]);
           const [title, content, noteType, , , , spaceId, transcript] = args;
           const id = state.nextId++;
-          return {
-            success: true,
-            note: { id, title, content, note_type: noteType, space_id: spaceId ?? 1, transcript },
+          const note = {
+            id,
+            title,
+            content,
+            note_type: noteType,
+            space_id: spaceId ?? 1,
+            transcript,
           };
+          state.copies.set(id, note);
+          return { success: true, note };
         },
         deleteNote: async () => ({ success: state.deleteSucceeds }),
         discardNoteUndo: async () => {},
@@ -337,6 +343,7 @@ test("no copy is made for an account other than the one that opened the note", a
 test("edits to the recording's vanished note go to the note the recording went on in", async (t) => {
   const view = await mountView(t, { recording: true });
   globalThis.__recordingCopies[NOTE.id] = 700;
+  view.state.copies.set(700, { id: 700, title: "", content: "", space_id: PRIVATE.id });
   await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed"));
 
   await closeDeletedNote(view);
@@ -383,4 +390,34 @@ test("deleting a note here tells the recording, and takes that back if the delet
     ["marked", NOTE.id],
     ["unmarked", NOTE.id],
   ]);
+});
+
+test("a failed edit whose note changed elsewhere names the note in its toast and respects local delete", async (t) => {
+  const view = await mountView(t, { stored: { ...NOTE, deleted_at: null } });
+  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed locally"));
+  await React.act(() => settle(1100));
+  assert.equal(kind(view.calls, "save").length, 0, "still there so no rescue copy yet");
+
+  // Note changes elsewhere while the failed edit is held: copy runs with changed-elsewhere description.
+  const updated = { ...NOTE, content: "Changed elsewhere", deleted_at: null };
+  view.state.stored = updated;
+  globalThis.__note = updated;
+  await view.render();
+  await React.act(() => settle(20));
+
+  assert.equal(kind(view.calls, "save").length, 1);
+  assert.equal(globalThis.__toasts.length, 1);
+  assert.match(globalThis.__toasts[0].description, /Standup/);
+  assert.match(globalThis.__toasts[0].description, /changed elsewhere/i);
+
+  // If the note is marked deleted here before an apart copy runs, no copy is created.
+  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Typed again"));
+  await React.act(() => settle(1100));
+  globalThis.__deletedHere.add(NOTE.id);
+  const updated2 = { ...NOTE, content: "Changed again", deleted_at: null };
+  view.state.stored = updated2;
+  globalThis.__note = updated2;
+  await view.render();
+  await React.act(() => settle(20));
+  assert.equal(kind(view.calls, "save").length, 1, "locally deleted note is not copied");
 });

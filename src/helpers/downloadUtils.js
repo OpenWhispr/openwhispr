@@ -280,9 +280,32 @@ async function verifyFileSha256(filePath, expectedSha256, signal) {
   if (!expectedSha256) return;
   if (!/^[a-f0-9]{64}$/.test(expectedSha256)) throw new Error("Invalid expected SHA-256");
   const hash = createHash("sha256");
-  for await (const chunk of fs.createReadStream(filePath)) {
-    if (signal?.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
-    hash.update(chunk);
+  const stream = fs.createReadStream(filePath);
+  let closed = false;
+  stream.once("close", () => {
+    closed = true;
+  });
+  try {
+    for await (const chunk of stream) {
+      if (signal?.aborted) throw Object.assign(new Error("Download cancelled"), { isAbort: true });
+      hash.update(chunk);
+    }
+  } finally {
+    if (!closed) {
+      stream.destroy();
+      await new Promise((resolve) => {
+        if (closed) {
+          resolve();
+          return;
+        }
+        const timer = setTimeout(resolve, 200);
+        timer.unref?.();
+        stream.once("close", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
   }
   if (hash.digest("hex") !== expectedSha256) {
     throw Object.assign(new Error("Model SHA-256 verification failed"), {

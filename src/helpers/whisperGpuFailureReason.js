@@ -7,12 +7,27 @@ const { getSystemErrorName } = require("util");
 const MAX_REASON_LENGTH = 240;
 // The high bit marks an NTSTATUS warning or error; POSIX exit codes stop at 255
 const WINDOWS_STATUS_MIN = 0x80000000;
+// Windows NTSTATUS codes when Smart App Control / Code Integrity blocks loading
+// an unsigned DLL after CreateProcess succeeds:
+//   0xC0E90002 = STATUS_SYSTEM_INTEGRITY_POLICY_VIOLATION (#3822)
+//   0xC0000428 = STATUS_INVALID_IMAGE_HASH
+const WINDOWS_CODE_INTEGRITY_EXIT_CODES = new Set([0xc0e90002, 0xc0000428]);
+
+function isWindowsCodeIntegrityExitCode(exitCode) {
+  return typeof exitCode === "number" && WINDOWS_CODE_INTEGRITY_EXIT_CODES.has(exitCode);
+}
 
 // Where the reason is saved: one .env key per backend beside WHISPER_GPU_FAILED,
 // set and cleared with it.
 const WHISPER_GPU_FAILURE_REASON_KEYS = Object.freeze({
   cuda: "WHISPER_GPU_FAILED_REASON_CUDA",
   vulkan: "WHISPER_GPU_FAILED_REASON_VULKAN",
+});
+
+// Persisted failure record for the local LLM Vulkan pack (#3822).
+const LLAMA_GPU_FAILURE_KEYS = Object.freeze({
+  failed: "LLAMA_GPU_FAILED",
+  reason: "LLAMA_GPU_FAILED_REASON",
 });
 
 // Most specific first; the capture group is the reason. Formats are from the
@@ -62,14 +77,18 @@ function findCauseLine(lines) {
   );
 }
 
+function formatExitCode(exitCode) {
+  // A Windows crash exits with an NTSTATUS code, e.g. 0xC0000005 for an access
+  // violation, which people look up in hex, never as 3221225477
+  if (exitCode >= WINDOWS_STATUS_MIN) return `0x${exitCode.toString(16).toUpperCase()}`;
+  return String(exitCode);
+}
+
 function describeExitCode(exitCode) {
   // Node closes a process it could not spawn (a missing or non-executable
   // binary) with the negative error number as its exit code
   if (exitCode < 0) return `could not launch (${getSystemErrorName(exitCode)})`;
-  // A Windows crash exits with an NTSTATUS code, e.g. 0xC0000005 for an access
-  // violation, which people look up in hex, never as 3221225477
-  if (exitCode >= WINDOWS_STATUS_MIN) return `exit code 0x${exitCode.toString(16).toUpperCase()}`;
-  return `exit code ${exitCode}`;
+  return `exit code ${formatExitCode(exitCode)}`;
 }
 
 // Node throws from spawn(), instead of closing the process with a negative exit
@@ -118,6 +137,9 @@ function extractWhisperGpuFailureReason({
   timeoutMs = null,
   homeDir = os.homedir(),
 }) {
+  // A Windows Code Integrity DLL-load exit (0xC0E90002 / 0xC0000428) is
+  // definitive even if the process printed a non-fatal line to stderr first.
+  if (isWindowsCodeIntegrityExitCode(exitCode)) return describeExitCode(exitCode);
   const lines = stderr
     .split(/\r\n|\r|\n/)
     .map((line) => line.trim())
@@ -133,7 +155,11 @@ function extractWhisperGpuFailureReason({
 }
 
 module.exports = {
+  LLAMA_GPU_FAILURE_KEYS,
   WHISPER_GPU_FAILURE_REASON_KEYS,
+  describeExitCode,
   describeLaunchError,
   extractWhisperGpuFailureReason,
+  formatExitCode,
+  isWindowsCodeIntegrityExitCode,
 };

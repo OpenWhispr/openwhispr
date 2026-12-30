@@ -15,10 +15,13 @@ async function setup(t) {
     delete globalThis.__enterpriseUpload;
   });
   const listeners = new Set();
+  const scopeListeners = new Set();
   const fixture = {
     buttons: [],
     calls: [],
     pending: [],
+    toasts: [],
+    saves: [],
     selection: ["/tmp/hour.wav"],
     size: 115 * 1024 * 1024,
     usage: { hasPaidAccessOptimistic: false },
@@ -38,6 +41,15 @@ async function setup(t) {
           return () => listeners.delete(callback);
         },
         cancelUploadTranscription() {},
+        getNoteWriteGuard: async () => ({ accountId: "account-a", authGeneration: 1 }),
+        getDatabaseAccountScope: async () => ({
+          accountId: "account-a",
+          visibleAccountId: "account-a",
+        }),
+        onDatabaseAccountScopeChanged: (callback) => {
+          scopeListeners.add(callback);
+          return () => scopeListeners.delete(callback);
+        },
         cancelUrlDownload() {},
       },
     },
@@ -47,7 +59,8 @@ async function setup(t) {
     cachePrefix: "openwhispr-enterprise-upload-ui-",
     noExternal: ["react-i18next"],
     mockModules: {
-      "/ui/useToast": "export const useToast = () => ({ toast: () => {} });",
+      "/ui/useToast":
+        "export const useToast = () => ({ toast: (props) => globalThis.__enterpriseUpload.toasts.push(props) });",
       "react-i18next": `const t=(key, options)=>key+(options ? JSON.stringify(options) : ""); export const useTranslation=()=>({t}); export const initReactI18next={type:"3rdParty",init(){}};`,
       "/hooks/useAuth": "export const useAuth=()=>({isSignedIn:true});",
       "/hooks/useUsage": "export const useUsage=()=>globalThis.__enterpriseUpload.usage;",
@@ -61,7 +74,7 @@ async function setup(t) {
         export function transcribeFileWithSpeakers(...args){ const f=globalThis.__enterpriseUpload; f.calls.push(args); return new Promise(resolve=>f.pending.push(resolve)); }
       `,
       "/services/uploadNotes":
-        "export const saveUploadNote=async()=>({success:true,note:{id:42}}); export const uploadTitleFallback=()=> 'Uploaded note';",
+        "export const saveUploadNote=async(params)=>{ const f=globalThis.__enterpriseUpload; f.saves.push(params); return f.saveResult ?? {success:true,note:{id:42}}; }; export const uploadTitleFallback=()=> 'Uploaded note';",
       "/utils/generateTitle": "export const generateNoteTitle=async()=>'';",
       "/utils/logger": "export default {warn(){},error(){},info(){},debug(){}};",
     },
@@ -136,15 +149,20 @@ async function setup(t) {
       for (const callback of listeners)
         callback({ stage: "transcribing", chunksCompleted, chunksTotal });
     });
-  const finish = async (pending) =>
+  const finish = async (pending, result = { success: true, text: "Enterprise transcript" }) =>
     React.act(async () => {
-      fixture.pending.shift()({ success: true, text: "Enterprise transcript" });
+      fixture.pending.shift()(result);
       await pending;
       await new Promise(setImmediate);
+    });
+  const switchAccount = (accountId) =>
+    React.act(async () => {
+      for (const callback of scopeListeners) callback({ accountId, visibleAccountId: accountId });
     });
   return {
     fixture,
     listeners,
+    switchAccount,
     container,
     render,
     click,
@@ -273,4 +291,84 @@ test("managed uploads under the endpoint cap keep the progress bar moving until 
   await React.act(() => new Promise((resolve) => setTimeout(resolve, 600)));
   assert.equal(width(), 67.5);
   await f.finish(pending);
+});
+
+test("an upload that fails after its page is left says so in a toast", async (t) => {
+  const f = await setup(t);
+  let pending;
+  const start = async () => {
+    await React.act(async () => f.click("notes.upload.browseFiles"));
+    await React.act(async () => {
+      pending = f.click("notes.upload.transcribe");
+    });
+  };
+
+  await f.render("enterprise");
+  await start();
+  await f.finish(pending, { success: false, error: "Damaged audio" });
+  assert.match(f.container.textContent, /Damaged audio/);
+  assert.deepEqual(f.fixture.toasts, []);
+
+  await f.render("openwhispr");
+  await start();
+  await f.render("local");
+  await f.finish(pending, { success: false, error: "Damaged audio" });
+  assert.deepEqual(f.fixture.toasts, [
+    {
+      title: "notes.upload.transcriptionFailed",
+      description: "hour.wav: Damaged audio",
+      variant: "destructive",
+    },
+  ]);
+});
+
+// Sign-out and account switches cancel the upload in main, and a toast would show the file's
+// name to whoever signs in next.
+for (const code of ["AUDIO_OPERATION_CANCELLED", "UPLOAD_CANCELLED"]) {
+  test(`an upload cancelled after its page is left (${code}) shows no toast`, async (t) => {
+    const f = await setup(t);
+    await f.render("openwhispr");
+    await React.act(async () => f.click("notes.upload.browseFiles"));
+    let pending;
+    await React.act(async () => {
+      pending = f.click("notes.upload.transcribe");
+    });
+    await f.render("local");
+    await f.finish(pending, { success: false, error: "Cancelled", code });
+    assert.deepEqual(f.fixture.toasts, []);
+  });
+}
+
+for (const result of [
+  { success: true, text: "Account A's words" },
+  { success: false, error: "Damaged audio" },
+]) {
+  test(`an account change drops the upload it left running (success: ${result.success})`, async (t) => {
+    const f = await setup(t);
+    await f.render("openwhispr");
+    await React.act(async () => f.click("notes.upload.browseFiles"));
+    let pending;
+    await React.act(async () => {
+      pending = f.click("notes.upload.transcribe");
+    });
+    await f.render("local");
+    await f.switchAccount("account-b");
+    await f.finish(pending, result);
+    assert.deepEqual(f.fixture.saves, []);
+    assert.deepEqual(f.fixture.toasts, []);
+  });
+}
+
+test("an upload's note is saved for the account that started it", async (t) => {
+  const f = await setup(t);
+  f.fixture.saveResult = { success: false, error: "Account changed" };
+  await f.render("openwhispr");
+  await React.act(async () => f.click("notes.upload.browseFiles"));
+  let pending;
+  await React.act(async () => {
+    pending = f.click("notes.upload.transcribe");
+  });
+  await f.finish(pending);
+  assert.deepEqual(f.fixture.saves[0].writeGuard, { accountId: "account-a", authGeneration: 1 });
+  assert.doesNotMatch(f.container.textContent, /hour\.wav|notes\.upload\.openNote/);
 });

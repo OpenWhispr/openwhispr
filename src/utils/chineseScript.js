@@ -15,6 +15,8 @@
  * See #975.
  */
 
+import { normalizeEnglishVariantPreference } from "./englishSpelling.js";
+
 const HAN_RE = /\p{Script=Han}/u;
 // Kana and Hangul never appear in Chinese, so either one rules the text out.
 const KANA_RE = /[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]/;
@@ -127,19 +129,30 @@ export function resolveCleanupLanguage(preferredLanguage) {
  * detector cannot. Explicit Chinese languages already carry a script instruction.
  * A returned `cleanupScript` means an accepted reply is finalized with
  * applyChineseScriptAfterCleanup instead of a full conversion.
+ * When language is auto, an English variant preference also rides along so cleanup
+ * formats English passages without forcing a single output language.
  * @param {string | null | undefined} preferredLanguage
  * @param {string | null | undefined} preference
- * @returns {{language: string, cleanupScript?: ChineseScriptTarget}}
+ * @param {string | null | undefined} [englishVariantPreference]
+ * @returns {{language: string, cleanupScript?: ChineseScriptTarget, cleanupEnglishVariant?: import("./englishSpelling.js").EnglishVariantTarget}}
  */
-export function getCleanupLanguageContext(preferredLanguage, preference) {
+export function getCleanupLanguageContext(preferredLanguage, preference, englishVariantPreference) {
   const language = resolveCleanupLanguage(preferredLanguage);
   const target =
     language === "auto"
       ? normalizeChineseScriptPreference(preference)
       : resolveChineseScriptTarget(language, preference);
-  return target === "simplified" || target === "traditional"
-    ? { language, cleanupScript: target }
-    : { language };
+  const englishTarget =
+    language === "auto" || language === "en"
+      ? normalizeEnglishVariantPreference(englishVariantPreference)
+      : null;
+  return {
+    language,
+    ...(target === "simplified" || target === "traditional" ? { cleanupScript: target } : {}),
+    ...(englishTarget === "en-GB" || englishTarget === "en-US"
+      ? { cleanupEnglishVariant: englishTarget }
+      : {}),
+  };
 }
 
 /**

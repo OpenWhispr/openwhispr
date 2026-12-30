@@ -25,6 +25,9 @@ struct TypingSettings: Equatable {
   /// Set in the app's Keyboard settings, not the keyboard's menu. Off: the bar never shows, so the dictation pill keeps its
   /// place. Corrections still apply at the word boundary, and backspace still takes them back.
   var suggestionsEnabled = true
+  /// Set in the app's Keyboard settings, not the keyboard's menu. On: moves the dictation pill
+  /// to the left edge and puts the assistant and options buttons on the right side.
+  var leftHandedMode = false
   /// False when the user types in a language the keyboard has no word list for: no
   /// suggestions, corrections, swipe or smart targets, which would all pull towards another
   /// language's words. The keys, haptics and trackpad stay.
@@ -47,6 +50,8 @@ struct TypingSettings: Equatable {
   static let autocorrectKey = "keyboard_autocorrect_enabled"
   /// Written by the app only (src/lib/keyboardTypingSync.ts).
   static let suggestionsKey = "keyboard_suggestions_enabled"
+  /// Written by the app only (src/lib/keyboardTypingSync.ts).
+  static let leftHandedModeKey = "keyboard_left_handed_mode"
   /// Milliseconds since 1970, set by the app's "Clear learned words"; the keyboard drops
   /// what it learned before then.
   static let learnedWordsClearedAtKey = "keyboard_learned_words_cleared_at_ms"
@@ -55,8 +60,9 @@ struct TypingSettings: Equatable {
   static let defaultBarStyle = SuggestionBarStyle.strip
 
   /// Unset values fall back to the device: typing help when one of its preferred languages
-  /// has a word list (English, German, Spanish, French), the rows of the first that has, and
-  /// the layout that language usually has where the device says the user is.
+  /// has a word list (English, German, Spanish, French and Simplified Chinese), the rows of
+  /// the first that has, and the layout that language usually has where the device says the
+  /// user is.
   init(
     defaults: UserDefaults?,
     preferredLanguages: [String] = Locale.preferredLanguages
@@ -77,8 +83,11 @@ struct TypingSettings: Equatable {
       ? .french
       : (storedLanguage.flatMap(TypingLanguage.init(rawValue:)) ?? TypingLanguage.preferred(from: preferredLanguages))
     self.language = language
-    layout = defaults?.string(forKey: TypingSettings.layoutKey).flatMap(KeyLayoutKind.init(rawValue:))
-      ?? (swissFrenchKeys ? .qwertz : language.defaultLayout(from: preferredLanguages))
+    // Pinyin always types on QWERTY, keeping any stored Latin layout intact when switching back.
+    layout = language.composesReadings
+      ? .qwerty
+      : (defaults?.string(forKey: TypingSettings.layoutKey).flatMap(KeyLayoutKind.init(rawValue:))
+        ?? (swissFrenchKeys ? .qwertz : language.defaultLayout(from: preferredLanguages)))
     hapticsEnabled = defaults?.string(forKey: TypingSettings.hapticsKey) != "0"
     barStyle = defaults?.string(forKey: TypingSettings.barStyleKey).flatMap(SuggestionBarStyle.init(rawValue:))
       ?? TypingSettings.defaultBarStyle
@@ -86,6 +95,7 @@ struct TypingSettings: Equatable {
     smartTargetsEnabled = defaults?.string(forKey: TypingSettings.smartTargetsKey) != "0"
     autocorrectEnabled = defaults?.string(forKey: TypingSettings.autocorrectKey) != "0"
     suggestionsEnabled = defaults?.string(forKey: TypingSettings.suggestionsKey) != "0"
+    leftHandedMode = defaults?.string(forKey: TypingSettings.leftHandedModeKey) == "1"
   }
 
   /// Records a language picked in the keyboard. The layout follows the language only when

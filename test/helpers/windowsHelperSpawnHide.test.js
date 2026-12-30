@@ -16,7 +16,7 @@ test("meeting AEC helper spawn sets windowsHide", () => {
 });
 
 test("text edit monitor spawns set windowsHide", () => {
-  assert.equal(hiddenSpawnCount(read("src/helpers/textEditMonitor.js")), 3);
+  assert.equal(hiddenSpawnCount(read("src/helpers/textEditMonitor.js")), 4);
 });
 
 test("Windows mic-listener spawn sets windowsHide", () => {

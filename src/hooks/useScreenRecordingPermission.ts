@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { getCachedPlatform } from "../utils/platform";
 import type { ScreenRecordingAccessResult } from "../types/electron";
 
@@ -62,13 +62,16 @@ export function useScreenRecordingPermission() {
     }
   }, []);
 
-  return {
-    granted: access?.granted ?? false,
-    supported: access?.supported ?? true,
-    needsRelaunch: access?.needsRelaunch ?? false,
-    loaded: access !== null,
-    check,
-    request,
-    isMacOS,
-  };
+  return useMemo(
+    () => ({
+      granted: access?.granted ?? false,
+      supported: access?.supported ?? true,
+      needsRelaunch: access?.needsRelaunch ?? false,
+      loaded: access !== null,
+      check,
+      request,
+      isMacOS,
+    }),
+    [access, check, request, isMacOS]
+  );
 }

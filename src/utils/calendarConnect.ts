@@ -16,7 +16,8 @@ function oauthFailure(error?: string): CalendarConnectResult {
 /** Runs a provider's sign-in or permission flow and records the account in settings. */
 export async function connectCalendar(
   provider: CalendarProvider,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { loginHint?: string }
 ): Promise<CalendarConnectResult> {
   const controller = new AbortController();
   const currentSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
@@ -43,13 +44,23 @@ export async function connectCalendar(
       return "connected";
     }
     if (provider === "microsoft") {
-      const result = await window.electronAPI?.mcalStartOAuth?.(requestId);
+      const mcalOptions = options?.loginHint ? { loginHint: options.loginHint } : undefined;
+      const result = mcalOptions
+        ? await window.electronAPI?.mcalStartOAuth?.(requestId, mcalOptions)
+        : await window.electronAPI?.mcalStartOAuth?.(requestId);
       if (!result?.success || !result.email)
         return currentSignal.aborted ? "cancelled" : oauthFailure(result?.error);
-      store.setMcalAccounts([
-        ...useSettingsStore.getState().mcalAccounts.filter((a) => a.email !== result.email),
-        { email: result.email, tenantId: result.tenantId },
-      ]);
+      const current = useSettingsStore.getState().mcalAccounts;
+      const updated = {
+        email: result.email,
+        tenantId: result.tenantId,
+        ...(result.needsReconnect ? { needsReconnect: true } : {}),
+      };
+      store.setMcalAccounts(
+        current.some((a) => a.email === result.email)
+          ? current.map((a) => (a.email === result.email ? updated : a))
+          : [...current, updated]
+      );
       return "connected";
     }
     const result = await window.electronAPI?.acalConnect?.(requestId);

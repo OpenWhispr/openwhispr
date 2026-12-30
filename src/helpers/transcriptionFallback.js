@@ -95,8 +95,8 @@ export function failsOverStreamingSession({
 }) {
   return (
     providerName === "sarvam" ||
+    providerName === "gemini" ||
     isManagedHostedSttStream({ providerName, cloudTranscriptionMode }) ||
-    isManagedGeminiStream({ providerName, cloudTranscriptionMode }) ||
     isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }

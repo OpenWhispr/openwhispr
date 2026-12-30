@@ -9,6 +9,7 @@ import itTranslationUrl from "./it/translation.json?url";
 import jaTranslationUrl from "./ja/translation.json?url";
 import ptTranslationUrl from "./pt/translation.json?url";
 import ruTranslationUrl from "./ru/translation.json?url";
+import ukTranslationUrl from "./uk/translation.json?url";
 import zhCNTranslationUrl from "./zh-CN/translation.json?url";
 import zhTWTranslationUrl from "./zh-TW/translation.json?url";
 
@@ -23,6 +24,7 @@ export const TRANSLATION_ASSET_URLS = {
   ja: jaTranslationUrl,
   pt: ptTranslationUrl,
   ru: ruTranslationUrl,
+  uk: ukTranslationUrl,
   "zh-CN": zhCNTranslationUrl,
   "zh-TW": zhTWTranslationUrl,
 } as const;

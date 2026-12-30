@@ -442,7 +442,7 @@ test("cancelling a tool-ineligible raw stream after reading starts shows no erro
   assert.equal(message.isStreaming, false);
 });
 
-test("cloud screen context is sent with its grounding instruction", async (t) => {
+test("a chat attachment is marked manual for IPC and sent with its grounding instruction", async (t) => {
   let streamEndListener;
   let streamOptions;
   const electronAPI = {
@@ -480,6 +480,7 @@ test("cloud screen context is sent with its grounding instruction", async (t) =>
   assert.deepEqual(streamOptions.screenContext, {
     data: "base64-image",
     mediaType: "image/png",
+    manual: true,
   });
   // Background only: no narrating it on small talk, no guessing from cut-off text.
   assert.match(

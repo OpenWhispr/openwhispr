@@ -4,6 +4,11 @@ const assert = require("node:assert/strict");
 const {
   expandSnippets,
   findSnippetTriggerRanges,
+  standaloneSnippetTrigger,
+  matchedSnippetTriggers,
+  hasPlausibleLexicalMatch,
+  hasOnlyGroundedSnippetExpansions,
+  getCleanupValidationDictionaryLists,
   getDictionaryHintWords,
   getDictionaryHintTiers,
   getEffectiveDictionaryWords,
@@ -225,6 +230,67 @@ test("expandSnippets leaves the transcript unchanged when snippets is nullish", 
   assert.equal(expandSnippets("hello there", undefined), "hello there");
 });
 
+test("standaloneSnippetTrigger matches a lone trigger and drops a single trailing full stop", () => {
+  const snippets = [
+    { trigger: "my work email", replacement: "pat@example.com" },
+    { trigger: "メール", replacement: "pat@example.com" },
+    { trigger: "ईमेल", replacement: "pat@example.com" },
+    { trigger: "ایمیل", replacement: "pat@example.com" },
+  ];
+
+  assert.equal(standaloneSnippetTrigger("my work email", snippets), "my work email");
+  assert.equal(standaloneSnippetTrigger("  My work email.  ", snippets), "My work email");
+  assert.equal(standaloneSnippetTrigger("My work email .", snippets), "My work email");
+  assert.equal(standaloneSnippetTrigger("メール。", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("メール．", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("メール｡", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("メール︒", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("ईमेल।", snippets), "ईमेल");
+  assert.equal(standaloneSnippetTrigger("ایمیل۔", snippets), "ایمیل");
+});
+
+test("standaloneSnippetTrigger keeps meaningful punctuation, ellipses, and surrounding prose", () => {
+  const snippets = [{ trigger: "my work email", replacement: "pat@example.com" }];
+
+  assert.equal(standaloneSnippetTrigger("my work email?", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email!", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email...", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email…", snippets), null);
+  assert.equal(standaloneSnippetTrigger("Send my work email.", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email my work email", snippets), null);
+});
+
+test("standaloneSnippetTrigger preserves a period belonging to the matched trigger", () => {
+  const onlyDotted = [{ trigger: "v1.", replacement: "https://v1.example" }];
+  assert.equal(standaloneSnippetTrigger("v1.", onlyDotted), "v1.");
+  assert.equal(standaloneSnippetTrigger("v1..", onlyDotted), "v1.");
+
+  const overlapping = [
+    { trigger: "v1", replacement: "short" },
+    { trigger: "v1.", replacement: "https://v1.example" },
+  ];
+  assert.equal(standaloneSnippetTrigger("v1.", overlapping), "v1.");
+  assert.equal(standaloneSnippetTrigger("v1..", overlapping), "v1.");
+  assert.equal(standaloneSnippetTrigger("v1", overlapping), "v1");
+});
+
+test("standaloneSnippetTrigger matches decomposed Unicode and guards empty or nullish input", () => {
+  const snippets = [
+    { trigger: "café", replacement: "https://cafe.io" },
+    { trigger: "İmza", replacement: "Best regards,\nUmut" },
+  ];
+
+  assert.equal(standaloneSnippetTrigger("café.".normalize("NFD"), snippets), "café");
+  assert.equal(standaloneSnippetTrigger("İmza.".normalize("NFD"), snippets), "İmza");
+  assert.equal(standaloneSnippetTrigger("", snippets), null);
+  assert.equal(standaloneSnippetTrigger("   ", snippets), null);
+  assert.equal(standaloneSnippetTrigger(".", snippets), null);
+  assert.equal(standaloneSnippetTrigger(null, snippets), null);
+  assert.equal(standaloneSnippetTrigger(undefined, snippets), null);
+  assert.equal(standaloneSnippetTrigger("café.", null), null);
+  assert.equal(standaloneSnippetTrigger("café.", []), null);
+});
+
 test("getDictionaryHintWords returns empty list on nullish, empty, or partial settings", () => {
   assert.deepEqual(getDictionaryHintWords(null), []);
   assert.deepEqual(getDictionaryHintWords(undefined), []);
@@ -414,10 +480,10 @@ test("splitSharedDictionaryWords tells applied shared words from personal ones",
     snippets: [{ trigger: "sig", replacement: "Regards" }],
     sharedDictionaryHints: { space: ["openwhispr", "Kube"], workspace: ["Acme", "SIG"] },
   };
-  const words = getLlmDictionaryWords(settings, { includeTriggers: true });
+  const words = getLlmDictionaryWords(settings, { includeTriggers: false });
   assert.deepEqual(splitSharedDictionaryWords(words, settings), {
-    personal: ["OpenWhispr", "sig"],
-    shared: ["Kube", "Acme"],
+    personal: ["OpenWhispr"],
+    shared: ["Kube", "Acme", "SIG"],
   });
   assert.deepEqual(splitSharedDictionaryWords(["a", "b"], { customDictionary: ["a", "b"] }), {
     personal: ["a", "b"],
@@ -488,14 +554,14 @@ test("without shared words every list is the personal one it always was", () => 
   }
 });
 
-test("Cloud LLM requests carry shared words in their own field", () => {
+test("Cloud LLM requests carry shared words in their own field without snippet triggers", () => {
   const settings = {
     customDictionary: ["Piha"],
     snippets: [{ trigger: "my sig", replacement: "Chad" }],
     sharedDictionaryHints: { space: ["Kube"], workspace: ["piha", ...teamWords("Team", 300)] },
   };
   const fields = getCloudLlmDictionaryFields(settings);
-  assert.deepEqual(fields.customDictionary, ["Piha", "my sig"]);
+  assert.deepEqual(fields.customDictionary, ["Piha"]);
   assert.deepEqual(fields.sharedDictionary.slice(0, 2), ["Kube", "Team0"]);
   assert.equal(fields.sharedDictionary.length, MAX_SHARED_WORDS_IN_LLM_PROMPTS);
   assert.deepEqual(Object.keys(fields), ["customDictionary", "sharedDictionary"]);
@@ -511,17 +577,295 @@ test("a personal-only Cloud request has no sharedDictionary field", () => {
     },
   ]) {
     const fields = getCloudLlmDictionaryFields(settings);
-    assert.deepEqual(fields, { customDictionary: ["Piha", "my sig"] });
+    assert.deepEqual(fields, { customDictionary: ["Piha"] });
     assert.equal(
       JSON.stringify({ text: "x", ...fields, customPrompt: undefined }),
       JSON.stringify({
         text: "x",
-        customDictionary: getLlmDictionaryWords(settings, { includeTriggers: true }),
+        customDictionary: getLlmDictionaryWords(settings, { includeTriggers: false }),
         customPrompt: undefined,
       })
     );
   }
   assert.deepEqual(toCloudDictionaryFields([], null), { customDictionary: [] });
+});
+
+test("hasPlausibleLexicalMatch distinguishes STT spelling repairs from unrelated speech", () => {
+  assert.equal(
+    hasPlausibleLexicalMatch("please run open whisper review", "OpenWhispr review"),
+    true
+  );
+  assert.equal(hasPlausibleLexicalMatch("send them my calandly link", "my Calendly"), true);
+  assert.equal(hasPlausibleLexicalMatch("we use gcp and parakeet", "GCP"), true);
+  assert.equal(hasPlausibleLexicalMatch("send my resume please", "Résumé"), true);
+  assert.equal(hasPlausibleLexicalMatch("on Friedrich Strasse", "Straße"), true);
+  assert.equal(hasPlausibleLexicalMatch("isik on the road", "Işık"), true);
+  assert.equal(hasPlausibleLexicalMatch("我用超微处理器", "超微"), true);
+  assert.equal(hasPlausibleLexicalMatch("카카오를 사용합니다", "카카오"), true);
+  assert.equal(hasPlausibleLexicalMatch("send myworkemail please", "my work email"), true);
+  assert.equal(hasPlausibleLexicalMatch("check stateoftheart model", "state-of-the-art"), true);
+  assert.equal(hasPlausibleLexicalMatch("we use h t t p 2", "HTTP2"), true);
+  assert.equal(hasPlausibleLexicalMatch("check aws's pricing", "AWS"), true);
+  assert.equal(hasPlausibleLexicalMatch("multiple apis here", "API"), true);
+
+  assert.equal(hasPlausibleLexicalMatch("search open or installed websites", "OpenWhispr"), false);
+  assert.equal(
+    hasPlausibleLexicalMatch("search open or installed websites", "Review this PR"),
+    false
+  );
+  assert.equal(hasPlausibleLexicalMatch("um so imzalar are ready", "Imza"), false);
+  // 4-char and shorter terms require exact matches (no 1-edit false grounding).
+  assert.equal(hasPlausibleLexicalMatch("I had a meeting yesterday", "Chad"), false);
+  assert.equal(hasPlausibleLexicalMatch("it was really great", "Wasm"), false);
+  assert.equal(hasPlausibleLexicalMatch("I'm a software engineer", "İmza"), false);
+  assert.equal(hasPlausibleLexicalMatch("so a quick update", "SOTA"), false);
+  assert.equal(hasPlausibleLexicalMatch("search open or installed websites", "PR"), false);
+  assert.equal(hasPlausibleLexicalMatch("review this pr please", "PR"), true);
+  // Sigil-prefixed/suffixed terms cannot ground against plain words without the sigil,
+  // nor inside unrelated URLs/emails.
+  assert.equal(hasPlausibleLexicalMatch("please review this", "/review"), false);
+  assert.equal(hasPlausibleLexicalMatch("tell me about this", "@me"), false);
+  assert.equal(hasPlausibleLexicalMatch("option c is fine", "C++"), false);
+  assert.equal(hasPlausibleLexicalMatch("we use c++ here", "C++"), true);
+  assert.equal(hasPlausibleLexicalMatch("we write c plus plus and c sharp", "C++"), true);
+  assert.equal(hasPlausibleLexicalMatch("we write c plus plus and c sharp", "C#"), true);
+  assert.equal(hasPlausibleLexicalMatch("a sharp knife", "C#"), false);
+  assert.equal(hasPlausibleLexicalMatch("a plus plus b", "C++"), false);
+  assert.equal(hasPlausibleLexicalMatch("send to email@alice.com", "@alice"), false);
+  assert.equal(
+    hasPlausibleLexicalMatch("visit https://x.com/code-quality", "/code-quality"),
+    false
+  );
+  assert.equal(hasPlausibleLexicalMatch("STRAẞE", "Straße"), true);
+
+  // Non-Latin scripts keep dakuten/handakuten, Hangul syllables, and Indic vowel signs intact.
+  assert.equal(hasPlausibleLexicalMatch("ははが来ました", "ぱぱ"), false);
+  assert.equal(hasPlausibleLexicalMatch("한국에 갔어요", "하"), false);
+  assert.equal(hasPlausibleLexicalMatch("한국", "한군"), false);
+  assert.equal(hasPlausibleLexicalMatch("कमल खिल रहा है", "कमाल"), false);
+});
+
+test("matchedSnippetTriggers returns distinct matched triggers in order", () => {
+  const snippets = [
+    { trigger: "my sig", replacement: "Best, Chad" },
+    { trigger: "Review this PR", replacement: "Critically review this PR." },
+  ];
+  assert.deepEqual(matchedSnippetTriggers("search open websites", snippets), []);
+  assert.deepEqual(
+    matchedSnippetTriggers("please add my sig and MY SIG before review this pr", snippets),
+    ["my sig", "review this pr"]
+  );
+});
+
+test("hasOnlyGroundedSnippetExpansions allows dropped false starts/stutters and blocks hallucinated triggers", () => {
+  const snippets = [
+    { trigger: "Review this PR", replacement: "Using subagents critically review this PR." },
+    { trigger: "Post a PR approval message", replacement: "Post an approval message." },
+    { trigger: "OpenWhispr review", replacement: "Run OpenWhispr review." },
+    { trigger: "my sig", replacement: "Best, Chad" },
+    { trigger: "my email", replacement: "a@home.com" },
+    { trigger: "my work email", replacement: "a@work.com" },
+    { trigger: "İmza", replacement: "Best regards,\nUmut" },
+  ];
+
+  // Unrelated text with no triggers passes.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "search open or installed websites",
+      "Search open or installed websites.",
+      snippets
+    ),
+    true
+  );
+
+  // Spoken trigger preserved passes.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "um please add my sig before sending",
+      "Please add my sig before sending.",
+      snippets
+    ),
+    true
+  );
+
+  // A hesitation inside the spoken trigger still grounds the cleaned-up trigger.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "add my uh sig at the end",
+      "Add my sig at the end.",
+      snippets
+    ),
+    true
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions("I'm at the end", "I'm at the end, my sig.", snippets),
+    false
+  );
+
+  // Self-corrections and stutters that drop an earlier spoken trigger pass.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "send it to my email uh i mean my work email",
+      "Send it to my work email.",
+      snippets
+    ),
+    true
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "add my sig my sig at the end",
+      "Add my sig at the end.",
+      snippets
+    ),
+    true
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "um please add my sig before sending",
+      "Please add my signature before sending.",
+      snippets
+    ),
+    true
+  );
+
+  // Duplicated trigger invented from a single spoken trigger fails.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions("add my sig", "Add my sig and my sig.", snippets),
+    false
+  );
+
+  // Grounded STT spelling repair is allowed so the snippet still expands.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "please run open whisper review",
+      "Please run OpenWhispr review.",
+      snippets
+    ),
+    true
+  );
+
+  // One misheard phrase cannot ground repeated hallucinated copies.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "please run open whisper review",
+      "Please run OpenWhispr review. OpenWhispr review.",
+      snippets
+    ),
+    false
+  );
+
+  // Words on opposite sides of a masked trigger cannot glue together to ground a hallucination.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "please open my sig whisper",
+      "Please open my sig OpenWhispr.",
+      [
+        { trigger: "my sig", replacement: "SIG" },
+        { trigger: "OpenWhispr", replacement: "OW" },
+      ]
+    ),
+    false
+  );
+
+  // Overlapping shorter + longer trigger allows legitimate STT repair to upgrade.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "please run open whisper review",
+      "Please run OpenWhispr review.",
+      [
+        { trigger: "review", replacement: "SHORT" },
+        { trigger: "OpenWhispr review", replacement: "LONG" },
+      ]
+    ),
+    true
+  );
+
+  // Hallucinated triggers from unrelated speech fail.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "it says you can search open or installed websites or type in a URL",
+      "It says you can search OpenWhispr, Review this PR, Post a PR approval message, or type in a URL.",
+      snippets
+    ),
+    false
+  );
+
+  // Unrelated longer Turkish word cannot ground shorter trigger.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions("um so imzalar are ready", "Imza is ready.", snippets),
+    false
+  );
+
+  // CJK/Hangul: single occurrence cannot ground duplicated copies, while out-of-order
+  // distinct spoken terms both ground cleanly.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions("東京で会いましょう", "東京、東京 で会いましょう", [
+      { trigger: "東京", replacement: "TOKYO_EXP" },
+    ]),
+    false
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions("서울에서 부산으로 갑니다", "부산, 서울 갑니다", [
+      { trigger: "서울", replacement: "S" },
+      { trigger: "부산", replacement: "B" },
+    ]),
+    true
+  );
+
+  // Trigger upgrade must be strictly longer (no same-word-count swaps) and consume
+  // surrounding words so they cannot ground an extra hallucinated trigger.
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions("papa", "papá", [
+      { trigger: "papa", replacement: "POTATO" },
+      { trigger: "papá", replacement: "DAD" },
+    ]),
+    false
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "please do open whisper review today",
+      "Please do OpenWhispr review and OpenWhispr today",
+      [
+        { trigger: "review", replacement: "REV" },
+        { trigger: "OpenWhispr review", replacement: "OW_REV" },
+        { trigger: "OpenWhispr", replacement: "OW" },
+      ]
+    ),
+    false
+  );
+  assert.equal(
+    hasOnlyGroundedSnippetExpansions(
+      "review open whisper then sign off",
+      "review OpenWhispr then OpenWhispr then sign off",
+      [
+        { trigger: "review", replacement: "REV" },
+        { trigger: "review OpenWhispr", replacement: "REV_OW" },
+        { trigger: "OpenWhispr", replacement: "OW" },
+        { trigger: "sign off", replacement: "SIG" },
+      ]
+    ),
+    false
+  );
+});
+
+test("getCleanupValidationDictionaryLists returns only lists with at least two entries", () => {
+  const settings = {
+    customDictionary: ["OpenWhispr", "Parakeet"],
+    snippets: [{ trigger: "my sig", replacement: "Chad" }],
+    sharedDictionaryHints: { space: ["GCP"], workspace: ["SOC2"] },
+  };
+  const words = getLlmDictionaryWords(settings, { includeTriggers: false });
+  assert.deepEqual(getCleanupValidationDictionaryLists(words, settings), [
+    ["OpenWhispr", "Parakeet"],
+    ["GCP", "SOC2"],
+  ]);
+  assert.deepEqual(
+    getCleanupValidationDictionaryLists(["OpenWhispr", "GCP"], {
+      customDictionary: ["OpenWhispr"],
+      sharedDictionaryHints: { space: ["GCP"], workspace: [] },
+    }),
+    []
+  );
 });
 
 test("suppressed moved words leave every personal tier, other personal words stay", () => {

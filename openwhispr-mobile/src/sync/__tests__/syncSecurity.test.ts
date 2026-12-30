@@ -279,7 +279,7 @@ it('ignores a mismatched response and retries the note with its own identity', a
   jest
     .mocked(batchCreateNotes)
     .mockResolvedValueOnce({ created: [{ id: 'unrelated', client_note_id: 'different-client' }] });
-  await expect(pushNotes()).resolves.toBeUndefined();
+  await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
   expect(mockRepo.getNoteById(created.id)).toMatchObject({
     clientNoteId: 'expected-client',
     remoteId: null,
@@ -289,7 +289,7 @@ it('ignores a mismatched response and retries the note with its own identity', a
   jest.mocked(batchCreateNotes).mockResolvedValueOnce({
     created: [{ id: 'remote-expected', client_note_id: 'expected-client' }],
   });
-  await expect(pushNotes()).resolves.toBeUndefined();
+  await expect(pushNotes()).resolves.toEqual({ failed: 0, deferred: 0 });
   expect(batchCreateNotes).toHaveBeenNthCalledWith(2, [
     expect.objectContaining({ client_note_id: 'expected-client' }),
   ]);

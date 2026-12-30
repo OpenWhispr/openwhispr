@@ -33,6 +33,13 @@ jest.mock('expo-router', () => ({
   useFocusEffect: jest.fn(),
   useLocalSearchParams: () => mockParams,
 }));
+jest.mock('@/hooks/useNoteRowExtras', () => ({
+  useNoteRowExtras: () => ({
+    pushRejectedIds: new Set(),
+    awaitingConnectionIds: new Set(),
+    transcriptPreviews: new Map(),
+  }),
+}));
 jest.mock('@/store/useNotesStore', () => {
   const useNotesStore = (selector?: (state: unknown) => unknown) =>
     selector ? selector(mockState) : mockState;
@@ -69,6 +76,7 @@ jest.mock('@/components/notes/NoteRow', () => ({ NoteRow: () => null }));
 jest.mock('@/components/notes/SectionHeader', () => ({ SectionHeader: () => null }));
 jest.mock('@/components/notes/MoveToFolderSheet', () => ({ MoveToFolderSheet: () => null }));
 jest.mock('@/components/notes/NewFolderSheet', () => ({ NewFolderSheet: () => null }));
+jest.mock('@/components/notes/ImportCallSheet', () => ({ ImportCallSheet: () => null }));
 jest.mock('@/components/notes/SyncStatusLabel', () => ({ SyncStatusLabel: () => null }));
 jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
 jest.mock('@/lib/alerts', () => ({ confirmDestructive: jest.fn() }));

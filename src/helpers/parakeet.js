@@ -354,6 +354,10 @@ class ParakeetManager {
     this.serverManager.refreshHotwordsSoon();
   }
 
+  warmUpForDictation(modelName) {
+    return this.serverManager?.warmUp?.(modelName) ?? Promise.resolve(false);
+  }
+
   supportsOnlineStreaming(modelName) {
     return getModelRuntime(modelName) === "online";
   }
@@ -453,8 +457,20 @@ class ParakeetManager {
       language: options.language,
       signal: options.signal,
       onProgress: options.onProgress,
+      includeTimings: options.includeTimings,
+      session: options.session,
+      closeSession: options.closeSession,
+      cacheOnly: options.cacheOnly,
     });
     const elapsed = Date.now() - startTime;
+
+    if (options.cacheOnly) {
+      return {
+        success: true,
+        text: "",
+        ...(result?.skipped ? { skipped: true } : {}),
+      };
+    }
 
     debugLogger.logSTTPipeline("transcribeLocalParakeet - completed", {
       elapsed,
@@ -488,9 +504,16 @@ class ParakeetManager {
     }
 
     // Surfaced by the renderer as a partial-transcription warning toast.
-    return output.truncated
-      ? { success: true, text, warning: "truncated" }
-      : { success: true, text };
+    const sentenceTimings =
+      Array.isArray(output.sentenceTimings) && output.sentenceTimings.length > 0
+        ? output.sentenceTimings
+        : undefined;
+    return {
+      success: true,
+      text,
+      ...(output.truncated ? { warning: "truncated" } : {}),
+      ...(sentenceTimings ? { sentenceTimings } : {}),
+    };
   }
 
   async downloadParakeetModel(modelName, progressCallback = null) {
@@ -1327,8 +1350,11 @@ class ParakeetManager {
       this.serverManager?.wsServer,
       this.serverManager?.coreMlServer,
     ]) {
-      if (server && (server.modelName === modelName || server.starting?.modelName === modelName)) {
+      if (!server) continue;
+      if (server.modelName === modelName || server.starting?.modelName === modelName) {
         await server.stop();
+      } else if (server.stoppingPromise) {
+        await server.stoppingPromise.catch(() => {});
       }
     }
 

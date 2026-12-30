@@ -96,3 +96,94 @@ test("a refresh with an id_token saves its tenant", async () => {
 
   assert.equal(saved[0].tenant_id, "tenant-2");
 });
+
+test("startOAuthFlow uses login_hint on reconnect and prompt=select_account otherwise", () => {
+  const oauth = createOAuth([]);
+  oauth.getClientId = () => "client-id";
+
+  oauth.startOAuthFlow({ loginHint: "  expired@corp.test  " });
+  const hintedUrl = new URL(flowOptions.buildAuthUrl("http://127.0.0.1/cb", "state", "challenge"));
+  assert.equal(hintedUrl.searchParams.get("login_hint"), "expired@corp.test");
+  assert.equal(hintedUrl.searchParams.get("prompt"), null);
+
+  oauth.startOAuthFlow({ loginHint: "   " });
+  const defaultUrl = new URL(flowOptions.buildAuthUrl("http://127.0.0.1/cb", "state", "challenge"));
+  assert.equal(defaultUrl.searchParams.get("login_hint"), null);
+  assert.equal(defaultUrl.searchParams.get("prompt"), "select_account");
+});
+
+test("a refused refresh says whether the user has to sign in again", async () => {
+  const oauth = createOAuth([]);
+  const expectRefreshError = async (response, tokens = { id: 1, refresh_token: "old" }) => {
+    oauth.refreshAccessToken = async () => response;
+    let caught;
+    await assert.rejects(
+      () => oauth._refreshAndSaveTokens(tokens),
+      (err) => {
+        caught = err;
+        return true;
+      }
+    );
+    return caught;
+  };
+
+  const expired = await expectRefreshError({
+    error: "invalid_grant",
+    error_description: "AADSTS70043: The refresh token has expired",
+  });
+  assert.equal(expired.needsReconnect, true);
+  assert.equal(expired.message, "Token refresh failed: AADSTS70043: The refresh token has expired");
+
+  for (const code of [
+    "interaction_required",
+    "consent_required",
+    "login_required",
+    "invalid_scope",
+  ]) {
+    assert.equal((await expectRefreshError({ error: code })).needsReconnect, true, code);
+  }
+  assert.equal(
+    (await expectRefreshError({ error: "temporarily_unavailable" })).needsReconnect,
+    false
+  );
+
+  const missingRefresh = await expectRefreshError({}, { id: 1, refresh_token: "" });
+  assert.equal(missingRefresh.needsReconnect, true);
+
+  const nonObject = await expectRefreshError(null);
+  assert.equal(Boolean(nonObject.needsReconnect), false);
+
+  const missingToken = await expectRefreshError({ message: "Service Unavailable" });
+  assert.equal(Boolean(missingToken.needsReconnect), false);
+});
+
+test("getValidAccessToken supports forceRefresh and clears in-flight state on refusal", async () => {
+  const oauth = createOAuth([]);
+  oauth.databaseManager.getMicrosoftTokensByEmail = () => ({
+    id: 42,
+    access_token: "cached",
+    refresh_token: "old",
+    expires_at: Date.now() + 60 * 60 * 1000,
+  });
+
+  assert.equal(await oauth.getValidAccessToken("expired@corp.test"), "cached");
+
+  let refreshCalls = 0;
+  oauth.refreshAccessToken = async () => {
+    refreshCalls += 1;
+    return { error: "invalid_grant", error_description: "revoked" };
+  };
+
+  await assert.rejects(
+    () => oauth.getValidAccessToken("expired@corp.test", { forceRefresh: true }),
+    (err) => err.needsReconnect === true
+  );
+  assert.equal(oauth._refreshInFlight.size, 0);
+  assert.equal(refreshCalls, 1);
+
+  await assert.rejects(
+    () => oauth.getValidAccessToken("expired@corp.test", { forceRefresh: true }),
+    (err) => err.needsReconnect === true
+  );
+  assert.equal(refreshCalls, 2);
+});

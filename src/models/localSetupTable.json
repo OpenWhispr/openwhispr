@@ -14,7 +14,7 @@
     "assistant": "qwen3.5-4b-q4_k_m"
   },
   "classification": {
-    "nvidiaMinVramMb": 6000,
+    "gpuMinVramMb": 6000,
     "memoryBandGb": 16
   },
   "memoryNeededGb": {
@@ -107,7 +107,7 @@
       },
       "source": "P: tightening pass (Titan 7f688d9e3); as pc-under-16, memory changes nothing on the processor"
     },
-    "pc-nvidia": {
+    "pc-gpu": {
       "dictation": {
         "english": {
           "label": "fast",

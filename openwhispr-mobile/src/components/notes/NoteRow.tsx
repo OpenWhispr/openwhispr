@@ -1,13 +1,24 @@
 import { View } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { CloudOff } from 'lucide-react-native';
 import { GroupedList } from './GroupedList';
 import { SwipeableCard, type RestoreRow } from '@/components/ui/SwipeableCard';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { iosColor, BRAND } from '@/config/colors';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { formatNoteRowTime } from '@/lib/formatNoteRowTime';
 import type { DateBucketKey } from '@/lib/groupNotesByDate';
+import {
+  NOTE_ROW_STATUS_BADGES,
+  noteRowPreview,
+  noteRowStatus,
+  type NoteRowStatusTone,
+} from '@/lib/notes/noteRowStatus';
 import type { Note } from '@/data';
+
+const BADGE_TONES: Record<NoteRowStatusTone, { box: string; text: string }> = {
+  neutral: { box: 'bg-tertiarySystemFill', text: 'text-secondaryLabel' },
+  red: { box: 'bg-red-surface', text: 'text-red-text' },
+  amber: { box: 'bg-amber-surface', text: 'text-amber-text' },
+};
 
 type NoteRowProps = {
   note: Note;
@@ -18,6 +29,10 @@ type NoteRowProps = {
   onMove?: () => void;
   /** Match the parent GroupedList's tinted background. */
   tinted?: boolean;
+  pushRejected?: boolean;
+  awaitingConnection?: boolean;
+  /** The first line of the note's transcript, shown when the note has no text of its own. */
+  transcriptPreview?: string;
 };
 
 export function NoteRow({
@@ -28,23 +43,29 @@ export function NoteRow({
   onDelete,
   onMove,
   tinted = false,
+  pushRejected = false,
+  awaitingConnection = false,
+  transcriptPreview,
 }: NoteRowProps) {
+  const { palette } = useThemePalette();
   const title = note.title || 'Untitled';
-  const preview = (note.content || 'No additional text').replace(/\s+/g, ' ').trim();
+  const preview = noteRowPreview(note, transcriptPreview);
   const timeLabel = formatNoteRowTime(note.updatedAt, bucket);
+  const status = noteRowStatus(note, { pushRejected, awaitingConnection });
+  const badge = status ? NOTE_ROW_STATUS_BADGES[status] : null;
 
   return (
     <SwipeableCard
       onDelete={onDelete}
       onMove={onMove}
       inset
-      cardBackground={tinted ? iosColor('systemBackground') : undefined}
+      cardBackground={tinted ? palette.surfaceSecondary : palette.surfacePrimary}
     >
       <GroupedList.Row
         onPress={onPress}
         onLongPress={onLongPress}
         accessibilityRole="button"
-        accessibilityLabel={`${title}, ${timeLabel}, ${preview}`}
+        accessibilityLabel={[title, badge?.label, timeLabel, preview].filter(Boolean).join(', ')}
         contentInsetLeft={16}
       >
         <View className="gap-0.5">
@@ -65,9 +86,23 @@ export function NoteRow({
                 {title}
               </Text>
             </View>
+            {badge ? (
+              <View
+                testID={`note-row-status-${status}`}
+                style={{ borderCurve: 'continuous' }}
+                className={`max-w-[55%] shrink rounded-full px-2 py-0.5 ${BADGE_TONES[badge.tone].box}`}
+              >
+                <Text
+                  numberOfLines={1}
+                  className={`text-[11px] font-semibold ${BADGE_TONES[badge.tone].text}`}
+                >
+                  {badge.label}
+                </Text>
+              </View>
+            ) : null}
             {note.isPrivate === 1 && (
               <View className="shrink-0">
-                <CloudOff size={14} color={BRAND} strokeWidth={2} />
+                <SystemIcon name="icloud.slash" mdName="CloudOff" size={14} color="brand" />
               </View>
             )}
           </View>

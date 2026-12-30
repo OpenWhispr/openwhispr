@@ -22,6 +22,8 @@ import { ContainerIcon } from "./ContainerIcon";
 import { OverviewExplainerBanner } from "./OverviewExplainerBanner";
 import { OverviewAskSection } from "./OverviewAskSection";
 import { OverviewNoteList } from "./OverviewNoteList";
+import { OverviewTemplatesAndActions } from "./OverviewTemplatesAndActions";
+import type { ActionManagerRequest } from "../ActionManagerDialog";
 import { defaultFolderDisplayName, folderPathLabel, folderTree } from "../shared";
 import type { NoteItem, SpaceItem, FolderItem } from "../../../types/electron";
 
@@ -33,6 +35,7 @@ interface ContainerOverviewProps {
   onOpenNote: (noteId: number) => void;
   onNewNote: () => void;
   onAddExisting?: () => void;
+  onOpenActionManager?: (request: ActionManagerRequest) => void;
 }
 
 export function ContainerOverview({
@@ -41,6 +44,7 @@ export function ContainerOverview({
   onOpenNote,
   onNewNote,
   onAddExisting,
+  onOpenActionManager,
 }: ContainerOverviewProps) {
   const { t } = useTranslation();
   const workspaces = useWorkspaceStore((s) => s.workspaces);
@@ -280,7 +284,11 @@ export function ContainerOverview({
           </div>
         )}
         {(notes.length > 0 || !hasNotes) && (
-          <div className={notes.length > 0 ? "border-t border-default/70" : ""}>
+          <div
+            className={
+              notes.length > 0 || subfolders.length > 0 ? "border-t border-default/70" : ""
+            }
+          >
             <OverviewNoteList
               notes={notes}
               space={space}
@@ -289,6 +297,9 @@ export function ContainerOverview({
               onAddExisting={onAddExisting}
             />
           </div>
+        )}
+        {!hasNotes && onOpenActionManager && (
+          <OverviewTemplatesAndActions onOpenManager={onOpenActionManager} />
         )}
         {!hasNotes && askSection}
       </div>

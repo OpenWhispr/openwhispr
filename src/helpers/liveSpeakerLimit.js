@@ -3,6 +3,9 @@ const { MAX_SPEAKER_COUNT } = require("../constants/speakerDetection.json");
 // The count includes the user, who is never a remote speaker.
 const MAX_REMOTE_SPEAKERS = MAX_SPEAKER_COUNT - 1;
 
+// A count the user set with Shared mic on includes at least two people in the room.
+const peopleInRoom = (config) => (config?.explicit && config.sharedMic ? 2 : 1);
+
 /**
  * Decides how many remote speakers live identification may name, and whether
  * a new voice must pass the confidence gate.
@@ -15,7 +18,7 @@ const MAX_REMOTE_SPEAKERS = MAX_SPEAKER_COUNT - 1;
  * a known count as surely as an unknown one, so it is on whenever there can be
  * more than one remote speaker.
  *
- * @param {{ expectedCount: number, explicit?: boolean, auto?: boolean }} config
+ * @param {{ expectedCount: number, explicit?: boolean, auto?: boolean, sharedMic?: boolean }} config
  * @param {number} [confirmedCount] remote speakers already confirmed
  * @returns {{ maxSpeakers: number, gated: boolean }}
  */
@@ -27,7 +30,7 @@ function resolveLiveSpeakerLimit(config, confirmedCount = 0) {
 function remoteSpeakerLimit(config, confirmedCount) {
   if (config.auto) return MAX_REMOTE_SPEAKERS;
 
-  const remoteFromCount = Math.max(1, config.expectedCount - 1);
+  const remoteFromCount = Math.max(1, config.expectedCount - peopleInRoom(config));
   return config.explicit ? remoteFromCount : Math.max(remoteFromCount, confirmedCount);
 }
 
@@ -42,4 +45,4 @@ function autoDisplayCount(confirmedCount) {
   return Math.min(MAX_SPEAKER_COUNT, Math.max(2, confirmedCount + 1));
 }
 
-module.exports = { resolveLiveSpeakerLimit, autoDisplayCount };
+module.exports = { resolveLiveSpeakerLimit, autoDisplayCount, peopleInRoom };

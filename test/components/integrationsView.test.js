@@ -17,7 +17,7 @@ const MOCKS = {
       return selector({
         isSignedIn: true,
         gcalAccounts: globalThis.__gcalAccounts ?? [],
-        mcalAccounts: [],
+        mcalAccounts: globalThis.__mcalAccounts ?? [],
         appleCalendarConnected: false,
       });
     }
@@ -138,6 +138,7 @@ async function renderView(
     section = "connectors",
     statuses = {},
     gcalAccounts = [],
+    mcalAccounts = [],
     connectorAccess = { isPaid, blockedByOrg: false, connectorsAllowed: true },
     skillsProps = {},
     updateMode = "user_choice",
@@ -161,11 +162,13 @@ async function renderView(
   });
   globalThis.__connectorStatuses = statuses;
   globalThis.__gcalAccounts = gcalAccounts;
+  globalThis.__mcalAccounts = mcalAccounts;
   globalThis.__connectorAccess = connectorAccess;
   globalThis.__connectorsMounts = 0;
   t.after(() => {
     delete globalThis.__connectorStatuses;
     delete globalThis.__gcalAccounts;
+    delete globalThis.__mcalAccounts;
     delete globalThis.__connectorAccess;
     delete globalThis.__connectorsMounts;
     delete globalThis.__skillsPaneProps;
@@ -421,6 +424,7 @@ test("a paid plan sees how many connectors and calendars are connected", async (
       github: { id: "github", connected: true, needsReconnect: true },
     },
     gcalAccounts: [{ email: "a@acme.com" }],
+    mcalAccounts: [{ email: "expired@corp.test", needsReconnect: true }],
   });
 
   assert.equal(label(navButton(container, "connectors")), "integrations.nav.sections.connectors2");

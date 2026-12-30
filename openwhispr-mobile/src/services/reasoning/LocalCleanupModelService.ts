@@ -2,6 +2,7 @@ import { AppState, NativeModules, Platform, TurboModuleRegistry } from 'react-na
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   EIGHT_GB_DEVICE_THRESHOLD_BYTES,
+  isLocalCleanupGgufEnabled,
   LOCAL_CLEANUP_MODEL_KEYS,
   LOCAL_CLEANUP_MODEL_SPECS,
   selectLocalCleanupEngine,
@@ -11,6 +12,7 @@ import {
   type LocalCleanupModelSpec,
   type LocalCleanupOptionKey,
 } from '@/lib/localCleanupCatalog';
+import { getDeviceTotalMemoryBytes } from '@/lib/deviceMemory';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import {
   assertPlausibleCleanupOutput,
@@ -32,13 +34,13 @@ type LlamaContextLike = Pick<LlamaContext, 'completion' | 'stopCompletion' | 're
 
 type ParakeetASRModuleLike = {
   isAvailable: () => boolean;
-  deviceInfo: () => Promise<{ totalMemoryBytes?: number }>;
   verifyFileSha256?: (
     filePath: string,
     expectedSha256: string,
     expectedBytes?: number,
   ) => Promise<void>;
   cleanupModelsDirectory?: () => Promise<string | null>;
+  existingCleanupModelsDirectory?: () => Promise<string | null>;
 };
 
 let llamaModule: LlamaRnModule | null | undefined;
@@ -127,6 +129,45 @@ async function getCleanupModelsDir(): Promise<string | null> {
   return legacyCleanupModelsDir();
 }
 
+async function getExistingCleanupDirs(): Promise<string[]> {
+  const dirs: string[] = [];
+  if (Platform.OS === 'ios') {
+    const parakeet = getParakeetModule();
+    if (parakeet?.isAvailable()) {
+      const lookup =
+        typeof parakeet.existingCleanupModelsDirectory === 'function'
+          ? parakeet.existingCleanupModelsDirectory
+          : typeof parakeet.cleanupModelsDirectory === 'function'
+            ? parakeet.cleanupModelsDirectory
+            : null;
+      if (lookup) {
+        try {
+          const nativeDir = await lookup();
+          if (typeof nativeDir === 'string' && nativeDir.length > 0) {
+            const trimmed = nativeDir.replace(/\/$/, '');
+            dirs.push(trimmed.startsWith('file://') ? trimmed : `file://${trimmed}`);
+          }
+        } catch {
+          // Ignore native lookup failure; still inspect legacy Documents directory below.
+        }
+      }
+    }
+  }
+  const legacyDir = legacyCleanupModelsDir();
+  if (legacyDir && !dirs.includes(legacyDir)) {
+    dirs.push(legacyDir);
+  }
+  return dirs;
+}
+
+function cleanupUnavailableMessage(): string {
+  return isLocalCleanupGgufEnabled()
+    ? 'On-device cleanup models require a native iOS or Android build.'
+    : 'On-device cleanup models are currently unavailable.';
+}
+
+let orphanedStagedSwept = false;
+
 function modelFileUri(dir: string, key: LocalCleanupModelKey): string {
   return `${dir}/${LOCAL_CLEANUP_MODEL_SPECS[key].fileName}`;
 }
@@ -180,26 +221,7 @@ async function verifyStagedFileIntegrity(
   }
 }
 
-let cachedDeviceMemoryBytes: number | null | undefined;
-
-export async function getDeviceTotalMemoryBytes(): Promise<number | null> {
-  if (cachedDeviceMemoryBytes !== undefined) return cachedDeviceMemoryBytes;
-  try {
-    const parakeet = getParakeetModule();
-    if (!parakeet?.isAvailable()) {
-      cachedDeviceMemoryBytes = null;
-      return null;
-    }
-    const info = await parakeet.deviceInfo();
-    cachedDeviceMemoryBytes =
-      typeof info.totalMemoryBytes === 'number' && info.totalMemoryBytes > 0
-        ? info.totalMemoryBytes
-        : null;
-  } catch {
-    cachedDeviceMemoryBytes = null;
-  }
-  return cachedDeviceMemoryBytes;
-}
+export { getDeviceTotalMemoryBytes } from '@/lib/deviceMemory';
 
 export async function resolveLocalCleanupChoice(
   picked?: LocalCleanupOptionKey,
@@ -257,6 +279,7 @@ export class LocalCleanupModelService {
   }
 
   static isAvailable(): boolean {
+    if (!isLocalCleanupGgufEnabled()) return false;
     const nativeLinked =
       Boolean(TurboModuleRegistry?.get?.('RNLlama')) || Boolean(NativeModules?.RNLlama);
     return nativeLinked && getLlamaModule() !== null;
@@ -296,10 +319,80 @@ export class LocalCleanupModelService {
     }
   }
 
+  /**
+   * Removes any interrupted `.gguf.downloading` staging files left on disk while GGUF cleanup is
+   * gated off (no GGUF download can resume while disabled, so leaving them strands up to ~2.7 GB).
+   */
+  static async clearOrphanedStagedDownloads(): Promise<void> {
+    if (isLocalCleanupGgufEnabled()) return;
+    const dirs = await getExistingCleanupDirs();
+    await Promise.all(
+      dirs.flatMap((folder) =>
+        LOCAL_CLEANUP_MODEL_KEYS.map((key) =>
+          FileSystem.deleteAsync(stagingFileUri(folder, key), { idempotent: true }).catch(
+            () => undefined,
+          ),
+        ),
+      ),
+    );
+    orphanedStagedSwept = true;
+  }
+
+  /**
+   * Read-only inspection of actual on-disk bytes for any legacy `.gguf` files (including truncated
+   * or older-revision files) across both storage directories, without creating directories or
+   * moving files. Returns all zeros when GGUF cleanup is enabled on this platform.
+   */
+  static async getLegacyCleanupFileSizes(): Promise<Record<LocalCleanupModelKey, number>> {
+    const empty: Record<LocalCleanupModelKey, number> = {
+      'openwhispr-text-edit-0.8b-v1-q8_0': 0,
+      'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+      'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+    };
+    if (isLocalCleanupGgufEnabled()) return empty;
+    const dirs = await getExistingCleanupDirs();
+    if (dirs.length === 0) return empty;
+    const totals: Record<LocalCleanupModelKey, number> = { ...empty };
+    await Promise.all(
+      dirs.flatMap((folder) =>
+        LOCAL_CLEANUP_MODEL_KEYS.map(async (key) => {
+          try {
+            const info = await FileSystem.getInfoAsync(modelFileUri(folder, key));
+            if (info.exists && info.size > 0) {
+              totals[key] += info.size;
+            }
+          } catch {
+            // Ignore unreadable paths; best-effort storage scan.
+          }
+        }),
+      ),
+    );
+    return totals;
+  }
+
+  /**
+   * Total bytes occupied by previously downloaded GGUF files while GGUF cleanup is gated off.
+   * Also cleans up any interrupted `.gguf.downloading` staging files once per session.
+   */
+  static async getLegacyCleanupStorageBytes(): Promise<number> {
+    if (isLocalCleanupGgufEnabled()) return 0;
+    if (!orphanedStagedSwept) {
+      await this.clearOrphanedStagedDownloads().catch(() => undefined);
+    }
+    const sizes = await this.getLegacyCleanupFileSizes().catch(() => null);
+    if (!sizes) return 0;
+    return LOCAL_CLEANUP_MODEL_KEYS.reduce((sum, key) => sum + sizes[key], 0);
+  }
+
   static async downloadModel(
     key: LocalCleanupModelKey,
     onProgress?: (progress: number) => void,
   ): Promise<void> {
+    if (!this.isAvailable()) {
+      throw Object.assign(new Error(cleanupUnavailableMessage()), {
+        retryable: false,
+      });
+    }
     const current = activeDownloadRuns.get(key);
     if (current && !current.cancelled) {
       throw new Error('This model is already downloading.');
@@ -378,15 +471,9 @@ export class LocalCleanupModelService {
         await run.resumable.cancelAsync().catch(() => undefined);
       }
     }
-    const dir = await getCleanupModelsDir();
-    if (dir) {
+    const dirs = await getExistingCleanupDirs();
+    for (const dir of dirs) {
       await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true }).catch(
-        () => undefined,
-      );
-    }
-    const legacyDir = legacyCleanupModelsDir();
-    if (legacyDir && legacyDir !== dir) {
-      await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true }).catch(
         () => undefined,
       );
     }
@@ -398,15 +485,10 @@ export class LocalCleanupModelService {
       if (this.loadedModelId === key) {
         await this.releaseContext();
       }
-      const dir = await getCleanupModelsDir();
-      if (dir) {
+      const dirs = await getExistingCleanupDirs();
+      for (const dir of dirs) {
         await FileSystem.deleteAsync(modelFileUri(dir, key), { idempotent: true });
         await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true });
-      }
-      const legacyDir = legacyCleanupModelsDir();
-      if (legacyDir && legacyDir !== dir) {
-        await FileSystem.deleteAsync(modelFileUri(legacyDir, key), { idempotent: true });
-        await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true });
       }
     });
   }
@@ -524,10 +606,9 @@ export class LocalCleanupModelService {
     request: ReasoningRequest,
   ): Promise<ReasoningResponse> {
     if (!this.isAvailable()) {
-      throw Object.assign(
-        new Error('On-device cleanup models require a native iOS or Android build.'),
-        { retryable: false },
-      );
+      throw Object.assign(new Error(cleanupUnavailableMessage()), {
+        retryable: false,
+      });
     }
 
     // Increment synchronously before any await so concurrent prewarm() bails out immediately.

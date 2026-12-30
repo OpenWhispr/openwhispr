@@ -1,7 +1,7 @@
 // Darwin requests can arrive before JS restores local preferences. Keep only
 // the latest original job, and never revive one stopped or replaced while waiting.
 struct KeyboardRecordingStartupGate {
-  private var pendingJobId: String?
+  private(set) var pendingJobId: String?
 
   mutating func requestStart(
     jobId: String, isReady: Bool, stopRequested: Bool = false, cancelled: Bool = false

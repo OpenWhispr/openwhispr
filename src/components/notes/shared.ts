@@ -236,13 +236,6 @@ export const notesInputClass = cn(
   "focus:border-brand-solid/30 transition-colors duration-150"
 );
 
-export const notesTextareaClass = cn(
-  "w-full px-3 py-2 rounded-md text-xs leading-relaxed resize-none",
-  "bg-text-primary/3 border border-default/70",
-  "text-primary/80 placeholder:text-primary/45 outline-none",
-  "focus:border-brand-solid/30 transition-colors duration-150"
-);
-
 /** Neutral capsule for note header facts (date + attendees, folder, space). */
 export const NOTE_META_CHIP_CLASS = cn(
   "inline-flex h-[26px] items-center gap-2 rounded-full bg-surface-secondary px-2.5 text-xs font-medium text-primary/70",

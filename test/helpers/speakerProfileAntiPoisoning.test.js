@@ -4,6 +4,7 @@ const Module = require("node:module");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { readSource } = require("./harness/sourceText.js");
 const vm = require("node:vm");
 
 const { EMBEDDING_VERSION } = require("../../src/constants/speakerDetection.json");
@@ -415,59 +416,169 @@ test("startLiveSpeakerIdentification maps speechStartTime and speechEndTime thro
   assert.ok(payload.speechEndTime > payload.speechStartTime);
 });
 
-test("bindOneOnOneAttendeeToSpeaker enrolls an unenrolled 1-on-1 attendee even when maxSpeakers === 1", () => {
+// Runs main's real 1-on-1 link: naming the remote voice, saving its voiceprint at stop, and
+// undoing the link when Shared mic is turned on.
+function oneOnOneHarness({ cloud = false } = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
   const start = source.indexOf("const ONE_ON_ONE_BIND_MIN_TURNS =");
-  const end = source.indexOf("const startLiveSpeakerIdentification =", start);
+  const end = source.indexOf("const dispatchMeetingAudioBuffer =", start);
   assert.ok(start >= 0 && end > start);
 
-  const upserted = [];
-  const mapped = [];
+  const { LiveSpeakerIdentifier } = require("../../src/helpers/liveSpeakerIdentifier");
+  const identifier = new LiveSpeakerIdentifier();
   const embedding = new Float32Array([0.5, 0.5, 0.5, 0.5]);
+  // 1-on-1 meetings resolve maxSpeakers = Math.max(1, expectedCount - 1) = 1.
+  identifier.setMaxSpeakers(1);
+  const speakerId = identifier._assignSpeakerId(embedding);
+  const saved = [];
+  const cleared = [];
   const context = {
     meetingOneOnOneAttendee: { displayName: "Jordan", email: "jordan@acme.com" },
     meetingOneOnOneProfileBound: false,
+    meetingOneOnOneLink: null,
     meetingOneOnOneConfirmedTurns: 0,
     meetingOneOnOneConfirmedSeconds: 0,
+    meetingSpeakerIndexBase: 0,
+    meetingLiveSpeakerState: null,
+    meetingLiveIdentifications: [],
+    meetingDiarizationSegments: [],
+    _gatewayOnlineDiarizationActive: cloud,
+    meetingGatewaySpeakerEmbeddings: new Map(cloud ? [[speakerId, embedding]] : []),
+    meetingGatewaySpeakerNames: new Map(),
+    meetingGatewaySpeakerProfiles: new Map(),
+    meetingGatewaySpeakerNoteIds: new Map(),
     activeMeetingSpeakerConfig: { expectedCount: 2, enabled: true },
     resolveDiarizationEnabled: () => true,
     getLiveSpeakerProfiles: () => [],
-    liveSpeakerIdentifier: {
-      // 1-on-1 meetings resolve maxSpeakers = Math.max(1, expectedCount - 1) = 1.
-      maxSpeakers: 1,
-      getConfirmedSpeakerCount: () => 1,
-      getSpeakerEmbedding: () => embedding,
-      mapSpeaker: (speakerId, profileId, name, noteId) =>
-        mapped.push({ speakerId, profileId, name, noteId }),
-    },
+    canAutoRelabelSpeaker: require("../../src/helpers/speakerAssignmentPolicy")
+      .canAutoRelabelSpeaker,
+    liveSpeakerIdentifier: identifier,
     databaseManager: {
-      upsertSpeakerProfile: (name, email, buf) => {
-        upserted.push({ name, email, byteLength: buf.byteLength });
+      upsertSpeakerProfile: (name, email, voice) => {
+        saved.push({ name, email, byteLength: voice.byteLength });
         return { id: 42, display_name: name, email };
       },
     },
+    broadcastToWindows: (channel, data) => cleared.push({ channel, ...data }),
     debugLogger: { warn() {} },
     Buffer,
+    Float32Array,
   };
   vm.createContext(context);
   vm.runInContext(
-    `${source.slice(start, end)}; globalThis.bindOneOnOne = bindOneOnOneAttendeeToSpeaker;`,
+    `${source.slice(start, end)};
+     globalThis.hear = bindOneOnOneAttendeeToSpeaker;
+     globalThis.saveVoiceprint = saveOneOnOneVoiceprint;`,
     context
   );
+  return {
+    context,
+    identifier,
+    speakerId,
+    saved,
+    cleared,
+    hear: (from, to) =>
+      context.hear(speakerId, { finalized: true, speechStartTime: from, speechEndTime: to }),
+    unlink: () => context._unlinkOneOnOneAttendee(),
+    name: () =>
+      cloud
+        ? context.meetingGatewaySpeakerNames.get(speakerId)
+        : identifier.getTransientState()[speakerId].displayName,
+    // The identifier stops, and hands over its state, before the voiceprint is saved.
+    stop() {
+      if (!cloud) context.meetingLiveSpeakerState = identifier.getTransientState();
+      context.saveVoiceprint();
+      return cloud
+        ? context.meetingGatewaySpeakerProfiles.get(speakerId)
+        : context.meetingLiveSpeakerState[speakerId].profileId;
+    },
+  };
+}
 
-  // Turn 1 (5s): below min turns / min seconds threshold -> not yet enrolled
-  context.bindOneOnOne("speaker_0", { finalized: true, speechStartTime: 0, speechEndTime: 5 });
-  assert.equal(upserted.length, 0);
+for (const cloud of [false, true]) {
+  const where = cloud ? "on Cloud" : "on this device";
 
-  // Turn 2 (5s, cumulative 10s >= 8s and 2 turns >= 2) -> enrolls and maps speaker_0 to Jordan
-  context.bindOneOnOne("speaker_0", { finalized: true, speechStartTime: 6, speechEndTime: 11 });
-  assert.equal(upserted.length, 1);
-  assert.equal(upserted[0].name, "Jordan");
-  assert.equal(upserted[0].email, "jordan@acme.com");
-  assert.equal(mapped.length, 1);
-  assert.equal(mapped[0].profileId, 42);
-  assert.equal(context.meetingOneOnOneProfileBound, true);
-});
+  test(`a 1-on-1 attendee's voice is named during the call and enrolled when it ends, ${where}`, () => {
+    const run = oneOnOneHarness({ cloud });
+
+    // Shared mic: the attendee may be in the room, so the remote voice isn't theirs to enroll.
+    run.context.activeMeetingSpeakerConfig.sharedMic = true;
+    for (const start of [0, 10, 20]) run.hear(start, start + 9);
+    assert.ok(!run.name());
+    run.context.activeMeetingSpeakerConfig.sharedMic = false;
+
+    // Turn 1 (5s): below min turns / min seconds threshold
+    run.hear(0, 5);
+    assert.ok(!run.name());
+    // Turn 2 (5s, cumulative 10s >= 8s and 2 turns >= 2)
+    run.hear(6, 11);
+    assert.equal(run.name(), "Jordan");
+    assert.deepEqual(run.saved, [], "the call can still turn out to be shared");
+
+    assert.equal(run.stop(), 42);
+    assert.deepEqual(run.saved, [{ name: "Jordan", email: "jordan@acme.com", byteLength: 16 }]);
+    run.context.saveVoiceprint();
+    assert.equal(run.saved.length, 1);
+  });
+
+  test(`turning Shared mic on mid-call undoes the 1-on-1 link, ${where}`, () => {
+    const run = oneOnOneHarness({ cloud });
+    const { context, speakerId } = run;
+    run.hear(0, 5);
+    run.hear(6, 11);
+    const row = (extra) => ({ speaker: speakerId, speakerName: "Jordan", ...extra });
+    context.meetingDiarizationSegments = [
+      row(),
+      row({ speakerLocked: true }),
+      row({ speakerName: "Sam" }),
+    ];
+    context.meetingLiveIdentifications = [{ speakerId, displayName: "Jordan" }];
+
+    run.unlink();
+    assert.ok(!run.name());
+    assert.deepEqual(
+      context.meetingDiarizationSegments.map((segment) => segment.speakerName),
+      [undefined, "Jordan", "Sam"],
+      "only the assumed name goes"
+    );
+    assert.equal(context.meetingLiveIdentifications[0].displayName, null);
+    assert.deepEqual(run.cleared, [
+      { channel: "meeting-speaker-name-cleared", speakerId, displayName: "Jordan" },
+    ]);
+    assert.ok(run.stop() == null);
+    assert.deepEqual(run.saved, []);
+  });
+
+  test(`Shared mic turned on and off again can link the attendee afresh, ${where}`, () => {
+    const run = oneOnOneHarness({ cloud });
+    run.hear(0, 5);
+    run.hear(6, 11);
+    run.unlink();
+    run.hear(12, 20);
+    assert.ok(!run.name(), "what was heard before the toggle no longer counts");
+    run.hear(21, 22);
+    assert.equal(run.name(), "Jordan");
+    run.stop();
+    assert.equal(run.saved.length, 1);
+  });
+
+  test(`a name the user gave outlives the toggle and is not enrolled as the attendee, ${where}`, () => {
+    const run = oneOnOneHarness({ cloud });
+    run.hear(0, 5);
+    run.hear(6, 11);
+    if (cloud) {
+      run.context.meetingGatewaySpeakerNames.set(run.speakerId, "Sam");
+      run.context.meetingGatewaySpeakerNoteIds.set(run.speakerId, 7);
+    } else {
+      run.identifier.mapSpeaker(run.speakerId, null, "Sam", 7);
+    }
+    run.stop();
+    assert.deepEqual(run.saved, []);
+    run.unlink();
+    assert.equal(run.name(), "Sam");
+    assert.deepEqual(run.cleared, []);
+  });
+}
 
 test("_retroactiveMapping broadcasts note-updated when updating a note transcript", async () => {
   const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
@@ -726,10 +837,7 @@ test("mid-meeting Label Speakers toggle OFF discards active diarization spools i
 
 test("R2-H2: set-speaker-mapping falls back to linkSpeakerProfile for zero/corrupt embeddings and catches errors", async () => {
   const { bufferToFloat32, normalizeEmbedding } = require("../../src/helpers/speakerEmbeddings");
-  const source = fs.readFileSync(
-    path.resolve(__dirname, "../../src/helpers/ipcHandlers.js"),
-    "utf8"
-  );
+  const source = readSource("src/helpers/ipcHandlers.js");
   const startIdx = source.indexOf('ipcMain.handle(\n      "set-speaker-mapping"');
   const endIdx = source.indexOf('ipcMain.handle("remove-speaker-mapping"', startIdx);
   assert.ok(startIdx >= 0 && endIdx > startIdx);

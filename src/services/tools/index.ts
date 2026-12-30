@@ -10,6 +10,7 @@ import { createListFoldersTool } from "./listFoldersTool";
 import { createManageFolderTool } from "./folderTools";
 import type { NoteScope } from "./noteScope";
 import { clipboardTool } from "./clipboardTool";
+import { createSendCaptureToAppTool, type ScreenHandoffDeps } from "./sendCaptureToAppTool";
 import { webSearchTool } from "./webSearchTool";
 import { calendarTool } from "./calendarTool";
 import { calendarAvailabilityTool } from "./calendarAvailabilityTool";
@@ -52,6 +53,7 @@ interface ToolRegistrySettings {
   calendarConnected: boolean;
   /** Pins search_notes to a container (overview chat); the LLM cannot widen it. */
   searchScope?: ContainerScope;
+  preferNoteTitles?: boolean;
   /**
    * The spaces whose notes the note tools may read or change: the active workspace's Private and
    * its teamspaces in scope (resolveAssistantScopeSpaceIds). Nothing elsewhere reaches the model.
@@ -75,10 +77,14 @@ interface ToolRegistrySettings {
   noteApprovals?: boolean;
   /** Leaves out update_note, for a turn that must not change any note. */
   keepNotesUnchanged?: boolean;
+  /** Leaves out update_snippets: a misheard spoken request once edited and deleted snippets. */
+  keepSnippetsUnchanged?: boolean;
   /** Present only on surfaces that can show interactions (questions, connect cards). */
   interactions?: InteractionToolOptions;
   /** The user's skills; load_skill is offered once one is usable. */
   skills?: SkillToolDeps;
+  /** Enables sending an attached screen capture (or opening screen selection) to external coding agents. */
+  screenHandoff?: ScreenHandoffDeps;
 }
 
 export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry {
@@ -101,6 +107,7 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     createSearchNotesTool({
       useCloudSearch,
       fixedScope: settings.searchScope,
+      preferNoteTitles: settings.preferNoteTitles,
       scopeSpaceIds: noteScope.spaceIds,
       privateWorkspaceId: settings.privateWorkspaceId,
       protectNotes: settings.protectNotes,
@@ -127,11 +134,16 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
   }
   registry.register(createListFoldersTool(noteScope));
   registry.register(clipboardTool);
+  if (settings.screenHandoff) {
+    registry.register(createSendCaptureToAppTool(settings.screenHandoff));
+  }
 
   if (settings.vocabulary) {
     const snippets = settings.vocabulary.getSnippets();
     if (snippets.length > 0) registry.register(createSnippetTool(settings.vocabulary));
-    registry.register(createUpdateSnippetsTool(settings.vocabulary));
+    if (!settings.keepSnippetsUnchanged) {
+      registry.register(createUpdateSnippetsTool(settings.vocabulary));
+    }
     registry.register(createListDictionaryTool(settings.vocabulary));
     registry.register(createUpdateDictionaryTool(settings.vocabulary));
   }

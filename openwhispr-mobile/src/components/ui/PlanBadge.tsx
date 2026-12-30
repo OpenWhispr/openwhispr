@@ -6,15 +6,15 @@ import type { UsageInfo } from '@/data/remote/usageApi';
 type PlanTone = 'free' | 'trial' | 'pro';
 
 const TONE_BG: Record<PlanTone, string> = {
-  free: 'bg-quaternarySystemFill',
-  trial: 'bg-link/15',
-  pro: 'bg-systemGreen/15',
+  free: 'bg-quaternarySystemFill border-border-default',
+  trial: 'bg-brand-surface border-brand-border',
+  pro: 'bg-accent-solid/15 border-accent-solid/30',
 };
 
 const TONE_TEXT: Record<PlanTone, string> = {
   free: 'text-secondaryLabel',
-  trial: 'text-link',
-  pro: 'text-systemGreen',
+  trial: 'text-brand-text',
+  pro: 'text-accent-text',
 };
 
 const TONE_LABEL: Record<PlanTone, string> = {
@@ -35,7 +35,7 @@ export function PlanBadge({ usage }: { usage: UsageInfo | null }) {
   return (
     <View
       style={{ borderCurve: 'continuous' }}
-      className={`rounded-md px-2 py-0.5 ${TONE_BG[tone]}`}
+      className={`rounded-full border px-2.5 py-0.5 ${TONE_BG[tone]}`}
     >
       <Text className={`text-[11px] font-semibold uppercase tracking-wider ${TONE_TEXT[tone]}`}>
         {TONE_LABEL[tone]}

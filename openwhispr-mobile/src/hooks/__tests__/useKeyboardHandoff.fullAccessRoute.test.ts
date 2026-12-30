@@ -140,6 +140,8 @@ jest.mock('@/lib/transcribeAndCleanup', () => ({
 jest.mock('@/lib/keyboardToneSync', () => ({
   snapshotKeyboardTone: jest.fn(),
   readKeyboardToneSnapshot: jest.fn(() => null),
+  snapshotKeyboardStyleRule: jest.fn(() => null),
+  readKeyboardStyleRuleSnapshot: jest.fn(() => null),
 }));
 // The translation sync reads the dictionary store through the direct-dictation inputs, which
 // opens the notes database; translateTranscript pulls in the router through accountAccess.

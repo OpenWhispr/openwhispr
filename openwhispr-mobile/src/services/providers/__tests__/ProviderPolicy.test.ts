@@ -8,6 +8,7 @@ let mockAuthState: {
 };
 const stored = new Map<string, string>();
 let getProviderPolicy: () => Promise<InferencePolicy>;
+let subscribeProviderPolicyChanges: (listener: () => void) => () => void;
 
 jest.mock('expo-sqlite/localStorage/install', () => ({}));
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
@@ -79,8 +80,9 @@ beforeEach(() => {
       },
     },
   });
-  getProviderPolicy =
-    jest.requireActual<typeof import('../ProviderPolicy')>('../ProviderPolicy').getProviderPolicy;
+  const policyModule = jest.requireActual<typeof import('../ProviderPolicy')>('../ProviderPolicy');
+  getProviderPolicy = policyModule.getProviderPolicy;
+  subscribeProviderPolicyChanges = policyModule.subscribeProviderPolicyChanges;
 });
 
 it.each([false, true])(
@@ -107,6 +109,29 @@ it('returns explicit managed restrictions and opts into strict server policy res
 it('accepts a verified unmanaged account', async () => {
   mockGet.mockResolvedValue({ data: { managed: false, policy: null, policyUpdatedAt: null } });
   await expect(getProviderPolicy()).resolves.toEqual({ status: 'unmanaged' });
+});
+
+it('answers from the last verified policy without a request, and announces a new one', async () => {
+  const { getCachedProviderPolicy } =
+    jest.requireActual<typeof import('../ProviderPolicy')>('../ProviderPolicy');
+  const changed = jest.fn();
+  const unsubscribe = subscribeProviderPolicyChanges(changed);
+  expect(getCachedProviderPolicy()).toEqual({ status: 'pending' });
+  expect(mockGet).not.toHaveBeenCalled();
+
+  mockGet.mockResolvedValue(managedEnvelope());
+  await getProviderPolicy();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(getCachedProviderPolicy()).toEqual(denied);
+
+  // Signing out, or an anonymous session, never lifts it.
+  mockAuthState = { user: null, isGuest: false, sessionCookie: null };
+  expect(getCachedProviderPolicy()).toEqual(denied);
+  mockAuthState = { user: { id: 'anon', isAnonymous: true }, isGuest: false, sessionCookie: 'a' };
+  expect(getCachedProviderPolicy()).toEqual(denied);
+  expect(mockGet).toHaveBeenCalledTimes(1);
+
+  unsubscribe();
 });
 
 it('fails closed when the first policy request fails', async () => {
@@ -322,12 +347,31 @@ describe('after signing out', () => {
   });
 
   it('is cleared when every provider key is reset', async () => {
+    const onChange = jest.fn();
+    const stop = subscribeProviderPolicyChanges(onChange);
     mockGet.mockResolvedValueOnce(managedEnvelope());
     await getProviderPolicy();
+    onChange.mockClear();
     mockCredentialListeners.forEach((listener) => listener('provider.openai'));
+    expect(onChange).not.toHaveBeenCalled();
     mockAuthState = signedOut;
     await expect(getProviderPolicy()).resolves.toEqual(denied);
     mockCredentialListeners.forEach((listener) => listener(null));
+    expect(onChange).toHaveBeenCalledTimes(1);
     await expect(getProviderPolicy()).resolves.toEqual({ status: 'unmanaged' });
+    stop();
+  });
+
+  it('isolates a throwing policy subscriber so other listeners still run', async () => {
+    const after = jest.fn();
+    const stopBad = subscribeProviderPolicyChanges(() => {
+      throw new Error('subscriber failed');
+    });
+    const stopGood = subscribeProviderPolicyChanges(after);
+    mockGet.mockResolvedValueOnce(unmanaged);
+    await expect(getProviderPolicy()).resolves.toEqual({ status: 'unmanaged' });
+    expect(after).toHaveBeenCalledTimes(1);
+    stopBad();
+    stopGood();
   });
 });

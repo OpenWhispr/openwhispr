@@ -126,6 +126,24 @@ test("diarizingNoteIds turns true on stop with diarizationSessionId and clears o
   );
 });
 
+test("the summary waits twice as long when Shared mic adds a second labeling pass", async (t) => {
+  const store = await loadStore(t, createElectronAPI().api);
+  const diarizing = () =>
+    Boolean(store.useMeetingRecordingStore.getState().diarizingNoteIds[String(NOTE_ID)]);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  store.setNoteDiarizing(NOTE_ID, true);
+  t.mock.timers.tick(120_000);
+  assert.equal(diarizing(), false);
+
+  store.useMeetingRecordingStore.setState({ sessionSharedMic: true });
+  store.setNoteDiarizing(NOTE_ID, true);
+  t.mock.timers.tick(239_999);
+  assert.equal(diarizing(), true);
+  t.mock.timers.tick(1);
+  assert.equal(diarizing(), false);
+});
+
 test("diarizingNoteIds clears on empty diarization payload or note deletion", async (t) => {
   const { api, state } = createElectronAPI();
   const store = await loadStore(t, api);

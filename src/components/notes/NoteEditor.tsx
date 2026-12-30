@@ -118,6 +118,7 @@ import { noteChatTranscript } from "../../utils/transcriptEvidence";
 import { parseTranscriptSegments } from "../../utils/parseTranscriptSegments";
 import {
   applyTranscriptSpeakerPatch,
+  isTranscriptSpeakerLocked,
   isYouSpeakerName,
   lockTranscriptSpeaker,
   serializeTranscriptSegments,
@@ -261,11 +262,17 @@ interface NoteEditorProps {
   actionProgress?: NoteActionProgress | null;
   onCancelAction?: () => void;
   onLiveSpeakerLock?: (speakerId: string, displayName: string, recorderName?: string) => void;
+  onLiveSegmentLock?: (
+    segmentId: string,
+    displayName: string,
+    options?: { recorderName?: string; isYou?: boolean }
+  ) => { speakerId: string; startTime?: number; endTime?: number } | null;
   sessionDiarizationEnabled?: boolean;
   sessionExpectedCount?: number;
+  sessionSharedMic?: boolean;
   userTouchedStepper?: boolean;
   liveSpeakerDetectionActive?: boolean;
-  onSetSessionDiarizationEnabled?: (enabled: boolean) => void;
+  onSetSessionSharedMic?: (sharedMic: boolean) => void;
   onSetSessionExpectedCount?: (count: number) => void;
   folderName?: string | null;
   /** The linked event's stored row; undefined while it is being looked up. */
@@ -302,11 +309,13 @@ export default function NoteEditor({
   actionProgress,
   onCancelAction,
   onLiveSpeakerLock,
+  onLiveSegmentLock,
   sessionDiarizationEnabled,
   sessionExpectedCount,
+  sessionSharedMic,
   userTouchedStepper,
   liveSpeakerDetectionActive,
-  onSetSessionDiarizationEnabled,
+  onSetSessionSharedMic,
   onSetSessionExpectedCount,
   folderName,
   linkedEvent,
@@ -1096,6 +1105,7 @@ export default function NoteEditor({
         // persists it instead of racing past the speaker-mapping IPC.
         onLiveSpeakerLock?.(speakerId, displayName, recorderName);
       }
+      const currentClusterMapped = speakerMappings[speakerId];
       // The reserved self ID is shared by recording sessions. Its corrections
       // live on those sessions' rows, never in a mapping that renames all of them.
       if (!scopeSelfSpeaker) {
@@ -1116,17 +1126,63 @@ export default function NoteEditor({
         return;
       }
 
-      const currentSegments = displaySegments.map((s) =>
-        s.speaker === speakerId && (!scopeSelfSpeaker || s.recorderName === recorderName)
-          ? lockTranscriptSpeaker(s, {
-              speakerName: displayName,
-              speaker: speakerId,
-              speakerIsPlaceholder: false,
-              suggestedName: undefined,
-              suggestedProfileId: undefined,
-            })
-          : s
+      const clusterRows = displaySegments.filter(
+        (s) => s.speaker === speakerId && (!scopeSelfSpeaker || s.recorderName === recorderName)
       );
+      const distinctLockedNames = new Set(
+        clusterRows
+          .filter((s) => isTranscriptSpeakerLocked(s) && s.speakerName)
+          .map((s) => s.speakerName!)
+      );
+      const hasUnlockedOrMixedSibling = clusterRows.some(
+        (s) => !isTranscriptSpeakerLocked(s) || !s.speakerName || distinctLockedNames.size > 1
+      );
+      const detachedOverridesByName = new Map<string, string>();
+      const resolveDetachedOverrideId = (lockedName: string) => {
+        const existing = detachedOverridesByName.get(lockedName);
+        if (existing) return existing;
+        const suffix =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID().slice(0, 8)
+            : `${Date.now()}`;
+        const minted = `override_${suffix}`;
+        detachedOverridesByName.set(lockedName, minted);
+        return minted;
+      };
+
+      const currentSegments = displaySegments.map((s) => {
+        if (s.speaker !== speakerId || (scopeSelfSpeaker && s.recorderName !== recorderName)) {
+          return s;
+        }
+        const preserveLockedTurn =
+          isTranscriptSpeakerLocked(s) &&
+          Boolean(s.speakerName) &&
+          s.speakerName !== displayName &&
+          ((currentClusterMapped
+            ? s.speakerName !== currentClusterMapped
+            : hasUnlockedOrMixedSibling) ||
+            Boolean(s.speaker?.startsWith("override_") && speakerId !== s.speaker));
+
+        if (preserveLockedTurn && s.speakerName) {
+          return lockTranscriptSpeaker(s, {
+            speaker: s.speaker?.startsWith("override_")
+              ? s.speaker
+              : resolveDetachedOverrideId(s.speakerName),
+            speakerName: s.speakerName,
+            speakerIsPlaceholder: false,
+            suggestedName: undefined,
+            suggestedProfileId: undefined,
+          });
+        }
+
+        return lockTranscriptSpeaker(s, {
+          speakerName: displayName,
+          speaker: speakerId,
+          speakerIsPlaceholder: false,
+          suggestedName: undefined,
+          suggestedProfileId: undefined,
+        });
+      });
       await persistDisplaySegments(currentSegments);
 
       refreshSpeakerProfiles();
@@ -1143,6 +1199,7 @@ export default function NoteEditor({
       recordSummarySpeakerRename,
       refreshSpeakerProfiles,
       resolveCurrentClusterLabel,
+      speakerMappings,
     ]
   );
 
@@ -1223,7 +1280,58 @@ export default function NoteEditor({
       options?: { recordSummaryRename?: boolean }
     ) => {
       const shouldRecordSummaryRename = options?.recordSummaryRename !== false;
-      if (!targetSegmentIds.size || isLiveTranscript) return;
+      if (!targetSegmentIds.size) return;
+      if (isLiveTranscript) {
+        if (targetSegmentIds.size !== 1) return;
+        markNoteEdited(note.id);
+        const [segmentId] = targetSegmentIds;
+        const liveSegments = useMeetingRecordingStore.getState().segments;
+        const targetSeg = liveSegments.find((s) => s.id === segmentId);
+        if (!targetSeg) return;
+        const hasOtherLiveRecorders = liveSegments.some((segment) => segment.recorderName);
+        const isYou = isYouSpeakerName(rawDisplayName, t("notes.speaker.you"));
+        const resolvedDisplayName = resolveSpeakerAssignmentName(
+          rawDisplayName,
+          user,
+          recordedByUser && !hasOtherLiveRecorders,
+          t
+        );
+        const recorderName = isYou
+          ? targetSeg.recorderName || user?.name?.trim() || recorderLabel
+          : undefined;
+        const previousSpeakerId = targetSeg.speaker;
+        const previousLabel = previousSpeakerId
+          ? resolveCurrentClusterLabel(previousSpeakerId, liveSegments)
+          : null;
+        const soleTurnInCluster =
+          Boolean(previousSpeakerId && previousSpeakerId !== "you") &&
+          liveSegments.every((s) => s.id === segmentId || s.speaker !== previousSpeakerId);
+
+        const locked = onLiveSegmentLock?.(segmentId, resolvedDisplayName, {
+          recorderName,
+          isYou,
+        });
+        await window.electronAPI?.lockLiveMeetingSegment?.(
+          note.id,
+          segmentId,
+          resolvedDisplayName,
+          profileId ?? null,
+          email ?? null,
+          {
+            speakerId: locked?.speakerId,
+            startTime: locked?.startTime ?? targetSeg.timestamp,
+            endTime: locked?.endTime ?? targetSeg.endTimestamp,
+            text: targetSeg.text,
+            source: targetSeg.source,
+            isYou,
+          }
+        );
+        if (shouldRecordSummaryRename && soleTurnInCluster && previousSpeakerId) {
+          recordSummarySpeakerRename(previousLabel, resolvedDisplayName, email, previousSpeakerId);
+        }
+        refreshSpeakerProfiles();
+        return;
+      }
       markNoteEdited(note.id);
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
       const displayName = resolveSpeakerAssignmentName(
@@ -1316,9 +1424,11 @@ export default function NoteEditor({
       displaySegments,
       isLiveTranscript,
       note.id,
+      onLiveSegmentLock,
       persistDisplaySegments,
       recordSummarySpeakerRename,
       recordedByUser,
+      recorderLabel,
       refreshSpeakerProfiles,
       resolveCurrentClusterLabel,
       speakerMappings,
@@ -1697,7 +1807,7 @@ export default function NoteEditor({
   }, [note.id, onTitleChange]);
 
   const handleTitleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       editorRef.current?.commands.focus();
     }
@@ -2431,11 +2541,13 @@ export default function NoteEditor({
                   isDiarizing={isDiarizing}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
+                  sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
+                  onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
+                  onAssignSegment={handleAssignSegment}
                   onConfirmSuggestion={handleConfirmSuggestion}
                   onDismissSuggestion={handleDismissSuggestion}
                   onAttachSpeakerEmail={handleAttachSpeakerEmail}
@@ -2451,9 +2563,10 @@ export default function NoteEditor({
                   isDiarizing={isDiarizing}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
+                  sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
+                  onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
                   onRenameRosterEntry={handleRenameRosterEntry}

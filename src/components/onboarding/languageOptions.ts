@@ -1,9 +1,10 @@
 import registry from "../../config/languageRegistry.json";
+import { searchLanguages } from "../../utils/languageSupport";
 
 const NATIVE_LABELS: Record<string, string> = {
   ar: "العربية",
   de: "Deutsch",
-  "en-US": "English",
+  "en-US": "English (US)",
   "en-GB": "English (UK)",
   es: "Español",
   fr: "Français",
@@ -13,22 +14,18 @@ const NATIVE_LABELS: Record<string, string> = {
   ko: "한국어",
   pt: "Português",
   ru: "Русский",
+  uk: "Українська",
   "zh-CN": "简体中文",
   "zh-TW": "繁體中文",
 };
 
 const LANGUAGE_LABELS: Record<string, string> = {
-  "en-US": "English",
   ar: "Arabic",
   "zh-CN": "Chinese - Simplified",
   "zh-TW": "Chinese - Traditional",
 };
 
-const SEARCH_ALIASES: Record<string, string> = {
-  hi: "hind hindustani",
-};
-
-const PRIMARY_LANGUAGE_CODES = ["en-US", "zh-CN", "es", "ar", "af"];
+const PRIMARY_LANGUAGE_CODES = ["en-US", "en-GB", "zh-CN", "es", "ar", "af"];
 
 export type OnboardingLanguage = (typeof registry.languages)[number];
 
@@ -53,20 +50,14 @@ const orderedLanguages = registry.languages
   });
 
 export function getOnboardingLanguageOptions(query: string, selected: string[]) {
-  const normalized = query.trim().toLocaleLowerCase();
-  if (!normalized) return orderedLanguages;
+  if (!query.trim()) return orderedLanguages;
 
-  const matching = orderedLanguages.filter((language) =>
-    [
-      language.code,
-      language.label,
-      displayOnboardingLanguageLabel(language),
-      NATIVE_LABELS[language.code],
-      SEARCH_ALIASES[language.code],
-    ]
-      .filter(Boolean)
-      .some((value) => value?.toLocaleLowerCase().includes(normalized))
-  );
+  const matching = searchLanguages(orderedLanguages, query, (language) => [
+    language.code,
+    language.label,
+    displayOnboardingLanguageLabel(language),
+    getOnboardingLanguageNativeLabel(language),
+  ]);
   const pinned = orderedLanguages.filter(
     ({ code }) => selected.includes(code) && !matching.some((language) => language.code === code)
   );

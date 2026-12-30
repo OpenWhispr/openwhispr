@@ -1,5 +1,5 @@
-import { assertPlausibleCleanupOutput } from "../utils/cleanupOutput";
-import { splitAtSentenceEnds } from "../utils/splitAtSentenceEnds";
+import { assertPlausibleCleanupOutput } from "../utils/cleanupOutput.ts";
+import { splitAtSentenceEnds } from "../utils/splitAtSentenceEnds.ts";
 
 /**
  * A fine-tuned cleanup model is trained on one exact request shape and gets
@@ -83,6 +83,11 @@ function findProfile(modelId: string): CleanupPromptProfile | null {
   return null;
 }
 
+/** Whether the model was trained only to clean up dictation, so it can't follow other instructions. */
+export function runsOnlyDictationCleanup(modelId: string): boolean {
+  return findProfile(modelId) !== null;
+}
+
 /**
  * The profile for this request, or null to use the shared cleanup prompt. Only
  * default dictation cleanup qualifies: a prompt the caller or the user wrote
@@ -98,6 +103,13 @@ export function getCleanupPromptProfile(
   if (request.systemPrompt || request.requiresAgent || request.hasCustomCleanupPrompt) return null;
   return profile;
 }
+
+export function wrapCleanupTranscript(text: string): string {
+  return `<transcript>\n${text}\n</transcript>\n\nOutput only the cleaned transcript.`;
+}
+
+export const BRITISH_DICTATION_INSTRUCTION =
+  'In English text, write dates as 15 January 2026, write money in pounds or quid with £, and handle a dictated "full stop" as you would "period".';
 
 /**
  * Cleans the transcript one part at a time, in order, and joins the answers.

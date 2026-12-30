@@ -1,6 +1,7 @@
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 import { useSegments } from 'expo-router';
 import { useHandoffStore } from '@/store/useHandoffStore';
+import { BRAND } from '@/config/colors';
 import { AppFont } from '@/lib/fonts';
 import { isTabBarHidden } from '@/components/ui/tabBarClearance';
 
@@ -22,6 +23,7 @@ export default function TabsLayout() {
     <NativeTabs
       minimizeBehavior="onScrollDown"
       hidden={isTabBarHidden(segments, handoffActive)}
+      tintColor={BRAND}
       labelStyle={{ fontFamily: AppFont.medium }}
     >
       <NativeTabs.Trigger name="(record)">

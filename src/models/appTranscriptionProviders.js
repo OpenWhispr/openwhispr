@@ -88,16 +88,16 @@ const APP_TRANSCRIPTION_PROVIDERS = [
     id: "cohere",
     name: "Cohere",
     baseUrl: "https://api.cohere.com/v2",
-    defaultModel: "transcribe-2.0",
+    defaultModel: "cohere-transcribe-2.0",
     models: [
       {
-        id: "transcribe-2.0",
+        id: "cohere-transcribe-2.0",
         name: "Transcribe 2",
         description: "High-accuracy multilingual transcription (14 languages, auto-detect)",
         descriptionKey: "models.descriptions.transcription.cohere_transcribe_2_0",
       },
       {
-        id: "transcribe-2.0-nano",
+        id: "cohere-transcribe-2.0-nano",
         name: "Transcribe 2 Nano",
         description: "Fast, lightweight multilingual transcription (14 languages, auto-detect)",
         descriptionKey: "models.descriptions.transcription.cohere_transcribe_2_0_nano",

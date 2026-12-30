@@ -6,6 +6,7 @@ const path = require("node:path");
 const Module = require("node:module");
 
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+const { setResourcesPath } = require("./harness/resourcesPath");
 
 function installNavigatorLanguage(t, language) {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -117,12 +118,10 @@ test("main locale fallback remains implicit and yields to an explicit preference
 function setupEnvironmentManager(t) {
   const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-ui-language-"));
   const originalEnvironment = { ...process.env };
-  const originalResourcesPath = process.resourcesPath;
-  process.resourcesPath = userDataDirectory;
+  setResourcesPath(t, userDataDirectory);
   delete process.env.UI_LANGUAGE;
   t.after(() => {
     process.env = originalEnvironment;
-    process.resourcesPath = originalResourcesPath;
     fs.rmSync(userDataDirectory, { recursive: true, force: true });
   });
 

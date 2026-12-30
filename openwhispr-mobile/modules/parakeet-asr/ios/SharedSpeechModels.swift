@@ -6,12 +6,14 @@ enum SpeechModelSlot: String, Equatable {
   case v2 = "v2"
   case v3 = "v3"
   case ribbon1 = "ribbon-1"
+  case tdtCtc110m = "110m"
 
   var folderName: String {
     switch self {
     case .v2: return SharedSpeechModels.v2FolderName
     case .v3: return SharedSpeechModels.v3FolderName
     case .ribbon1: return SharedSpeechModels.ribbon1FolderName
+    case .tdtCtc110m: return SharedSpeechModels.tdtCtc110mFolderName
     }
   }
 
@@ -20,13 +22,14 @@ enum SpeechModelSlot: String, Equatable {
     switch self {
     case .v2: return .v2
     case .v3, .ribbon1: return .v3
+    case .tdtCtc110m: return .tdtCtc110m
     }
   }
 
   /// Whether this model accepts per-language ISO-639-1 hints via the v3 joint decoder.
   var supportsLanguageHint: Bool {
     switch self {
-    case .v2: return false
+    case .v2, .tdtCtc110m: return false
     case .v3, .ribbon1: return true
     }
   }
@@ -42,8 +45,9 @@ enum SpeechModelSlot: String, Equatable {
 ///     v2:       parakeet-tdt-0.6b-v2
 ///     v3:       parakeet-tdt-0.6b-v3
 ///     ribbon-1: openwhispr-ribbon-1
+///     110m:     parakeet-tdt-ctc-110m
 ///
-/// The v2 and v3 folder names are FluidAudio's `Repo.folderName`, which `AsrModels.modelsExist`
+/// The v2, v3 and 110m folder names are FluidAudio's `Repo.folderName`, which `AsrModels.modelsExist`
 /// requires: it reads the files from `directory.deletingLastPathComponent()/<folderName>`. They
 /// are also the last component of `AsrModels.defaultCacheDirectory`, so the legacy move below
 /// keeps the same name.
@@ -58,6 +62,7 @@ enum SharedSpeechModels {
   static let v2FolderName = "parakeet-tdt-0.6b-v2"
   static let v3FolderName = "parakeet-tdt-0.6b-v3"
   static let ribbon1FolderName = "openwhispr-ribbon-1"
+  static let tdtCtc110mFolderName = "parakeet-tdt-ctc-110m"
 
   private static let stagingSuffix = ".downloading"
 
@@ -136,6 +141,22 @@ enum SharedSpeechModels {
     }
     excludeFromBackup(&dir)
     return dir
+  }
+
+  /// Read-only lookup for `Application Support/CleanupModels`; returns nil without creating the
+  /// directory when no cleanup models have ever been stored there.
+  static func existingCleanupModelsDirectory() -> URL? {
+    let fm = FileManager.default
+    guard
+      let appSupport = try? fm.url(
+        for: .applicationSupportDirectory,
+        in: .userDomainMask,
+        appropriateFor: nil,
+        create: false
+      )
+    else { return nil }
+    let dir = appSupport.appendingPathComponent("CleanupModels", isDirectory: true)
+    return fm.fileExists(atPath: dir.path) ? dir : nil
   }
 
   // MARK: - Helpers

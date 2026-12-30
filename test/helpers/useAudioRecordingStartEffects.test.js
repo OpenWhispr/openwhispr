@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
+const { deferred } = require("./harness/deferred");
 const {
   createRendererServer,
   installBrowserGlobals,
@@ -195,7 +196,8 @@ async function mountHook(t, route = MANAGED_HOSTED_STT, options) {
   });
   const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
 
-  const hook = { useSettingsStore };
+  const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
+  const hook = { useSettingsStore, i18n };
   function Harness() {
     // A stable identity: the hook rebuilds its AudioManager when the toast changes.
     const [toast, setToast] = React.useState(() => () => {});
@@ -521,6 +523,53 @@ for (const [name, route] of [
   });
 }
 
+for (const [name, route] of [
+  ["batch", { streaming: false, mode: "openwhispr" }],
+  ["streaming", MANAGED_GEMINI],
+]) {
+  test(`a UI language change preserves ${name} capture and its pending transcript`, async (t) => {
+    const hook = await mountHook(t, route);
+    hook.useSettingsStore.setState({ autoPasteEnabled: true });
+    const saved = [];
+    const pasted = [];
+    let manager;
+    globalThis.__startOnStart = (active) => {
+      manager = active;
+      active.report({ ...RECORDING, isStreaming: route.streaming });
+      active.finishStart(true);
+    };
+    await React.act(async () => hook.api.startRecording());
+    manager.saveTranscription = async (text) => {
+      saved.push(text);
+      return true;
+    };
+    manager.safePaste = async (text) => {
+      pasted.push(text);
+      return { pasted: true };
+    };
+    manager[route.streaming ? "stopStreamingRecording" : "stopRecording"] = () => {
+      manager.report({ ...IDLE, isProcessing: true });
+      return true;
+    };
+
+    await React.act(async () => hook.i18n.changeLanguage("fr"));
+    assert.equal(hook.api.isRecording, true);
+    assert.equal(hook.api.isStreaming, route.streaming);
+    assert.deepEqual(globalThis.__startEvents, STARTED);
+
+    await React.act(async () => hook.api.stopRecording());
+    await React.act(async () => hook.i18n.changeLanguage("en"));
+    assert.equal(hook.api.isProcessing, true);
+    await React.act(async () => {
+      await manager.callbacks.onTranscriptionComplete({ success: true, text: "Both halves" });
+      manager.report(IDLE);
+    });
+    assert.deepEqual(saved, ["Both halves"]);
+    assert.deepEqual(pasted, saved);
+    assert.equal(hook.api.isProcessing, false);
+  });
+}
+
 test("a manager rebuilt mid-recording releases Escape and media, and the next start acts again", async (t) => {
   const hook = await mountHook(t);
   globalThis.__startOnStart = (manager) => {
@@ -532,13 +581,15 @@ test("a manager rebuilt mid-recording releases Escape and media, and the next st
   });
   globalThis.__startEvents.length = 0;
 
-  // cleanup() ends the recording without a report, as a language change does.
+  // cleanup() ends the recording without a report.
   await React.act(async () => hook.rebuildManager());
+  assert.equal(hook.api.isRecording, false);
+  assert.equal(hook.api.isStreaming, false);
   assert.deepEqual(globalThis.__startEvents, ["unregister", "resume"]);
   globalThis.__startEvents.length = 0;
 
   await React.act(async () => {
-    await hook.api.startRecording();
+    await hook.api.toggleListening();
   });
   assert.deepEqual(globalThis.__startEvents, STARTED);
 });
@@ -570,3 +621,47 @@ test("streaming commits update the live preview immediately when a turn finalize
   });
   assert.deepEqual(globalThis.__previewUpdates, ["First turn settled."]);
 });
+
+for (const mode of ["direct", "deferred"]) {
+  test(`a rebuilt manager waits for a ${mode} stop before accepting a new dictation`, async (t) => {
+    const hook = await mountHook(t, MANAGED_GEMINI);
+    let activeManager;
+    globalThis.__startOnStart = (manager) => {
+      activeManager = manager;
+      manager.report(RECORDING);
+      manager.finishStart(true);
+    };
+    await React.act(async () => hook.api.toggleListening());
+    const first = activeManager;
+    const finished = deferred();
+    let stopping;
+    await React.act(async () => {
+      if (mode === "direct") {
+        first.stopStreamingRecording = () => finished.promise;
+        stopping = hook.api.stopRecording();
+      } else {
+        // A release during connection is finalized by the manager after start returns.
+        first._streamingStopPromise = finished.promise;
+        stopping = finished.promise;
+      }
+      first.report({ ...IDLE, isProcessing: true });
+      hook.rebuildManager();
+    });
+
+    assert.equal(hook.api.isStopping, true);
+    await React.act(async () => {
+      assert.equal(await hook.api.startRecording(), false);
+    });
+    assert.equal(activeManager, first);
+    await React.act(async () => {
+      finished.resolve(true);
+      await stopping;
+    });
+    assert.equal(hook.api.isStopping, false);
+    await React.act(async () => hook.api.toggleListening());
+    assert.notEqual(activeManager, first);
+    assert.equal(hook.api.isRecording, true);
+    await React.act(async () => hook.api.toggleListening());
+    assert.equal(hook.api.isRecording, false);
+  });
+}

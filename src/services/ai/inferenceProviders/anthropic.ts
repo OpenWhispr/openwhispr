@@ -4,6 +4,7 @@ import { wrapCleanupTranscript } from "../../../config/prompts";
 import logger from "../../../utils/logger";
 import { errorFromIpcResult } from "../../../helpers/ipcErrorFields";
 import * as settingsStore from "../../../stores/settingsStore";
+import { requestCancelledError, requestSignal } from "../requestCancellation";
 
 export const anthropicProvider: InferenceProvider = {
   id: "anthropic",
@@ -27,16 +28,20 @@ export const anthropicProvider: InferenceProvider = {
     // Claude models from Opus 4.7 onward reject `temperature` with a 400, so
     // unknown models default to omitting it, which every model accepts.
     const supportsTemperature = getCloudModel(model)?.supportsTemperature ?? false;
-    const result = await window.electronAPI.processAnthropicReasoning(
-      userContent,
-      model,
-      agentName,
-      {
+    const signal = requestSignal(config.requestId);
+    if (signal?.aborted) throw requestCancelledError();
+    const cancel = (): void => window.electronAPI.cancelAnthropicReasoning?.(config.requestId);
+    signal?.addEventListener("abort", cancel, { once: true });
+    let result;
+    try {
+      result = await window.electronAPI.processAnthropicReasoning(userContent, model, agentName, {
         ...config,
         systemPrompt,
         supportsTemperature,
-      }
-    );
+      });
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
 
     const processingTimeMs = Date.now() - startTime;
 

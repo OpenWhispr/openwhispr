@@ -16,6 +16,7 @@ function createDatabaseManager() {
   sqlite.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE google_calendar_tokens (account_id TEXT, google_email TEXT);
+    CREATE TABLE captures (account_id TEXT, image_path TEXT, raw_image_path TEXT);
     CREATE TABLE microsoft_calendar_tokens (account_id TEXT, microsoft_email TEXT);
     CREATE TABLE spaces (
       id INTEGER PRIMARY KEY,

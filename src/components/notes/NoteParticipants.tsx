@@ -60,7 +60,7 @@ export default function NoteParticipants({
   const { t } = useTranslation();
   const locale = useUiLocale();
   const calendarConnected = useSettingsStore(
-    (s) => s.gcalConnected || s.mcalConnected || s.appleCalendarConnected
+    (s) => s.gcalAccounts.length > 0 || s.mcalAccounts.length > 0 || s.appleCalendarConnected
   );
   const [localParticipants, setLocalParticipants] = useState(participants);
   const [search, setSearch] = useState("");

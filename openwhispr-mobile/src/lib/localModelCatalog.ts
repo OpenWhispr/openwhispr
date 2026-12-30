@@ -6,12 +6,18 @@ import {
   type LocalEngineAvailability,
 } from '@/services/transcription/localEngine';
 
-export type LocalModelKey = 'openwhispr-ribbon-1' | 'parakeet-v2' | 'parakeet-v3' | 'whisper-base';
+export type LocalModelKey =
+  | 'openwhispr-ribbon-1'
+  | 'parakeet-v2'
+  | 'parakeet-v3'
+  | 'parakeet-110m'
+  | 'whisper-base';
 
 export const LOCAL_MODEL_TITLES: Record<LocalModelKey, string> = {
   'openwhispr-ribbon-1': 'OpenWhispr Ribbon 1',
   'parakeet-v2': 'Parakeet v2',
   'parakeet-v3': 'Parakeet v3',
+  'parakeet-110m': 'Parakeet 110M',
   'whisper-base': 'Whisper base',
 };
 
@@ -28,7 +34,7 @@ export function localModelLanguages(model: LocalModelKey): ModelLanguage[] {
       if (code === 'auto') return false;
       if (model === 'whisper-base') return !!whisper;
       const base = code.split('-')[0];
-      if (model === 'parakeet-v2') return base === 'en';
+      if (model === 'parakeet-v2' || model === 'parakeet-110m') return base === 'en';
       return PARAKEET_V3_LANGUAGES.has(base);
     })
     .map(({ code, label, flag }) => ({ code, label, flag }))
@@ -57,6 +63,7 @@ export const LOCAL_MODEL_SIZE_BYTES: Record<LocalModelKey, number> = {
   'openwhispr-ribbon-1': 635_483_233,
   'parakeet-v2': 443 * 1024 * 1024,
   'parakeet-v3': 461 * 1024 * 1024,
+  'parakeet-110m': 217 * 1024 * 1024,
   'whisper-base': 142 * 1024 * 1024,
 };
 
@@ -126,6 +133,16 @@ export function getLocalModelCatalog(
       sizeBytes: LOCAL_MODEL_SIZE_BYTES['parakeet-v3'],
       recommended: recommended === 'parakeet-v3',
       downloaded: availability.parakeetV3Downloaded,
+    },
+    {
+      key: 'parakeet-110m',
+      engineName: 'Parakeet',
+      title: LOCAL_MODEL_TITLES['parakeet-110m'],
+      description: 'Small, fast English-only transcription on Apple Neural Engine.',
+      languagesNote: 'English only',
+      sizeBytes: LOCAL_MODEL_SIZE_BYTES['parakeet-110m'],
+      recommended: recommended === 'parakeet-110m',
+      downloaded: !!availability.parakeet110mDownloaded,
     },
     {
       key: 'whisper-base',

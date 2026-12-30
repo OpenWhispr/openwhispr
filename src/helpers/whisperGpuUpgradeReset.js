@@ -2,18 +2,26 @@ const fs = require("fs");
 const path = require("path");
 const { app } = require("electron");
 const debugLogger = require("./debugLogger");
-const { WHISPER_GPU_FAILURE_REASON_KEYS } = require("./whisperGpuFailureReason");
+const {
+  LLAMA_GPU_FAILURE_KEYS,
+  WHISPER_GPU_FAILURE_REASON_KEYS,
+} = require("./whisperGpuFailureReason");
 
-// WHISPER_GPU_FAILED persists until a manual Retry, so a GPU knocked out once
-// (a driver hiccup, or 1.8.3's pack deletion) stays on CPU whisper forever.
-// This sentinel remembers the last app version that ran: on the first launch
-// of a new version the remembered failure is cleared, giving the GPU exactly
-// one fresh attempt per upgrade — a real failure re-records the flag on the
-// next server start. Must run before the whisper server pre-warm resolves its
-// GPU options.
+// WHISPER_GPU_FAILED / LLAMA_GPU_FAILED persist until a manual Retry, so a GPU
+// knocked out once (a driver hiccup, Smart App Control blocking an unsigned
+// pack, or 1.8.3's pack deletion) stays on CPU forever. This sentinel remembers
+// the last app version that ran: on the first launch of a new version the
+// remembered failure is cleared, giving the GPU exactly one fresh attempt per
+// upgrade — a real failure re-records the flag on the next server start. Must
+// run before server pre-warm resolves GPU options.
 const SENTINEL_FILENAME = ".whisper-gpu-retry-version";
-// The failure flag and the reasons saved with it (#1736) are one record
-const GPU_FAILURE_KEYS = ["WHISPER_GPU_FAILED", ...Object.values(WHISPER_GPU_FAILURE_REASON_KEYS)];
+// The failure flags and the reasons saved with them (#1736, #3822) are one record
+const GPU_FAILURE_KEYS = [
+  "WHISPER_GPU_FAILED",
+  ...Object.values(WHISPER_GPU_FAILURE_REASON_KEYS),
+  LLAMA_GPU_FAILURE_KEYS.failed,
+  LLAMA_GPU_FAILURE_KEYS.reason,
+];
 
 function getSentinelPath() {
   return path.join(app.getPath("userData"), SENTINEL_FILENAME);

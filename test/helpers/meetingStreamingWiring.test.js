@@ -353,6 +353,123 @@ function reconnectHarness(Streaming, options, overrides = {}) {
   return { ...actions, target, context };
 }
 
+// OpenWhispr Cloud takes the speaker limit only as the system track connects.
+function cloudLimitHarness({ connect = async () => {} } = {}) {
+  const errors = [];
+  const timers = new Map();
+  const connected = [];
+  let limit = 1;
+  class Streaming {
+    isConnected = true;
+    speakerDiarizationOptions = { enabled: true, maxSpeakers: 1 };
+    async connect({ speakerDiarizationOptions }) {
+      await connect();
+      connected.push(this);
+      this.speakerDiarizationOptions = speakerDiarizationOptions;
+    }
+    async disconnect() {
+      this.isConnected = false;
+    }
+  }
+  const { target, context, disconnect } = reconnectHarness(
+    Streaming,
+    { provider: "gemini-realtime", mode: "openwhispr" },
+    {
+      setTimeout: (run, ms) => {
+        const id = Symbol(ms);
+        timers.set(id, run);
+        return id;
+      },
+      clearTimeout: (id) => timers.delete(id),
+      meetingReconnectCount: 2,
+      meetingConnectionWin: {
+        isDestroyed: () => false,
+        webContents: { send: (channel) => errors.push(channel) },
+      },
+      resolveDiarizationEnabled: () => true,
+      resolveSessionSpeakerLimit: () => ({ maxSpeakers: limit }),
+      withMeetingSourceConnectOpts: (connectOpts, source) => ({
+        ...connectOpts,
+        ...(source === "system" && {
+          speakerDiarizationOptions: { enabled: true, maxSpeakers: limit },
+        }),
+      }),
+      debugLogger: { error() {}, info() {}, debug() {} },
+    }
+  );
+  target._gatewayOnlineDiarizationActive = true;
+  return {
+    target,
+    context,
+    disconnect,
+    errors,
+    timers,
+    connected,
+    setLimit(next) {
+      limit = next;
+      target._applyGatewaySpeakerLimit();
+    },
+    async settle() {
+      const due = [...timers.values()];
+      timers.clear();
+      await Promise.all(due.map((run) => run()));
+    },
+  };
+}
+
+test("a speaker count changed mid-call reaches Cloud through one new system connection", async () => {
+  const { target, context, connected, timers, setLimit, settle } = cloudLimitHarness();
+  const { _meetingMicStreaming: mic, _meetingSystemStreaming: system } = target;
+
+  for (const next of [2, 3, 4]) setLimit(next);
+  assert.equal(timers.size, 1, "a run of presses opens one connection");
+  await settle();
+
+  assert.equal(connected.length, 1);
+  assert.equal(target._meetingSystemStreaming, connected[0]);
+  assert.equal(connected[0].speakerDiarizationOptions.maxSpeakers, 4);
+  assert.equal(system.isConnected, false, "the old system socket is drained");
+  assert.equal(target._meetingMicStreaming, mic);
+  assert.equal(context.meetingReconnectCount, 2, "the allowance for drops is untouched");
+
+  setLimit(4);
+  await settle();
+  assert.equal(connected.length, 1, "an unchanged count opens nothing");
+
+  setLimit(2);
+  target._gatewayOnlineDiarizationActive = false;
+  await settle();
+  assert.equal(connected.length, 1, "nor does one when Cloud isn't telling speakers apart");
+});
+
+test("a speaker count Cloud can't be given keeps the live connection, without an error", async () => {
+  const { target, errors, setLimit, settle } = cloudLimitHarness({
+    connect: async () => {
+      throw new Error("connect failed");
+    },
+  });
+  const system = target._meetingSystemStreaming;
+  setLimit(3);
+  await settle();
+  assert.equal(target._meetingSystemStreaming, system);
+  assert.equal(system.isConnected, true);
+  assert.deepEqual(errors, []);
+
+  // The old socket dropped meanwhile, so the track really is gone.
+  setLimit(3);
+  system.isConnected = false;
+  await settle();
+  assert.deepEqual(errors, ["meeting-transcription-error"]);
+});
+
+test("a stopped recording opens no connection for a count changed just before", async () => {
+  const { connected, disconnect, timers, setLimit } = cloudLimitHarness();
+  setLimit(3);
+  await disconnect({ replayQueued: true });
+  assert.equal(timers.size, 0);
+  assert.equal(connected.length, 0);
+});
+
 test("reconnects that keep failing right after they succeed run out; ones that hold start over", async () => {
   let now = 100000;
   class Streaming {

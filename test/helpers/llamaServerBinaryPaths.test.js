@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 
 const LlamaServerManager = require("../../src/helpers/llamaServer.js");
+const { setResourcesPath } = require("./harness/resourcesPath");
 
 const platformArch = `${process.platform}-${process.arch}`;
 const ext = process.platform === "win32" ? ".exe" : "";
@@ -20,12 +21,8 @@ function withResources(t, files) {
     fs.mkdirSync(path.dirname(path.join(resourcesPath, file)), { recursive: true });
     fs.writeFileSync(path.join(resourcesPath, file), "");
   }
-  const previous = process.resourcesPath;
-  process.resourcesPath = resourcesPath;
-  t.after(() => {
-    process.resourcesPath = previous;
-    fs.rmSync(resourcesPath, { recursive: true, force: true });
-  });
+  setResourcesPath(t, resourcesPath);
+  t.after(() => fs.rmSync(resourcesPath, { recursive: true, force: true }));
   return resourcesPath;
 }
 

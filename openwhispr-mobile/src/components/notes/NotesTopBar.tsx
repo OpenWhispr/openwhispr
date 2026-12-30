@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,8 @@ import { safeHaptics } from '@/lib/utils';
 type NotesTopBarProps = {
   showBack?: boolean;
   title?: string;
+  left?: ReactNode;
+  rightExtra?: ReactNode;
   wrapTitle?: (heading: ReactElement) => ReactElement;
   /** Opens search. Without it there is no search button. */
   onSearchPress?: () => void;
@@ -21,12 +23,14 @@ type NotesTopBarProps = {
 const TITLE_GUTTER = GLASS_CAPSULE_SIZE + 12;
 
 /**
- * The Notes tab's header: Back when nested, the centred title (or the workspace switcher in its
- * place) and a glass search button that opens full-screen search.
+ * The Notes tab's header: Back (or optional left slot) on the left, optional centred title,
+ * and glass Search + optional trailing slot (e.g. Account avatar) on the right.
  */
 export function NotesTopBar({
   showBack,
   title,
+  left,
+  rightExtra,
   wrapTitle,
   onSearchPress,
 }: NotesTopBarProps): ReactElement {
@@ -44,7 +48,7 @@ export function NotesTopBar({
   return (
     <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
       <View className="min-h-[44px] flex-row items-center justify-between">
-        {showBack ? <GlassBackButton fallbackRoute="/(tabs)/(notes)" /> : <View />}
+        <View>{showBack ? <GlassBackButton fallbackRoute="/(tabs)/(notes)" /> : left}</View>
 
         {heading && (
           <View pointerEvents={wrapTitle ? 'box-none' : 'none'} style={styles.titleWrap}>
@@ -52,19 +56,20 @@ export function NotesTopBar({
           </View>
         )}
 
-        {onSearchPress ? (
-          <GlassIconButton
-            accessibilityLabel="Search notes"
-            onPress={() => {
-              safeHaptics('selection');
-              onSearchPress();
-            }}
-          >
-            <SystemIcon name="magnifyingglass" mdName="Search" size={16} color="label" />
-          </GlassIconButton>
-        ) : (
-          <View />
-        )}
+        <View className="flex-row items-center gap-2.5">
+          {onSearchPress ? (
+            <GlassIconButton
+              accessibilityLabel="Search notes"
+              onPress={() => {
+                safeHaptics('selection');
+                onSearchPress();
+              }}
+            >
+              <SystemIcon name="magnifyingglass" mdName="Search" size={16} color="label" />
+            </GlassIconButton>
+          ) : null}
+          {rightExtra}
+        </View>
       </View>
     </View>
   );

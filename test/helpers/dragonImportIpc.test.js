@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -85,17 +86,22 @@ function anything() {
   });
 }
 
+const target = {};
+
 test.before(() => {
   delete require.cache[handlersModulePath];
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
   Ctor.prototype.setupHandlers.call(
-    new Proxy({}, { get: (value, property) => (property in value ? value[property] : anything()) })
+    new Proxy(target, {
+      get: (value, property) => (property in value ? value[property] : anything()),
+    })
   );
   assert.ok(handlers.get("dragon-import-pick-file"), "dragon handler must be registered");
 });
 
 test.after(() => {
+  disposeIpcServices(target);
   Module._load = originalLoad;
   fs.rmSync(importDir, { recursive: true, force: true });
 });

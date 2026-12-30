@@ -9,6 +9,7 @@ const {
   resolvePromptIds,
   argmax,
 } = require("./cohereOnnxPipeline");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const DEFAULT_DECODER_LAYERS = 4;
 const DEFAULT_SELF_KV_HEADS = 4;
@@ -298,7 +299,7 @@ function createCohereOnnxRunner(getOrt) {
       const text = await transcribeChunk(ort, chunk, promptIds);
       if (text) parts.push(text);
     }
-    return { text: parts.join(" ") };
+    return { text: joinTranscriptSegments(parts) };
   }
 
   function isLoaded() {

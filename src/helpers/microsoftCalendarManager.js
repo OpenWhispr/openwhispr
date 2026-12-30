@@ -60,6 +60,9 @@ class MicrosoftCalendarManager {
     this.reminderScheduler = reminderScheduler;
     this.oauth = new MicrosoftCalendarOAuth(databaseManager);
     this.accounts = new Map();
+    // Logins Microsoft refused to refresh; they stop syncing until the user
+    // reconnects. Not stored: after a restart the first refresh finds out again.
+    this._needsReconnect = new Set();
     // Until settings arrive, preserve saved selections and default only new
     // calendars to primary. Pruning earlier can erase linked history.
     this.primaryOnly = null;
@@ -75,7 +78,7 @@ class MicrosoftCalendarManager {
     this._started = true;
     const signal = this._syncAbort.signal;
     this._loadAccounts();
-    if (this.accounts.size === 0) return;
+    if (!this._hasHealthyAccount()) return;
 
     this.fetchCalendars(null, signal)
       .then(() => this.syncEvents(signal))
@@ -105,6 +108,7 @@ class MicrosoftCalendarManager {
   accountChanged() {
     this._haltSync();
     this.accounts.clear();
+    this._needsReconnect.clear();
     try {
       if (this._started) this.start();
       else this._loadAccounts();
@@ -117,8 +121,15 @@ class MicrosoftCalendarManager {
     }
   }
 
+  _hasHealthyAccount() {
+    for (const email of this.accounts.keys()) {
+      if (!this._needsReconnect.has(email)) return true;
+    }
+    return false;
+  }
+
   isConnected() {
-    return this.accounts.size > 0;
+    return this._hasHealthyAccount();
   }
 
   addAccount(email) {
@@ -128,19 +139,22 @@ class MicrosoftCalendarManager {
   removeAccount(email) {
     this._syncAbort.retire(email);
     this.accounts.delete(email);
+    this._needsReconnect.delete(email);
     this.databaseManager.removeMicrosoftAccount(email);
     this._broadcastAccountsChanged();
 
-    if (this.accounts.size === 0) {
+    if (!this._hasHealthyAccount()) {
       this.syncRunner.stop();
+    }
+    if (this.accounts.size === 0) {
       this.reminderScheduler.reset("microsoft");
       this.reminderScheduler.scheduleNextMeeting();
     }
   }
 
-  async startOAuth({ signal } = {}) {
+  async startOAuth({ signal, loginHint } = {}) {
     const scope = this._syncAbort;
-    const result = await this.oauth.startOAuthFlow({ signal });
+    const result = await this.oauth.startOAuthFlow({ signal, loginHint });
     signal?.throwIfAborted();
     // Saved for the account that started the connect; it must still be the
     // signed-in one.
@@ -149,6 +163,7 @@ class MicrosoftCalendarManager {
     }
     scope.retire(result.email);
     const syncSignal = scope.forLogin(result.email);
+    this._needsReconnect.delete(result.email);
     this.addAccount(result.email);
 
     const followupSignal = signal ? AbortSignal.any([signal, syncSignal]) : syncSignal;
@@ -158,10 +173,14 @@ class MicrosoftCalendarManager {
       await this.syncEvents(followupSignal);
       followupSignal.throwIfAborted();
       this.reminderScheduler.scheduleNextMeeting();
-      this.syncRunner.start();
+      if (this._hasHealthyAccount()) this.syncRunner.start();
       this._broadcastAccountsChanged();
     } catch (error) {
-      if (!followupSignal.aborted) throw error;
+      if (!followupSignal.aborted) {
+        if (this._hasHealthyAccount()) this.syncRunner.start();
+        this._broadcastAccountsChanged();
+        throw error;
+      }
       // The renderer must not add a login already removed or replaced, nor
       // one an account switch took out of scope while it synced.
       if (
@@ -170,9 +189,15 @@ class MicrosoftCalendarManager {
       ) {
         return { success: false, error: "oauth_cancelled" };
       }
+      // Caller cancelled the follow-up sync without retiring the login; other
+      // windows still need the updated connection state and periodic sync.
+      if (!syncSignal.aborted) {
+        if (this._hasHealthyAccount()) this.syncRunner.start();
+        this._broadcastAccountsChanged();
+      }
     }
 
-    return result;
+    return this._needsReconnect.has(result.email) ? { ...result, needsReconnect: true } : result;
   }
 
   // Microsoft has no public token-revocation endpoint for this flow; deleting
@@ -184,12 +209,35 @@ class MicrosoftCalendarManager {
   }
 
   getConnectionStatus() {
-    const accounts = this.databaseManager.getMicrosoftAccounts();
-    return { connected: accounts.length > 0, accounts };
+    const accounts = this.getAccounts();
+    return { connected: accounts.some((account) => !account.needsReconnect), accounts };
   }
 
   getAccounts() {
-    return this.databaseManager.getMicrosoftAccounts();
+    return this.databaseManager
+      .getMicrosoftAccounts()
+      .map((account) =>
+        this._needsReconnect.has(account.email) ? { ...account, needsReconnect: true } : account
+      );
+  }
+
+  // Returns whether the error means the login is gone, so that callers can log
+  // the first refusal and leave the account alone afterwards.
+  _flagIfLoginGone(email, err) {
+    if (!err?.needsReconnect) return false;
+    if (!this._needsReconnect.has(email)) {
+      this._needsReconnect.add(email);
+      debugLogger.warn(
+        "Microsoft Calendar login needs reconnecting",
+        { email, error: err.message },
+        "mcal"
+      );
+      if (this.accounts.size > 0 && !this._hasHealthyAccount()) {
+        this.syncRunner.stop();
+      }
+      this._broadcastAccountsChanged();
+    }
+    return true;
   }
 
   async fetchCalendars(accountEmail = null, signal = this._syncAbort.signal) {
@@ -201,6 +249,7 @@ class MicrosoftCalendarManager {
       loginSignal: this._syncAbort.forLogin(email, signal),
     }));
     for (const { email, loginSignal } of requests) {
+      if (this._needsReconnect.has(email)) continue;
       try {
         loginSignal.throwIfAborted();
         const calendars = [];
@@ -226,6 +275,7 @@ class MicrosoftCalendarManager {
           if (emails.length === 1) throw err;
           continue;
         }
+        if (this._flagIfLoginGone(email, err)) continue;
         debugLogger.error("Error fetching calendars", { email, error: err.message }, "mcal");
       }
       try {
@@ -249,14 +299,24 @@ class MicrosoftCalendarManager {
     const selectedCalendars = this.databaseManager.getSelectedMicrosoftCalendars();
     if (selectedCalendars.length === 0) return this.reminderScheduler.scheduleNextMeeting();
 
-    const requests = this._syncAbort.calendars(selectedCalendars, signal);
+    const eligible = selectedCalendars.filter(
+      (calendar) => !this._needsReconnect.has(calendar.account_email)
+    );
+    if (eligible.length === 0) return;
+
+    let anyActive = false;
+    const requests = this._syncAbort.calendars(eligible, signal);
     for (const { calendar, signal: loginSignal } of requests) {
+      if (this._needsReconnect.has(calendar.account_email)) continue;
       try {
         loginSignal.throwIfAborted();
         await this._syncCalendar(calendar, loginSignal);
+        anyActive = true;
       } catch (err) {
         signal.throwIfAborted();
         if (loginSignal.aborted) continue;
+        if (this._flagIfLoginGone(calendar.account_email, err)) continue;
+        anyActive = true;
         debugLogger.error(
           "Error syncing calendar",
           { calendarId: calendar.id, error: err.message },
@@ -266,6 +326,7 @@ class MicrosoftCalendarManager {
     }
 
     signal.throwIfAborted();
+    if (!anyActive) return;
     broadcastToWindows("mcal-events-synced", {});
     this.reminderScheduler.scheduleNextMeeting();
   }
@@ -414,6 +475,7 @@ class MicrosoftCalendarManager {
         masters.set(id, master);
       } catch (err) {
         signal.throwIfAborted();
+        if (err?.needsReconnect) throw err;
         debugLogger.error(
           "Error fetching series master",
           { seriesMasterId: id, error: err.message },
@@ -544,6 +606,7 @@ class MicrosoftCalendarManager {
       this.databaseManager.syncCalendarContacts("microsoft", email, [], ownAddresses);
     } catch (err) {
       signal.throwIfAborted();
+      if (this._flagIfLoginGone(email, err)) return;
       debugLogger.warn(
         "Error fetching Microsoft account addresses",
         { email, error: err.message },
@@ -567,38 +630,43 @@ class MicrosoftCalendarManager {
   }
 
   async _apiGet(path, accountEmail, signal = this._syncAbort.signal) {
-    signal.throwIfAborted();
-    const accessToken = await this.oauth.getValidAccessToken(accountEmail);
-    signal.throwIfAborted();
     const urlString = path.startsWith("http") ? path : `${GRAPH_API_BASE}${path}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal.throwIfAborted();
+      const accessToken = await this.oauth.getValidAccessToken(accountEmail, {
+        forceRefresh: attempt > 0,
+      });
+      signal.throwIfAborted();
 
-    const response = await net.fetch(urlString, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Prefer: 'outlook.timezone="UTC"',
-      },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-      useSessionCookies: false,
-    });
-    const text = await response.text();
-    signal.throwIfAborted();
-    let parsed = null;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // Error statuses can arrive with empty or non-JSON bodies; surface the
-      // status below instead of masking it as a parse failure.
+      const response = await net.fetch(urlString, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Prefer: 'outlook.timezone="UTC"',
+        },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        useSessionCookies: false,
+      });
+      const text = await response.text();
+      signal.throwIfAborted();
+      if (response.status === 401 && attempt === 0) continue;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        // Error statuses can arrive with empty or non-JSON bodies; surface the
+        // status below instead of masking it as a parse failure.
+      }
+      if (response.status >= 400) {
+        const err = new Error(parsed?.error?.message || `API error ${response.status}`);
+        err.statusCode = response.status;
+        throw err;
+      }
+      if (parsed === null) {
+        throw new Error(`Invalid JSON response: ${text.slice(0, 200)}`);
+      }
+      return parsed;
     }
-    if (response.status >= 400) {
-      const err = new Error(parsed?.error?.message || `API error ${response.status}`);
-      err.statusCode = response.status;
-      throw err;
-    }
-    if (parsed === null) {
-      throw new Error(`Invalid JSON response: ${text.slice(0, 200)}`);
-    }
-    return parsed;
   }
 }
 

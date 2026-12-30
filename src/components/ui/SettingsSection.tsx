@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import { useSettingsLayout } from "./useSettingsLayout";
 import type { InferenceMode } from "../../types/electron";
 
+export const SETTINGS_SELECT_CLASS =
+  "h-7 rounded border border-default/70 bg-surface-secondary/80 px-2.5 text-xs font-medium text-primary shadow-sm hover:border-hover hover:bg-surface-primary/70 focus:outline-none focus:ring-2 focus:ring-focus/30 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-200";
+
 interface SettingsSectionProps {
   title: string;
   description?: string;
@@ -59,6 +62,7 @@ export const SettingsGroup: React.FC<SettingsGroupProps> = ({
 
 interface SettingsRowProps {
   label: string;
+  labelId?: string;
   htmlFor?: string;
   description?: React.ReactNode;
   children: React.ReactNode;
@@ -67,6 +71,7 @@ interface SettingsRowProps {
 
 export const SettingsRow: React.FC<SettingsRowProps> = ({
   label,
+  labelId,
   htmlFor,
   description,
   children,
@@ -82,11 +87,13 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
     >
       <div className="min-w-0 flex-1">
         {htmlFor ? (
-          <label htmlFor={htmlFor} className="block text-xs font-medium text-primary">
+          <label id={labelId} htmlFor={htmlFor} className="block text-xs font-medium text-primary">
             {label}
           </label>
         ) : (
-          <p className="text-xs font-medium text-primary">{label}</p>
+          <p id={labelId} className="text-xs font-medium text-primary">
+            {label}
+          </p>
         )}
         {description && (
           <p className="text-xs text-secondary/80 mt-0.5 leading-relaxed">{description}</p>

@@ -108,8 +108,12 @@ test("batchSignWithAzure chunks files by AZURE_SIGN_BATCH_SIZE with comma-separa
   await batchSignWithAzure(context, files);
 
   assert.equal(commands.length, 2);
-  assert.ok(commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
-  assert.ok(commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
+  assert.ok(
+    commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile))
+  );
+  assert.ok(
+    commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile))
+  );
   assert.doesNotMatch(commands[0], /@\(/);
   assert.doesNotMatch(commands[1], /@\(/);
 });
@@ -157,12 +161,43 @@ function packagedWindowsApp(t, { add = [], omit = [] } = {}) {
     path.join(bin, "ow-onnxrt.dll"),
     path.join(bin, "windows-key-listener.exe"),
     path.join(bin, "windows-fast-paste.exe"),
+    path.join(bin, "windows-app-launcher.exe"),
+    path.join(bin, "windows-desktop-agent.exe"),
     ...WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) => path.join(bin, "llama", library)),
     ...add,
   ].filter((file) => !omit.includes(file));
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(appOutDir, file)), { recursive: true });
     fs.writeFileSync(path.join(appOutDir, file), "");
+  }
+  // The voice runtime afterPack checks and makes private on Windows.
+  const ortBinding = path.join(
+    appOutDir,
+    unpacked,
+    "node_modules",
+    "onnxruntime-node",
+    "bin",
+    "napi-v6",
+    "win32",
+    "x64"
+  );
+  fs.mkdirSync(ortBinding, { recursive: true });
+  fs.writeFileSync(
+    path.join(ortBinding, "onnxruntime.dll"),
+    buildPeImage({ imports: ["KERNEL32.dll"] })
+  );
+  fs.writeFileSync(
+    path.join(ortBinding, "onnxruntime_binding.node"),
+    buildPeImage({ imports: ["KERNEL32.dll", "onnxruntime.dll"] })
+  );
+  const ortWeb = path.join(appOutDir, unpacked, "node_modules", "onnxruntime-web", "dist");
+  fs.mkdirSync(ortWeb, { recursive: true });
+  for (const file of [
+    "ort.node.min.js",
+    "ort-wasm-simd-threaded.mjs",
+    "ort-wasm-simd-threaded.wasm",
+  ]) {
+    fs.writeFileSync(path.join(ortWeb, file), "");
   }
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "warn", () => {});
@@ -272,7 +307,7 @@ test("packaging does not distribute or download NirCmd", () => {
 });
 
 test(
-  "Windows SignTool verifies the vendor addon and rejects unsigned or modified files",
+  "Windows SignTool verifies a vendor DLL and rejects unsigned or modified files",
   {
     skip: process.platform !== "win32",
   },
@@ -280,18 +315,20 @@ test(
     const { inspectWindowsSignatures } = require("../../scripts/lib/windows-signatures");
     const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-signatures-"));
     t.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
-    const addon = path.join(
+    // Not the binding: download-sherpa-onnx rewrites its imports in node_modules,
+    // which breaks its signature.
+    const vendorDll = path.join(
       __dirname,
-      "../../node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node"
+      "../../node_modules/onnxruntime-node/bin/napi-v6/win32/x64/DirectML.dll"
     );
-    const signedFile = path.join(appOutDir, "ONNX provider's addon.node");
-    fs.copyFileSync(addon, signedFile);
+    const signedFile = path.join(appOutDir, "ONNX provider's DirectML.dll");
+    fs.copyFileSync(vendorDll, signedFile);
     fs.writeFileSync(path.join(appOutDir, "unsigned.dll"), buildPeImage());
     const modified = fs.readFileSync(signedFile);
     const coffHeader = modified.readUInt32LE(0x3c) + 4;
     const firstSection = coffHeader + 20 + modified.readUInt16LE(coffHeader + 16);
     modified[modified.readUInt32LE(firstSection + 20)] ^= 1;
-    fs.writeFileSync(path.join(appOutDir, "modified.node"), modified);
+    fs.writeFileSync(path.join(appOutDir, "modified.dll"), modified);
 
     const report = await inspectWindowsSignatures({
       appOutDir,
@@ -303,6 +340,6 @@ test(
       /CN=Microsoft Corporation/
     );
     assert.ok(report.find(({ file }) => file === "unsigned.dll").error);
-    assert.ok(report.find(({ file }) => file === "modified.node").error);
+    assert.ok(report.find(({ file }) => file === "modified.dll").error);
   }
 );

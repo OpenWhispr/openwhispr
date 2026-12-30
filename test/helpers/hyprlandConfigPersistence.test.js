@@ -6,6 +6,10 @@ const path = require("node:path");
 const Module = require("node:module");
 const { needsSymlinks } = require("./harness/symlinks");
 
+const needsPosixModes = {
+  skip: process.platform === "win32" ? "Windows has no POSIX file modes" : needsSymlinks.skip,
+};
+
 const load = Module._load;
 let Manager;
 Module._load = function (request, parent, isMain) {
@@ -39,15 +43,16 @@ function fixture(fn) {
   }
 }
 
+const singleQuoted = (p) => `'${p.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+
 for (const [name, loader] of [
-  ["pcall whitespace", (p) => `  pcall ( require , ${JSON.stringify(p)} ) -- managed load`],
-  ["pcall without space", (p) => `pcall(require,${JSON.stringify(p)})`],
-  ["require", (p) => `require ( '${p}' )`],
+  ["pcall whitespace", (p) => `  pcall ( dofile , ${JSON.stringify(p)} ) -- managed load`],
+  ["pcall without space", (p) => `pcall(dofile,${JSON.stringify(p)})`],
   ["dofile", (p) => `dofile ( ${JSON.stringify(p)} );`],
-  ["pcall dofile", (p) => `pcall ( dofile, '${p}' )`],
-  ["require without parentheses", (p) => `require '${p}'`],
-  ["multiline pcall", (p) => `pcall(\n  require, -- loader\n  ${JSON.stringify(p)}\n)`],
-  ["multiline dofile", (p) => `dofile(\n  '${p}'\n)`],
+  ["pcall dofile single-quoted", (p) => `pcall ( dofile, ${singleQuoted(p)} )`],
+  ["dofile without parentheses", (p) => `dofile ${singleQuoted(p)}`],
+  ["multiline pcall", (p) => `pcall(\n  dofile, -- loader\n  ${JSON.stringify(p)}\n)`],
+  ["multiline dofile", (p) => `dofile(\n  ${singleQuoted(p)}\n)`],
 ]) {
   test(`keeps an existing ${name} loader byte- and inode-identical`, () =>
     fixture((manager, config) => {
@@ -61,9 +66,35 @@ for (const [name, loader] of [
     }));
 }
 
+for (const [name, staleLoader] of [
+  ["legacy pcall(require)", (p) => `pcall(require, ${JSON.stringify(p)})`],
+  ["spaced pcall(require)", (p) => `  pcall ( require , ${singleQuoted(p)} ) -- old load`],
+  ["bare require", (p) => `require(${JSON.stringify(p)})`],
+  ["require without parentheses", (p) => `require ${singleQuoted(p)}`],
+  ["multiline pcall(require)", (p) => `pcall(\n  require, -- broken\n  ${JSON.stringify(p)}\n)`],
+  [
+    "moved-path pcall(dofile)",
+    () => `pcall(dofile, "/old/home/.config/hypr/openwhispr-binds.lua")`,
+  ],
+  [
+    "windows backslash pcall(require)",
+    () => `pcall(require, "C:\\\\Users\\\\test\\\\.config\\\\hypr\\\\openwhispr-binds.lua")`,
+  ],
+]) {
+  test(`migrates ${name} to pcall(dofile) while preserving user require calls`, () =>
+    fixture((manager, config) => {
+      const prefix =
+        '-- user config\nrequire("hypr.bindings")\ndofile("/tmp/my-openwhispr-binds.lua")\n';
+      fs.writeFileSync(config.path, `${prefix}${staleLoader(config.bindsPath)}\nreturn {}\n`);
+      assert.equal(manager._ensureSourceInMainConfig(config), true);
+      const expected = `${prefix}pcall(dofile, ${JSON.stringify(config.bindsPath)})\nreturn {}\n`;
+      assert.equal(fs.readFileSync(config.path, "utf8"), expected);
+    }));
+}
+
 test(
   "replaces the main config atomically through a symlink, preserving its target mode",
-  needsSymlinks,
+  needsPosixModes,
   () =>
     fixture((manager, config, dir) => {
       const target = path.join(dir, "chezmoi-source.lua");
@@ -77,7 +108,7 @@ test(
         if (to === realTarget) {
           replacements++;
           assert.equal(fs.readFileSync(target, "utf8"), original);
-          assert.match(fs.readFileSync(from, "utf8"), /pcall\(require,/);
+          assert.match(fs.readFileSync(from, "utf8"), /pcall\(dofile,/);
         }
         return rename(from, to);
       };
@@ -95,17 +126,27 @@ test(
 );
 
 for (const [name, content] of [
-  ["line comment", (p) => `-- require("${p}")\n`],
-  ["long comment", (p) => `--[=[\nrequire("${p}")\n]=]\n`],
-  ["long string", (p) => `local example = [[\nrequire("${p}")\n]]\n`],
-  ["conditional", (p) => `if false then\nrequire("${p}")\nend\n`],
-  ["function body", (p) => `local function unused()\nrequire("${p}")\nend\n`],
+  ["line comment", (p) => `-- dofile(${JSON.stringify(p)})\n`],
+  [
+    "long comment",
+    (p) => `--[=[\nrequire(${JSON.stringify(p)})\ndofile(${JSON.stringify(p)})\n]=]\n`,
+  ],
+  [
+    "long string",
+    (p) => `local example = [[\nrequire(${JSON.stringify(p)})\ndofile(${JSON.stringify(p)})\n]]\n`,
+  ],
+  ["conditional", (p) => `if false then\ndofile(${JSON.stringify(p)})\nend\n`],
+  ["function body", (p) => `local function unused()\ndofile(${JSON.stringify(p)})\nend\n`],
 ]) {
-  test(`does not treat a ${name} as an active top-level loader`, () =>
+  test(`does not treat or strip a ${name} when adding a top-level loader`, () =>
     fixture((manager, config) => {
-      fs.writeFileSync(config.path, content(config.bindsPath));
+      const initial = content(config.bindsPath);
+      fs.writeFileSync(config.path, initial);
       assert.equal(manager._ensureSourceInMainConfig(config), true);
-      assert.match(fs.readFileSync(config.path, "utf8"), /pcall\(require,/);
+      assert.equal(
+        fs.readFileSync(config.path, "utf8"),
+        `${initial}pcall(dofile, ${JSON.stringify(config.bindsPath)})\n`
+      );
     }));
 }
 
@@ -116,7 +157,7 @@ for (const [name, expression] of [
 ]) {
   test(`adds an unconditional loader without damaging a skipped ${name}`, () =>
     fixture((manager, config) => {
-      const loader = `pcall(require, ${JSON.stringify(config.bindsPath)})`;
+      const loader = `pcall(dofile, ${JSON.stringify(config.bindsPath)})`;
       const prefix = `local optional = ${expression(loader)}\n`;
       fs.writeFileSync(config.path, `${prefix}return {}\n`);
 
@@ -168,10 +209,10 @@ test("does not break a hard-linked config when a load directive is missing", () 
 
 test(
   "repeating persistence leaves both an existing loader and unchanged managed binds untouched",
-  needsSymlinks,
+  needsPosixModes,
   () =>
     fixture((manager, config, dir) => {
-      fs.writeFileSync(config.path, `pcall(require,${JSON.stringify(config.bindsPath)})\n`);
+      fs.writeFileSync(config.path, `pcall(dofile,${JSON.stringify(config.bindsPath)})\n`);
       const target = path.join(dir, "managed.lua");
       fs.writeFileSync(target, "-- user bind comment\n", { mode: 0o640 });
       fs.symlinkSync(target, config.bindsPath);

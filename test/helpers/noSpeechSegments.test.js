@@ -12,6 +12,128 @@ const speech = (text, extra = {}) => ({
   ...extra,
 });
 
+const promptedTail = (extra = {}) =>
+  speech(" S.", {
+    start: 30,
+    end: 30.2,
+    no_speech_prob: 0.395,
+    avg_logprob: -1.18,
+    compression_ratio: 0.27,
+    ...extra,
+  });
+
+const PROMPT = "OpenWhispr, Notion, General Hospital";
+const withTail = (tail) => ({
+  text: ` Spoken.${tail.text}`,
+  segments: [speech(" Spoken."), tail],
+});
+
+test("prompted trailing hallucination is dropped only when a prompt was sent", () => {
+  const result = withTail(promptedTail());
+  assert.equal(dropNoSpeechSegments(result, { prompt: PROMPT }), "Spoken.");
+  assert.equal(dropNoSpeechSegments(result, { prompt: null }), result.text);
+  assert.equal(dropNoSpeechSegments(result), result.text);
+});
+
+test("prompted tails before standard no-speech segments are dropped", () => {
+  const result = {
+    text: " Spoken. S. Noise.",
+    segments: [
+      speech(" Spoken."),
+      promptedTail(),
+      speech(" Noise.", { no_speech_prob: 0.9, avg_logprob: -1.2 }),
+    ],
+  };
+  assert.equal(dropNoSpeechSegments(result, { prompt: PROMPT }), "Spoken.");
+});
+
+test("at most one prompted tail is dropped", () => {
+  const result = {
+    text: " Spoken. S. S.",
+    segments: [speech(" Spoken."), promptedTail(), promptedTail()],
+  };
+  assert.equal(dropNoSpeechSegments(result, { prompt: PROMPT }), "Spoken. S.");
+});
+
+test("prompted tail thresholds require both scores and a brief, tiny segment", () => {
+  const cases = [
+    [{ no_speech_prob: 0.3 }, false],
+    [{ no_speech_prob: 0.31 }, true],
+    [{ no_speech_prob: NaN }, false],
+    [{ avg_logprob: -1.0 }, true],
+    [{ avg_logprob: -0.99 }, false],
+    [{ start: 0, end: 1 }, true],
+    [{ start: 0, end: 1.01 }, false],
+    [{ compression_ratio: 0.59 }, true],
+    [{ compression_ratio: 0.6 }, false],
+    [{ start: undefined, end: undefined }, false],
+    [{ compression_ratio: undefined }, false],
+  ];
+  for (const [extra, drops] of cases) {
+    const result = withTail(promptedTail(extra));
+    assert.equal(
+      dropNoSpeechSegments(result, { prompt: PROMPT }),
+      drops ? "Spoken." : result.text,
+      JSON.stringify(extra)
+    );
+  }
+});
+
+test("prompted tail rule judges size: a short closing word goes, a longer phrase stays", () => {
+  const thanks = withTail(promptedTail({ text: " Thanks.", compression_ratio: 0.5 }));
+  assert.equal(dropNoSpeechSegments(thanks, { prompt: PROMPT }), "Spoken.");
+  const outro = withTail(
+    promptedTail({ text: " Thank you for watching!", compression_ratio: 0.75 })
+  );
+  assert.equal(dropNoSpeechSegments(outro, { prompt: PROMPT }), outro.text);
+});
+
+test("a prompted tail of prompt words is left to the echo checks", () => {
+  for (const [text, compression_ratio] of [
+    [" Notion.", 0.5],
+    [" Hospital.", 0.55],
+  ]) {
+    const result = withTail(promptedTail({ text, compression_ratio }));
+    assert.equal(dropNoSpeechSegments(result, { prompt: PROMPT }), result.text);
+  }
+});
+
+test("prompted tail rule leaves the only kept segment and interior segments alone", () => {
+  const cases = [
+    { text: " S.", segments: [promptedTail()] },
+    {
+      text: " Noise. S.",
+      segments: [speech(" Noise.", { no_speech_prob: 0.9, avg_logprob: -1.2 }), promptedTail()],
+      expected: "S.",
+    },
+    {
+      text: " Spoken. S. More.",
+      segments: [speech(" Spoken."), promptedTail(), speech(" More.")],
+    },
+  ];
+  for (const result of cases) {
+    assert.equal(dropNoSpeechSegments(result, { prompt: PROMPT }), result.expected ?? result.text);
+  }
+});
+
+test("blank segments count neither as speech before a prompted tail nor as the tail", () => {
+  const onlyWord = {
+    text: " Yes.",
+    segments: [speech(""), promptedTail({ text: " Yes.", compression_ratio: 0.385 })],
+  };
+  assert.equal(dropNoSpeechSegments(onlyWord, { prompt: PROMPT }), onlyWord.text);
+
+  const result = withTail(promptedTail());
+  result.segments.push(promptedTail({ text: "", start: 30.2 }));
+  assert.equal(dropNoSpeechSegments(result, { prompt: PROMPT }), "Spoken.");
+});
+
+test("prompted drops still require complete transcript alignment", () => {
+  const result = withTail(promptedTail());
+  result.text = " Spoken. Missing. S.";
+  assert.equal(dropNoSpeechSegments(result, { prompt: PROMPT }), result.text);
+});
+
 test("a trailing no-speech segment is dropped", () => {
   assert.equal(
     dropNoSpeechSegments({

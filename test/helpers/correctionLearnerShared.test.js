@@ -1,6 +1,7 @@
 const { withDevicePolicy } = require("./harness/devicePolicy");
 const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
+const { disposeIpcServices } = require("./harness/ipcServices");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const fs = require("node:fs");
@@ -112,6 +113,7 @@ test.before(() => {
 });
 
 test.after(() => {
+  disposeIpcServices(target);
   Module._load = originalLoad;
   fs.rmSync(userData, { recursive: true, force: true });
 });
@@ -210,6 +212,7 @@ function setupOrukeet(t, accountId = "first-account") {
       windowManager: { retireMeetingNotificationScope() {}, showDictationPanel() {} },
     })
   );
+  t.after(() => disposeIpcServices(ipc));
   return {
     ipc,
     databaseManager,

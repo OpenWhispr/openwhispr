@@ -23,6 +23,46 @@ test("audible system audio diarizes the system capture", () => {
   });
 });
 
+test("shared mic keeps both captures when system audio is heard", () => {
+  const input = resolveDiarizationInput({
+    systemPcmPath: "/tmp/ow-diarize-raw-1.pcm",
+    micPcmPath: "/tmp/ow-diarize-raw-mic-1.pcm",
+    systemAudioHeard: true,
+    sharedMic: true,
+    systemStartedAt: 1000,
+    micStartedAt: 900,
+  });
+
+  assert.deepEqual(input, {
+    pcmPath: "/tmp/ow-diarize-raw-1.pcm",
+    startedAt: 1000,
+    diarizedSource: "system",
+    secondaryMicInput: {
+      pcmPath: "/tmp/ow-diarize-raw-mic-1.pcm",
+      startedAt: 900,
+    },
+    cleanupPcmPaths: [],
+  });
+});
+
+test("shared mic without audible system audio stays in in-person mic mode", () => {
+  const input = resolveDiarizationInput({
+    systemPcmPath: "/tmp/ow-diarize-raw-1.pcm",
+    micPcmPath: "/tmp/ow-diarize-raw-mic-1.pcm",
+    systemAudioHeard: false,
+    sharedMic: true,
+    systemStartedAt: 1000,
+    micStartedAt: 900,
+  });
+
+  assert.deepEqual(input, {
+    pcmPath: "/tmp/ow-diarize-raw-mic-1.pcm",
+    startedAt: 900,
+    diarizedSource: "mic",
+    cleanupPcmPaths: ["/tmp/ow-diarize-raw-1.pcm"],
+  });
+});
+
 test("a silent system capture yields to the mic capture", () => {
   const input = resolveDiarizationInput({
     systemPcmPath: "/tmp/ow-diarize-raw-1.pcm",

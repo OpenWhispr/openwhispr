@@ -171,6 +171,7 @@ class AppleCalendarManager {
       const child = spawn(command, args, {
         stdio: ["pipe", "pipe", "pipe"],
       });
+      child.stdout.setEncoding("utf8");
       this._helperProcess = child;
 
       let buffer = "";

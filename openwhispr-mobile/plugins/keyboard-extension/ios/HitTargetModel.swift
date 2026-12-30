@@ -71,20 +71,34 @@ final class HitTargetModel {
     // The guarantee: nothing the lexicon says reaches into the middle of a key. Inner
     // rects of different keys can't overlap, so the nearest key is the only one to check.
     if abs(x - xs[nearest]) <= halfWidth, abs(y - ys[nearest]) <= halfHeight { return codes[nearest] }
-    guard let prefix, let node = lexicon.node(forKey: prefix) else { return codes[nearest] }
+    guard let prefix else { return codes[nearest] }
+    let prefixNodes = lexicon.foldsAccents
+      ? lexicon.node(forKey: prefix).map { [$0] } ?? [] : lexicon.nodes(forKey: prefix, held: geometry.heldLetters)
+    guard !prefixNodes.isEmpty else { return codes[nearest] }
 
     // Only letters typed next count: the words that end here are a tap on space instead.
-    let under = lexicon.words(under: node), ending = lexicon.terminals(of: node)
-    let continuing = lexicon.probability(ofWordsIn: ending.upperBound..<under.upperBound, after: previousID)
+    var continuing = 0.0
+    for node in prefixNodes {
+      let range = lexicon.terminals(of: node).upperBound..<lexicon.words(under: node).upperBound
+      continuing += lexicon.probability(ofWordsIn: range, after: previousID)
+    }
     // French AZERTY has an apostrophe key among the letters: what it types next are the
     // elisions that end here ("l" → "l'").
     var elided = 0.0
     if hasApostropheKey {
-      for id in ending where lexicon.utf8(id).last == HitTargetModel.apostrophe {
+      for id in prefixNodes.flatMap(lexicon.terminals(of:)) where lexicon.utf8(id).last == HitTargetModel.apostrophe {
         elided += lexicon.probability(ofWordsIn: id..<(id + 1), after: previousID)
       }
     }
-    let total = continuing + elided + parameters.unknownMass
+    // Pinyin runs its words together: after a reading that is a word, the next letter may
+    // just as well start the next word.
+    var ended = 0.0
+    if lexicon.readingKeys {
+      for node in prefixNodes {
+        ended += lexicon.probability(ofWordsIn: lexicon.terminals(of: node), after: previousID)
+      }
+    }
+    let total = continuing + elided + ended + parameters.unknownMass
     guard total > 0 else { return codes[nearest] }
 
     let sigma = parameters.sigma * Double(geometry.pitch)
@@ -100,8 +114,18 @@ final class HitTargetModel {
       let squared = squaredDistance(index, x, y)
       guard squared <= reach else { continue }
       var mass = codes[index] == UInt16(HitTargetModel.apostrophe) ? elided : 0.0
-      if let child = lexicon.child(of: node, character: codes[index]) {
-        mass = lexicon.probability(ofWordsIn: lexicon.words(under: child), after: previousID)
+      let held = geometry.heldLetters[codes[index]]
+      for node in prefixNodes {
+        lexicon.forEachChild(of: node, typing: codes[index], doubleS: lexicon.writesDoubleS) { child in
+          mass += lexicon.probability(ofWordsIn: lexicon.words(under: child), after: previousID)
+        }
+        // A letter held on this key is typed here too; Swiss ß, typed ss, was counted above.
+        if let held, !lexicon.writesDoubleS || held != 0xDF, let child = lexicon.child(of: node, character: held) {
+          mass += lexicon.probability(ofWordsIn: lexicon.words(under: child), after: previousID)
+        }
+      }
+      if ended > 0, let child = lexicon.child(of: TypingLexicon.root, character: codes[index]) {
+        mass += ended * lexicon.mass(lexicon.words(under: child))
       }
       let known = (mass + parameters.unknownMass * equalShare) / total
       let prior = (1 - parameters.floor) * known + parameters.floor * equalShare

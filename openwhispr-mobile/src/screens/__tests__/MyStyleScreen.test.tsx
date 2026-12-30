@@ -12,12 +12,23 @@ let mockSharedWordsLower = new Set<string>();
 
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
+jest.mock('@/components/ui/AccountAvatarButton', () => ({ AccountAvatarButton: () => null }));
 jest.mock('@/components/features/myStyle/MyStyleArt', () => ({
   DictionaryArt: () => null,
   SnippetsArt: () => null,
   StyleArt: () => null,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
+const mockReconcileKeyboardToneFromAppGroup = jest.fn(async () => undefined);
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush }),
+  useFocusEffect: (cb: () => void) => {
+    const ReactModule = require('react');
+    ReactModule.useEffect(() => cb(), [cb]);
+  },
+}));
+jest.mock('@/lib/keyboardToneSync', () => ({
+  reconcileKeyboardToneFromAppGroup: () => mockReconcileKeyboardToneFromAppGroup(),
+}));
 jest.mock('@/lib/utils', () => ({ safeHaptics: jest.fn() }));
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -51,7 +62,7 @@ it('loads both lists and hides their counts until they are read', () => {
   expect(mockLoadDictionary).toHaveBeenCalledTimes(1);
   expect(mockLoadSnippets).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(/words?$/)).toBeNull();
-  expect(screen.getByText('Default')).toBeTruthy();
+  expect(screen.getByText('Balanced')).toBeTruthy();
 });
 
 it('shows each count and the chosen tone', () => {
@@ -106,7 +117,26 @@ it('skips keyboard-only options on Android', () => {
     expect(screen.getByTestId('my-style-dictionary')).toBeTruthy();
     expect(screen.getByTestId('my-style-snippets')).toBeTruthy();
     expect(screen.queryByTestId('my-style-style')).toBeNull();
+    expect(mockReconcileKeyboardToneFromAppGroup).not.toHaveBeenCalled();
   } finally {
     jest.restoreAllMocks();
   }
+});
+
+it('shows the active custom style rule name and reconciles keyboard state on focus', () => {
+  mockConfig = {
+    keyboardTone: 'formal',
+    keyboardStyleRules: [
+      {
+        id: 'rule-slack',
+        name: 'Slack Concise',
+        enabled: true,
+        style: { mode: 'custom', instruction: 'Be brief' },
+      },
+    ],
+    activeKeyboardStyleRuleId: 'rule-slack',
+  };
+  render(<MyStyleScreen />);
+  expect(screen.getByText('Slack Concise')).toBeTruthy();
+  expect(mockReconcileKeyboardToneFromAppGroup).toHaveBeenCalledTimes(1);
 });

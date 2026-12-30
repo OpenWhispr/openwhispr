@@ -7,8 +7,8 @@
       {
         "id": "qwen3.5-9b-q4_k_m",
         "name": "Qwen3.5 9B",
-        "size": "5.5GB",
-        "sizeBytes": 5889811552,
+        "size": "5.7GB",
+        "sizeBytes": 6169341984,
         "description": "Powerful hybrid model",
         "fileName": "Qwen_Qwen3.5-9B-Q4_K_M.gguf",
         "quantization": "q4_k_m",
@@ -21,8 +21,8 @@
       {
         "id": "qwen3.5-4b-q4_k_m",
         "name": "Qwen3.5 4B",
-        "size": "2.7GB",
-        "sizeBytes": 2871743520,
+        "size": "2.8GB",
+        "sizeBytes": 3013027808,
         "description": "Balanced Qwen3.5 for general use",
         "fileName": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
         "quantization": "q4_k_m",
@@ -347,8 +347,8 @@
       {
         "id": "gpt-oss-20b-mxfp4",
         "name": "GPT-OSS 20B",
-        "size": "12.1GB",
-        "sizeBytes": 12999763968,
+        "size": "11.3GB",
+        "sizeBytes": 12109566624,
         "description": "OpenAI's open-weight model for consumer hardware",
         "fileName": "gpt-oss-20b-MXFP4.gguf",
         "quantization": "mxfp4",

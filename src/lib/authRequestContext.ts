@@ -7,6 +7,7 @@ const AUTH_REQUEST_GENERATION = "openWhisprAuthGeneration";
 export interface AuthTokenState {
   token: string | null;
   generation: number;
+  locked?: boolean;
 }
 
 export interface AuthTokenStateEvent {
@@ -168,6 +169,46 @@ export function subscribeAuthBoundary(onChange: () => void): () => void {
 }
 
 /**
+ * Ends an account's own work once it has left: its token is gone, or main's database has moved
+ * off it. A server answer with no session is neither yet, and a guest signing in leaves nobody.
+ */
+export function subscribeAccountLeft(onLeft: () => void): () => void {
+  let hadToken = snapshot.hasToken;
+  let accountId: string | null | undefined =
+    (snapshot.sessionResolved ? snapshot.sessionUserId : snapshot.offlineAccount?.userId) ??
+    undefined;
+  let active = true;
+  let broadcastReceived = false;
+  const unsubscribeAuth = subscribeAuthRequestContext(() => {
+    const signedOut = hadToken && !snapshot.hasToken;
+    hadToken = snapshot.hasToken;
+    if (signedOut) {
+      accountId = null;
+      onLeft();
+    }
+  });
+  const unsubscribeScope = window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    broadcastReceived = true;
+    const left = accountId != null && accountId !== scope.accountId;
+    accountId = scope.accountId;
+    if (left) onLeft();
+  });
+  void window.electronAPI
+    ?.getDatabaseAccountScope?.()
+    .then((scope) => {
+      if (active && !broadcastReceived && accountId === undefined) {
+        accountId = scope.accountId;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    active = false;
+    unsubscribeAuth();
+    unsubscribeScope?.();
+  };
+}
+
+/**
  * Ends work only on sign-out or an actual account change — never on a routine
  * same-account bearer token rotation.
  */
@@ -232,6 +273,7 @@ export async function readAuthTokenState(): Promise<AuthTokenState> {
   const normalized = {
     token: typeof state.token === "string" && state.token ? state.token : null,
     generation: state.generation,
+    ...(state.locked ? { locked: true } : {}),
   };
   observeAuthTokenState(normalized);
   return normalized;
@@ -271,6 +313,11 @@ export async function assertAuthRequestCurrent(
 
 export async function prepareAuthRequest<T extends AuthRequest>(request: T): Promise<T> {
   const state = await readAuthTokenState();
+  if (state.locked && isGetSessionRequest(request)) {
+    throw Object.assign(new Error("Stored credential is locked until the keychain is available"), {
+      code: "AUTH_TOKEN_LOCKED",
+    });
+  }
   const headers = new Headers(request.headers);
   headers.delete("Cookie");
   if (state.token) headers.set("Authorization", `Bearer ${state.token}`);
@@ -377,6 +424,14 @@ function sessionUser(data: unknown): unknown {
   return data && typeof data === "object" ? (data as { user?: unknown }).user : null;
 }
 
+let lastRejectionPolicyCheck: number | null = null;
+
+function checkPolicyOnRejection(generation: number): void {
+  if (lastRejectionPolicyCheck === generation) return;
+  lastRejectionPolicyCheck = generation;
+  void window.electronAPI?.getEffectivePolicy?.({ refresh: true }).catch(() => {});
+}
+
 function recordSessionResolution(generation: number, userId: string | null): void {
   sessionAnsweredAt = Date.now();
   update((current) => ({
@@ -459,6 +514,7 @@ export async function handleAuthRequestSuccess(context: AuthSuccessContext): Pro
   }
   if (isGetSessionRequest(context.request)) {
     const userId = resolvedUserId(context.data);
+    if (!userId && current.token) checkPolicyOnRejection(current.generation);
     recordSessionResolution(current.generation, userId);
     // A server answer for a session that is already validated refreshes the
     // profile an offline launch may present; the first validation is saved by
@@ -487,6 +543,7 @@ export async function handleAuthRequestError(context: AuthErrorContext): Promise
   // The rejection outlives this run's generation counter only through the
   // saved profile, so drop it: a later offline launch stays a guest.
   clearOfflineAccountProfile();
+  checkPolicyOnRejection(generation);
   update((current) => ({
     ...withoutSessionResolution(current, generation),
     offlineAccount: null,
@@ -639,7 +696,7 @@ export function hasValidatedAuthContext(): boolean {
 
 export async function isSignedOutGeneration(generation: number): Promise<boolean> {
   const state = await readAuthTokenState();
-  return state.generation === generation && state.token === null;
+  return state.generation === generation && state.token === null && !state.locked;
 }
 
 export async function assertAuthGenerationCurrent(generation: number): Promise<void> {
@@ -654,4 +711,5 @@ export async function assertAuthGenerationCurrent(generation: number): Promise<v
 export function resetAuthRequestContextForTests(): void {
   snapshot = { ...EMPTY_SNAPSHOT, revision: snapshot.revision + 1 };
   sessionAnsweredAt = null;
+  lastRejectionPolicyCheck = null;
 }

@@ -4,7 +4,8 @@ import { Text } from '@/components/ui/Text';
 import { TabScreenHeader } from '@/components/ui/TabScreenHeader';
 import { GlassBackButton } from '@/components/ui/GlassBackButton';
 import { readableColumn } from '@/components/ui/readableColumn';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useThemePalette } from '@/hooks/useThemePalette';
 import { CalendarSyncNotice } from '@/components/notes/CalendarSyncNotice';
 import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 import { useTodaysMeetings, type TodaysMeeting } from '@/hooks/useTodaysMeetings';
@@ -78,6 +79,7 @@ function MeetingRow({
 
 /** The rest of today's meetings, from Coming up's Show more. */
 export default function UpcomingMeetingsScreen(): ReactElement {
+  const { isDark } = useThemePalette();
   const { meetings, now, issue } = useTodaysMeetings();
   const openMeeting = useOpenMeetingNote();
   // Coming up leads with the meeting to show first (one just started, else the next to start);
@@ -105,20 +107,28 @@ export default function UpcomingMeetingsScreen(): ReactElement {
         <CalendarSyncNotice issue={issue} />
         {meetings.length > 0 ? (
           <View
-            style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-            className="overflow-hidden rounded-[18px] bg-secondarySystemGroupedBackground"
+            style={[
+              { borderRadius: CARD_RADIUS, borderCurve: 'continuous' },
+              !isDark && CARD_SHADOW,
+            ]}
+            className="bg-surface-primary"
           >
-            {byTime.map((meeting, index) => (
-              <View key={meeting.event.id}>
-                {index > 0 ? <View className="ml-[92px] h-px bg-separator" /> : null}
-                <MeetingRow
-                  meeting={meeting}
-                  next={meeting === lead}
-                  now={now}
-                  onPress={() => openMeeting(meeting)}
-                />
-              </View>
-            ))}
+            <View
+              style={{ borderCurve: 'continuous' }}
+              className="overflow-hidden rounded-[16px] border border-border-default"
+            >
+              {byTime.map((meeting, index) => (
+                <View key={meeting.event.id}>
+                  {index > 0 ? <View className="ml-[92px] h-px bg-border-default" /> : null}
+                  <MeetingRow
+                    meeting={meeting}
+                    next={meeting === lead}
+                    now={now}
+                    onPress={() => openMeeting(meeting)}
+                  />
+                </View>
+              ))}
+            </View>
           </View>
         ) : issue ? null : (
           <Text className="px-4 pt-2 text-[15px] text-secondaryLabel">

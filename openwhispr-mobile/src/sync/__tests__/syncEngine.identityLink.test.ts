@@ -44,6 +44,16 @@ jest.mock('@/store/useConfigStore', () => ({
 const noopStore = { getState: () => ({ reset: jest.fn(), load: jest.fn(), set: jest.fn() }) };
 jest.mock('@/store/useDictionaryStore', () => ({ useDictionaryStore: noopStore }));
 jest.mock('@/store/useSnippetsStore', () => ({ useSnippetsStore: noopStore }));
+const mockResetTranscriptsForAccountSwitch = jest.fn(async () => undefined);
+const mockDropTranscriptCloudIdsForAccountLink = jest.fn(async () => undefined);
+jest.mock('@/store/useTranscriptStore', () => ({
+  useTranscriptStore: {
+    getState: () => ({
+      resetForAccountSwitch: mockResetTranscriptsForAccountSwitch,
+      dropCloudIdsForAccountLink: mockDropTranscriptCloudIdsForAccountLink,
+    }),
+  },
+}));
 jest.mock('@/store/useNotesStore', () => ({
   useNotesStore: {
     setState: jest.fn(),
@@ -76,7 +86,11 @@ jest.mock('@/data', () => ({
     clearSyncState: jest.fn(),
     wipeAllSyncableData: jest.fn(),
     dropRemoteIdsForAccountLink: jest.fn(),
+    clearNotePushRetryTimes: jest.fn(),
   },
+}));
+jest.mock('expo-network', () => ({
+  addNetworkStateListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
 jest.mock('@/data/remote/usageApi', () => ({ fetchUsage: jest.fn() }));
 const mockClearChatHistory = jest.fn();
@@ -99,6 +113,11 @@ jest.mock('../pullDictionary', () => ({ pullDictionary: jest.fn() }));
 jest.mock('../pushDictionary', () => ({ pushDictionary: jest.fn() }));
 jest.mock('../pullSnippets', () => ({ pullSnippets: jest.fn() }));
 jest.mock('../pushSnippets', () => ({ pushSnippets: jest.fn() }));
+jest.mock('../pullTranscriptions', () => ({ pullTranscriptions: jest.fn() }));
+jest.mock('../pushTranscriptions', () => ({ pushTranscriptions: jest.fn() }));
+jest.mock('../transcriptionDeleteQueue', () => ({
+  clearPendingTranscriptionDeletes: jest.fn(),
+}));
 jest.mock('../initialBackfill', () => ({ runInitialBackfillIfNeeded: jest.fn() }));
 jest.mock('../pullSharedDictionary', () => ({ pullSharedDictionary: jest.fn() }));
 
@@ -415,10 +434,11 @@ describe('syncEngine auth triggers', () => {
     expect(mockBackfill).toHaveBeenCalledWith('real-user', expect.any(Function));
   });
 
-  it('clears the link token when a real account signs out so the next account wipes', async () => {
+  it('clears the link token and transcriptions pull cursor when a real account signs out', async () => {
     const state = seedSyncState({
       'sync.user_id': 'real-user',
       'sync.anonymous_user_id': 'anon-user',
+      'transcriptions.last_sync_at': '2026-12-18T09:00:00.000Z',
     });
 
     emitAuthChange({
@@ -430,6 +450,7 @@ describe('syncEngine auth triggers', () => {
     emitAuthChange({ user: null, isGuest: false, sessionCookie: null });
 
     expect(state['sync.anonymous_user_id']).toBeUndefined();
+    expect(state['transcriptions.last_sync_at']).toBeUndefined();
   });
 
   it('sign-out resets the shared store', async () => {

@@ -74,6 +74,9 @@ async function runParakeetEngine(
   }
 
   report(`${label} · loading model…`);
+  // Release any model LocalParakeetService holds so its idle/memoryWarning residency cannot
+  // release the native engine out from under this direct ParakeetASR benchmark run.
+  await LocalParakeetService.cleanup();
   const { loadMs, modelSizeBytes } = await ParakeetASR.prepare(version);
   if (__DEV__) {
     console.log(

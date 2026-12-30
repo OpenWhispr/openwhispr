@@ -97,6 +97,7 @@ test("exports every Hyprland D-Bus toggle", async () => {
     manager.callbacks.meeting = () => calls.push("meeting");
     manager.callbacks.voiceAgent = () => calls.push("voiceAgent");
     manager.callbacks.translation = () => calls.push("translation");
+    manager.callbacks.annotate = () => calls.push("annotate");
 
     assert.deepEqual(Object.keys(exported.iface.methods).sort(), [
       "Cancel",
@@ -104,11 +105,13 @@ test("exports every Hyprland D-Bus toggle", async () => {
       "GetStatus",
       "PttDown",
       "PttUp",
+      "RunTransform",
       "Start",
       "StartDictation",
       "Stop",
       "StopDictation",
       "Toggle",
+      "ToggleAnnotate",
       "ToggleDictation",
       "ToggleMeeting",
       "ToggleTranslation",
@@ -118,7 +121,8 @@ test("exports every Hyprland D-Bus toggle", async () => {
     exported.methods.ToggleMeeting();
     exported.methods.ToggleVoiceAgent();
     exported.methods.ToggleTranslation();
-    assert.deepEqual(calls, ["dictation", "meeting", "voiceAgent", "translation"]);
+    exported.methods.ToggleAnnotate();
+    assert.deepEqual(calls, ["dictation", "meeting", "voiceAgent", "translation", "annotate"]);
   });
 });
 
@@ -321,7 +325,7 @@ test(
     assert.equal(hyprctl.calls.filter(({ args }) => args[0] === "systeminfo").length, 1);
 
     assert.equal(HyprlandShortcutManager.getHyprlandConfigStatus().path, luaPath);
-    assert.match(fs.readFileSync(luaPath, "utf8"), /pcall\(require, .+openwhispr-binds\.lua/);
+    assert.match(fs.readFileSync(luaPath, "utf8"), /pcall\(dofile, .+openwhispr-binds\.lua/);
     assert.equal(
       (fs.readFileSync(luaPath, "utf8").match(/openwhispr-binds\.lua/g) || []).length,
       1
@@ -527,7 +531,7 @@ test(
     assert.equal(await manager.registerKeybinding("Control+Shift+Enter"), true);
     assert.equal(HyprlandShortcutManager.getHyprlandConfigStatus().path, configPath);
     assert.equal(hyprctl.calls.filter(({ args }) => args[0] === "systeminfo").length, 0);
-    assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(require,/);
+    assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(dofile,/);
     assert.equal(fs.existsSync(path.join(path.dirname(configPath), "openwhispr-binds.lua")), true);
   })
 );
@@ -635,7 +639,12 @@ test(
 for (const filename of ["hyprland.lua", "openwhispr-binds.lua"]) {
   test(
     `reports and recovers from a non-writable symlink target directory for ${filename}`,
-    { skip: process.platform === "win32" || process.getuid?.() === 0 },
+    {
+      skip:
+        process.platform === "win32"
+          ? "Windows has no POSIX file modes"
+          : process.getuid?.() === 0 && "root ignores file modes",
+    },
     withTempHyprConfig(async (configDir) => {
       const targetDir = path.join(configDir, "dotfiles");
       fs.mkdirSync(targetDir, { recursive: true });
@@ -661,7 +670,7 @@ for (const filename of ["hyprland.lua", "openwhispr-binds.lua"]) {
       assert.equal(manager.persistencePending, false);
       assert.equal(HyprlandShortcutManager.getHyprlandConfigStatus().canWrite, true);
       assert.equal(fs.lstatSync(path.join(configDir, filename)).isSymbolicLink(), true);
-      assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(require,/);
+      assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(dofile,/);
       assert.match(fs.readFileSync(path.join(configDir, "openwhispr-binds.lua"), "utf8"), /F8/);
     })
   );

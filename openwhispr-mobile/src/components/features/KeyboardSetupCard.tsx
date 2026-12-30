@@ -7,7 +7,7 @@ import { GradientGlassSurface } from '@/components/ui/GradientGlassSurface';
 import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { isKeyboardInstalled } from '@/lib/keyboardInstallation';
 import { safeHaptics } from '@/lib/utils';
-import { CARD_SHADOW } from '@/components/ui/cardShadow';
+import { useCardSurfaceStyle } from '@/components/ui/cardShadow';
 
 export { hasOpenWhisprKeyboard };
 
@@ -52,8 +52,8 @@ function KeyboardIllustration() {
           <View key={i} className="h-[18px] flex-1 rounded bg-secondarySystemGroupedBackground" />
         ))}
       </View>
-      <View className="h-[68px] w-[68px] items-center justify-center rounded-full bg-link/15">
-        <View className="h-[52px] w-[52px] items-center justify-center overflow-hidden rounded-full bg-link">
+      <View className="h-[68px] w-[68px] items-center justify-center rounded-full border border-brand-border bg-brand-surface">
+        <View className="h-[52px] w-[52px] items-center justify-center overflow-hidden rounded-full bg-brand">
           <GradientGlassSurface shape="circle" />
           <SystemIcon name="mic.fill" mdName="Mic" size={22} color="#FFFFFF" />
         </View>
@@ -68,6 +68,7 @@ function KeyboardIllustration() {
  * Keyboards is the first row.
  */
 export function KeyboardSetupCard() {
+  const cardSurfaceStyle = useCardSurfaceStyle();
   const openSettings = useCallback(() => {
     safeHaptics('selection');
     Linking.openSettings().catch(() => undefined);
@@ -76,8 +77,8 @@ export function KeyboardSetupCard() {
   return (
     <View
       testID="keyboard-setup-card"
-      style={[CARD_SHADOW, { borderCurve: 'continuous' }]}
-      className="gap-3.5 rounded-[20px] bg-secondarySystemGroupedBackground px-4 pb-4 pt-[18px]"
+      style={cardSurfaceStyle}
+      className="gap-3.5 px-4 pb-4 pt-[18px]"
     >
       <View className="pb-1.5 pt-3.5">
         <KeyboardIllustration />
@@ -99,8 +100,8 @@ export function KeyboardSetupCard() {
       <View className="gap-2">
         {STEPS.map((step, i) => (
           <View key={step} className="flex-row items-center gap-2.5">
-            <View className="h-[22px] w-[22px] items-center justify-center rounded-full bg-link/10">
-              <Text className="text-[12px] font-bold text-link">{i + 1}</Text>
+            <View className="h-[22px] w-[22px] items-center justify-center rounded-full border border-brand-border bg-brand-surface">
+              <Text className="text-[12px] font-bold text-brand-text">{i + 1}</Text>
             </View>
             <Text className="min-w-0 flex-1 text-[14px] text-label">{step}</Text>
           </View>

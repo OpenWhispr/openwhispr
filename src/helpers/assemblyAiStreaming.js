@@ -1,5 +1,6 @@
 const WebSocket = require("ws");
 const debugLogger = require("./debugLogger");
+const { withSystemProxyAgent } = require("./systemProxyWebSocket");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -7,6 +8,7 @@ const {
 } = require("./streamingCloseError");
 const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -210,7 +212,7 @@ class AssemblyAiStreaming {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url, withSystemProxyAgent(url));
       this.warmConnection = socket;
 
       const warmupTimeout = setTimeout(() => {
@@ -492,7 +494,7 @@ class AssemblyAiStreaming {
         reject(connectTimeoutError("AssemblyAI WebSocket connection timeout"));
       }, WEBSOCKET_TIMEOUT_MS);
 
-      const socket = new WebSocket(url);
+      const socket = new WebSocket(url, withSystemProxyAgent(url));
       this.ws = socket;
 
       socket.on("open", () => {
@@ -631,7 +633,7 @@ class AssemblyAiStreaming {
                 }
                 this.completedSegments[this.completedSegments.length - 1] = trimmedTranscript;
                 this.lastTurnText = trimmedTranscript;
-                this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+                this.accumulatedText = joinTranscriptSegments(this.turns.map((turn) => turn.text));
                 this.onFinalTranscript?.(
                   this.accumulatedText,
                   previousTurn.startedAt,
@@ -662,7 +664,7 @@ class AssemblyAiStreaming {
             });
             this.completedSegments.push(trimmedTranscript);
             this.lastTurnText = trimmedTranscript;
-            this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+            this.accumulatedText = joinTranscriptSegments(this.turns.map((turn) => turn.text));
             this.onFinalTranscript?.(this.accumulatedText, speechTimestamp, speechEndTimestamp);
             debugLogger.debug("AssemblyAI final transcript (end_of_turn)", {
               text: trimmedTranscript.slice(0, 100),

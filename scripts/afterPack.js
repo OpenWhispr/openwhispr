@@ -26,6 +26,8 @@ const {
 const {
   WINDOWS_ONNXRUNTIME_PRIVATE_NAME,
   WINDOWS_ONNXRUNTIME_UPSTREAM_NAME,
+  privatizeOnnxRuntimeDir,
+  verifyOnnxRuntimePrivatizedDir,
 } = require("./download-sherpa-onnx");
 const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../src/helpers/whisperCppRelease");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("../src/helpers/llamaCppRelease");
@@ -311,6 +313,46 @@ function verifyWindowsFastPaste(binDir) {
   }
 }
 
+function verifyWindowsAppLauncher(binDir) {
+  const helperPath = path.join(binDir, "windows-app-launcher.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:win-app-launcher on Windows; Store/UWP and Start Menu app launching would be degraded`
+    );
+  }
+}
+
+function verifyWindowsDesktopAgent(binDir) {
+  const helperPath = path.join(binDir, "windows-desktop-agent.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:win-desktop-agent on Windows; Windows desktop observation and actions would be unavailable`
+    );
+  }
+}
+
+function verifyMacDesktopHelper(binDir, binaryName, expectedArch, compileCmd) {
+  const { verifyBinaryArch } = require("./lib/build-macos-swift-binary");
+  const helperPath = path.join(binDir, binaryName);
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(`afterPack: missing ${helperPath} — run ${compileCmd} before packaging macOS`);
+  }
+  if (expectedArch && !verifyBinaryArch(helperPath, expectedArch)) {
+    throw new Error(
+      `afterPack: ${helperPath} does not match target macOS arch "${expectedArch}" — rebuild with TARGET_ARCH=${expectedArch} ${compileCmd}`
+    );
+  }
+}
+
+function verifyLinuxDesktopAgent(binDir) {
+  const helperPath = path.join(binDir, "linux-desktop-agent");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:linux-desktop-agent on Linux; Linux desktop observation and actions would be unavailable`
+    );
+  }
+}
+
 // whisper-server's ggml_backend_load_all() loads every ggml library in its own
 // folder. llama.cpp's, built against another ggml version, abort it at startup
 // on Windows (1.12.1), so they belong in bin/llama (download-llama-server.js).
@@ -381,10 +423,86 @@ function verifyUnpackedBinaries(context) {
     verifyWindowsOnnxRuntimePrivatized(binDir);
     verifyWindowsKeyListener(binDir);
     verifyWindowsFastPaste(binDir);
+    verifyWindowsAppLauncher(binDir);
+    verifyWindowsDesktopAgent(binDir);
     verifyWindowsLlamaRuntime(binDir);
+  } else if (context.electronPlatformName === "linux" && process.env.CI) {
+    const binDir = path.join(resolveResourcesDir(context), "bin");
+    verifyLinuxDesktopAgent(binDir);
+  }
+
+  if (context.electronPlatformName === "darwin") {
+    const binDir = path.join(resolveResourcesDir(context), "bin");
+    const targetArch = Arch[context.arch];
+    verifyMacDesktopHelper(
+      binDir,
+      "macos-app-launcher",
+      targetArch,
+      "npm run compile:app-launcher"
+    );
+    verifyMacDesktopHelper(
+      binDir,
+      "macos-desktop-agent",
+      targetArch,
+      "npm run compile:macos-desktop-agent"
+    );
   }
 
   console.log("  afterPack: verified unpacked bundled binaries");
+}
+
+// ---------------------------------------------------------------------------
+// Voice conversation dependencies (onnxruntime-node + onnxruntime-web)
+// ---------------------------------------------------------------------------
+
+// The voice worker runs its speech models on onnxruntime-node, which has no Intel Mac
+// binding: an Intel Mac runs them on onnxruntime-web, and a universal app's arm64 half
+// is the only one with a native runtime.
+function requiredOrtBindings({ platform, arch }) {
+  if (platform !== "darwin") return [arch];
+  return arch === "x64" ? [] : ["arm64"];
+}
+
+// All Smart Turn loads from onnxruntime-web in Node (require → ort.node.min.js, which
+// starts the threaded WASM build). electron-builder.json leaves out the package's other
+// builds (~100 MB of browser, WebGPU and JSPI variants), so a mismatch there must fail
+// here: a missing file otherwise only shows up as silence-only turn detection.
+const SMART_TURN_RUNTIME_FILES = [
+  "ort.node.min.js",
+  "ort-wasm-simd-threaded.mjs",
+  "ort-wasm-simd-threaded.wasm",
+];
+
+function prepareVoiceDependencies(context) {
+  const modulesDir = path.join(resolveResourcesDir(context), "app.asar.unpacked", "node_modules");
+  const platform = context.electronPlatformName;
+  const bindingDirs = requiredOrtBindings({ platform, arch: Arch[context.arch] }).map((arch) =>
+    path.join(modulesDir, "onnxruntime-node", "bin", "napi-v6", platform, arch)
+  );
+  const missingBinding = bindingDirs.find(
+    (dir) => !fs.existsSync(path.join(dir, "onnxruntime_binding.node"))
+  );
+  if (missingBinding) {
+    throw new Error(
+      `afterPack: missing onnxruntime_binding.node in ${missingBinding}; voice conversation would fail to load for this target`
+    );
+  }
+  const ortDist = path.join(modulesDir, "onnxruntime-web", "dist");
+  const missingRuntime = SMART_TURN_RUNTIME_FILES.filter(
+    (file) => !fs.existsSync(path.join(ortDist, file))
+  );
+  if (missingRuntime.length > 0) {
+    throw new Error(
+      `afterPack: missing ${missingRuntime.join(", ")} in ${ortDist}; Smart Turn would fall back to silence-only turns`
+    );
+  }
+  if (platform === "win32") {
+    for (const dir of bindingDirs) {
+      privatizeOnnxRuntimeDir(dir);
+      verifyOnnxRuntimePrivatizedDir(dir);
+      console.log(`  afterPack: onnxruntime-node loads ${WINDOWS_ONNXRUNTIME_PRIVATE_NAME}`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -418,6 +536,7 @@ exports.default = async function (context) {
   stripOnnxruntimeBinaries(context);
   wrapLinuxBinary(context);
   verifyMeetingAecHelper(context);
+  prepareVoiceDependencies(context);
   verifyUnpackedBinaries(context);
   verifyNoGgmlBesideWhisperServer(path.join(resolveResourcesDir(context), "bin"));
   if (shouldVerifyLinuxSqliteBaseline(context.electronPlatformName, Arch[context.arch])) {
@@ -430,6 +549,12 @@ exports.default = async function (context) {
 exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
 exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
+exports.verifyWindowsAppLauncher = verifyWindowsAppLauncher;
+exports.verifyWindowsDesktopAgent = verifyWindowsDesktopAgent;
+exports.verifyMacDesktopHelper = verifyMacDesktopHelper;
+exports.verifyLinuxDesktopAgent = verifyLinuxDesktopAgent;
+exports.requiredOrtBindings = requiredOrtBindings;
+exports.prepareVoiceDependencies = prepareVoiceDependencies;
 exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;
 exports.verifyWindowsLlamaRuntime = verifyWindowsLlamaRuntime;
 exports.verifyRegistryPinned = verifyRegistryPinned;

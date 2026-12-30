@@ -11,6 +11,7 @@ export interface ModelCardOption {
   value: string;
   label: string;
   description?: string;
+  detail?: string;
   specUrl?: string;
   icon?: string;
   invertInDark?: boolean;
@@ -114,6 +115,7 @@ export function ModelCard({
 
   return (
     <div
+      data-model-id={model.value}
       title={
         isBlocked
           ? t(model.policyRefusal?.hintKey ?? "models.policy.modelBlocked")
@@ -132,6 +134,7 @@ export function ModelCard({
       <button
         type="button"
         aria-label={model.label}
+        aria-description={model.detail}
         aria-pressed={isSelected && !isBlocked}
         aria-disabled={isLegacy || isBlocked || undefined}
         disabled={isLocalMode && !isDownloaded}
@@ -253,6 +256,9 @@ export function ModelCard({
           )}
         </div>
       </div>
+      {model.detail && (
+        <div className="pointer-events-none ms-8 mt-0.5 text-xs text-secondary">{model.detail}</div>
+      )}
     </div>
   );
 }

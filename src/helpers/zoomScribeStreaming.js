@@ -13,6 +13,7 @@
 // onConnectionLost. Like the other clients, onFinalTranscript carries the
 // accumulated text; a meeting reads its per-turn text from completedSegments.
 import WebSocket from "ws";
+import { withSystemProxyAgent } from "./systemProxyWebSocket.js";
 import {
   ZOOM_SCRIBE_DEFAULT_MODEL,
   ZOOM_SCRIBE_LIVE_SAMPLE_RATE,
@@ -49,7 +50,8 @@ const FATAL_PROVIDER_ERROR_CODES = new Set([
   PROVIDER_ERROR_CODES.MODEL_NOT_FOUND,
 ]);
 
-const defaultCreateSocket = (url, protocols, options) => new WebSocket(url, protocols, options);
+const defaultCreateSocket = (url, protocols, options) =>
+  new WebSocket(url, protocols, withSystemProxyAgent(url, options));
 
 function markFatalIfAccountError(error) {
   if (FATAL_PROVIDER_ERROR_CODES.has(error?.code)) error.fatal = true;

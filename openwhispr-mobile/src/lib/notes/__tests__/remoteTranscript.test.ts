@@ -117,6 +117,60 @@ describe('parseRemoteTranscript', () => {
     expect(segments.map((s) => s.startMs)).toEqual([0, 0]);
     expect(segments.every((s) => Number.isInteger(s.startMs) && s.startMs >= 0)).toBe(true);
   });
+
+  it('marks a line with no timestamp untimed and keeps it in its place', () => {
+    const raw = JSON.stringify([
+      { text: 'a', timestamp: 5_000 },
+      { text: 'no time' },
+      { text: 'c', timestamp: 9_000 },
+    ]);
+    const { segments } = parseRemoteTranscript(raw)!;
+    expect(segments.map((s) => [s.text, s.untimed, s.startMs, s.sortOrder])).toEqual([
+      ['a', 0, 0, 0],
+      ['no time', 1, 0, 1],
+      ['c', 0, 4000, 2],
+    ]);
+  });
+
+  it('reads a stated end instead of stretching the line to the next one', () => {
+    const raw = JSON.stringify([
+      { text: 'a', timestamp: 10_000, endTimestamp: 11_200 },
+      { text: 'b', timestamp: 15_000 },
+      { text: 'c', timestamp: 20_000, endTimestamp: 26_500 },
+    ]);
+    const { segments } = parseRemoteTranscript(raw)!;
+    expect(segments.map((s) => [s.startMs, s.endMs])).toEqual([
+      [0, 1200],
+      [5000, 10_000],
+      [10_000, 16_500],
+    ]);
+  });
+
+  it('ignores an end that comes before its line starts', () => {
+    const raw = JSON.stringify([
+      { text: 'a', timestamp: 10_000, endTimestamp: 9_000 },
+      { text: 'b', timestamp: 12_000 },
+    ]);
+    expect(parseRemoteTranscript(raw)!.segments[0]).toMatchObject({ startMs: 0, endMs: 2000 });
+  });
+
+  it('counts offsets from the stated recording start, not the first line', () => {
+    const raw = JSON.stringify([
+      { text: 'a', timestamp: 104_000, recordingStartTimestamp: 100_000 },
+      { text: 'b', timestamp: 109_000 },
+    ]);
+    expect(parseRemoteTranscript(raw)!.segments.map((s) => s.startMs)).toEqual([4000, 9000]);
+  });
+
+  it('reads a line with neither source nor speaker as nobody, not the microphone', () => {
+    const raw = JSON.stringify([
+      { text: 'plain', timestamp: 1000 },
+      { text: 'mine', source: 'mic', timestamp: 2000 },
+    ]);
+    const { segments, speakers } = parseRemoteTranscript(raw)!;
+    expect(segments.map((s) => s.speakerLabel)).toEqual([null, MIC_SPEAKER_LABEL]);
+    expect(speakers.map((s) => s.speakerLabel)).toEqual([MIC_SPEAKER_LABEL]);
+  });
 });
 
 describe('serializeSegmentsForSync', () => {
@@ -176,6 +230,167 @@ describe('serializeSegmentsForSync', () => {
       speakerName: 'Alice',
     });
     expect(parsed.every((p: Record<string, unknown>) => !('timestamp' in p))).toBe(true);
+  });
+
+  const RECORDING_START = Date.parse('2026-09-01T12:00:00.000Z');
+
+  it('writes a line with no speaker with neither a source nor a speaker', () => {
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'unlabelled', startMs: 0, endMs: 900 }),
+      seg({
+        id: 2,
+        sortOrder: 1,
+        text: 'mine',
+        startMs: 1000,
+        endMs: 1900,
+        speakerLabel: MIC_SPEAKER_LABEL,
+      }),
+      seg({
+        id: 3,
+        sortOrder: 2,
+        text: 'theirs',
+        startMs: 2000,
+        endMs: 2900,
+        speakerLabel: 'speaker_0',
+      }),
+    ];
+    const parsed = JSON.parse(serializeSegmentsForSync(segments, [speaker({})]));
+
+    expect(parsed[0]).toEqual({ text: 'unlabelled' });
+    expect(parsed[1]).toEqual({ text: 'mine', source: 'mic' });
+    expect(parsed[2]).toEqual({ text: 'theirs', source: 'system', speaker: 'speaker_0' });
+  });
+
+  it('an unlabelled transcript stays unlabelled through serialize and parse', () => {
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'one', startMs: 0, endMs: 900 }),
+      seg({ id: 2, sortOrder: 1, text: 'two', startMs: 1000, endMs: 1900 }),
+    ];
+    const reparsed = parseRemoteTranscript(
+      serializeSegmentsForSync(segments, [], null, RECORDING_START),
+    )!;
+
+    expect(reparsed.speakers).toEqual([]);
+    expect(reparsed.segments.map((s) => s.speakerLabel)).toEqual([null, null]);
+  });
+
+  it('writes each line its start and end as times of day', () => {
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'one', startMs: 0, endMs: 900 }),
+      seg({ id: 2, sortOrder: 1, text: 'two', startMs: 4000, endMs: 6500 }),
+    ];
+    const parsed = JSON.parse(serializeSegmentsForSync(segments, [], null, RECORDING_START));
+
+    expect(parsed).toEqual([
+      { text: 'one', timestamp: RECORDING_START, endTimestamp: RECORDING_START + 900 },
+      { text: 'two', timestamp: RECORDING_START + 4000, endTimestamp: RECORDING_START + 6500 },
+    ]);
+  });
+
+  it('offsets and ends survive serialize and parse, even when speech starts late', () => {
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'one', startMs: 7000, endMs: 8200 }),
+      seg({ id: 2, sortOrder: 1, text: 'two', startMs: 9000, endMs: 9000 }),
+      seg({ id: 3, sortOrder: 2, text: 'three', startMs: 12_000, endMs: 15_000 }),
+    ];
+    const raw = serializeSegmentsForSync(segments, [], null, RECORDING_START);
+    const reparsed = parseRemoteTranscript(raw)!;
+
+    expect(JSON.parse(raw)[0].recordingStartTimestamp).toBe(RECORDING_START);
+    expect(reparsed.segments.map((s) => [s.startMs, s.endMs, s.untimed])).toEqual([
+      [7000, 8200, 0],
+      // No end of its own, so it runs to the next line.
+      [9000, 12_000, 0],
+      [12_000, 15_000, 0],
+    ]);
+  });
+
+  it('writes no time when the recording start is unknown', () => {
+    const segments = [seg({ id: 1, text: 'one', startMs: 4000, endMs: 5000 })];
+    expect(JSON.parse(serializeSegmentsForSync(segments, []))).toEqual([{ text: 'one' }]);
+  });
+
+  it('writes no time for an untimed line, and it comes back untimed', () => {
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'timed', startMs: 1000, endMs: 2000 }),
+      seg({ id: 2, sortOrder: 1, text: 'untimed', startMs: 1000, endMs: 1000, untimed: 1 }),
+    ];
+    const raw = serializeSegmentsForSync(segments, [], null, RECORDING_START);
+
+    expect(JSON.parse(raw)[1]).toEqual({ text: 'untimed' });
+    expect(parseRemoteTranscript(raw)!.segments.map((s) => s.untimed)).toEqual([0, 1]);
+  });
+
+  it('makes up no times for a transcript whose lines never had any', () => {
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'one' }),
+      seg({ id: 2, sortOrder: 1, text: 'two' }),
+    ];
+    const parsed = JSON.parse(serializeSegmentsForSync(segments, [], null, RECORDING_START));
+    expect(parsed).toEqual([{ text: 'one' }, { text: 'two' }]);
+  });
+
+  it('times new lines from the start the cloud copy implies, not the fallback', () => {
+    const cloudRaw = JSON.stringify([{ text: 'one', source: 'mic', timestamp: 50_000 }]);
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'one', speakerLabel: MIC_SPEAKER_LABEL, endMs: 900 }),
+      seg({ id: 2, sortOrder: 1, text: 'added here', startMs: 3000, endMs: 4000 }),
+    ];
+    const parsed = JSON.parse(serializeSegmentsForSync(segments, [], cloudRaw, RECORDING_START));
+
+    expect(parsed[0]).toEqual({ text: 'one', source: 'mic', timestamp: 50_000 });
+    expect(parsed[1]).toEqual({ text: 'added here', timestamp: 53_000, endTimestamp: 54_000 });
+  });
+
+  it('rewrites a cloud copy an older build uploaded: unlabelled lines lose the microphone and gain times', () => {
+    const olderUpload = JSON.stringify([
+      { text: 'one', source: 'mic' },
+      { text: 'two', source: 'mic' },
+      { text: 'really mine', source: 'mic' },
+    ]);
+    const segments = [
+      seg({ id: 1, sortOrder: 0, text: 'one', startMs: 0, endMs: 900 }),
+      seg({ id: 2, sortOrder: 1, text: 'two', startMs: 1000, endMs: 1900 }),
+      seg({
+        id: 3,
+        sortOrder: 2,
+        text: 'really mine',
+        startMs: 2000,
+        endMs: 2900,
+        speakerLabel: MIC_SPEAKER_LABEL,
+      }),
+    ];
+    const parsed = JSON.parse(serializeSegmentsForSync(segments, [], olderUpload, RECORDING_START));
+
+    expect(parsed).toEqual([
+      { text: 'one', timestamp: RECORDING_START, endTimestamp: RECORDING_START + 900 },
+      { text: 'two', timestamp: RECORDING_START + 1000, endTimestamp: RECORDING_START + 1900 },
+      {
+        text: 'really mine',
+        source: 'mic',
+        timestamp: RECORDING_START + 2000,
+        endTimestamp: RECORDING_START + 2900,
+      },
+    ]);
+  });
+
+  it("clearing a line's speaker drops every speaker field desktop wrote for it", () => {
+    const cloudRaw = JSON.stringify([
+      {
+        text: 'hello',
+        source: 'system',
+        timestamp: 50_000,
+        speaker: 'speaker_0',
+        speakerName: 'Alice',
+        speakerStatus: 'confirmed',
+        speakerLocked: true,
+        speakerLockSource: 'user',
+      },
+    ]);
+    const segments = [seg({ id: 1, text: 'hello', endMs: 900 })];
+    const parsed = JSON.parse(serializeSegmentsForSync(segments, [], cloudRaw));
+
+    expect(parsed).toEqual([{ text: 'hello', timestamp: 50_000 }]);
   });
 
   it('round-trips speaker identity through parse(serialize(x))', () => {

@@ -146,7 +146,7 @@ describe('KeyboardFullAccessScreen', () => {
     render(<KeyboardFullAccessScreen />);
     await openSettings();
 
-    expect(mockPipStart).toHaveBeenCalledWith('keyboard-install');
+    expect(mockPipStart).toHaveBeenCalledWith('keyboard-full-access');
     expect(openSettingsSpy).toHaveBeenCalledTimes(1);
     expect(mockPipStart.mock.invocationCallOrder[0]).toBeLessThan(
       openSettingsSpy.mock.invocationCallOrder[0],

@@ -163,8 +163,10 @@ async function loadHostedSttStart(t, cachePrefix, settings = good) {
   const { window, useSettingsStore, createManager } = await load(t, cachePrefix);
   useSettingsStore.setState(settings);
   const classifier = {};
-  window.electronAPI.captureDictationAppCategory = () =>
-    new Promise((resolve) => (classifier.classify = resolve));
+  window.electronAPI.resolveDictationTarget = () =>
+    new Promise((resolve) => {
+      classifier.classify = (appCategory) => resolve({ appCategory, matchedRuleId: null });
+    });
   const workletPort = {};
   globalThis.AudioWorkletNode = class {
     constructor(context, name, options) {

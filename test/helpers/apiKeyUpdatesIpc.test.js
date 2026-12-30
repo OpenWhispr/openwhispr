@@ -1,6 +1,7 @@
 const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const Module = require("node:module");
 const { once } = require("node:events");
 const { BYOK_API_KEYS } = require("../../src/config/secretKeys");
@@ -1103,6 +1104,97 @@ test("gemini: idle warm connection closes on timeout and active start cancels th
   assert.equal(target.geminiStreaming.isConnected, false);
 });
 
+const geminiLossEvents = () =>
+  notifications.filter(([, channel]) => /^gemini-(error|session-end)$/.test(channel));
+
+test("gemini: repeat warmup clamps the idle timer to the socket's remaining warm life", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+
+  await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 5000 });
+  assert.equal(target.geminiStreaming.isConnected, true);
+
+  // ~35ms of the warm window is left, so a warmup asking for 5s can't extend it.
+  const { MAX_WARM_SOCKET_AGE_MS } = require("../../src/helpers/geminiLiveStreaming");
+  target.geminiStreaming.connectedAt = Date.now() - (MAX_WARM_SOCKET_AGE_MS - 35);
+  const repeat = await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 5000 });
+  assert.equal(repeat.alreadyWarm, true);
+
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(target.geminiStreaming.isConnected, false);
+});
+
+test("gemini: a lost socket reaches the renderer while recording, never while idle", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+  const lose = () => {
+    target.geminiStreaming.onSessionEnd({ text: "heard" });
+    target.geminiStreaming.onError(new Error("Connection lost (code: 1008)"));
+  };
+
+  await invoke("gemini-streaming-warmup", { mode: "byok" });
+  notifications.length = 0;
+  lose();
+  assert.deepEqual(geminiLossEvents(), []);
+
+  await invoke("gemini-streaming-start", { mode: "byok" });
+  lose();
+  assert.deepEqual(
+    geminiLossEvents().map(([, channel, payload]) => [channel, payload]),
+    [
+      ["gemini-session-end", { text: "heard" }],
+      ["gemini-error", "Connection lost (code: 1008)"],
+    ]
+  );
+
+  await invoke("gemini-streaming-stop");
+  notifications.length = 0;
+  lose();
+  assert.deepEqual(geminiLossEvents(), []);
+});
+
+test("gemini: a warmup during a recording leaves its session alone", async (t) => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+  const originalConnect = FakeStreaming.prototype.connect;
+  let connects = 0;
+  t.after(() => {
+    FakeStreaming.prototype.connect = originalConnect;
+  });
+  FakeStreaming.prototype.connect = async function (options) {
+    connects += 1;
+    return originalConnect.call(this, options);
+  };
+  await invoke("gemini-streaming-start", { mode: "byok" });
+  assert.equal(connects, 1);
+
+  // Dropped mid-recording: connecting again would discard what it had heard.
+  target.geminiStreaming.isConnected = false;
+  const warmup = await invoke("gemini-streaming-warmup", { mode: "byok" });
+  assert.equal(warmup.success, true);
+  assert.equal(connects, 1);
+
+  await invoke("gemini-streaming-stop");
+  await invoke("gemini-streaming-warmup", { mode: "byok" });
+  assert.equal(connects, 2);
+  await target.geminiStreaming.disconnect();
+});
+
+test("gemini: finalize fails for a session that lost its socket", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+  await invoke("gemini-streaming-start", { mode: "byok" });
+  target.geminiStreaming.finalizeAndWait = async () => ({ text: "only the start" });
+
+  assert.equal((await invoke("gemini-streaming-finalize")).text, "only the start");
+  target.geminiStreaming.connectionLost = true;
+  assert.deepEqual(await invoke("gemini-streaming-finalize"), {
+    success: false,
+    error: "Connection lost",
+  });
+  await invoke("gemini-streaming-stop");
+});
+
 test("gemini: a warm socket never crosses between managed and BYOK", async (t) => {
   withManagedApi(t);
   target.geminiStreaming = null;
@@ -1158,6 +1250,41 @@ test("gemini: warmup only vouches for live-partial capability when the warm sock
   const ruStart = await invoke("gemini-streaming-start", { mode: "openwhispr", language: "ru" });
   assert.equal(ruStart.usedWarmConnection, false);
   assert.equal(ruStart.supportsLivePartials, false);
+});
+
+test("gemini: BYOK start replaces a warm socket when geminiMode changes between verbatim and smart", async () => {
+  target.geminiStreaming = null;
+  const verbatimWarm = await invoke("gemini-streaming-warmup", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "verbatim",
+  });
+  assert.equal(verbatimWarm.success, true);
+
+  const smartStart = await invoke("gemini-streaming-start", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "smart",
+  });
+  assert.equal(smartStart.success, true);
+  assert.equal(smartStart.usedWarmConnection, false);
+
+  await invoke("gemini-streaming-stop");
+  const smartWarm = await invoke("gemini-streaming-warmup", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "smart",
+  });
+  assert.equal(smartWarm.success, true);
+
+  const smartStartWarm = await invoke("gemini-streaming-start", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "smart",
+  });
+  assert.equal(smartStartWarm.success, true);
+  assert.equal(smartStartWarm.usedWarmConnection, true);
+  await invoke("gemini-streaming-stop");
 });
 
 test("gemini: stopping during a cold token mint aborts the start immediately without dialing a socket", async (t) => {
@@ -1948,6 +2075,38 @@ for (const options of [{ provider: "local" }, { provider: "deepgram-realtime", m
     assert.equal(liveStart.mock.calls[0].arguments[1].speakerIndexBase, 6);
     assert.equal(result.speakerIndexBase, 6);
     assert.deepEqual(diarized, [[6, []]]);
+  });
+}
+
+// Only a meeting Whisper itself transcribes keeps its model loaded, so a quiet
+// stretch can't unload it, and only until the meeting stops.
+for (const [name, options, held] of [
+  ["a local Whisper", { provider: "local", localProvider: "whisper", localModel: "turbo" }, true],
+  ["a local Parakeet", { provider: "local", localProvider: "nvidia" }, false],
+  ["a cloud", { provider: "deepgram-realtime", mode: "byok" }, false],
+]) {
+  test(`${name} meeting ${held ? "holds" : "doesn't hold"} the Whisper model until it stops`, async (t) => {
+    resetMeeting(t);
+    invoke("save-deepgram-key", "A");
+    const holds = new Set();
+    target.whisperManager = {
+      isModelDownloaded: () => true,
+      serverManager: {
+        setIdleHold: (key, active) => (active ? holds.add(key) : holds.delete(key)),
+      },
+    };
+    target.parakeetManager = { isModelDownloaded: () => true };
+    target._startOrSkipDiarization = () => {};
+    t.after(() => {
+      delete target.whisperManager;
+      delete target.parakeetManager;
+      delete target._startOrSkipDiarization;
+    });
+
+    assert.equal((await invoke("meeting-transcription-start", options)).success, true);
+    assert.deepEqual([...holds], held ? ["meeting"] : []);
+    assert.equal((await invoke("meeting-transcription-stop")).success, true);
+    assert.deepEqual([...holds], []);
   });
 }
 
@@ -3030,6 +3189,125 @@ test("a local decode retains its speaker through a later identification and meet
   assert.equal(saved[0].speaker, "speaker_0");
 });
 
+// The call is confirmed at 2 s of system audio, when the microphone's recording
+// is dropped unless Shared mic needs it for the people in the room.
+for (const { label, atStart, midCall, micChunks } of [
+  { label: "on from the start", atStart: true, micChunks: 40 },
+  { label: "off", atStart: false, micChunks: null },
+  { label: "turned on mid-call", atStart: false, midCall: true, micChunks: 10 },
+  { label: "turned off mid-call", atStart: true, midCall: false, micChunks: null },
+]) {
+  test(`Shared mic ${label} decides which microphone audio reaches diarization`, async (t) => {
+    resetMeeting(t);
+    invoke("save-deepgram-key", "A");
+    useNoteSpeakerConfig(t, {});
+    t.mock.method(liveSpeakerIdentifier, "isAvailable", () => false);
+    const diarized = [];
+    const stubs = {
+      _setSessionSpeakerConfig: require(modulePath).prototype._setSessionSpeakerConfig,
+      _applyLiveSpeakerLimit: () => {},
+      _ensureLiveSpeakerIdentificationRunning: () => {},
+      _setGatewayLiveSpeakerEnabled: () => {},
+      _resolveMeetingSpeakerIndexBase: () => 0,
+      diarizationManager: { isAvailable: () => true },
+      windowManager: { controlPanelWindow: null },
+      _startOrSkipDiarization: (...args) => diarized.push(args),
+    };
+    Object.assign(target, stubs);
+    t.after(() => {
+      for (const [, systemPath, , , , , , , , , , , , mic] of diarized) {
+        for (const file of [systemPath, mic?.pcmPath]) if (file) fs.rmSync(file, { force: true });
+      }
+      for (const name of Object.keys(stubs)) delete target[name];
+    });
+
+    const chunk = new Int16Array(2400).fill(6000).buffer;
+    const speak = (count) => {
+      const now = Date.now();
+      for (let i = 0; i < count; i++) {
+        for (const source of ["system", "mic"]) {
+          eventHandlers.get("meeting-transcription-send")(
+            { sender: editor },
+            chunk,
+            source,
+            now - (count - i) * 100
+          );
+        }
+      }
+    };
+    const started = await invoke("meeting-transcription-start", {
+      provider: "deepgram-realtime",
+      mode: "byok",
+      noteId: 41,
+      sharedMic: atStart,
+    });
+    assert.equal(started.success, true);
+    for (const stream of meetingStreams()) stream.sendAudio = () => true;
+    speak(30);
+    if (midCall !== undefined) {
+      await invoke("meeting-set-session-speaker-config", {
+        enabled: true,
+        expectedCount: 2,
+        countIsExplicit: false,
+        sharedMic: midCall,
+      });
+    }
+    speak(10);
+    assert.equal((await invoke("meeting-transcription-stop")).success, true);
+
+    const [, systemPath, , , , , , , source, , , , , mic] = diarized[0];
+    assert.equal(source, "system");
+    assert.equal(fs.statSync(systemPath).size, 40 * chunk.byteLength);
+    assert.equal(mic ? fs.statSync(mic.pcmPath).size / chunk.byteLength : null, micChunks);
+  });
+}
+
+// A press while connecting reaches main before the recording starts, or after it
+// was cancelled, when no recording is left to clear it.
+for (const { label, pushedBy, expected } of [
+  {
+    label: "a cancelled recording is dropped",
+    pushedBy: "cancelled",
+    expected: { enabled: true, expectedCount: 2, auto: true },
+  },
+  {
+    label: "the connecting recording is kept",
+    pushedBy: "next",
+    expected: { enabled: true, expectedCount: 4, explicit: true, sharedMic: true },
+  },
+]) {
+  test(`a speaker count and Shared mic set for ${label}`, async (t) => {
+    resetMeeting(t);
+    invoke("save-deepgram-key", "A");
+    useNoteSpeakerConfig(t, {});
+    t.mock.method(liveSpeakerIdentifier, "isAvailable", () => false);
+    target._setSessionSpeakerConfig = require(modulePath).prototype._setSessionSpeakerConfig;
+    target._applyLiveSpeakerLimit = () => {};
+    t.after(() => {
+      delete target._setSessionSpeakerConfig;
+      delete target._applyLiveSpeakerLimit;
+      delete target._meetingSpeakerConfigSessionId;
+    });
+
+    await invoke("meeting-set-session-speaker-config", {
+      enabled: true,
+      expectedCount: 4,
+      countIsExplicit: true,
+      sharedMic: true,
+      sessionId: pushedBy,
+    });
+    const started = await invoke("meeting-transcription-start", {
+      provider: "deepgram-realtime",
+      mode: "byok",
+      noteId: 41,
+      sessionId: "next",
+    });
+    assert.equal(started.success, true);
+    assert.deepEqual(target.activeMeetingSpeakerConfig, expected);
+    assert.equal((await invoke("meeting-transcription-stop", "next")).success, true);
+  });
+}
+
 test("screen context pre-uploads in parallel, sends screenContextId, and falls back inline on 409", async (t) => {
   const previousApiUrl = process.env.OPENWHISPR_API_URL;
   process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
@@ -3091,6 +3369,9 @@ test("screen context pre-uploads in parallel, sends screenContextId, and falls b
     return new Response("{}", { status: 200 });
   });
 
+  target.windowManager.setScreenContextProtection = () => {};
+  t.mock.method(screenContextCapture, "getAccessResult", () => ({ supported: true }));
+  await invoke("screen-context-set-enabled", true);
   const capturing = invoke("capture-screen-context", { preuploadCloud: true });
   targetReady.resolve();
   const captured = await capturing;
@@ -3140,4 +3421,26 @@ test("screen context pre-uploads in parallel, sends screenContextId, and falls b
   assert.equal(streamReqs[2].body.screenContext.data, captured.data);
   assert.equal(chunks[0][0], "cloud-agent-stream-chunk");
   assert.equal(chunks[0][1].chunk.text, "Fallback reply");
+
+  for (const change of ["provider", "consent"]) {
+    const count = requests.length;
+    const pending = invoke("capture-screen-context", { preuploadCloud: true });
+    if (change === "provider") eventHandlers.get("screen-context-invalidate")({ sender });
+    else await invoke("screen-context-set-enabled", false);
+    assert.equal(await pending, null);
+    await new Promise(setImmediate);
+    assert.equal(requests.length, count);
+  }
+  const count = requests.length;
+  await eventHandlers.get("cloud-agent-stream-start")({ sender }, "revoked", [], {
+    screenContext: captured,
+  });
+  assert.equal(requests.length, count);
+  await eventHandlers.get("cloud-agent-stream-start")({ sender }, "manual", [], {
+    screenContext: { ...captured, manual: true },
+  });
+  assert.deepEqual(requests.at(-1).body.screenContext, {
+    mediaType: captured.mediaType,
+    data: captured.data,
+  });
 });

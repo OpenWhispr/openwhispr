@@ -41,9 +41,18 @@ jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text })
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 
 const mockGoNext = jest.fn();
+let mockTrackingAttempted = false;
 jest.mock('@/store/useOnboardingStore', () => ({
-  useOnboardingStore: (selector: (s: { goNext: () => Promise<void> }) => unknown) =>
-    selector({ goNext: mockGoNext }),
+  useOnboardingStore: (
+    selector: (s: {
+      goNext: () => Promise<void>;
+      trackingAuthorizationRequestAttempted: boolean;
+    }) => unknown,
+  ) =>
+    selector({
+      goNext: mockGoNext,
+      trackingAuthorizationRequestAttempted: mockTrackingAttempted,
+    }),
   getStepProgress: () => ({ current: 1, total: 1 }),
 }));
 
@@ -69,7 +78,7 @@ jest.mock('@/store/useAuthStore', () => ({
 }));
 
 type MockUsage = { isSubscribed: boolean; billingUserId?: string };
-type MockUsageState = { usage: MockUsage | null; ownerKey: string | null };
+type MockUsageState = { usage: MockUsage | null; ownerKey: string | null; isLoading?: boolean };
 const OWNER = 'user-1:cookie';
 let mockUsageState: MockUsageState = { usage: null, ownerKey: null };
 let mockCurrentOwnerKey: string | null = OWNER;
@@ -85,8 +94,8 @@ jest.mock('@/store/useUsageStore', () => ({
 const BILLING_ID = 'billing-1';
 const FREE: MockUsage = { isSubscribed: false, billingUserId: BILLING_ID };
 const SUBSCRIBED: MockUsage = { isSubscribed: true, billingUserId: BILLING_ID };
-const PRO_TITLE = 'Go further with OpenWhispr Pro.';
-const PRO_HIGHLIGHT = 'Sync notes across devices';
+const PRO_TITLE = 'Speak without limits.';
+const PRO_HIGHLIGHT = 'Sync across your devices';
 
 import { PAYWALL_ESCAPE_MS, PAYWALL_READY_GRACE_MS, PaywallStep } from '../PaywallStep';
 import { SUPERWALL_PLACEMENTS } from '@/lib/superwall';
@@ -94,6 +103,7 @@ import { useSuperwallIdentityStore } from '@/store/useSuperwallIdentityStore';
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockTrackingAttempted = false;
   mockAffiliateEnabled = false;
   mockInboundPending = false;
   mockPrepare.mockResolvedValue(true);
@@ -397,6 +407,36 @@ describe('PaywallStep', () => {
 
       await waitFor(() => expect(mockGoNext).toHaveBeenCalledTimes(2));
       expect(mockRegister).not.toHaveBeenCalled();
+    });
+
+    it('waits for an in-flight usage load after signup and presents when free', async () => {
+      jest.useFakeTimers();
+      mockUsageState = { usage: null, ownerKey: null, isLoading: true };
+
+      const screen = render(<PaywallStep />);
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(mockGoNext).not.toHaveBeenCalled();
+      expect(mockRegister).not.toHaveBeenCalled();
+      expect(screen.queryByText(PRO_TITLE)).toBeNull();
+
+      mockUsageState = { usage: FREE, ownerKey: OWNER, isLoading: false };
+      screen.rerender(<PaywallStep />);
+      await waitFor(() => expect(mockRegister).toHaveBeenCalledTimes(1));
+    });
+
+    it('waits for an in-flight usage load and skips silently when subscribed', async () => {
+      jest.useFakeTimers();
+      mockUsageState = { usage: null, ownerKey: null, isLoading: true };
+
+      const screen = render(<PaywallStep />);
+      mockUsageState = { usage: SUBSCRIBED, ownerKey: OWNER, isLoading: false };
+      screen.rerender(<PaywallStep />);
+
+      await waitFor(() => expect(mockGoNext).toHaveBeenCalledTimes(1));
+      expect(mockRegister).not.toHaveBeenCalled();
+      expect(screen.queryByText(PRO_TITLE)).toBeNull();
     });
   });
 

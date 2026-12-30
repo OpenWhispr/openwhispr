@@ -96,6 +96,8 @@ test("parseLinuxControlArgv and dispatchLinuxControlAction cover all control fla
 });
 
 test("linux-launcher.js bash wrapper intercepts control flags via dbus-send without spawning Electron", (t) => {
+  if (process.platform === "win32") return t.skip("the Linux launcher is a bash script");
+
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-launcher-fastpath-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 

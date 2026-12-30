@@ -16,7 +16,7 @@ const aliases = {
   softwareUpdates: ["system", null],
   developer: ["system", null],
   privacy: ["privacyData", null],
-  permissions: ["privacyData", null],
+  permissions: ["privacyData", "permissions"],
 };
 
 test("aliases, help section, repeated requests, plain opens and close reset have one navigation owner", (t) => {
@@ -27,7 +27,9 @@ test("aliases, help section, repeated requests, plain opens and close reset have
     actions.openSettings(request);
     assert.equal(navigation.getState().section, section);
     if (tab) {
-      assert.equal(navigation.getState()[section === "llms" ? "llmTab" : "speechTab"], tab);
+      if (section === "llms" || section === "speechToText") {
+        assert.equal(navigation.getState()[section === "llms" ? "llmTab" : "speechTab"], tab);
+      }
       assert.equal(navigation.getState().requestedSubTab, tab);
     }
     actions.openSettings("general");

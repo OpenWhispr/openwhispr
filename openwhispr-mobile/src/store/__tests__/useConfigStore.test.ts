@@ -1,16 +1,20 @@
 const mockGetConfig = jest.fn();
 const mockSaveConfig = jest.fn();
+const mockClearConfig = jest.fn();
+const mockResetToDefault = jest.fn();
 
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('@/services/storage/StorageService', () => ({
   StorageService: {
     getConfig: () => mockGetConfig(),
     saveConfig: (config: unknown) => mockSaveConfig(config),
-    clearConfig: jest.fn(),
+    clearConfig: () => mockClearConfig(),
   },
 }));
 jest.mock('@/store/useProcessingModeStore', () => ({
-  useProcessingModeStore: { getState: () => ({ resetToDefault: jest.fn() }) },
+  useProcessingModeStore: {
+    getState: () => ({ resetToDefault: mockResetToDefault, isUserOverride: false }),
+  },
 }));
 
 import { useConfigStore } from '../useConfigStore';
@@ -18,7 +22,14 @@ import { useConfigStore } from '../useConfigStore';
 beforeEach(() => {
   jest.clearAllMocks();
   mockSaveConfig.mockResolvedValue(undefined);
-  useConfigStore.setState({ config: null, isLoading: false, error: null });
+  mockClearConfig.mockResolvedValue(undefined);
+  useConfigStore.setState({
+    config: null,
+    hydrated: false,
+    loadError: null,
+    isLoading: false,
+    error: null,
+  });
 });
 
 // A config from before Local Mode's Cloud defaults must never reach Cloud with them.
@@ -173,6 +184,102 @@ describe('note formatting leaving Local Mode', () => {
       ...upgradedBefore,
       defaultMode: 'cloud',
       notesLocalModeSplit: true,
+    });
+  });
+});
+
+describe('hydration and failure privacy fence', () => {
+  it('marks hydrated=true and loadError=null when initial loadConfig succeeds', async () => {
+    mockGetConfig.mockResolvedValue({
+      defaultMode: 'private',
+      localModeUpgraded: true,
+      noteChatSplit: true,
+      notesLocalModeSplit: true,
+    });
+
+    await useConfigStore.getState().loadConfig();
+
+    expect(useConfigStore.getState()).toMatchObject({
+      hydrated: true,
+      loadError: null,
+      error: null,
+      isLoading: false,
+    });
+    expect(mockResetToDefault).toHaveBeenCalledWith('private');
+  });
+
+  it('keeps hydrated=false and records loadError when initial loadConfig fails', async () => {
+    mockGetConfig.mockRejectedValue(new Error('storage unreadable'));
+
+    await useConfigStore.getState().loadConfig();
+
+    expect(useConfigStore.getState()).toMatchObject({
+      hydrated: false,
+      loadError: 'storage unreadable',
+      error: 'storage unreadable',
+      isLoading: false,
+      config: expect.objectContaining({ defaultMode: 'cloud', usageAnalyticsEnabled: false }),
+    });
+    expect(mockResetToDefault).toHaveBeenCalledWith('cloud');
+  });
+
+  it('preserves hydrated Private config and mode when a subsequent loadConfig fails', async () => {
+    const privateConfig = {
+      defaultMode: 'private' as const,
+      localModeUpgraded: true,
+      noteChatSplit: true,
+      notesLocalModeSplit: true,
+    };
+    mockGetConfig.mockResolvedValueOnce(privateConfig);
+    await useConfigStore.getState().loadConfig();
+    mockResetToDefault.mockClear();
+
+    mockGetConfig.mockRejectedValueOnce(new Error('transient read error'));
+    await useConfigStore.getState().loadConfig();
+
+    expect(useConfigStore.getState()).toMatchObject({
+      config: privateConfig,
+      hydrated: true,
+      loadError: null,
+      error: 'transient read error',
+      isLoading: false,
+    });
+    expect(mockResetToDefault).not.toHaveBeenCalled();
+  });
+
+  it('preserves hydrated=true and loadError=null when updateConfig fails', async () => {
+    const privateConfig = {
+      defaultMode: 'private' as const,
+      localModeUpgraded: true,
+      noteChatSplit: true,
+      notesLocalModeSplit: true,
+    };
+    mockGetConfig.mockResolvedValueOnce(privateConfig);
+    await useConfigStore.getState().loadConfig();
+
+    mockSaveConfig.mockRejectedValueOnce(new Error('disk full'));
+    await useConfigStore.getState().updateConfig({ defaultMode: 'cloud' });
+
+    expect(useConfigStore.getState()).toMatchObject({
+      config: privateConfig,
+      hydrated: true,
+      loadError: null,
+      error: 'disk full',
+      isLoading: false,
+    });
+  });
+
+  it('marks hydrated=true and loadError=null when resetConfig succeeds', async () => {
+    useConfigStore.setState({ hydrated: false, loadError: 'prior error' });
+
+    await useConfigStore.getState().resetConfig();
+
+    expect(useConfigStore.getState()).toMatchObject({
+      hydrated: true,
+      loadError: null,
+      error: null,
+      isLoading: false,
+      config: expect.objectContaining({ defaultMode: 'cloud' }),
     });
   });
 });

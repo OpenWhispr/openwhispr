@@ -415,7 +415,13 @@ public class BackgroundUploaderModule: Module {
               return
             }
           }
-          promise.resolve(["status": response.status, "body": response.body, "url": response.url, "headers": response.headers])
+          promise.resolve([
+            "status": response.status,
+            "body": response.body,
+            "url": response.url,
+            "headers": response.headers,
+            "promptUnsupported": response.promptUnsupported,
+          ])
         case .failure(let error):
           promise.reject(error.code, error.message)
         }

@@ -3,10 +3,16 @@ import { getValidationMessage, normalizeHotkey } from "./hotkeyValidator";
 import { parseHotkeyList } from "./hotkeys";
 import { getPlatform } from "./platform";
 
+export interface LabeledHotkeySlot {
+  label: string;
+  hotkey: string;
+}
+
 export function validateHotkeyForSlot(
   hotkey: string,
   excludeSlots: Record<string, string>,
-  t: TFunction
+  t: TFunction,
+  extraLabeledSlots: readonly LabeledHotkeySlot[] = []
 ): string | null {
   const platform = getPlatform();
   const formatError = getValidationMessage(hotkey, platform);
@@ -22,6 +28,16 @@ export function validateHotkeyForSlot(
     );
     if (conflicts) {
       return t("hotkey.errors.slotConflict", { slot: t(labelKey) });
+    }
+  }
+
+  for (const extra of extraLabeledSlots) {
+    if (!extra.hotkey) continue;
+    const conflicts = parseHotkeyList(extra.hotkey).some(
+      (other) => normalizeHotkey(other, platform) === normalized
+    );
+    if (conflicts) {
+      return t("hotkey.errors.slotConflict", { slot: extra.label });
     }
   }
 

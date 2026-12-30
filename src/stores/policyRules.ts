@@ -305,6 +305,28 @@ export function isConnectorsBlockedByOrg(state: PolicyDecisionSnapshot): boolean
   return state.status === "managed" && isPolicyActionAllowed(state) && !isConnectorsAllowed(state);
 }
 
+/**
+ * Whether the assistant may execute desktop UI actions. Requires the agent and
+ * screen context to be permitted; absent `desktopControlEnabled` on older servers
+ * means allowed.
+ */
+export function isDesktopControlAllowed(state: PolicyDecisionSnapshot): boolean {
+  return managedPolicyDecision(
+    state,
+    (policy) =>
+      policy.features.agentEnabled &&
+      policy.features.screenContextEnabled !== false &&
+      policy.features.desktopControlEnabled !== false
+  );
+}
+
+/** Whether a resolved org policy turned desktop UI control off. */
+export function isDesktopControlBlockedByOrg(state: PolicyDecisionSnapshot): boolean {
+  return (
+    state.status === "managed" && isPolicyActionAllowed(state) && !isDesktopControlAllowed(state)
+  );
+}
+
 const warnedUnknownRequiredModelIds = new Set<string>();
 const warnedUnknownLocalModelIds = new Set<string>();
 
@@ -594,6 +616,10 @@ export const ASSEMBLYAI_DICTATION_MODEL = "dictation";
 
 export function isAssemblyAiRewriteAllowedByPolicy(state: PolicyDecisionSnapshot): boolean {
   return isLlmSelectionAllowed(state, { mode: "providers", provider: "assemblyai" });
+}
+
+export function isGeminiSmartCleanupAllowedByPolicy(state: PolicyDecisionSnapshot): boolean {
+  return isLlmSelectionAllowed(state, { mode: "providers", provider: "gemini" });
 }
 
 export interface TranscriptionSelection {

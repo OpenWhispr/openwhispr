@@ -271,7 +271,7 @@ test("Tone & Style's wait keeps the audio managed Hosted STT already held", asyn
   useSettingsStore.setState({ toneStyleEnabled: true });
   Object.assign(manager, {
     getPipelineCleanupOptions: () => ({}),
-    toneStylePromise: Promise.resolve("email"),
+    toneStylePromise: Promise.resolve({ appCategory: "email", matchedRuleId: null }),
     toneStyleStartDeadline: 0,
   });
   const early = pcmFrame();
