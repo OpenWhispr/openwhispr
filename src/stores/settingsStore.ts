@@ -363,6 +363,13 @@ function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
 }
 
+// Minutes of quiet offered before a note recording stops itself (0 is off).
+export const RECORDING_QUIET_STOP_CHOICES = [0, 1, 2, 5, 10, 15, 30, 60] as const;
+
+function snapRecordingQuietStop(value: number): number {
+  return (RECORDING_QUIET_STOP_CHOICES as readonly number[]).includes(value) ? value : 0;
+}
+
 // Retention periods offered for saved annotation captures (0 keeps them until
 // deleted); a stored value outside them reads as 30 days.
 const ANNOTATE_RETENTION_CHOICES: readonly number[] = [7, 30, 90, 0];
@@ -704,6 +711,7 @@ const ARRAY_SETTINGS = new Set([
 const NUMERIC_SETTINGS = new Set([
   "micWarmHoldSeconds",
   "meetingMicChannel",
+  "recordingQuietStopMinutes",
   "audioRetentionDays",
   "transcriptRetentionDays",
   "annotateCaptureRetentionDays",
@@ -1379,6 +1387,7 @@ export interface SettingsState
   meetingSileroEnabled: boolean;
   meetingAecEnabled: boolean;
   meetingMicChannel: MeetingMicChannel;
+  recordingQuietStopMinutes: number;
   meetingMicChannelHintDismissed: boolean;
   whisperVadThreshold: number;
   whisperVadMinSpeechDurationMs: number;
@@ -1789,6 +1798,7 @@ export interface SettingsState
   setMeetingSileroEnabled: (value: boolean) => void;
   setMeetingAecEnabled: (value: boolean) => void;
   setMeetingMicChannel: (value: MeetingMicChannel) => void;
+  setRecordingQuietStopMinutes: (minutes: number) => void;
   setMeetingMicChannelHintDismissed: (value: boolean) => void;
   setWhisperVadThreshold: (value: number) => void;
   setWhisperVadMinSpeechDurationMs: (value: number) => void;
@@ -2304,6 +2314,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   // Input 1 unless the user picked Input 2 (a stereo interface with the mic on
   // its second input, #2893). The recording only ever suggests the switch.
   meetingMicChannel: snapMeetingMicChannel(readNumber("meetingMicChannel", 0)),
+  recordingQuietStopMinutes: snapRecordingQuietStop(readNumber("recordingQuietStopMinutes", 0)),
   meetingMicChannelHintDismissed: readBoolean("meetingMicChannelHintDismissed", false),
   whisperVadThreshold: clampVadValue("threshold", readString("whisperVadThreshold", "0.5")),
   whisperVadMinSpeechDurationMs: clampVadValue(
@@ -3330,6 +3341,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     const next = snapMeetingMicChannel(value);
     if (isBrowser) localStorage.setItem("meetingMicChannel", String(next));
     useSettingsStore.setState({ meetingMicChannel: next });
+  },
+  setRecordingQuietStopMinutes: (minutes: number) => {
+    const next = snapRecordingQuietStop(minutes);
+    if (isBrowser) localStorage.setItem("recordingQuietStopMinutes", String(next));
+    set({ recordingQuietStopMinutes: next });
+    if (isBrowser) {
+      void window.electronAPI?.syncNotificationPreferences?.({ recordingQuietStopMinutes: next });
+    }
   },
   setMeetingMicChannelHintDismissed: createBooleanSetter("meetingMicChannelHintDismissed"),
   setWhisperVadThreshold: (value: number) => {
@@ -4996,6 +5015,8 @@ export async function initializeSettings(): Promise<void> {
         value = snapMicWarmHold(parsed);
       } else if (key === "meetingMicChannel") {
         value = snapMeetingMicChannel(parsed);
+      } else if (key === "recordingQuietStopMinutes") {
+        value = snapRecordingQuietStop(parsed);
       } else {
         value = parsed;
       }
@@ -5036,6 +5057,7 @@ export async function initializeSettings(): Promise<void> {
         notifyCalendarReminders: state.notifyCalendarReminders,
         meetingProcessDetection: state.meetingProcessDetection,
         meetingDetectionIgnoredApps: state.meetingDetectionIgnoredApps,
+        recordingQuietStopMinutes: state.recordingQuietStopMinutes,
       });
     } catch (err) {
       logger.warn(

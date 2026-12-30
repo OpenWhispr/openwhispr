@@ -65,6 +65,11 @@
         "description": "L’ingresso dell’interfaccia audio a cui è collegato il microfono. Scegli Ingresso 2 se Registrazione note non sente nulla da un microfono sul secondo ingresso.",
         "input1": "Ingresso 1",
         "input2": "Ingresso 2"
+      },
+      "quietStop": {
+        "title": "Interrompi dopo il silenzio",
+        "description": "Interrompe automaticamente la registrazione di una nota quando per questo tempo non si sente né il microfono né l’audio del computer. In pausa mentre il microfono è disattivato.",
+        "off": "Disattivato"
       }
     },
     "competitorImport": {

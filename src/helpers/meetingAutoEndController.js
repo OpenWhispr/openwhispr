@@ -29,14 +29,22 @@ const TICK_GAP_MS = 5_000;
 //     this session. Both channels quiet for the silence window stops; a tracked
 //     meeting app exiting shortens the window.
 //
+// The user's own limit (`setQuietStopMs`, off by default) sits beside both: when
+// it is set, any recording stops once both channels have been quiet that long,
+// whatever the mode and even if the session isn't eligible for the rules above.
+// It replaces the fallback silence window, so a longer choice is honoured.
+//
 // Tick-driven and timer-free: every input updates state and re-evaluates; the
 // owner calls tick() about once a second. This keeps sleep handling correct.
 const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
   let session = null;
   let lastSeenAt = null;
+  // The user's quiet limit in ms, or null when it is off.
+  let quietStopMs = null;
 
-  const isLive = (sessionId) =>
-    session !== null && session.sessionId === sessionId && session.eligible && !session.stopped;
+  const isTracked = (sessionId) =>
+    session !== null && session.sessionId === sessionId && !session.stopped;
+  const isLive = (sessionId) => isTracked(sessionId) && session.eligible;
 
   const observeClock = () => {
     const nowMs = now();
@@ -44,6 +52,7 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
     lastSeenAt = nowMs;
     if (gap > TICK_GAP_MS && session) {
       session.quietSince = nowMs;
+      session.userQuietSince = nowMs;
       session.fastArmAt = null;
       session.ownershipQuietSince = null;
       if (session.externalMicActive) {
@@ -65,8 +74,20 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
   };
 
   const evaluate = () => {
-    if (!session || !session.eligible || session.stopped) return;
+    if (!session || session.stopped) return;
     const nowMs = now();
+
+    if (
+      quietStopMs !== null &&
+      !session.micActive &&
+      !session.systemActive &&
+      !session.micMuted &&
+      nowMs - session.userQuietSince >= quietStopMs
+    ) {
+      stop("quiet-limit");
+      return;
+    }
+    if (!session.eligible) return;
 
     if (session.mode === "ownership") {
       // Any contradicting evidence — the mic coming back, or remote audio
@@ -85,6 +106,8 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
     // A muted mic can't establish room silence. A meeting process exiting
     // supplies independent evidence, still subject to actual channel activity.
     if (session.micMuted && !fastArmed) return;
+    // The user's limit, checked above, stands in for the ordinary window.
+    if (quietStopMs !== null && !fastArmed) return;
     const quietStart = fastArmed
       ? Math.max(session.quietSince, session.fastArmAt)
       : session.quietSince;
@@ -104,6 +127,12 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
     const nowMs = now();
     lastSeenAt = nowMs;
     const ownership = eligible && reliable && externalMicActive;
+    // Re-arming the same recording (system audio coming or going) must not
+    // restart the user's limit.
+    const userQuietSince =
+      isTracked(sessionId) && !session.micActive && !session.systemActive
+        ? session.userQuietSince
+        : nowMs;
     session = {
       sessionId,
       eligible: eligible === true,
@@ -114,6 +143,7 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
       micActive,
       systemActive,
       quietSince: nowMs,
+      userQuietSince,
       fastArmAt: null,
       ownershipQuietSince: null,
       stopped: false,
@@ -158,7 +188,7 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
 
   const handleAudioActivity = ({ sessionId, micActive, systemActive }) => {
     const nowMs = observeClock();
-    if (!isLive(sessionId)) return;
+    if (!isTracked(sessionId)) return;
     const micBecameActive = micActive && !session.micActive;
     const systemBecameActive = systemActive && !session.systemActive;
     const wasQuiet = !session.micActive && !session.systemActive;
@@ -168,7 +198,10 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
     if (session.mode === "fallback" && (micBecameActive || systemBecameActive)) {
       session.fastArmAt = null;
     }
-    if (!wasQuiet && !micActive && !systemActive) session.quietSince = nowMs;
+    if (!wasQuiet && !micActive && !systemActive) {
+      session.quietSince = nowMs;
+      session.userQuietSince = nowMs;
+    }
     evaluate();
   };
 
@@ -181,10 +214,23 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
 
   const handleMicMuteChanged = ({ sessionId, micMuted }) => {
     const nowMs = observeClock();
-    if (!isLive(sessionId) || session.micMuted === micMuted) return;
+    if (!isTracked(sessionId) || session.micMuted === micMuted) return;
     session.micMuted = micMuted;
     // Only time we could hear the room counts toward an ordinary silence stop.
+    if (!micMuted) session.userQuietSince = nowMs;
     if (!micMuted && session.fastArmAt === null) session.quietSince = nowMs;
+  };
+
+  // A limit turned on or changed mid-recording counts from now, so picking a
+  // short one can't stop the recording for silence that is already past.
+  const setQuietStopMs = (ms) => {
+    const next = Number.isFinite(ms) && ms > 0 ? ms : null;
+    if (next === quietStopMs) return;
+    quietStopMs = next;
+    const nowMs = observeClock();
+    if (!session) return;
+    session.quietSince = nowMs;
+    session.userQuietSince = nowMs;
   };
 
   const endSession = (sessionId) => {
@@ -203,6 +249,7 @@ const createMeetingAutoEndController = ({ now = Date.now, onStop }) => {
     handleAudioActivity,
     handleMicMuteChanged,
     handleMeetingProcessExit,
+    setQuietStopMs,
     endSession,
     tick,
   };

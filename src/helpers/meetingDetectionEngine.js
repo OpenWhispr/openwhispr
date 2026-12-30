@@ -57,6 +57,8 @@ class MeetingDetectionEngine {
     } = {}
   ) {
     this._isMeetingRecordingDisabled = isMeetingRecordingDisabled;
+    // Minutes of quiet after which the user wants any recording stopped; 0 is off.
+    this._quietStopMinutes = 0;
     this._onStartRefused = onStartRefused;
     this.reminderScheduler = reminderScheduler;
     this.meetingProcessDetector = meetingProcessDetector;
@@ -176,6 +178,14 @@ class MeetingDetectionEngine {
 
   _isAutoEndWanted() {
     return (
+      this._isCallEndWanted() || (this._quietStopMinutes > 0 && this._recordingSession !== null)
+    );
+  }
+
+  // Only the call-end rules need the external mic and meeting process detectors;
+  // the user's quiet limit reads the recording's own audio.
+  _isCallEndWanted() {
+    return (
       this._recordingSession?.autoEndEligible === true &&
       this._recordingSession.systemAudioAvailable === true
     );
@@ -186,7 +196,7 @@ class MeetingDetectionEngine {
       this.audioActivityDetector.stop();
       return undefined;
     }
-    if (this.preferences.audioDetection || this._isAutoEndWanted()) {
+    if (this.preferences.audioDetection || this._isCallEndWanted()) {
       return this.audioActivityDetector.start();
     }
 
@@ -201,7 +211,7 @@ class MeetingDetectionEngine {
       this.meetingProcessDetector.stop();
       return;
     }
-    if (this.preferences.processDetection || this._isAutoEndWanted()) {
+    if (this.preferences.processDetection || this._isCallEndWanted()) {
       this.meetingProcessDetector.start();
       return;
     }
@@ -248,7 +258,7 @@ class MeetingDetectionEngine {
     this._audioActivityMonitor.reset();
     this._autoEndController.beginSession({
       sessionId,
-      eligible: true,
+      eligible: this._isCallEndWanted(),
       reliable: externalMicState.reliable,
       externalMicActive: externalMicState.externalMicActive,
       micMuted: this._recordingSession.micMuted,
@@ -305,14 +315,12 @@ class MeetingDetectionEngine {
       return false;
     }
 
-    const autoEndWasWanted = this._isAutoEndWanted();
+    const callEndWasWanted = this._isCallEndWanted();
     session.systemAudioAvailable = available === true;
-    const autoEndWanted = this._isAutoEndWanted();
 
-    if (autoEndWasWanted && !autoEndWanted) {
-      this._deactivateAutoEnd();
-    } else if (!autoEndWasWanted && autoEndWanted) {
-      await this._activateAutoEnd(sessionId);
+    if (this._isCallEndWanted() !== callEndWasWanted) {
+      if (this._isAutoEndWanted()) await this._activateAutoEnd(sessionId);
+      else this._deactivateAutoEnd();
     }
 
     this._syncMeetingProcessDetector();
@@ -1113,6 +1121,21 @@ class MeetingDetectionEngine {
 
     this._syncMeetingProcessDetector();
     this._syncAudioActivityDetector();
+  }
+
+  // Applies to a running recording too, so turning it on after pressing Record works.
+  setQuietStopMinutes(minutes) {
+    const next = Number.isFinite(minutes) && minutes > 0 ? minutes : 0;
+    if (next === this._quietStopMinutes) return;
+    this._quietStopMinutes = next;
+    this._autoEndController.setQuietStopMs(next * 60_000);
+
+    const wanted = this._isAutoEndWanted();
+    if (wanted && !this._autoEndActive) {
+      void this._activateAutoEnd(this._recordingSession.sessionId);
+    } else if (!wanted && this._autoEndActive) {
+      this._deactivateAutoEnd();
+    }
   }
 
   setIgnoredApps(appIds) {

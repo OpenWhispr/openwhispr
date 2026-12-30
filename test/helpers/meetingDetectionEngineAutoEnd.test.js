@@ -661,3 +661,74 @@ test("a stale end request is refused and leaves the replacement session recordin
   ]);
   harness.engine.stop();
 });
+
+const beginPersonalNote = (harness, messages) =>
+  harness.engine.beginRecordingSession({
+    sessionId: "note-1",
+    autoEndEligible: false,
+    ownerWebContents: harness.owner(messages),
+    systemAudioAvailable: false,
+  });
+
+test("the quiet limit stops a note that isn't a meeting, without the call detectors", async () => {
+  const harness = createEngine();
+  const messages = [];
+  harness.engine.setPreferences({ audioDetection: false, processDetection: false });
+  harness.engine.setQuietStopMinutes(5);
+  await beginPersonalNote(harness, messages);
+
+  assert.equal(harness.audioActivityDetector.running, false);
+  assert.equal(harness.meetingProcessDetector.running, false);
+
+  harness.clock.advance(4 * 60_000);
+  harness.engine.recordMeetingAudioChunk("mic", LOUD_CHUNK);
+  harness.clock.advance(4 * 60_000);
+  assert.deepEqual(messages, []);
+  harness.clock.advance(2 * 60_000);
+  assert.deepEqual(messages, [
+    {
+      channel: "meeting-auto-end-requested",
+      payload: { sessionId: "note-1", reason: "quiet-limit" },
+    },
+  ]);
+  harness.engine.stop();
+});
+
+test("the quiet limit can be turned on and off during a recording", async () => {
+  const harness = createEngine();
+  const messages = [];
+  await beginPersonalNote(harness, messages);
+  assert.equal(harness.clock.activeIntervals(), 0);
+
+  harness.engine.setQuietStopMinutes(1);
+  await new Promise(setImmediate);
+  assert.equal(harness.clock.activeIntervals(), 1);
+  harness.engine.setQuietStopMinutes(0);
+  assert.equal(harness.clock.activeIntervals(), 0);
+  harness.clock.advance(10 * 60_000);
+  assert.deepEqual(messages, []);
+  harness.engine.stop();
+});
+
+test("system audio arriving or leaving keeps the quiet limit armed", async () => {
+  const harness = createEngine();
+  const messages = [];
+  harness.audioActivityDetector.externalMicState = { reliable: true, externalMicActive: false };
+  harness.engine.setQuietStopMinutes(5);
+  await harness.engine.beginRecordingSession({
+    sessionId: "meeting-1",
+    autoEndEligible: true,
+    ownerWebContents: harness.owner(messages),
+    systemAudioAvailable: false,
+  });
+  harness.clock.advance(2 * 60_000);
+  await harness.engine.setRecordingSystemAudioAvailable("meeting-1", true);
+  assert.equal(harness.audioActivityDetector.running, true);
+  harness.clock.advance(60_000);
+  await harness.engine.setRecordingSystemAudioAvailable("meeting-1", false);
+  assert.equal(harness.audioActivityDetector.running, false);
+  assert.deepEqual(messages, []);
+  harness.clock.advance(2 * 60_000);
+  assert.equal(messages[0]?.payload.reason, "quiet-limit");
+  harness.engine.stop();
+});

@@ -65,6 +65,11 @@
         "description": "La entrada de la interfaz de audio a la que está conectado tu micrófono. Elige Entrada 2 si la grabación de notas no oye nada de un micrófono conectado a la segunda entrada.",
         "input1": "Entrada 1",
         "input2": "Entrada 2"
+      },
+      "quietStop": {
+        "title": "Detener tras un silencio",
+        "description": "Detiene la grabación de una nota automáticamente cuando no se oye ni tu micrófono ni el sonido del ordenador durante este tiempo. Se pausa mientras el micrófono está silenciado.",
+        "off": "Desactivado"
       }
     },
     "competitorImport": {
