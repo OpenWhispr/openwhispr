@@ -171,10 +171,14 @@ test("a new recording during panel entrance keeps text buffered until the surfac
   await rerender({ isRecording: false });
   await rerender({ isRecording: true });
   await emitPreview("onPreviewAppend", "fresh recording");
-  await advance(400);
+  // Observe the actual panel phase. Changing animation durations must not
+  // make this check run after the recording is already visible.
+  for (let i = 0; i < 60 && getPanel().entrancePhase !== "panel"; i++) await advance(8);
+  assert.equal(getPanel().entrancePhase, "panel");
   assert.equal(getPanel().text, "", "text must not bypass the panel entrance");
 
-  await advance(1800);
+  await advance(300);
+  assert.equal(getPanel().entrancePhase, "content");
   assert.equal(getPanel().text, "fresh recording");
 });
 
