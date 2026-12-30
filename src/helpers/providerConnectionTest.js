@@ -576,6 +576,7 @@ async function testProviderConnection(
       ? ""
       : String(config?.model || "").trim();
   let failure = null;
+  const customSpeech = provider === "custom" && config?.scope === "transcription";
   let everyListMissing = true;
   for (const endpoint of request.endpoints) {
     const next = await probe(endpoint, request, fetchImpl, async (response) => {
@@ -588,6 +589,11 @@ async function testProviderConnection(
       return MODEL_NOT_FOUND;
     });
     if (!next) {
+      // A fallback list under /v1 can advertise the model even when the configured
+      // base has no transcription route. Audio always goes to the configured base.
+      if (customSpeech && endpoint !== request.endpoint) {
+        return testTranscriptionEndpoint(request, model, fetchImpl);
+      }
       return provider === "tinfoil"
         ? testTinfoilKey(request, config.apiKey.trim(), fetchImpl, runPaidCheck)
         : { success: true };
@@ -595,7 +601,7 @@ async function testProviderConnection(
     everyListMissing = everyListMissing && next.status === 404;
     failure = pickFailure(failure, next);
   }
-  if (everyListMissing && provider === "custom" && config?.scope === "transcription") {
+  if (everyListMissing && customSpeech) {
     return testTranscriptionEndpoint(request, model, fetchImpl);
   }
   return { success: false, ...failure };
