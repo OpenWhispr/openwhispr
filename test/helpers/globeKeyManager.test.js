@@ -351,3 +351,44 @@ test("the listener is not started off macOS", () => {
 
   assert.equal(spawnCalls.length, 0);
 });
+
+test("focus requests use the live listener and match split, out-of-order replies", async () => {
+  const { GlobeKeyManager, spawnCalls } = loadManager();
+  const manager = new GlobeKeyManager();
+  manager.start();
+  try {
+    const { child } = spawnCalls[0];
+    assert.equal(await manager.requestFocus(), null);
+    child.stdout.emit("data", "FOCUS_READY\n");
+    const read = manager.requestFocus();
+    const activate = manager.requestFocus(123);
+    const [a, b] = child.stdin.writes.slice(-2).map((line) => JSON.parse(line));
+    assert.equal(b.activatePid, 123);
+    assert.ok(b.expiresAt > Date.now());
+    child.stdout.emit("data", `FOCUS:${b.focusRequest}:123\nFOC`);
+    child.stdout.emit("data", `US:${a.focusRequest}:456\n`);
+    assert.deepEqual(await Promise.all([read, activate]), [456, 123]);
+    const pending = manager.requestFocus();
+    manager.stop();
+    assert.equal(await pending, null);
+    assert.equal(manager._focusRequests.size, 0);
+  } finally {
+    manager.stop();
+  }
+});
+
+test("a stalled focus request times out and a late response is discarded", async () => {
+  const { GlobeKeyManager, spawnCalls } = loadManager();
+  const manager = new GlobeKeyManager();
+  manager.start();
+  try {
+    const { child } = spawnCalls[0];
+    child.stdout.emit("data", "FOCUS_READY\n");
+    assert.equal(await manager.requestFocus(), null);
+    assert.equal(manager._focusRequests.size, 0);
+    child.stdout.emit("data", "FOCUS:1:123\n");
+    assert.equal(manager._focusRequests.size, 0);
+  } finally {
+    manager.stop();
+  }
+});

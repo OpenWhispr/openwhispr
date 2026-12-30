@@ -6444,8 +6444,11 @@ class IPCHandlers {
       // Activating the target by PID is more reliable than hide()'s implicit
       // focus hand-off for Chromium apps like Claude desktop and Brave (#668).
       let activated = false;
+      let alreadyFrontmost = false;
       if (process.platform === "darwin" && this.textEditMonitor) {
-        activated = await this.textEditMonitor.activateTargetPid();
+        activated = await this.textEditMonitor.activateTargetPid(() => {
+          alreadyFrontmost = true;
+        });
       }
 
       if (!activated && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
@@ -6492,6 +6495,7 @@ class IPCHandlers {
       try {
         pasteResult = await this.clipboardManager.pasteText(textToPaste, {
           ...pasteOptions,
+          targetConfirmed: alreadyFrontmost,
           webContents: event.sender,
           targetWindow,
           silentAccessibilityCheck: true,

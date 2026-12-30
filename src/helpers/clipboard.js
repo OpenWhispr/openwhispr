@@ -1296,7 +1296,14 @@ class ClipboardManager {
   async pasteMacOS(originalClipboard, options = {}) {
     const fastPasteBinary = this.resolveFastPasteBinary();
     const useFastPaste = !!fastPasteBinary;
-    const pasteDelay = options.fromStreaming ? (useFastPaste ? 15 : 50) : PASTE_DELAYS.darwin;
+    // A target already frontmost when checked needs only the fast-paste
+    // settle time. Keep the full hand-off delay for an unconfirmed target.
+    const pasteDelay =
+      useFastPaste && (options.targetConfirmed || options.fromStreaming)
+        ? 15
+        : options.fromStreaming
+          ? 50
+          : PASTE_DELAYS.darwin;
     const text = options.expectedClipboardText;
     // A restore or a transient-transcript paste (e.g. image-then-text) hands the
     // transcript to macos-fast-paste on stdin under a session id so it stays

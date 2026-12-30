@@ -69,3 +69,30 @@ test("captures refresh once the reuse window has passed", darwinOnly, async () =
   assert.equal(await m.captureTargetPid(), 2222);
   assert.equal(m.lastTargetPid, 2222);
 });
+
+test("a confirmed foreground app is never reactivated", darwinOnly, async () => {
+  const monitor = new TextEditMonitor();
+  const requests = [];
+  monitor.requestFocus = (target) => {
+    requests.push(target);
+    return 123;
+  };
+  assert.equal(await monitor.captureTargetPid(), 123);
+  assert.equal(await monitor.activateTargetPid(), true);
+  assert.deepEqual(requests, [undefined, undefined]);
+});
+
+test(
+  "focus transfer through the listener still confirms the new foreground app",
+  darwinOnly,
+  async () => {
+    const monitor = new TextEditMonitor();
+    const requests = [];
+    monitor.requestFocus = (target) => {
+      requests.push(target);
+      return requests.length === 1 ? 123 : 456;
+    };
+    assert.equal(await monitor.activatePid(456), true);
+    assert.deepEqual(requests, [undefined, 456, undefined]);
+  }
+);

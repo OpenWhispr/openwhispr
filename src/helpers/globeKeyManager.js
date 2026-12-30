@@ -24,6 +24,9 @@ class GlobeKeyManager extends EventEmitter {
   constructor({ preferenceStatePath = null } = {}) {
     super();
     this.process = null;
+    this._focusListener = null;
+    this._focusRequests = new Map();
+    this._focusSequence = 0;
     this.isSupported = process.platform === "darwin";
     this.hasReportedError = false;
     this._isStopping = false;
@@ -59,6 +62,36 @@ class GlobeKeyManager extends EventEmitter {
       this.stop();
       this.start();
     }
+  }
+
+  // Older helpers never announce support. A stalled or restarting listener
+  // must leave the existing script fallback available to TextEditMonitor.
+  requestFocus(activatePid) {
+    const child = this._focusListener;
+    if (!child || child !== this.process || !child.stdin.writable) return null;
+    const focusRequest = ++this._focusSequence;
+    const timeoutMs = 80;
+    return new Promise((resolve) => {
+      const finish = (pid) => {
+        clearTimeout(timer);
+        this._focusRequests.delete(focusRequest);
+        resolve(pid || null);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      this._focusRequests.set(focusRequest, finish);
+      try {
+        const expiresAt = Date.now() + timeoutMs;
+        child.stdin.write(JSON.stringify({ focusRequest, activatePid, expiresAt }) + "\n");
+      } catch {
+        finish(null);
+      }
+    });
+  }
+
+  _disconnectFocus(child) {
+    if (child !== this._focusListener) return;
+    this._focusListener = null;
+    for (const finish of this._focusRequests.values()) finish(null);
   }
 
   _sendConfiguration() {
@@ -247,6 +280,7 @@ class GlobeKeyManager extends EventEmitter {
     // A write racing the listener's shutdown can raise EPIPE, and an unhandled
     // stream "error" event throws.
     child.stdin.on("error", (error) => {
+      this._disconnectFocus(child);
       debugLogger.warn("[GlobeKeyManager] Listener stdin error", { error: error.message });
     });
 
@@ -271,7 +305,12 @@ class GlobeKeyManager extends EventEmitter {
         .map((line) => line.trim())
         .filter(Boolean)
         .forEach((line) => {
-          if (line === "FN_DOWN") {
+          if (line === "FOCUS_READY" && child === this.process) {
+            this._focusListener = child;
+          } else if (line.startsWith("FOCUS:") && child === this._focusListener) {
+            const [, id, pid] = line.split(":").map(Number);
+            this._focusRequests.get(id)?.(Number.isInteger(pid) && pid > 0 ? pid : null);
+          } else if (line === "FN_DOWN") {
             this.emit("globe-down");
           } else if (line === "FN_UP") {
             this.emit("globe-up");
@@ -327,6 +366,7 @@ class GlobeKeyManager extends EventEmitter {
     });
 
     child.on("exit", (code, signal) => {
+      this._disconnectFocus(child);
       debugLogger.info("[GlobeKeyManager] Process exited", { code, signal });
       // Only clear instance state if this is still the current process — a prior
       // stop()+start() (e.g. a setConfiguration fallback) may have already replaced it.
@@ -381,6 +421,7 @@ class GlobeKeyManager extends EventEmitter {
   }
 
   stop() {
+    this._disconnectFocus(this.process);
     this._isStopping = true;
     if (this._restartResetTimer) {
       clearTimeout(this._restartResetTimer);
@@ -393,6 +434,7 @@ class GlobeKeyManager extends EventEmitter {
   }
 
   reportError(error) {
+    this._disconnectFocus(this.process);
     if (this.hasReportedError) {
       return;
     }

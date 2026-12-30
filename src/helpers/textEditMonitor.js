@@ -123,7 +123,7 @@ class TextEditMonitor extends EventEmitter {
    * time: concurrent calls share the in-flight lookup, so an older lookup can
    * never overwrite a newer target, and a just-captured result is reused
    * briefly so the press-time and recording-start captures of one dictation
-   * cost a single osascript spawn instead of several.
+   * share the same lookup.
    */
   captureTargetPid() {
     if (process.platform !== "darwin") return Promise.resolve(null);
@@ -148,7 +148,9 @@ class TextEditMonitor extends EventEmitter {
   /**
    * macOS: resolve the frontmost app's PID, or null if it can't be read.
    */
-  _readFrontmostPid() {
+  async _readFrontmostPid() {
+    const nativePid = await this.requestFocus?.();
+    if (nativePid) return nativePid;
     return new Promise((resolve) => {
       if (process.platform !== "darwin") {
         resolve(null);
@@ -173,14 +175,19 @@ class TextEditMonitor extends EventEmitter {
    * windows forward (AllWindows|IgnoringOtherApps) so one becomes key. Scans
    * runningApplications because NSRunningApplication's PID lookup returns nil under JXA.
    */
-  _activateApp(pid) {
+  async _activateApp(pid) {
+    if ((await this.requestFocus?.(pid)) === pid) return;
     return new Promise((resolve) => {
       const script = `
         ObjC.import("AppKit");
-        const apps = $.NSWorkspace.sharedWorkspace.runningApplications;
+        const workspace = $.NSWorkspace.sharedWorkspace;
+        const apps = workspace.runningApplications;
         for (let i = 0; i < apps.count; i++) {
           const a = apps.objectAtIndex(i);
-          if (a.processIdentifier === ${pid}) { a.activateWithOptions(3); break; }
+          if (a.processIdentifier === ${pid}) {
+            if (workspace.frontmostApplication.processIdentifier !== ${pid}) a.activateWithOptions(3);
+            break;
+          }
         }
       `;
       execFile("osascript", ["-l", "JavaScript", "-e", script], { timeout: 2000 }, () => resolve());
@@ -196,14 +203,17 @@ class TextEditMonitor extends EventEmitter {
    * activation round-trip. Otherwise we activate and poll until the OS reports the
    * target frontmost, the macOS analogue of Linux's `xdotool windowactivate --sync`.
    */
-  async activateTargetPid() {
+  async activateTargetPid(onAlreadyFrontmost) {
     if (process.platform !== "darwin" || !this.lastTargetPid) return false;
-    return this.activatePid(this.lastTargetPid);
+    return this.activatePid(this.lastTargetPid, onAlreadyFrontmost);
   }
 
-  async activatePid(pid) {
+  async activatePid(pid, onAlreadyFrontmost) {
     if (process.platform !== "darwin" || !pid) return false;
-    if ((await this._readFrontmostPid()) === pid) return true;
+    if ((await this._readFrontmostPid()) === pid) {
+      onAlreadyFrontmost?.();
+      return true;
+    }
 
     await this._activateApp(pid);
     for (let i = 0; i < ACTIVATE_CONFIRM_RETRIES; i++) {

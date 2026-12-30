@@ -366,6 +366,32 @@ func shutdownListener() -> Never {
 // Only take over the system Globe action once the listener is known to work.
 applyConfiguration(launchOptions.config)
 
+// Reuse the resident AppKit run loop for the press-time and pre-paste focus
+// checks. A request arriving after a stall must never steal focus.
+struct FocusRequest: Decodable {
+    let focusRequest: Int
+    let activatePid: pid_t?
+    let expiresAt: Double
+}
+
+func handleFocusRequest(_ request: FocusRequest) {
+    let workspace = NSWorkspace.shared
+    var pid = workspace.frontmostApplication?.processIdentifier ?? 0
+    if let target = request.activatePid, target > 0, pid != target {
+        var options: NSApplication.ActivationOptions = [.activateAllWindows]
+        if #unavailable(macOS 14) { options.insert(.activateIgnoringOtherApps) }
+        guard Date().timeIntervalSince1970 * 1000 < request.expiresAt,
+              let app = NSRunningApplication(processIdentifier: target),
+              app.activate(options: options) else {
+            emit("FOCUS:\(request.focusRequest):0")
+            return
+        }
+        // The caller confirms activation separately once the window is key.
+        pid = target
+    }
+    emit("FOCUS:\(request.focusRequest):\(pid)")
+}
+
 // Reconfiguration arrives as one JSON object per line so the hotkey can change
 // without restarting; EOF means the app is gone and the Globe key goes back.
 var stdinBuffer = [UInt8]()
@@ -385,7 +411,9 @@ stdinSource.setEventHandler {
     while let newline = stdinBuffer.firstIndex(of: UInt8(ascii: "\n")) {
         let line = Data(stdinBuffer[..<newline])
         stdinBuffer.removeSubrange(...newline)
-        if let config = try? JSONDecoder().decode(ListenerConfig.self, from: line) {
+        if let request = try? JSONDecoder().decode(FocusRequest.self, from: line) {
+            handleFocusRequest(request)
+        } else if let config = try? JSONDecoder().decode(ListenerConfig.self, from: line) {
             applyConfiguration(config)
         } else {
             emitWarning("Ignored malformed configuration line")
@@ -408,4 +436,5 @@ let terminationSources = [SIGTERM, SIGINT].map(installTerminationSource(for:))
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+emit("FOCUS_READY")
 app.run()
