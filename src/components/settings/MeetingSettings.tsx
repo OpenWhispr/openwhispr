@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { Cloud, Key, Cpu, Network } from "../icons";
 import {
+  RECORDING_QUIET_STOP_CHOICES,
   selectMeetingLocalModel,
   selectSavedMeetingLocalModel,
   useSettingsStore,
@@ -90,6 +91,38 @@ export function MeetingMicChannelRow() {
         <SelectContent>
           <SelectItem value="0">{t("settings.meeting.micChannel.input1")}</SelectItem>
           <SelectItem value="1">{t("settings.meeting.micChannel.input2")}</SelectItem>
+        </SelectContent>
+      </Select>
+    </SettingsRow>
+  );
+}
+
+export function RecordingQuietStopRow() {
+  const { t, i18n } = useTranslation();
+  const minutes = useSettingsStore((s) => s.recordingQuietStopMinutes);
+  const setMinutes = useSettingsStore((s) => s.setRecordingQuietStopMinutes);
+  // Intl has each language's own plural forms of "minute".
+  const duration = new Intl.NumberFormat(i18n.language, {
+    style: "unit",
+    unit: "minute",
+    unitDisplay: "long",
+  });
+
+  return (
+    <SettingsRow
+      label={t("settings.meeting.quietStop.title")}
+      description={t("settings.meeting.quietStop.description")}
+    >
+      <Select value={String(minutes)} onValueChange={(value) => setMinutes(Number(value))}>
+        <SelectTrigger className="w-40" aria-label={t("settings.meeting.quietStop.title")}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {RECORDING_QUIET_STOP_CHOICES.map((choice) => (
+            <SelectItem key={choice} value={String(choice)}>
+              {choice === 0 ? t("settings.meeting.quietStop.off") : duration.format(choice)}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
     </SettingsRow>
@@ -331,6 +364,7 @@ export function MeetingTranscriptionPanel() {
       )}
       <MeetingSpeakerDetectionRow />
       <MeetingMicChannelRow />
+      <RecordingQuietStopRow />
       <MeetingEchoCancellationRow />
     </div>
   );

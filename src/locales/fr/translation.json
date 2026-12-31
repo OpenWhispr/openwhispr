@@ -65,6 +65,11 @@
         "description": "L’entrée de l’interface audio sur laquelle votre microphone est branché. Choisissez Entrée 2 si l’enregistrement de notes n’entend rien d’un microphone branché sur la deuxième entrée.",
         "input1": "Entrée 1",
         "input2": "Entrée 2"
+      },
+      "quietStop": {
+        "title": "Arrêter après un silence",
+        "description": "Arrête automatiquement l’enregistrement d’une note lorsque ni votre microphone ni le son de l’ordinateur n’ont été entendus pendant cette durée. En pause lorsque votre micro est coupé.",
+        "off": "Désactivé"
       }
     },
     "competitorImport": {

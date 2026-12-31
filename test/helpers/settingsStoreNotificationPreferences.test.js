@@ -43,6 +43,7 @@ test("startup syncs the full saved notification snapshot once", async (t) => {
       notifyCalendarReminders: "false",
       meetingProcessDetection: "false",
       meetingDetectionIgnoredApps: '[{"id":"orca.exe","name":"Orca"}]',
+      recordingQuietStopMinutes: "5",
     },
     syncNotificationPreferences: async (prefs) => {
       snapshots.push(prefs);
@@ -55,6 +56,7 @@ test("startup syncs the full saved notification snapshot once", async (t) => {
       notifyCalendarReminders: false,
       meetingProcessDetection: false,
       meetingDetectionIgnoredApps: [{ id: "orca.exe", name: "Orca" }],
+      recordingQuietStopMinutes: 5,
     },
   ]);
 });
@@ -137,4 +139,32 @@ test("malformed ignored apps from another window are dropped", async (t) => {
   assert.deepEqual(useSettingsStore.getState().meetingDetectionIgnoredApps, [
     { id: "orca.exe", name: "Orca" },
   ]);
+});
+
+test("the quiet limit is saved, sent to main, and kept to the offered choices", async (t) => {
+  const storageListeners = [];
+  const sent = [];
+  const { storage, useSettingsStore } = await startSettings(t, {
+    initialStorage: { recordingQuietStopMinutes: "7" },
+    storageListeners,
+    syncNotificationPreferences: async (prefs) => {
+      sent.push(prefs);
+    },
+  });
+  assert.equal(sent[0].recordingQuietStopMinutes, 0, "a hand-edited value reads as off");
+  sent.length = 0;
+
+  useSettingsStore.getState().setRecordingQuietStopMinutes(10);
+  assert.equal(storage.getItem("recordingQuietStopMinutes"), "10");
+  assert.deepEqual(sent, [{ recordingQuietStopMinutes: 10 }]);
+
+  const emit = (newValue) =>
+    storageListeners.forEach((listener) =>
+      listener({ key: "recordingQuietStopMinutes", newValue, storageArea: storage })
+    );
+  emit("30");
+  assert.equal(useSettingsStore.getState().recordingQuietStopMinutes, 30);
+  emit("999");
+  assert.equal(useSettingsStore.getState().recordingQuietStopMinutes, 0);
+  assert.equal(sent.length, 1);
 });

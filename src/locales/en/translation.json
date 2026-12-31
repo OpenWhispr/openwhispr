@@ -65,6 +65,11 @@
         "description": "The input your microphone is plugged into on an audio interface. Pick Input 2 if Note Recording hears nothing from a mic on the interface's second input.",
         "input1": "Input 1",
         "input2": "Input 2"
+      },
+      "quietStop": {
+        "title": "Stop after silence",
+        "description": "Stop a note recording by itself once neither your microphone nor your computer's sound has been heard for this long. Paused while your mic is muted.",
+        "off": "Off"
       }
     },
     "competitorImport": {

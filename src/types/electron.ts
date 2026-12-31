@@ -387,7 +387,7 @@ export type MeetingResult<T> =
   | { success: false; code: MeetingError; context?: MeetingDestinationContext };
 
 /** Why auto-end concluded the meeting is over. */
-export type MeetingAutoEndReason = "mic-released" | "silence" | "process-exit";
+export type MeetingAutoEndReason = "mic-released" | "silence" | "process-exit" | "quiet-limit";
 
 export interface MeetingAutoEndRequest {
   sessionId: string;
@@ -5192,6 +5192,7 @@ declare global {
           notifyCalendarReminders: boolean;
           meetingProcessDetection: boolean;
           meetingDetectionIgnoredApps: MeetingDetectionApp[];
+          recordingQuietStopMinutes: number;
         }>
       ) => Promise<{ success: boolean }>;
       setSpeakerDiarizationEnabled?: (

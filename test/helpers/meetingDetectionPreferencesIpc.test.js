@@ -138,6 +138,15 @@ test("the ignored-app list reaches the engine as app ids", async () => {
   assert.deepEqual(ignored, [["orca.exe"]]);
 });
 
+test("the quiet limit reaches the engine only when it is sent", async () => {
+  const limits = [];
+  target.meetingDetectionEngine.setQuietStopMinutes = (minutes) => limits.push(minutes);
+  await sync({ recordingQuietStopMinutes: 5 });
+  await sync({ recordingQuietStopMinutes: "5" });
+  await sync(ENABLED_SNAPSHOT);
+  assert.deepEqual(limits, [5]);
+});
+
 test("disabled audio features refuse direct IPC calls before native, network or file work", async () => {
   const { createAudioFeaturePolicy } = require("../../src/helpers/audioFeaturePolicy");
   target._audioFeaturePolicy = createAudioFeaturePolicy({

@@ -38,12 +38,15 @@ const SPEECH_MOCKS = {
   `,
   "/stores/settingsStore": `
     import { create } from "zustand";
+    export const RECORDING_QUIET_STOP_CHOICES = [0, 5];
     export const useSettingsStore = create(set => ({
       isSignedIn: true, customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
       dictationKey: "F8", meetingKey: "F7", voiceAgentKey: "F6", translationKey: "F5",
       meetingHotkeyLayoutMode: "side-panel", transformHotkeys: {}, customTransforms: [],
       meetingMicChannel: 0,
       setMeetingMicChannel: value => set({ meetingMicChannel: value }),
+      recordingQuietStopMinutes: 0,
+      setRecordingQuietStopMinutes: value => set({ recordingQuietStopMinutes: value }),
       setActivationMode: value => set({activationMode: value}),
       setDictationKey: value => set({dictationKey: value}),
       setMeetingKey: value => set({meetingKey: value}),

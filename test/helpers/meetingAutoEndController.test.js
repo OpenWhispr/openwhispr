@@ -417,3 +417,123 @@ test("initial state: an already-audible system channel defers ownership stop", (
   harness.runFor(OWNERSHIP_CONFIRM_MS);
   assert.deepEqual(harness.stops, [{ sessionId: "s1", reason: "mic-released" }]);
 });
+
+const MINUTE_MS = 60_000;
+const beginNote = (controller, options = {}) =>
+  controller.beginSession({
+    sessionId: "s1",
+    eligible: false,
+    reliable: true,
+    externalMicActive: false,
+    ...options,
+  });
+
+test("quiet limit: a recording outside the call-end rules only stops when it is set", () => {
+  const off = createHarness();
+  beginNote(off.controller);
+  off.runFor(60 * MINUTE_MS);
+  assert.deepEqual(off.stops, []);
+
+  const on = createHarness();
+  on.controller.setQuietStopMs(5 * MINUTE_MS);
+  beginNote(on.controller);
+  on.runFor(5 * MINUTE_MS - TICK_MS);
+  assert.deepEqual(on.stops, []);
+  on.runFor(TICK_MS);
+  assert.deepEqual(on.stops, [{ sessionId: "s1", reason: "quiet-limit" }]);
+});
+
+test("quiet limit: sound on either channel restarts it", () => {
+  for (const [mic, system] of [
+    [true, false],
+    [false, true],
+  ]) {
+    const harness = createHarness();
+    harness.controller.setQuietStopMs(5 * MINUTE_MS);
+    beginNote(harness.controller);
+    harness.runFor(4 * MINUTE_MS);
+    audio(harness.controller, mic, system);
+    harness.runFor(10 * MINUTE_MS);
+    assert.deepEqual(harness.stops, []);
+    audio(harness.controller, false, false);
+    harness.runFor(5 * MINUTE_MS - TICK_MS);
+    assert.deepEqual(harness.stops, []);
+    harness.runFor(TICK_MS);
+    assert.equal(harness.stops.length, 1);
+  }
+});
+
+test("quiet limit: replaces the fallback silence window, longer or not", () => {
+  const harness = createHarness();
+  harness.controller.setQuietStopMs(10 * MINUTE_MS);
+  beginFallback(harness.controller);
+  harness.runFor(10 * MINUTE_MS - TICK_MS);
+  assert.deepEqual(harness.stops, []);
+  harness.runFor(TICK_MS);
+  assert.equal(harness.stops[0].reason, "quiet-limit");
+});
+
+test("quiet limit: stops an ownership session whose app never releases the mic", () => {
+  const harness = createHarness();
+  harness.controller.setQuietStopMs(5 * MINUTE_MS);
+  beginOwnership(harness.controller);
+  harness.runFor(5 * MINUTE_MS);
+  assert.deepEqual(harness.stops, [{ sessionId: "s1", reason: "quiet-limit" }]);
+});
+
+test("quiet limit: a confirmed mic release still stops sooner", () => {
+  const harness = createHarness();
+  harness.controller.setQuietStopMs(5 * MINUTE_MS);
+  beginOwnership(harness.controller);
+  harness.runFor(OWNERSHIP_MIN_ACTIVE_MS);
+  micReleased(harness.controller);
+  harness.runFor(OWNERSHIP_CONFIRM_MS);
+  assert.equal(harness.stops[0].reason, "mic-released");
+});
+
+test("quiet limit: muted time does not count", () => {
+  const harness = createHarness();
+  harness.controller.setQuietStopMs(5 * MINUTE_MS);
+  beginNote(harness.controller);
+  harness.controller.handleMicMuteChanged({ sessionId: "s1", micMuted: true });
+  harness.runFor(20 * MINUTE_MS);
+  assert.deepEqual(harness.stops, []);
+  harness.controller.handleMicMuteChanged({ sessionId: "s1", micMuted: false });
+  harness.runFor(5 * MINUTE_MS - TICK_MS);
+  assert.deepEqual(harness.stops, []);
+  harness.runFor(TICK_MS);
+  assert.equal(harness.stops.length, 1);
+});
+
+test("quiet limit: a change mid-recording counts from the change", () => {
+  const harness = createHarness();
+  beginNote(harness.controller);
+  harness.runFor(30 * MINUTE_MS);
+  harness.controller.setQuietStopMs(MINUTE_MS);
+  harness.runFor(MINUTE_MS - TICK_MS);
+  assert.deepEqual(harness.stops, []);
+  harness.runFor(TICK_MS);
+  assert.equal(harness.stops.length, 1);
+});
+
+test("quiet limit: sleep does not count as silence", () => {
+  const harness = createHarness();
+  harness.controller.setQuietStopMs(5 * MINUTE_MS);
+  beginNote(harness.controller);
+  harness.runFor(MINUTE_MS);
+  harness.jump(60 * MINUTE_MS);
+  harness.controller.tick();
+  assert.deepEqual(harness.stops, []);
+  harness.runFor(5 * MINUTE_MS);
+  assert.equal(harness.stops.length, 1);
+});
+
+test("quiet limit: re-arming the same recording keeps its progress", () => {
+  const harness = createHarness();
+  harness.controller.setQuietStopMs(5 * MINUTE_MS);
+  beginNote(harness.controller);
+  harness.runFor(3 * MINUTE_MS);
+  beginNote(harness.controller, { eligible: true });
+  harness.runFor(2 * MINUTE_MS);
+  assert.equal(harness.stops[0]?.reason, "quiet-limit");
+});

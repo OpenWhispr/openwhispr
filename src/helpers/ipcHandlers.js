@@ -22679,6 +22679,9 @@ class IPCHandlers {
         if (typeof prefs.meetingProcessDetection === "boolean") {
           this.meetingProcessDetection = prefs.meetingProcessDetection;
         }
+        if (typeof prefs.recordingQuietStopMinutes === "number") {
+          this.meetingDetectionEngine?.setQuietStopMinutes(prefs.recordingQuietStopMinutes);
+        }
         if (Array.isArray(prefs.meetingDetectionIgnoredApps)) {
           this.meetingDetectionEngine?.setIgnoredApps(
             prefs.meetingDetectionIgnoredApps
