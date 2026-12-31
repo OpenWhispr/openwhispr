@@ -687,6 +687,7 @@ export default function App() {
       >
         <LiveTranscriptPanel
           text={liveTranscript.mounted ? liveTranscript.text : ""}
+          settledLength={liveTranscript.mounted ? liveTranscript.settledLength : null}
           measurementText={liveTranscript.mounted ? liveTranscript.measurementText : ""}
           phase={liveTranscript.phase}
           processing={liveTranscript.mounted && isProcessing && !isAssistantVoice}

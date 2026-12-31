@@ -68,6 +68,8 @@ test("accumulates speech across ticks without slicing words and commits on natur
   assert.equal(snap1.shouldCommit, false);
   assert.deepEqual(buffer.applyDecodeResult(snap1, "Hey can you"), {
     fullText: "Hey can you",
+    committedSegment: "",
+    activeText: "Hey can you",
     committed: false,
     changed: true,
   });
@@ -81,15 +83,19 @@ test("accumulates speech across ticks without slicing words and commits on natur
   assert.ok(snap2.pcm.length > snap1.pcm.length);
   assert.deepEqual(buffer.applyDecodeResult(snap2, "Hey can you send that to Mark."), {
     fullText: "Hey can you send that to Mark.",
+    committedSegment: "",
+    activeText: "Hey can you send that to Mark.",
     committed: false,
     changed: true,
   });
 
   // Pause reaches 600 ms with no new speech since snap2 -> fast-path commits with 0 ASR calls!
-  buffer.pushPcm(makePcm(450, 0), vadSilence(14));
+  assert.deepEqual(buffer.pushPcm(makePcm(450, 0), vadSilence(14)), { pauseTriggered: true });
   const settled = buffer.commitSettledIfReady();
   assert.deepEqual(settled, {
     fullText: "Hey can you send that to Mark.",
+    committedSegment: "Hey can you send that to Mark.",
+    activeText: "",
     committed: true,
     changed: false,
     reusedActive: true,
@@ -102,6 +108,8 @@ test("accumulates speech across ticks without slicing words and commits on natur
   assert.ok(snap3);
   assert.deepEqual(buffer.applyDecodeResult(snap3, "Actually make that Sarah."), {
     fullText: "Hey can you send that to Mark. Actually make that Sarah.",
+    committedSegment: "",
+    activeText: "Actually make that Sarah.",
     committed: false,
     changed: true,
   });

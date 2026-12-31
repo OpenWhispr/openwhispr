@@ -447,6 +447,22 @@
   animation: inline-response-shimmer 2.2s steps(24, end) infinite;
 }
 
+.live-transcript-active {
+  color: transparent;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklch, var(--color-text-primary) 48%, transparent) 0%,
+    color-mix(in oklch, var(--color-text-primary) 76%, transparent) 44%,
+    color-mix(in oklch, var(--color-text-primary) 48%, transparent) 80%
+  );
+  background-position: 160% 0;
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: inline-response-shimmer 2s steps(24, end) infinite;
+}
+
 @keyframes inline-response-shimmer {
   to {
     background-position: -120% 0;
@@ -469,9 +485,14 @@
     animation: none;
   }
 
-  .inline-response-shimmer {
+  .inline-response-shimmer,
+  .live-transcript-active {
     animation: none;
     color: var(--color-text-primary);
     -webkit-text-fill-color: currentColor;
+  }
+
+  .live-transcript-active {
+    color: color-mix(in oklch, var(--color-text-primary) 60%, transparent);
   }
 }
