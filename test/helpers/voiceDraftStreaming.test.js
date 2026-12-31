@@ -49,7 +49,7 @@ function createListenerTracker() {
 
 async function setupVoiceDraftStreamingFixture(t, { settings, electronAPI }) {
   installBrowserGlobals(t, { window: { electronAPI } });
-  installMicCaptureGlobals(t);
+  const { audioContexts } = installMicCaptureGlobals(t);
 
   const worklets = [];
   let onWorkletCreated = null;
@@ -116,11 +116,38 @@ async function setupVoiceDraftStreamingFixture(t, { settings, electronAPI }) {
     startVoiceDraftStream: mod.startVoiceDraftStream,
     getSettings: () => useSettingsStore.getState(),
     mediaStream,
+    audioContexts,
     worklets,
     waitForNextWorklet,
     armConnectTimeoutWatcher,
   };
 }
+
+test("a draft stream captures on the silent sink, not the output device", async (t) => {
+  const fixture = await setupVoiceDraftStreamingFixture(t, {
+    settings: {
+      isSignedIn: true,
+      useLocalWhisper: false,
+      cloudTranscriptionMode: "openwhispr",
+      cloudTranscriptionProvider: "openai",
+      cloudTranscriptionModel: "gpt-4o-mini-transcribe",
+      preferredLanguage: "en",
+    },
+    electronAPI: { getSttConfig: () => new Promise(() => {}) },
+  });
+
+  const workletReady = fixture.waitForNextWorklet();
+  const stream = fixture.startVoiceDraftStream(fixture.mediaStream, fixture.getSettings());
+  await workletReady;
+
+  // An output device would stay open under the stream's worklet and keep
+  // Windows from sleeping (#2270).
+  assert.deepEqual(
+    fixture.audioContexts.map((context) => context.options),
+    [{ sampleRate: 16000, latencyHint: "playback", sinkId: { type: "none" } }]
+  );
+  stream.abort();
+});
 
 test("connect timeout while awaiting getSttConfig fences late setup and leaks no listeners or sessions", async (t) => {
   const sttConfig = deferred();

@@ -1,3 +1,4 @@
+import { createCaptureAudioContext } from "../../utils/audioContext";
 import { analyserRms } from "../../utils/audioLevel";
 
 export interface MicStream {
@@ -86,7 +87,9 @@ export async function startMicStream({
     await context?.close().catch(() => {});
   };
   try {
-    context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "interactive" });
+    // Capture only: the call's audio plays through pcmPlayer's own context, which
+    // keeps the real output and so stays the echo canceller's reference.
+    context = createCaptureAudioContext({ sampleRate: SAMPLE_RATE });
     // A Call after a take starts from an effect, not a click, so Chromium may create
     // it suspended and the worklet would never run. Not awaited: resume() can hang
     // when the audio device is wedged, and the worklet starts whenever it resolves.

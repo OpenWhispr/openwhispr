@@ -141,6 +141,12 @@ test("startMicStream downmixes explicitly to mono, keeps AGC off, and cleans up 
     channelCountMode: "explicit",
   });
   assert.equal(env.getRevoked(), 1);
+  // Capture only, so it never holds the output device (#2270).
+  assert.deepEqual(env.contexts[0].options, {
+    sampleRate: 16000,
+    latencyHint: "playback",
+    sinkId: { type: "none" },
+  });
 
   env.workletNodes[0].port.onmessage({ data: new Float32Array([0.1, 0.2]) });
   assert.equal(frames.length, 1);

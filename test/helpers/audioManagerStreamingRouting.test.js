@@ -788,3 +788,145 @@ test("an enrolled English dictation leaves the managed stream and requests Fouri
   await manager.processWithOpenWhisprCloud(new Blob([new Uint8Array(32)]));
   assert.equal(received[2].fourierAccount, undefined);
 });
+
+function installWarmupAudioContext(t, { addModule = async () => {} } = {}) {
+  const created = [];
+  const OriginalAudioContext = globalThis.AudioContext;
+  globalThis.AudioContext = class WarmupAudioContext {
+    constructor(options) {
+      this.options = options;
+      this.state = "running";
+      this.modules = 0;
+      this.suspendCalls = 0;
+      this.audioWorklet = {
+        addModule: async (url) => {
+          this.modules += 1;
+          await addModule(url, this);
+        },
+      };
+      created.push(this);
+    }
+    async suspend() {
+      this.suspendCalls += 1;
+      this.state = "suspended";
+    }
+    async resume() {
+      this.state = "running";
+    }
+    async close() {
+      this.state = "closed";
+    }
+  };
+  t.after(() => {
+    globalThis.AudioContext = OriginalAudioContext;
+  });
+  return created;
+}
+
+test("streaming warmup preloads the worklet on a silent-sink context, then suspends it", async (t) => {
+  const manager = await loadManager(t);
+  setSettings();
+  const created = installWarmupAudioContext(t);
+  globalThis.window.electronAPI.dictationRealtimeWarmup = async () => ({ success: true });
+  manager.idleSuspendDelayMs = 0;
+
+  await manager.warmupStreamingConnection({ warmMic: false });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await manager._idleSuspend?.settled;
+
+  assert.equal(created.length, 1);
+  assert.deepEqual(created[0].options.sinkId, { type: "none" });
+  assert.equal(created[0].modules, 1);
+  assert.equal(manager.workletModuleLoaded, true);
+  assert.equal(created[0].state, "suspended");
+});
+
+test("a re-warm leaves a suspended context that already has its worklet alone", async (t) => {
+  const manager = await loadManager(t);
+  setSettings();
+  const created = installWarmupAudioContext(t);
+  globalThis.window.electronAPI.dictationRealtimeWarmup = async () => ({ success: true });
+  let resumed = 0;
+  let suspended = 0;
+  const idle = {
+    state: "suspended",
+    resume: async () => {
+      resumed += 1;
+      idle.state = "running";
+    },
+    suspend: async () => {
+      suspended += 1;
+      idle.state = "suspended";
+    },
+    close: async () => {},
+  };
+  manager.persistentAudioContext = idle;
+  manager.workletModuleLoaded = true;
+  manager.idleSuspendDelayMs = 0;
+
+  await manager.warmupStreamingConnection({ warmMic: false });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(
+    resumed,
+    0,
+    "resuming it only to suspend it again would reopen its sink for nothing"
+  );
+  assert.equal(suspended, 0);
+  assert.equal(created.length, 0);
+  assert.equal(manager.persistentAudioContext, idle);
+  assert.equal(idle.state, "suspended");
+});
+
+test("a warmup whose worklet load fails still suspends the context it opened", async (t) => {
+  const manager = await loadManager(t);
+  setSettings();
+  const created = installWarmupAudioContext(t, {
+    addModule: async () => {
+      throw new Error("module load failed");
+    },
+  });
+  globalThis.window.electronAPI.dictationRealtimeWarmup = async () => ({ success: true });
+  manager.idleSuspendDelayMs = 0;
+
+  await manager.warmupStreamingConnection({ warmMic: false });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await manager._idleSuspend?.settled;
+
+  assert.equal(created.length, 1);
+  assert.equal(manager.workletModuleLoaded, false, "the next recording loads it again");
+  assert.equal(created[0].suspendCalls, 1);
+  assert.equal(created[0].state, "suspended");
+});
+
+test("a context replaced while the warmup loads its worklet is not marked loaded", async (t) => {
+  const manager = await loadManager(t);
+  setSettings();
+  let finishLoad;
+  let loadStarted;
+  const started = new Promise((resolve) => {
+    loadStarted = resolve;
+  });
+  installWarmupAudioContext(t, {
+    addModule: () =>
+      new Promise((resolve) => {
+        finishLoad = resolve;
+        loadStarted();
+      }),
+  });
+  globalThis.window.electronAPI.dictationRealtimeWarmup = async () => ({ success: true });
+
+  const warming = manager.warmupStreamingConnection({ warmMic: false });
+  await started;
+  // An idle devicechange drops the context mid-load.
+  manager._discardPersistentAudioContext();
+  finishLoad();
+  await warming;
+
+  assert.equal(manager.persistentAudioContext, null);
+  assert.equal(
+    manager.workletModuleLoaded,
+    false,
+    "the next context would otherwise build its worklet node without the module"
+  );
+});

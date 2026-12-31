@@ -520,11 +520,14 @@ function installMicCaptureGlobals(t) {
     fftSize: 0,
     smoothingTimeConstant: 0,
   });
+  const audioContexts = [];
   class FakeAudioContext {
-    constructor() {
+    constructor(options) {
+      this.options = options;
       this.state = "running";
       this.audioWorklet = { addModule: async () => {} };
       this.destination = {};
+      audioContexts.push(this);
     }
     createMediaStreamSource() {
       return node();
@@ -560,6 +563,7 @@ function installMicCaptureGlobals(t) {
     delete globalThis.AudioContext;
     delete globalThis.AudioWorkletNode;
   });
+  return { audioContexts };
 }
 
 // A real DOM (happy-dom) on the globals React DOM and the components read,
