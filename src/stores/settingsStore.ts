@@ -1754,6 +1754,7 @@ export interface SettingsState
   setOnboardingUseCaseNote: (note: string) => void;
   setSpokenLanguages: (languages: string[]) => void;
   setActivationMode: (mode: "tap" | "push") => void;
+  setVoiceAgentActivationMode: (mode: "tap" | "push") => void;
 
   setPreferBuiltInMic: (value: boolean) => void;
   setMicrophoneSelectionMode: (mode: MicrophoneSelectionMode) => void;
@@ -2249,6 +2250,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     : "full-width") as "side-panel" | "full-width",
   activationMode: (readString("activationMode", "tap") === "push" ? "push" : "tap") as
     "tap" | "push",
+  voiceAgentActivationMode: (readString("voiceAgentActivationMode", "tap") === "push"
+    ? "push"
+    : "tap") as "tap" | "push",
 
   microphoneSelectionMode: (() => {
     const mode = readString("microphoneSelectionMode", "system");
@@ -3180,6 +3184,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ activationMode: mode });
     if (isBrowser) {
       window.electronAPI?.notifyActivationModeChanged?.(mode);
+    }
+  },
+
+  setVoiceAgentActivationMode: (mode: "tap" | "push") => {
+    if (isBrowser) localStorage.setItem("voiceAgentActivationMode", mode);
+    set({ voiceAgentActivationMode: mode });
+    if (isBrowser) {
+      window.electronAPI?.notifyVoiceAgentActivationModeChanged?.(mode);
     }
   },
 
@@ -5615,6 +5627,17 @@ export async function initializeSettings(): Promise<void> {
   } catch (err) {
     logger.warn(
       "Failed to sync activation mode on startup",
+      { error: (err as Error).message },
+      "settings"
+    );
+  }
+
+  try {
+    const voiceAgentMode = await window.electronAPI?.getVoiceAgentActivationMode?.();
+    if (voiceAgentMode) useSettingsStore.setState({ voiceAgentActivationMode: voiceAgentMode });
+  } catch (err) {
+    logger.warn(
+      "Failed to sync voice agent activation mode on startup",
       { error: (err as Error).message },
       "settings"
     );

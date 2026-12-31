@@ -24,6 +24,7 @@ const legacyFactKeys: Record<string, string> = {
   "Translation shortcut": "translationKey",
   "Meeting shortcut": "meetingKey",
   "Activation mode": "activationMode",
+  "Voice Assistant activation mode": "voiceAgentActivationMode",
   "Microphone selection": "microphoneSelectionMode",
   "Microphone permission": "microphonePermission",
   "Accessibility permission": "accessibilityPermission",

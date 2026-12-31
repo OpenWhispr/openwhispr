@@ -12,6 +12,7 @@ const factLabels: Record<string, string> = {
   translationKey: "settingsPage.general.translationHotkey.title",
   meetingKey: "settingsPage.general.meetingHotkey.title",
   activationMode: "settingsPage.general.hotkey.activationMode",
+  voiceAgentActivationMode: "settingsPage.general.hotkey.activationMode",
   microphoneSelectionMode: "microphoneSettings.inputDevice",
   microphonePermission: "productHelp.microphonePermission",
   accessibilityPermission: "onboarding.permissions.accessibilityTitle",

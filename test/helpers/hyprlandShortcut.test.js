@@ -116,6 +116,8 @@ test("exports every Hyprland D-Bus toggle", async () => {
       "ToggleMeeting",
       "ToggleTranslation",
       "ToggleVoiceAgent",
+      "VoiceAgentPttDown",
+      "VoiceAgentPttUp",
     ]);
     exported.methods.Toggle();
     exported.methods.ToggleMeeting();

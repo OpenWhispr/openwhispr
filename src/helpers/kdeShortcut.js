@@ -266,7 +266,7 @@ class KDEShortcutManager {
       iface.on("globalShortcutReleased", (componentUnique, shortcutUnique) => {
         const slotName = this._resolveSlotName(shortcutUnique);
         if (slotName) this.onHotkeyEvent?.(slotName, "up");
-        if (slotName !== "dictation") return;
+        if (slotName !== "dictation" && slotName !== "voiceAgent") return;
         this.callbacks.get(slotName)?.(undefined, "up");
       });
 
@@ -310,7 +310,8 @@ class KDEShortcutManager {
     const isModifierOnly = (qtKey & ~QT_MODIFIER_MASK) === 0;
     const modifierOnlyUnsupported =
       isModifierOnly &&
-      (!KDEShortcutManager.isWayland() || (slotName === "dictation" && isPushToTalk));
+      (!KDEShortcutManager.isWayland() ||
+        ((slotName === "dictation" || slotName === "voiceAgent") && isPushToTalk));
     if (modifierOnlyUnsupported) {
       debugLogger.log("[KDEShortcut] Modifier-only shortcut not supported in this mode", {
         slot: slotName,

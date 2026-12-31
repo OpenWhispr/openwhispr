@@ -102,18 +102,24 @@ const MOCKS = {
     import { useSyncExternalStore } from "react";
     const listeners = new Set();
     let status = "idle";
+    let opening = false;
     globalThis.__voice = {
       cancels: 0,
       events: [],
       set(next) { status = next; listeners.forEach((listener) => listener()); },
+      setOpening(next) { opening = Boolean(next); listeners.forEach((listener) => listener()); },
     };
     export function useAgentVoice(options) { globalThis.__voice.callbacks = options;
       const current = useSyncExternalStore(
         (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         () => status
       );
+      const isOpening = useSyncExternalStore(
+        (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+        () => opening
+      );
       return {
-        status: current, opening: false, readLevel: () => 0,
+        status: current, opening: isOpening, readLevel: () => 0,
         streamingOnlyProvider: globalThis.__voice.streamingOnlyProvider ?? false,
         start: async () => {
           globalThis.__voice.events.push("start");
@@ -186,6 +192,9 @@ async function mountWindow(t, { platform, desktopControlEnabled = false, desktop
     agentWindowSetVoiceState: async () => true,
     captureSelectedText: async () => null,
     onAgentWindowHotkey: on("hotkey"),
+    onStartVoiceAgent: on("startVoiceAgent"),
+    onStopVoiceAgent: on("stopVoiceAgent"),
+    onCancelVoiceAgentPreparation: on("cancelVoiceAgentPreparation"),
     onAgentWindowOpen: on("open"),
     onAgentWindowCommand: on("command"),
     onAgentWindowDismiss: on("dismiss"),
@@ -4539,4 +4548,46 @@ test("unconfirmed automatic paste in a dormant Chromium browser expands the pane
   await view.settle();
   assert.equal(hides, 0, "unconfirmed typed paste must not auto-hide the panel");
   assert.equal(view.layout(), "modal", "panel expands so the reply stays accessible");
+});
+
+test("Voice Assistant push-to-talk start never double-toggles off and stop submits or cleans up opening state", async (t) => {
+  const view = await mountWindow(t, { platform: "darwin" });
+  let hides = 0;
+  view.happyWindow.electronAPI.agentWindowHide = async () => {
+    hides += 1;
+    return true;
+  };
+
+  // Stop while idle is a safe no-op
+  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  assert.deepEqual(globalThis.__voice.events, []);
+  assert.deepEqual(globalThis.__chat.sent, []);
+
+  // Push start opens pill and begins recording; duplicate start does not stop recording
+  await React.act(async () => {
+    view.main.handlers.startVoiceAgent({ external: true });
+    globalThis.__voice.set("recording");
+  });
+  await view.settle();
+  assert.equal(view.layout(), "pill");
+  assert.ok(globalThis.__voice.events.includes("start"));
+
+  const eventsBeforeDuplicate = [...globalThis.__voice.events];
+  await React.act(async () => view.main.handlers.startVoiceAgent({ external: true }));
+  assert.deepEqual(globalThis.__voice.events, eventsBeforeDuplicate);
+
+  // Push release stops with "submit" intent
+  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  assert.equal(globalThis.__voice.events.at(-1), "stop:submit");
+
+  // Releasing while mic is still opening cancels cleanly and closes the pill
+  await React.act(async () => {
+    globalThis.__voice.set("idle");
+    globalThis.__voice.setOpening(true);
+  });
+  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  await React.act(async () => globalThis.__voice.setOpening(false));
+  await view.settle();
+  assert.ok(globalThis.__voice.cancels >= 1);
+  assert.ok(hides >= 1);
 });

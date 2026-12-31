@@ -2514,9 +2514,65 @@ export default function AgentWindow() {
     dispatch({ type: "notice", notice: "agentWindow.desktopPausedForUser" });
   }, [cancelCaretDelivery, cancelTurn, dispatch, stopCallReply]);
 
+  const handlePushStart = useCallback(
+    ({ external = true }: { external?: boolean } = {}) => {
+      if (refuseIfRestricted()) return;
+      setRefusal(null);
+      if (showActiveCall()) return;
+      const current = stateRef.current;
+      // Push-to-talk start never toggles an active take off.
+      if (listening) return;
+      if (busy && (editingSelection || (!replyCard && (external || !selectedApprovalField())))) {
+        if (!current.visible) dispatch({ type: "show", layout: "modal", input: "voice" });
+        return;
+      }
+      if (voice.status === "transcribing") {
+        if (!current.visible) void window.electronAPI?.agentWindowHide?.();
+        return;
+      }
+      if (!current.visible) {
+        openedByTakeRef.current = true;
+        dispatch({ type: "show", layout: "pill", input: "voice" });
+      }
+      void startListening({ external });
+    },
+    [
+      busy,
+      dispatch,
+      editingSelection,
+      listening,
+      refuseIfRestricted,
+      showActiveCall,
+      replyCard,
+      startListening,
+      voice,
+    ]
+  );
+
+  const handlePushStop = useCallback(() => {
+    if (voice.opening) {
+      dropTake({ clearChat: false });
+      if (openedByTakeRef.current && stateRef.current.layout === "pill") void close();
+      return;
+    }
+    if (voice.status === "recording") {
+      voice.stop("submit");
+    }
+  }, [close, dropTake, voice]);
+
+  const handlePushCancelPreparation = useCallback(() => {
+    if (voice.opening) {
+      dropTake({ clearChat: false });
+      if (openedByTakeRef.current && stateRef.current.layout === "pill") void close();
+    }
+  }, [close, dropTake, voice.opening]);
+
   // Main's messages, read through a ref so each listener is registered once.
   const handlersRef = useRef({
     hotkey: handleHotkey,
+    pushStart: handlePushStart,
+    pushStop: handlePushStop,
+    pushCancelPreparation: handlePushCancelPreparation,
     escape: handleEscape,
     emergencyStop: handleEmergencyStop,
     humanTakeover: handleHumanTakeover,
@@ -2526,6 +2582,9 @@ export default function AgentWindow() {
   });
   handlersRef.current = {
     hotkey: handleHotkey,
+    pushStart: handlePushStart,
+    pushStop: handlePushStop,
+    pushCancelPreparation: handlePushCancelPreparation,
     escape: handleEscape,
     emergencyStop: handleEmergencyStop,
     humanTakeover: handleHumanTakeover,
@@ -2589,6 +2648,16 @@ export default function AgentWindow() {
       api?.onAgentWindowHotkey?.((payload) => {
         setMovedAway(false);
         handlersRef.current.hotkey(payload);
+      }),
+      api?.onStartVoiceAgent?.((payload) => {
+        setMovedAway(false);
+        handlersRef.current.pushStart(payload);
+      }),
+      api?.onStopVoiceAgent?.(() => {
+        handlersRef.current.pushStop();
+      }),
+      api?.onCancelVoiceAgentPreparation?.(() => {
+        handlersRef.current.pushCancelPreparation();
       }),
       api?.onAgentWindowOpen?.(({ layout }) => {
         setMovedAway(false);

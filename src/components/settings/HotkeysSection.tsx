@@ -73,6 +73,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
     customTransforms,
     activationMode,
     setActivationMode,
+    voiceAgentActivationMode,
+    setVoiceAgentActivationMode,
     meetingHotkeyLayoutMode,
     setMeetingHotkeyLayoutMode,
   } = useSettingsStore(
@@ -105,6 +107,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
       customTransforms: settings.customTransforms,
       activationMode: settings.activationMode,
       setActivationMode: settings.setActivationMode,
+      voiceAgentActivationMode: settings.voiceAgentActivationMode,
+      setVoiceAgentActivationMode: settings.setVoiceAgentActivationMode,
       meetingHotkeyLayoutMode: settings.meetingHotkeyLayoutMode,
       setMeetingHotkeyLayoutMode: settings.setMeetingHotkeyLayoutMode,
     }))
@@ -298,7 +302,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
     linuxInputAccessDenied,
     waylandXWaylandOnly,
     compositorBindCommand,
-  } = useHotkeyModeInfo("settings", dictationKey);
+  } = useHotkeyModeInfo("settings", dictationKey, "dictation");
+  const voiceAgentModeInfo = useHotkeyModeInfo("settings-voice-agent", voiceAgentKey, "voiceAgent");
   const [effectiveDefaultHotkey, setEffectiveDefaultHotkey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -445,6 +450,39 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                 maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
               />
             </SettingsPanelRow>
+            {(!voiceAgentModeInfo.isUsingNativeShortcut || getCachedPlatform() === "linux") && (
+              <SettingsPanelRow>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-secondary/80">
+                    {t("settingsPage.general.hotkey.activationMode")}
+                  </span>
+                  <ActivationModeSelector
+                    value={voiceAgentActivationMode}
+                    onChange={(mode) => {
+                      if (mode !== voiceAgentActivationMode) setVoiceAgentActivationMode(mode);
+                    }}
+                    pushDisabledReason={voiceAgentModeInfo.pushToTalkUnavailableReason ?? undefined}
+                  />
+                </div>
+                {voiceAgentModeInfo.pushToTalkUnavailableReason &&
+                  !voiceAgentModeInfo.linuxInputAccessDenied && (
+                    <p className="mt-2 text-xs text-secondary">
+                      {voiceAgentModeInfo.pushToTalkUnavailableReason}
+                    </p>
+                  )}
+                {getCachedPlatform() === "linux" && voiceAgentModeInfo.waylandXWaylandOnly && (
+                  <WaylandShortcutSetupInfo command={voiceAgentModeInfo.compositorBindCommand} />
+                )}
+                {getCachedPlatform() === "linux" &&
+                  !voiceAgentModeInfo.waylandXWaylandOnly &&
+                  (voiceAgentActivationMode === "push" ||
+                    voiceAgentModeInfo.linuxInputAccessDenied) && (
+                    <LinuxPttSetupInfo
+                      isAvailable={!voiceAgentModeInfo.linuxInputAccessDenied && linuxPttAvailable}
+                    />
+                  )}
+              </SettingsPanelRow>
+            )}
           </SettingsPanel>
         </div>
       )}

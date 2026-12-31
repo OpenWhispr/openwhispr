@@ -757,6 +757,7 @@ export default function SettingsPage({
 
   // The Settings-wide Linux denial listener must work before Hotkeys is visited.
   const setActivationMode = useSettingsStore((s) => s.setActivationMode);
+  const setVoiceAgentActivationMode = useSettingsStore((s) => s.setVoiceAgentActivationMode);
   const meetingDetectionIgnoredApps = useSettingsStore(
     (state) => state.meetingDetectionIgnoredApps
   );
@@ -1188,7 +1189,7 @@ export default function SettingsPage({
   };
 
   useEffect(() => {
-    const cleanup = window.electronAPI?.onLinuxPttPermissionDenied?.(() => {
+    const cleanup = window.electronAPI?.onLinuxPttPermissionDenied?.((payload) => {
       setLinuxPttAvailable(false);
       toast({
         title: t("settingsPage.general.hotkey.linuxPttPermissionTitle"),
@@ -1196,10 +1197,16 @@ export default function SettingsPage({
         variant: "destructive",
         duration: 15000,
       });
-      setActivationMode("tap");
+      const slots = payload?.slots;
+      if (!slots || slots.includes("dictation")) {
+        setActivationMode?.("tap");
+      }
+      if (!slots || slots.includes("voiceAgent")) {
+        setVoiceAgentActivationMode?.("tap");
+      }
     });
     return () => cleanup?.();
-  }, [toast, t, setActivationMode]);
+  }, [toast, t, setActivationMode, setVoiceAgentActivationMode]);
 
   const resetAccessibilityPermissions = () => {
     const message = t("settingsPage.permissions.resetAccessibility.description");

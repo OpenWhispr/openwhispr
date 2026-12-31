@@ -93,6 +93,7 @@ export interface HotkeySettings {
   voiceAgentKey: string;
   meetingHotkeyLayoutMode: "side-panel" | "full-width";
   activationMode: "tap" | "push";
+  voiceAgentActivationMode: "tap" | "push";
 }
 
 export interface OnboardingSettings {

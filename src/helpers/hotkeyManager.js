@@ -135,6 +135,7 @@ class HotkeyManager extends EventEmitter {
     this.slots.set("dictation", { hotkeys: [defaultDictation], callback: null, accelerators: [] });
     this.isInitialized = false;
     this.isListeningMode = false;
+    this.voiceAgentActivationMode = "tap";
     this.gnomeManager = null;
     this.useGnome = false;
     this.hyprlandManager = null;
@@ -317,10 +318,27 @@ class HotkeyManager extends EventEmitter {
       );
     }
 
-    // On GNOME (X11 or Wayland), route named slots through native gsettings
+    // On GNOME (X11 or Wayland), route named slots through native gsettings.
+    // Voice Assistant in Hold mode delegates to the Linux evdev listener so it
+    // never disturbs Dictation's single-list GlobalShortcuts portal session.
     if (this.useGnome && this.gnomeManager && isLinuxNativeTapSlot(slotName)) {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
+
+      if (slotName === "voiceAgent" && this.getSlotActivationMode("voiceAgent") === "push") {
+        await this.gnomeManager.unregisterKeybinding(slotName);
+        this.gnomeManager.setVoiceAgentCallback(callback);
+        const slot = this._ensureSlot(slotName);
+        slot.hotkeys = [hotkey];
+        slot.callback = callback;
+        slot.accelerators = [];
+        if (options?.label) slot.label = options.label;
+        this.slots.set(slotName, slot);
+        debugLogger.log(
+          `[HotkeyManager] GNOME push-to-talk slot "${slotName}" ("${hotkey}") delegated to Linux key listener`
+        );
+        return { success: true, hotkey };
+      }
 
       const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(hotkey);
       if (!gnomeHotkey) {
@@ -384,7 +402,7 @@ class HotkeyManager extends EventEmitter {
           key,
           slotName,
           callback,
-          slotName === "dictation" && this.activationMode === "push"
+          this.getSlotActivationMode(slotName) === "push"
         );
       const result = await registerOnKDE(hotkey);
       if (result !== true) {
@@ -424,6 +442,21 @@ class HotkeyManager extends EventEmitter {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
 
+      if (slotName === "voiceAgent" && this.getSlotActivationMode("voiceAgent") === "push") {
+        await this.cosmicManager.unregisterKeybinding(slotName);
+        this.cosmicManager.setSlotCallback?.(slotName, callback);
+        const slot = this._ensureSlot(slotName);
+        slot.hotkeys = [hotkey];
+        slot.callback = callback;
+        slot.accelerators = [];
+        if (options?.label) slot.label = options.label;
+        this.slots.set(slotName, slot);
+        debugLogger.log(
+          `[HotkeyManager] COSMIC push-to-talk slot "${slotName}" ("${hotkey}") delegated to Linux key listener`
+        );
+        return { success: true, hotkey };
+      }
+
       const result = await this.cosmicManager.registerKeybinding(hotkey, slotName, callback);
       if (result !== true) {
         return {
@@ -448,7 +481,11 @@ class HotkeyManager extends EventEmitter {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
 
-      const success = await this.hyprlandManager.registerSlotKeybinding(hotkey, slotName, callback);
+      const isSlotPush =
+        slotName === "voiceAgent" && this.getSlotActivationMode("voiceAgent") === "push";
+      const success = isSlotPush
+        ? await this.hyprlandManager.registerSlotKeybinding(hotkey, slotName, callback, true)
+        : await this.hyprlandManager.registerSlotKeybinding(hotkey, slotName, callback);
       if (!success) {
         return {
           success: false,
@@ -611,6 +648,16 @@ class HotkeyManager extends EventEmitter {
     return [...this.slots.keys()].filter((slotName) => isTransformSlot(slotName));
   }
 
+  getSlotActivationMode(slotName = "dictation") {
+    if (slotName === "dictation") {
+      return this.activationMode === "push" ? "push" : "tap";
+    }
+    if (slotName === "voiceAgent") {
+      return this.voiceAgentActivationMode === "push" ? "push" : "tap";
+    }
+    return "tap";
+  }
+
   // Debug-log line for a press or release of a bound hotkey: where it came from,
   // the slots that own it and their activation mode. Key names only, never
   // dictated text. Unbound keys are skipped because the macOS listener reports
@@ -623,9 +670,9 @@ class HotkeyManager extends EventEmitter {
       if ((slot.hotkeys ?? []).includes(key)) slots.push(slotName);
     }
     if (slots.length === 0) return;
-    // Only dictation can hold; every other slot toggles.
-    const activationMode =
-      slots.includes("dictation") && this.activationMode === "push" ? "push" : "tap";
+    const activationMode = slots.some((slotName) => this.getSlotActivationMode(slotName) === "push")
+      ? "push"
+      : "tap";
     debugLogger.debug("Hotkey event", { source, action, key, slots, activationMode }, "hotkey");
   }
 
@@ -645,7 +692,9 @@ class HotkeyManager extends EventEmitter {
       // Windows/Linux listener watches is logged there with its down and up.
       const nativeListenerLogs =
         process.platform !== "darwin" &&
-        this.getNativeListenerKeys(this.activationMode).includes(hotkey);
+        this.getNativeListenerKeys(this.activationMode, this.voiceAgentActivationMode).includes(
+          hotkey
+        );
       if (isPress() && !nativeListenerLogs) {
         this.logHotkeyEvent("global-shortcut", "press", hotkey);
       }
@@ -665,12 +714,14 @@ class HotkeyManager extends EventEmitter {
   /**
    * Hotkeys that must be watched by a native low-level listener (Windows/Linux)
    * instead of globalShortcut. Modifier-only and right-side-modifier combos never
-   * register through globalShortcut, and in push-to-talk mode dictation also needs
-   * raw key-down/key-up events. Only the dictation slot supports push-to-talk;
-   * every other slot is tap-to-toggle. Globe/mouse hotkeys are macOS-only.
-   * Each slot may bind several hotkeys, so we evaluate every one.
+   * register through globalShortcut, and in push-to-talk mode dictation and
+   * voiceAgent also need raw key-down/key-up events. Globe/mouse hotkeys are
+   * macOS-only. Each slot may bind several hotkeys, so we evaluate every one.
    */
-  getNativeListenerKeys(activationMode) {
+  getNativeListenerKeys(
+    activationMode = this.activationMode,
+    voiceAgentActivationMode = this.voiceAgentActivationMode
+  ) {
     const keys = [];
     for (const [slotName, slot] of this.slots) {
       const hotkeys = slot.hotkeys ?? [];
@@ -678,7 +729,9 @@ class HotkeyManager extends EventEmitter {
       for (let i = 0; i < hotkeys.length; i++) {
         const hotkey = hotkeys[i];
         if (!hotkey || isGlobeLikeHotkey(hotkey) || isMouseButtonHotkey(hotkey)) continue;
-        const pushToTalk = slotName === "dictation" && activationMode === "push";
+        const pushToTalk =
+          (slotName === "dictation" && activationMode === "push") ||
+          (slotName === "voiceAgent" && voiceAgentActivationMode === "push");
         const usesLinuxListenerOnly =
           process.platform === "linux" && accelerators.length > i && accelerators[i] === null;
         const usesNativeIntlBackslash =
@@ -740,13 +793,21 @@ class HotkeyManager extends EventEmitter {
     return probe?.available === false;
   }
 
-  // Windows always holds through its listener, and COSMIC custom shortcuts run
-  // Spawn only on trigger so COSMIC Hold also relies on the Linux evdev listener.
-  _holdReliesOnNativeListener() {
+  holdReliesOnLinuxKeyListener(slotName = "dictation") {
+    return (
+      this.reliesOnLinuxKeyListener() ||
+      (this.useCosmic && this.isInitialized) ||
+      (this.useGnome && slotName === "voiceAgent" && this.isInitialized)
+    );
+  }
+
+  // Windows always holds through its listener, COSMIC custom shortcuts run
+  // Spawn only on trigger, and GNOME Voice Assistant Hold avoids colliding with
+  // Dictation's single-list GlobalShortcuts portal by using the Linux listener.
+  _holdReliesOnNativeListener(slotName = "dictation") {
     return (
       (process.platform === "win32" && this.isInitialized) ||
-      this.reliesOnLinuxKeyListener() ||
-      (this.useCosmic && this.isInitialized)
+      this.holdReliesOnLinuxKeyListener(slotName)
     );
   }
 
@@ -757,8 +818,9 @@ class HotkeyManager extends EventEmitter {
   // recognize the hotkey. Without it, Settings asks the user to release the
   // main key first (releaseKey), and offers the input group when access is
   // what's missing.
-  getGnomeHoldReleaseHelp(hotkey = this.currentHotkey) {
+  getGnomeHoldReleaseHelp(hotkey = this.currentHotkey, slotName = "dictation") {
     const none = { releaseKey: null, inputAccessDenied: false };
+    if (slotName !== "dictation") return none;
     // supportsPushToTalk already refuses modifier-only hotkeys on GNOME.
     if (!this.isUsingGnome() || !hotkey?.includes("+") || !this.supportsPushToTalk(hotkey)) {
       return none;
@@ -771,19 +833,27 @@ class HotkeyManager extends EventEmitter {
     };
   }
 
-  _getHotkeyHoldFailure(hotkey) {
+  _getHotkeyHoldFailure(hotkey, slotName = "dictation") {
     if (process.platform === "darwin" && hotkey && lacksMacReleaseSignal(hotkey)) {
       return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsReleaseKey", { hotkey }) };
     }
-    // Without the portal no key can hold, so a regular key would not help.
-    if (this.useGnome && this.gnomeManager?.supportsPushToTalk?.() === false) {
+    // Without the portal no key can hold on GNOME dictation, so a regular key would not help.
+    if (
+      this.useGnome &&
+      slotName === "dictation" &&
+      this.gnomeManager?.supportsPushToTalk?.() === false
+    ) {
       return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsGnomePortal") };
     }
-    if ((this.useGnome || this.useHyprland || this.useKDE) && isModifierOnlyHotkey(hotkey)) {
+    if (
+      ((this.useGnome && slotName === "dictation") || this.useHyprland || this.useKDE) &&
+      hotkey &&
+      isModifierOnlyHotkey(hotkey)
+    ) {
       return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsRegularKey") };
     }
-    if (this._holdReliesOnNativeListener() && this.nativeListenerProbe) {
-      const { available, reason } = this.nativeListenerProbe(hotkey);
+    if (this._holdReliesOnNativeListener(slotName) && this.nativeListenerProbe) {
+      const { available, reason } = this.nativeListenerProbe(hotkey || "F8");
       if (!available) {
         const error =
           reason === "unrecognized_key"
@@ -795,26 +865,33 @@ class HotkeyManager extends EventEmitter {
     return null;
   }
 
-  // evdev watches every dictation shortcut in Hold. Desktop shortcut backends
+  // evdev watches every shortcut in Hold. Desktop shortcut backends
   // bind only the primary, and other platforms keep their primary-key policy.
-  getHoldFailure(hotkeys = this.getSlotHotkeys("dictation")) {
-    const keys = parseHotkeyList(hotkeys);
-    if (!keys.length || !this.reliesOnLinuxKeyListener()) {
-      return this._getHotkeyHoldFailure(keys[0] ?? this.currentHotkey);
+  getHoldFailure(hotkeys, slotName = "dictation") {
+    const targetHotkeys = hotkeys !== undefined ? hotkeys : this.getSlotHotkeys(slotName);
+    const keys = parseHotkeyList(targetHotkeys);
+    if (!keys.length) {
+      const fallbackHotkey = slotName === "dictation" ? this.currentHotkey : null;
+      return this._getHotkeyHoldFailure(fallbackHotkey, slotName);
+    }
+    if (!this.holdReliesOnLinuxKeyListener(slotName)) {
+      return this._getHotkeyHoldFailure(keys[0], slotName);
     }
     for (const key of keys) {
-      const failure = this._getHotkeyHoldFailure(key);
+      const failure = this._getHotkeyHoldFailure(key, slotName);
       if (failure) return failure;
     }
     return null;
   }
 
-  supportsPushToTalk(hotkey = this.currentHotkey) {
-    return !this._getHotkeyHoldFailure(hotkey);
+  supportsPushToTalk(hotkey = this.currentHotkey, slotName = "dictation") {
+    return !this._getHotkeyHoldFailure(hotkey, slotName);
   }
 
-  getPushToTalkUnavailableReason(hotkey = this.currentHotkey) {
-    return this._getHotkeyHoldFailure(hotkey)?.error ?? i18nMain.t("windows.pttUnavailable");
+  getPushToTalkUnavailableReason(hotkey = this.currentHotkey, slotName = "dictation") {
+    return (
+      this._getHotkeyHoldFailure(hotkey, slotName)?.error ?? i18nMain.t("windows.pttUnavailable")
+    );
   }
 
   // Returns the dictation shortcut that works in Tap, or null if none does.
@@ -936,6 +1013,103 @@ class HotkeyManager extends EventEmitter {
     }
 
     this.activationMode = nextMode;
+    return true;
+  }
+
+  async setVoiceAgentActivationMode(mode) {
+    const nextMode = mode === "push" ? "push" : "tap";
+    const previousMode = this.voiceAgentActivationMode === "push" ? "push" : "tap";
+    if (this.voiceAgentActivationMode === nextMode) return true;
+
+    const slot = this.slots.get("voiceAgent");
+    const hotkeys = slot?.hotkeys ?? [];
+    const primary = hotkeys[0] ?? null;
+    const callback = slot?.callback ?? null;
+    const holdFailure = nextMode === "push" && this.getHoldFailure(hotkeys, "voiceAgent");
+    if (holdFailure) {
+      if (holdFailure.hotkey) this.notifyHotkeyFailure(holdFailure.hotkey, holdFailure);
+      return false;
+    }
+
+    if (this.nativeRegistrationPending) {
+      this.voiceAgentActivationMode = nextMode;
+      return true;
+    }
+
+    let result = true;
+    try {
+      if (this.useGnome && this.gnomeManager && primary && callback) {
+        if (nextMode === "push") {
+          result = await this.gnomeManager.unregisterKeybinding("voiceAgent");
+        } else {
+          const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(primary);
+          if (!gnomeHotkey) {
+            result = false;
+          } else {
+            this.gnomeManager.setVoiceAgentCallback(callback);
+            result = await this.gnomeManager.registerKeybinding(gnomeHotkey, "voiceAgent");
+          }
+        }
+      } else if (this.useHyprland && this.hyprlandManager && primary && callback) {
+        result = await this.hyprlandManager.registerSlotKeybinding(
+          primary,
+          "voiceAgent",
+          callback,
+          nextMode === "push"
+        );
+        if (!result) {
+          await this.hyprlandManager.registerSlotKeybinding(
+            primary,
+            "voiceAgent",
+            callback,
+            previousMode === "push"
+          );
+        }
+      } else if (this.useKDE && this.kdeManager && primary && callback) {
+        await this.kdeManager.unregisterKeybinding("voiceAgent");
+        result = await this.kdeManager.registerKeybinding(
+          primary,
+          "voiceAgent",
+          callback,
+          nextMode === "push"
+        );
+        if (result !== true) {
+          await this.kdeManager.registerKeybinding(
+            primary,
+            "voiceAgent",
+            callback,
+            previousMode === "push"
+          );
+        }
+      } else if (this.useCosmic && this.cosmicManager && primary && callback) {
+        if (nextMode === "push") {
+          result = await this.cosmicManager.unregisterKeybinding("voiceAgent");
+        } else {
+          result = await this.cosmicManager.registerKeybinding(primary, "voiceAgent", callback);
+        }
+      }
+    } catch (err) {
+      debugLogger.warn(
+        "[HotkeyManager] Failed to change voice agent activation mode:",
+        err.message
+      );
+      result = false;
+    }
+
+    if (result !== true) {
+      if (primary) {
+        this.notifyHotkeyFailure(primary, {
+          error:
+            GNOME_FAILURE_REASONS[result]?.(primary) ||
+            KDE_FAILURE_REASONS[result]?.(primary) ||
+            COSMIC_FAILURE_REASONS[result]?.(primary) ||
+            i18nMain.t("hotkey.errors.registrationFailed", { hotkey: primary }),
+        });
+      }
+      return false;
+    }
+
+    this.voiceAgentActivationMode = nextMode;
     return true;
   }
 

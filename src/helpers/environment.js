@@ -34,6 +34,7 @@ const PERSISTED_KEYS = [
   "MEETING_KEY",
   "ANNOTATE_KEY",
   "ACTIVATION_MODE",
+  "VOICE_AGENT_ACTIVATION_MODE",
   "FLOATING_ICON_AUTO_HIDE",
   "PANEL_START_POSITION",
   "START_MINIMIZED",
@@ -579,6 +580,18 @@ class EnvironmentManager {
   saveActivationMode(mode) {
     const validMode = mode === "push" ? "push" : "tap";
     const result = this._saveKey("ACTIVATION_MODE", validMode);
+    this.saveAllKeysToEnvFile().catch(() => {});
+    return result;
+  }
+
+  getVoiceAgentActivationMode() {
+    const mode = this._getKey("VOICE_AGENT_ACTIVATION_MODE");
+    return mode === "push" ? "push" : "tap";
+  }
+
+  saveVoiceAgentActivationMode(mode) {
+    const validMode = mode === "push" ? "push" : "tap";
+    const result = this._saveKey("VOICE_AGENT_ACTIVATION_MODE", validMode);
     this.saveAllKeysToEnvFile().catch(() => {});
     return result;
   }

@@ -48,8 +48,19 @@ const DEFAULT_INFO: HotkeyModeInfo = {
  * (native shortcut, Hyprland) and, on Hyprland, whether its config is
  * persistable. `scope` tags log output for the calling surface.
  */
-export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInfo {
-  const [modeInfo, setModeInfo] = useState<HotkeyModeInfo>(DEFAULT_INFO);
+export function useHotkeyModeInfo(
+  scope: string,
+  hotkey?: string,
+  slotName: "dictation" | "voiceAgent" = "dictation"
+): HotkeyModeInfo {
+  const defaultBindCommand =
+    slotName === "voiceAgent"
+      ? "open-whispr --toggle-voice-agent"
+      : "open-whispr --toggle-dictation";
+  const [modeInfo, setModeInfo] = useState<HotkeyModeInfo>(() => ({
+    ...DEFAULT_INFO,
+    compositorBindCommand: defaultBindCommand,
+  }));
 
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +68,7 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
     const checkHotkeyMode = async (): Promise<void> => {
       const request = ++latestRequest;
       try {
-        const info = await window.electronAPI?.getHotkeyModeInfo?.(hotkey);
+        const info = await window.electronAPI?.getHotkeyModeInfo?.(hotkey, slotName);
         if (!info || cancelled || request !== latestRequest) return;
         const hyprlandConfigStatus = info.isUsingHyprland
           ? ((await window.electronAPI?.getHyprlandConfigStatus?.()) ?? null)
@@ -72,7 +83,7 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
           pushToTalkUnavailableReason: info.pushToTalkUnavailableReason,
           linuxInputAccessDenied: info.linuxInputAccessDenied ?? false,
           waylandXWaylandOnly: info.waylandXWaylandOnly ?? false,
-          compositorBindCommand: info.compositorBindCommand ?? "open-whispr --toggle-dictation",
+          compositorBindCommand: info.compositorBindCommand ?? defaultBindCommand,
           hyprlandConfigStatus,
           loaded: true,
         });
@@ -98,7 +109,7 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
       unsubscribeLinux?.();
       unsubscribeLinuxPermission?.();
     };
-  }, [scope, hotkey]);
+  }, [scope, hotkey, slotName, defaultBindCommand]);
 
   return modeInfo;
 }

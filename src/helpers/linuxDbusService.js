@@ -207,6 +207,14 @@ class LinuxDbusService {
           this.onHotkeyEvent?.("dictation", "up");
           this.callbacks.dictation?.(undefined, "up");
         },
+        VoiceAgentPttDown: () => {
+          this.onHotkeyEvent?.("voiceAgent", "down");
+          this.callbacks.voiceAgent?.(undefined, "down");
+        },
+        VoiceAgentPttUp: () => {
+          this.onHotkeyEvent?.("voiceAgent", "up");
+          this.callbacks.voiceAgent?.(undefined, "up");
+        },
         ToggleMeeting: () => invokeToggle("meeting"),
         ToggleVoiceAgent: () => invokeToggle("voiceAgent"),
         ToggleTranslation: () => invokeToggle("translation"),

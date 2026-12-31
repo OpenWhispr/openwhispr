@@ -1215,3 +1215,43 @@ test("assistant window title and copy menu follow the selected UI language", () 
     localizedMenus.length = 0;
   }
 });
+
+test("AgentWindowManager push-to-talk captures target before showing and cancels cleanly on short tap", async (t) => {
+  const wm = createWindowManager();
+  const manager = new AgentWindowManager(wm, { platform: "darwin" });
+  t.after(() => manager.dragManager.cleanup());
+
+  // Prewarm and mark ready (hidden)
+  manager.prewarm();
+  const win = manager.window;
+  manager.markReady(fromAgent(win));
+  assert.equal(win.visible, false);
+
+  // preparePushToTalk captures target & selection without showing the window
+  assert.equal(manager.preparePushToTalk(), true);
+  assert.equal(win.visible, false, "window stays hidden during hold threshold");
+  assert.ok(wm.events.includes("captureTarget"));
+  assert.deepEqual(win.sent, []);
+
+  // Short-tap cancel clears pending context without flashing the window
+  manager.cancelPushToTalkPreparation();
+  assert.equal(win.visible, false);
+  assert.deepEqual(
+    win.sent.map((e) => e.channel),
+    ["cancel-voice-agent-preparation"]
+  );
+
+  // Full push: prepare -> start shows window and sends start-voice-agent -> stop sends stop-voice-agent
+  assert.equal(manager.preparePushToTalk(), true);
+  assert.equal(manager.startPushToTalk(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(win.visible, true);
+  assert.deepEqual(win.sent.at(-1), { channel: "start-voice-agent", payload: { external: true } });
+
+  assert.equal(manager.stopPushToTalk(), true);
+  assert.deepEqual(win.sent.at(-1), { channel: "stop-voice-agent", payload: undefined });
+
+  // Busy guard: transcribing voice state refuses a new push preparation
+  manager.voiceState = "transcribing";
+  assert.equal(manager.preparePushToTalk(), false);
+});

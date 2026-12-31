@@ -1644,22 +1644,59 @@ function startAuthBridgeServer() {
 // registration. Elsewhere, check the hotkey that registered. This is a runtime
 // fallback, not a change to the user's saved preference: the next launch retries it.
 async function dropUnsupportedStartupHold() {
-  if (windowManager.getActivationMode() !== "push") return;
   const manager = windowManager.hotkeyManager;
-  const hotkey = manager.isUsingNativeShortcut()
-    ? await manager.getSavedDictationHotkey()
-    : manager.getCurrentHotkey();
-  const failure = manager.getHoldFailure(hotkey);
+  if (windowManager.getActivationMode() === "push") {
+    const hotkey = manager.isUsingNativeShortcut()
+      ? await manager.getSavedDictationHotkey()
+      : manager.getCurrentHotkey();
+    const failure = manager.getHoldFailure(hotkey, "dictation");
+    if (failure) {
+      if (failure.reason === "unrecognized_key") reportLinuxHotkeyRefusal(hotkey, failure.error);
+      const changed = await windowManager.setActivationModeCache("tap");
+      if (changed) {
+        if (typeof windowManager.resetPushState === "function") {
+          windowManager.resetPushState("dictation");
+        } else {
+          windowManager.resetWindowsPushState?.();
+        }
+        windowManager.reconcileNativeKeyListeners();
+        for (const browserWindow of BrowserWindow.getAllWindows()) {
+          if (!browserWindow.isDestroyed()) {
+            browserWindow.webContents.send("setting-updated", {
+              key: "activationMode",
+              value: "tap",
+              persist: false,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  await dropUnsupportedVoiceAgentStartupHold();
+}
+
+async function dropUnsupportedVoiceAgentStartupHold() {
+  if (windowManager.getVoiceAgentActivationMode?.() !== "push") return;
+  const manager = windowManager.hotkeyManager;
+  const hotkeys = manager.getSlotHotkeys("voiceAgent");
+  const failure = manager.getHoldFailure(hotkeys, "voiceAgent");
   if (failure) {
-    if (failure.reason === "unrecognized_key") reportLinuxHotkeyRefusal(hotkey, failure.error);
-    const changed = await windowManager.setActivationModeCache("tap");
+    if (failure.reason === "unrecognized_key" && failure.hotkey) {
+      reportLinuxHotkeyRefusal(failure.hotkey, failure.error);
+    }
+    const changed = await windowManager.setVoiceAgentActivationModeCache?.("tap");
     if (changed) {
-      windowManager.resetWindowsPushState();
+      if (typeof windowManager.resetPushState === "function") {
+        windowManager.resetPushState("voiceAgent");
+      } else {
+        windowManager.resetWindowsPushState?.();
+      }
       windowManager.reconcileNativeKeyListeners();
       for (const browserWindow of BrowserWindow.getAllWindows()) {
         if (!browserWindow.isDestroyed()) {
           browserWindow.webContents.send("setting-updated", {
-            key: "activationMode",
+            key: "voiceAgentActivationMode",
             value: "tap",
             persist: false,
           });
@@ -1794,38 +1831,56 @@ async function startApp() {
   applyOpenWhisprOriginHeader(session.defaultSession);
 
   await windowManager.setActivationModeCache(environmentManager.getActivationMode());
+  await windowManager.setVoiceAgentActivationModeCache(
+    environmentManager.getVoiceAgentActivationMode()
+  );
   windowManager.setFloatingIconAutoHide(environmentManager.getFloatingIconAutoHide());
   windowManager.setPanelStartPosition(environmentManager.getPanelStartPosition());
 
   let activationModeChangeQueue = Promise.resolve();
-  ipcMain.on("activation-mode-changed", (_event, mode) => {
+  const enqueueActivationModeChange = (slotName, mode) => {
+    const isVoiceAgent = slotName === "voiceAgent";
     activationModeChangeQueue = activationModeChangeQueue
       .then(() => {
         const run = async () => {
-          const success = await windowManager.setActivationModeCache(mode);
-          const effectiveMode = windowManager.getActivationMode();
+          const success = isVoiceAgent
+            ? await windowManager.setVoiceAgentActivationModeCache(mode)
+            : await windowManager.setActivationModeCache(mode);
+          const effectiveMode = isVoiceAgent
+            ? windowManager.getVoiceAgentActivationMode()
+            : windowManager.getActivationMode();
           if (success) {
-            environmentManager.saveActivationMode(effectiveMode);
+            if (isVoiceAgent) {
+              environmentManager.saveVoiceAgentActivationMode(effectiveMode);
+            } else {
+              environmentManager.saveActivationMode(effectiveMode);
+            }
           } else {
             const listenerStartupFailed =
               process.platform === "win32" &&
               windowsKeyManager?.checkAvailability().reason === "startup_failed";
             // The renderer optimistically saved the requested mode. A session-only
             // Linux fallback must keep the saved Hold when a retry is refused.
+            const savedMode = isVoiceAgent
+              ? environmentManager.getVoiceAgentActivationMode()
+              : environmentManager.getActivationMode();
             const linuxSessionFallback =
-              process.platform === "linux" &&
-              effectiveMode !== environmentManager.getActivationMode();
+              process.platform === "linux" && effectiveMode !== savedMode;
             for (const browserWindow of BrowserWindow.getAllWindows()) {
               if (!browserWindow.isDestroyed()) {
                 browserWindow.webContents.send("setting-updated", {
-                  key: "activationMode",
+                  key: isVoiceAgent ? "voiceAgentActivationMode" : "activationMode",
                   value: effectiveMode,
                   persist: !listenerStartupFailed && !linuxSessionFallback,
                 });
               }
             }
           }
-          windowManager.resetWindowsPushState();
+          if (typeof windowManager.resetPushState === "function") {
+            windowManager.resetPushState(slotName);
+          } else {
+            windowManager.resetWindowsPushState?.();
+          }
           windowManager.reconcileNativeKeyListeners();
         };
         return windowManager.hotkeyManager?.runExclusive
@@ -1833,8 +1888,18 @@ async function startApp() {
           : run();
       })
       .catch((err) => {
-        debugLogger.error("Failed to change activation mode", { error: err.message }, "hotkey");
+        debugLogger.error(
+          "Failed to change activation mode",
+          { slotName, error: err.message },
+          "hotkey"
+        );
       });
+  };
+  ipcMain.on("voice-agent-activation-mode-changed", (_event, mode) => {
+    enqueueActivationModeChange("voiceAgent", mode);
+  });
+  ipcMain.on("activation-mode-changed", (_event, mode) => {
+    enqueueActivationModeChange("dictation", mode);
   });
 
   ipcMain.on("floating-icon-auto-hide-changed", (_event, enabled) => {
@@ -1936,13 +2001,8 @@ async function startApp() {
   await hotkeyManager.hyprlandRegistrationReady;
 
   // Set up voice agent hotkey (dictation routed straight to the dictation
-  // agent, bypassing cleanup). Tap-only slots gate autorepeat like the
-  // dictation toggle does.
-  const isVoiceAgentPress = createHotkeyRepeatGate();
-  const voiceAgentHotkeyCallback = () => {
-    if (!isVoiceAgentPress()) return;
-    windowManager.sendToggleVoiceAgent();
-  };
+  // agent, bypassing cleanup). Supports both Tap and Hold independently from Dictation.
+  const voiceAgentHotkeyCallback = windowManager.createVoiceAgentHotkeyCallback();
   windowManager._voiceAgentHotkeyCallback = voiceAgentHotkeyCallback;
 
   const savedVoiceAgentKey = environmentManager.getVoiceAgentKey?.() || "";
@@ -1961,6 +2021,7 @@ async function startApp() {
     }
     hotkeyManager.notifyRestoreFailures(savedVoiceAgentKey, result);
   }
+  await dropUnsupportedVoiceAgentStartupHold();
 
   // Set up translation hotkey (dictation cleaned up and translated into the
   // configured target language before pasting)
@@ -2242,11 +2303,38 @@ async function startApp() {
 
   if (process.platform === "darwin") {
     const { isGlobeLikeHotkey, isMouseButtonHotkey } = require("./src/helpers/hotkeyManager");
-    let globeKeyDownTime = 0;
-    let globeKeyIsRecording = false;
-    let globeLastStopTime = 0;
-    const MIN_HOLD_DURATION_MS = 150;
-    const POST_STOP_COOLDOWN_MS = 300;
+    const { createMacNativePushController } = require("./src/helpers/macNativePushController");
+    const macNativePush = createMacNativePushController({
+      windowManager,
+      textEditMonitor,
+      debugLogger,
+      isMainWindowLive: () => isLiveWindow(windowManager.mainWindow),
+    });
+    windowManager._onResetNativePushState = (slotName) => {
+      macNativePush.reset(slotName);
+    };
+
+    const dispatchMacAuxiliarySlots = (matchesSlot) => {
+      let matched = false;
+      if (matchesSlot("translation")) {
+        matched = true;
+        windowManager.sendToggleTranslation();
+      }
+      if (matchesSlot("annotate")) {
+        matched = true;
+        windowManager.sendToggleAnnotate();
+      }
+      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
+        if (matchesSlot(slotName)) {
+          const transformId = parseTransformSlot(slotName);
+          if (transformId) {
+            matched = true;
+            void windowManager.sendRunTransform(transformId);
+          }
+        }
+      }
+      return matched;
+    };
 
     globeKeyManager.on("globe-down", async () => {
       const currentHotkey = hotkeyManager.getCurrentHotkey && hotkeyManager.getCurrentHotkey();
@@ -2255,6 +2343,7 @@ async function startApp() {
         currentHotkey,
         mainWindowLive,
         activationMode: mainWindowLive ? windowManager.getActivationMode() : "n/a",
+        voiceAgentActivationMode: windowManager.getVoiceAgentActivationMode(),
       });
 
       // Forward to control panel for hotkey capture
@@ -2262,84 +2351,27 @@ async function startApp() {
         windowManager.controlPanelWindow.webContents.send("globe-key-pressed");
       }
 
-      // Handle dictation if Globe/Fn is one of the dictation hotkeys
-      const dictationUsesGlobe = hotkeyManager.getSlotHotkeys("dictation").some(isGlobeLikeHotkey);
-      if (dictationUsesGlobe) {
-        if (
-          mainWindowLive &&
-          (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput())
-        ) {
-          debugLogger?.debug("[Globe] Ignored — dictation processing or aux overlay active");
-        } else if (mainWindowLive) {
-          const activationMode = windowManager.getActivationMode();
-          if (activationMode === "push") {
-            const now = Date.now();
-            if (now - globeLastStopTime < POST_STOP_COOLDOWN_MS) {
-              debugLogger?.debug("[Globe] Ignored — cooldown active");
-              return;
-            }
-            // Capture target app PID BEFORE showing the overlay
-            const targetPidPromise = textEditMonitor?.captureTargetPid?.();
-            windowManager.showDictationPanel({ reposition: true, targetPidPromise });
-            windowManager.sendPrepareDictation();
-            const pressTime = now;
-            globeKeyDownTime = pressTime;
-            globeKeyIsRecording = false;
-            setTimeout(async () => {
-              if (globeKeyDownTime === pressTime && !globeKeyIsRecording) {
-                globeKeyIsRecording = true;
-                debugLogger?.debug("[Globe] Starting dictation (push hold)");
-                windowManager.sendStartDictation();
-              }
-            }, MIN_HOLD_DURATION_MS);
-          } else {
-            windowManager.sendToggleDictation();
-          }
-        } else {
-          debugLogger?.debug("[Globe] Ignored — mainWindow not live");
-        }
-      }
+      const slotUsesGlobe = (slotName) =>
+        hotkeyManager.getSlotHotkeys(slotName).some(isGlobeLikeHotkey);
+      const dictationUsesGlobe = slotUsesGlobe("dictation");
+      const voiceAgentUsesGlobe = slotUsesGlobe("voiceAgent");
 
-      // Check voice agent slot for Globe/Fn key
-      const voiceAgentUsesGlobe = hotkeyManager
-        .getSlotHotkeys("voiceAgent")
-        .some(isGlobeLikeHotkey);
-      const translationUsesGlobe = hotkeyManager
-        .getSlotHotkeys("translation")
-        .some(isGlobeLikeHotkey);
-      const annotateUsesGlobe = hotkeyManager.getSlotHotkeys("annotate").some(isGlobeLikeHotkey);
-      let transformUsesGlobe = false;
-      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
-        if (hotkeyManager.getSlotHotkeys(slotName).some(isGlobeLikeHotkey)) {
-          const transformId = parseTransformSlot(slotName);
-          if (transformId) {
-            transformUsesGlobe = true;
-            void windowManager.sendRunTransform(transformId);
-          }
-        }
+      if (dictationUsesGlobe) {
+        macNativePush.handleDown({ source: "globe", key: "GLOBE", slotName: "dictation" });
       }
       if (voiceAgentUsesGlobe) {
-        windowManager.sendToggleVoiceAgent();
+        macNativePush.handleDown({ source: "globe", key: "GLOBE", slotName: "voiceAgent" });
       }
-      if (translationUsesGlobe) {
-        windowManager.sendToggleTranslation();
-      }
-      if (annotateUsesGlobe) {
-        windowManager.sendToggleAnnotate();
-      }
-      if (
-        !voiceAgentUsesGlobe &&
-        !translationUsesGlobe &&
-        !annotateUsesGlobe &&
-        !transformUsesGlobe &&
-        !dictationUsesGlobe
-      ) {
+      const auxMatched = dispatchMacAuxiliarySlots(slotUsesGlobe);
+      if (!voiceAgentUsesGlobe && !dictationUsesGlobe && !auxMatched) {
         debugLogger?.debug("[Globe] Ignored — hotkey is not GLOBE", { currentHotkey });
       }
     });
 
     globeKeyManager.on("globe-up", async () => {
-      debugLogger?.debug("[Globe] globe-up received", { wasRecording: globeKeyIsRecording });
+      debugLogger?.debug("[Globe] globe-up received", {
+        active: macNativePush.getState()?.slotName ?? null,
+      });
 
       // Forward to control panel for hotkey capture (Fn key released)
       if (isLiveWindow(windowManager.controlPanelWindow)) {
@@ -2347,25 +2379,10 @@ async function startApp() {
       }
 
       if (hotkeyManager.getSlotHotkeys("dictation").some(isGlobeLikeHotkey)) {
-        const activationMode = windowManager.getActivationMode();
-        if (activationMode === "push") {
-          if (globeKeyDownTime === 0 && !globeKeyIsRecording) {
-            // The press was ignored (dictation was processing); releasing it
-            // must not cancel preparation or hide the thinking pill.
-            debugLogger?.debug("[Globe] Release without a registered press — ignored");
-          } else {
-            globeKeyDownTime = 0;
-            globeLastStopTime = Date.now();
-            if (globeKeyIsRecording) {
-              globeKeyIsRecording = false;
-              debugLogger?.debug("[Globe] Stopping dictation (push release)");
-              windowManager.sendStopDictation();
-            } else {
-              windowManager.sendCancelDictationPreparation();
-              windowManager.hideDictationPanel();
-            }
-          }
-        }
+        macNativePush.handleUp({ source: "globe", key: "GLOBE", slotName: "dictation" });
+      }
+      if (hotkeyManager.getSlotHotkeys("voiceAgent").some(isGlobeLikeHotkey)) {
+        macNativePush.handleUp({ source: "globe", key: "GLOBE", slotName: "voiceAgent" });
       }
 
       // Fn release also stops compound push-to-talk for Fn+F-key hotkeys
@@ -2375,23 +2392,8 @@ async function startApp() {
     // Another key was pressed while Fn was held — user is using Fn as a
     // navigation modifier (Fn+Arrow → Home, Fn+Backspace → Forward Delete, etc.).
     // Cancel any bare-Fn push-to-talk in progress instead of transcribing noise.
-    // Only the bare-Fn path uses globeKeyDownTime/globeKeyIsRecording, so compound
-    // Fn-hotkey push-to-talk and tap mode are untouched.
     globeKeyManager.on("globe-interrupted", () => {
-      if (globeKeyDownTime === 0 && !globeKeyIsRecording) {
-        return;
-      }
-      const wasRecording = globeKeyIsRecording;
-      debugLogger?.debug("[Globe] Fn+key interrupted push-to-talk", { wasRecording });
-      globeKeyDownTime = 0;
-      globeKeyIsRecording = false;
-      globeLastStopTime = Date.now();
-      if (wasRecording) {
-        windowManager.sendCancelDictation();
-      } else {
-        windowManager.sendCancelDictationPreparation();
-        windowManager.hideDictationPanel();
-      }
+      macNativePush.handleInterrupted("globe");
     });
 
     globeKeyManager.on("modifier-up", (modifier) => {
@@ -2401,83 +2403,41 @@ async function startApp() {
     });
 
     // Right-side single modifier handling (e.g., RightOption as hotkey)
-    let rightModDownTime = 0;
-    let rightModIsRecording = false;
-    let rightModLastStopTime = 0;
-    let rightModActiveKey = null;
-
     globeKeyManager.on("right-modifier-down", async (modifier) => {
       hotkeyManager.logHotkeyEvent("macos-native", "down", modifier);
-      // Check voice agent slot for right-modifier
       if (hotkeyManager.slotHasHotkey("voiceAgent", modifier)) {
-        windowManager.sendToggleVoiceAgent();
+        macNativePush.handleDown({
+          source: "rightModifier",
+          key: modifier,
+          slotName: "voiceAgent",
+        });
       }
-      if (hotkeyManager.slotHasHotkey("translation", modifier)) {
-        windowManager.sendToggleTranslation();
-      }
-      if (hotkeyManager.slotHasHotkey("annotate", modifier)) {
-        windowManager.sendToggleAnnotate();
-      }
-      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
-        if (hotkeyManager.slotHasHotkey(slotName, modifier)) {
-          const transformId = parseTransformSlot(slotName);
-          if (transformId) void windowManager.sendRunTransform(transformId);
-        }
-      }
+      dispatchMacAuxiliarySlots((slotName) => hotkeyManager.slotHasHotkey(slotName, modifier));
 
-      if (!hotkeyManager.slotHasHotkey("dictation", modifier)) return;
-      if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
-        return;
-      }
-
-      const activationMode = windowManager.getActivationMode();
-      if (activationMode === "push") {
-        if (rightModActiveKey && rightModActiveKey !== modifier) return;
-        const now = Date.now();
-        if (now - rightModLastStopTime < POST_STOP_COOLDOWN_MS) return;
-        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
-        windowManager.showDictationPanel({ reposition: true, targetPidPromise });
-        windowManager.sendPrepareDictation();
-        const pressTime = now;
-        rightModActiveKey = modifier;
-        rightModDownTime = pressTime;
-        rightModIsRecording = false;
-        setTimeout(() => {
-          if (rightModDownTime === pressTime && !rightModIsRecording) {
-            rightModIsRecording = true;
-            windowManager.sendStartDictation();
-          }
-        }, MIN_HOLD_DURATION_MS);
-      } else {
-        windowManager.sendToggleDictation();
+      if (hotkeyManager.slotHasHotkey("dictation", modifier)) {
+        macNativePush.handleDown({
+          source: "rightModifier",
+          key: modifier,
+          slotName: "dictation",
+        });
       }
     });
 
     globeKeyManager.on("right-modifier-up", async (modifier) => {
       hotkeyManager.logHotkeyEvent("macos-native", "up", modifier);
       if (hotkeyManager.slotHasHotkey("dictation", modifier)) {
-        if (!isLiveWindow(windowManager.mainWindow)) return;
-
-        const activationMode = windowManager.getActivationMode();
-        if (activationMode === "push" && (!rightModActiveKey || rightModActiveKey === modifier)) {
-          if (rightModDownTime === 0 && !rightModIsRecording) {
-            // The press was ignored (dictation was processing); releasing it
-            // must not cancel preparation or hide the thinking pill.
-            debugLogger?.debug("[RightMod] Release without a registered press — ignored");
-          } else {
-            rightModActiveKey = null;
-            rightModDownTime = 0;
-            rightModLastStopTime = Date.now();
-            if (rightModIsRecording) {
-              rightModIsRecording = false;
-              windowManager.sendStopDictation();
-            } else {
-              windowManager.sendCancelDictationPreparation();
-              windowManager.hideDictationPanel();
-            }
-          }
-        }
+        macNativePush.handleUp({
+          source: "rightModifier",
+          key: modifier,
+          slotName: "dictation",
+        });
+      }
+      if (hotkeyManager.slotHasHotkey("voiceAgent", modifier)) {
+        macNativePush.handleUp({
+          source: "rightModifier",
+          key: modifier,
+          slotName: "voiceAgent",
+        });
       }
 
       const rightModToBase = {
@@ -2503,59 +2463,26 @@ async function startApp() {
     };
 
     // Mouse Button 4/5 handling (e.g., Logitech MX Master side buttons)
-    let mouseButtonDownTime = 0;
-    let mouseButtonIsRecording = false;
-    let mouseButtonLastStopTime = 0;
-    let mouseButtonActiveButton = null;
-
     globeKeyManager.on("mouse-button-down", async (button) => {
       if (hotkeyManager.isInListeningMode && hotkeyManager.isInListeningMode()) return;
       if (!isMouseButtonHotkey(button)) return;
       hotkeyManager.logHotkeyEvent("macos-native", "down", button);
 
       if (hotkeyManager.slotHasHotkey("voiceAgent", button)) {
-        windowManager.sendToggleVoiceAgent();
+        macNativePush.handleDown({
+          source: "mouseButton",
+          key: button,
+          slotName: "voiceAgent",
+        });
       }
-      if (hotkeyManager.slotHasHotkey("translation", button)) {
-        windowManager.sendToggleTranslation();
-      }
-      if (hotkeyManager.slotHasHotkey("annotate", button)) {
-        windowManager.sendToggleAnnotate();
-      }
-      for (const slotName of hotkeyManager.getTransformSlotNames?.() || []) {
-        if (hotkeyManager.slotHasHotkey(slotName, button)) {
-          const transformId = parseTransformSlot(slotName);
-          if (transformId) void windowManager.sendRunTransform(transformId);
-        }
-      }
+      dispatchMacAuxiliarySlots((slotName) => hotkeyManager.slotHasHotkey(slotName, button));
 
-      if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
-      if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
-        return;
-      }
-
-      const activationMode = windowManager.getActivationMode();
-
-      if (activationMode === "push") {
-        if (mouseButtonActiveButton && mouseButtonActiveButton !== button) return;
-        const now = Date.now();
-        if (now - mouseButtonLastStopTime < POST_STOP_COOLDOWN_MS) return;
-        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
-        windowManager.showDictationPanel({ reposition: true, targetPidPromise });
-        windowManager.sendPrepareDictation();
-        const pressTime = now;
-        mouseButtonActiveButton = button;
-        mouseButtonDownTime = pressTime;
-        mouseButtonIsRecording = false;
-        setTimeout(() => {
-          if (mouseButtonDownTime === pressTime && !mouseButtonIsRecording) {
-            mouseButtonIsRecording = true;
-            windowManager.sendStartDictation();
-          }
-        }, MIN_HOLD_DURATION_MS);
-      } else {
-        windowManager.sendToggleDictation();
+      if (hotkeyManager.slotHasHotkey("dictation", button)) {
+        macNativePush.handleDown({
+          source: "mouseButton",
+          key: button,
+          slotName: "dictation",
+        });
       }
     });
 
@@ -2564,30 +2491,19 @@ async function startApp() {
       if (!isMouseButtonHotkey(button)) return;
       hotkeyManager.logHotkeyEvent("macos-native", "up", button);
 
-      if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
-      if (!isLiveWindow(windowManager.mainWindow)) return;
-
-      const activationMode = windowManager.getActivationMode();
-      if (
-        activationMode === "push" &&
-        (!mouseButtonActiveButton || mouseButtonActiveButton === button)
-      ) {
-        if (mouseButtonDownTime === 0 && !mouseButtonIsRecording) {
-          // The press was ignored (dictation was processing); releasing it
-          // must not cancel preparation or hide the thinking pill.
-          debugLogger?.debug("[MouseButton] Release without a registered press — ignored");
-        } else {
-          mouseButtonActiveButton = null;
-          mouseButtonDownTime = 0;
-          mouseButtonLastStopTime = Date.now();
-          if (mouseButtonIsRecording) {
-            mouseButtonIsRecording = false;
-            windowManager.sendStopDictation();
-          } else {
-            windowManager.sendCancelDictationPreparation();
-            windowManager.hideDictationPanel();
-          }
-        }
+      if (hotkeyManager.slotHasHotkey("dictation", button)) {
+        macNativePush.handleUp({
+          source: "mouseButton",
+          key: button,
+          slotName: "dictation",
+        });
+      }
+      if (hotkeyManager.slotHasHotkey("voiceAgent", button)) {
+        macNativePush.handleUp({
+          source: "mouseButton",
+          key: button,
+          slotName: "voiceAgent",
+        });
       }
     });
 
@@ -2642,15 +2558,7 @@ async function startApp() {
 
     // Reset native key state when hotkey changes
     ipcMain.on("hotkey-changed", (_event, _newHotkey) => {
-      globeKeyDownTime = 0;
-      globeKeyIsRecording = false;
-      globeLastStopTime = 0;
-      rightModDownTime = 0;
-      rightModIsRecording = false;
-      rightModLastStopTime = 0;
-      mouseButtonDownTime = 0;
-      mouseButtonIsRecording = false;
-      mouseButtonLastStopTime = 0;
+      windowManager.resetPushState();
       syncMacNativeHotkeyConfiguration();
     });
   }
@@ -2664,21 +2572,25 @@ async function startApp() {
     const nativeKeyManager = isWindows ? windowsKeyManager : linuxKeyManager;
     debugLogger.debug("[Push-to-Talk] Native key listener setup starting");
 
-    // Dictation supports push-to-talk and needs the overlay window; meeting
-    // drives other windows (matching their globalShortcut callbacks and macOS).
+    // Dictation and Voice Assistant support push-to-talk; meeting and other slots
+    // drive their own actions (matching their globalShortcut callbacks and macOS).
     const dispatchNativeKeyDown = (key) => {
       hotkeyManager.logHotkeyEvent("native-listener", "down", key);
       if (hotkeyManager.slotHasHotkey("dictation", key)) {
         if (!isLiveWindow(windowManager.mainWindow)) return;
         if (windowManager.getActivationMode() === "push") {
-          windowManager.startWindowsPushToTalk(key);
+          windowManager.startWindowsPushToTalk(key, "dictation");
         } else {
           windowManager.sendToggleDictation();
         }
         return;
       }
       if (hotkeyManager.slotHasHotkey("voiceAgent", key)) {
-        windowManager.sendToggleVoiceAgent();
+        if (windowManager.getVoiceAgentActivationMode?.() === "push") {
+          windowManager.startWindowsPushToTalk(key, "voiceAgent");
+        } else {
+          windowManager.sendToggleVoiceAgent();
+        }
       } else if (hotkeyManager.slotHasHotkey("translation", key)) {
         windowManager.sendToggleTranslation();
       } else if (hotkeyManager.slotHasHotkey("meeting", key)) {
@@ -2698,17 +2610,24 @@ async function startApp() {
       }
     };
 
-    // Only dictation drives push-to-talk, so only its key-up matters.
     const dispatchNativeKeyUp = (key) => {
       hotkeyManager.logHotkeyEvent("native-listener", "up", key);
-      if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
+      const slotName = hotkeyManager.slotHasHotkey("dictation", key)
+        ? "dictation"
+        : hotkeyManager.slotHasHotkey("voiceAgent", key)
+          ? "voiceAgent"
+          : null;
+      if (!slotName) return;
       if (windowManager.winPushState?.active) {
-        windowManager.handleWindowsPushKeyUp(key);
+        windowManager.handleWindowsPushKeyUp(key, { slotName });
       } else if (
-        isLiveWindow(windowManager.mainWindow) &&
-        windowManager.getActivationMode() === "push"
+        (typeof windowManager.getSlotActivationMode === "function"
+          ? windowManager.getSlotActivationMode(slotName)
+          : slotName === "voiceAgent"
+            ? windowManager.getVoiceAgentActivationMode?.()
+            : windowManager.getActivationMode()) === "push"
       ) {
-        windowManager.handleWindowsPushKeyUp(key);
+        windowManager.handleWindowsPushKeyUp(key, { slotName });
       }
     };
 
@@ -2775,27 +2694,46 @@ async function startApp() {
         debugLogger.warn(
           "[Push-to-Talk] Linux key listener has no permission to access input devices"
         );
-        // GNOME, KDE and Hyprland run this listener only as a spare release
-        // source in Hold; COSMIC Hold and unmanaged sessions depend on it.
+        // GNOME dictation, KDE, and Hyprland run this listener only as a spare
+        // release source in Hold; COSMIC Hold, GNOME voiceAgent Hold, and
+        // unmanaged sessions depend on it.
+        const unmanaged = hotkeyManager.reliesOnLinuxKeyListener();
         const cosmicHold =
-          hotkeyManager.isUsingCosmic() && windowManager.getActivationMode() === "push";
-        if (!hotkeyManager.reliesOnLinuxKeyListener() && !cosmicHold) return;
+          hotkeyManager.isUsingCosmic() &&
+          (windowManager.getActivationMode() === "push" ||
+            windowManager.getVoiceAgentActivationMode?.() === "push");
+        const gnomeVoiceAgentHold =
+          hotkeyManager.isUsingGnome() && windowManager.getVoiceAgentActivationMode?.() === "push";
+        if (!unmanaged && !cosmicHold && !gnomeVoiceAgentHold) return;
+        const affectedSlots =
+          unmanaged || hotkeyManager.isUsingCosmic() ? ["dictation", "voiceAgent"] : ["voiceAgent"];
         // Settings owns the recovery (toast, Hold disabled, back to Tap) and it
         // renders in the control panel, not the pill this event used to reach.
         for (const browserWindow of BrowserWindow.getAllWindows()) {
           if (!browserWindow.isDestroyed()) {
-            browserWindow.webContents.send("linux-ptt-permission-denied");
+            browserWindow.webContents.send("linux-ptt-permission-denied", {
+              slots: affectedSlots,
+            });
           }
         }
       });
 
       // A desktop backend still owns the press and release. With evdev, keep
-      // working alternates and leave Hold only if the primary can no longer hold.
+      // working alternates and leave Hold only if a watched slot can no longer hold.
       nativeKeyManager.on("unrecognized-key", (key) => {
-        if (!hotkeyManager.reliesOnLinuxKeyListener() && !hotkeyManager.isUsingCosmic()) return;
-        if (windowManager.getActivationMode() !== "push") return;
-        if (!hotkeyManager.slotHasHotkey("dictation", key)) return;
-        reportLinuxHotkeyRefusal(key, hotkeyManager.getPushToTalkUnavailableReason(key));
+        const dictationUsesListener =
+          (hotkeyManager.reliesOnLinuxKeyListener() || hotkeyManager.isUsingCosmic()) &&
+          windowManager.getActivationMode() === "push" &&
+          hotkeyManager.slotHasHotkey("dictation", key);
+        const voiceAgentUsesListener =
+          (hotkeyManager.reliesOnLinuxKeyListener() ||
+            hotkeyManager.isUsingCosmic() ||
+            hotkeyManager.isUsingGnome()) &&
+          windowManager.getVoiceAgentActivationMode?.() === "push" &&
+          hotkeyManager.slotHasHotkey("voiceAgent", key);
+        if (!dictationUsesListener && !voiceAgentUsesListener) return;
+        const slotName = dictationUsesListener ? "dictation" : "voiceAgent";
+        reportLinuxHotkeyRefusal(key, hotkeyManager.getPushToTalkUnavailableReason(key, slotName));
         dropUnsupportedStartupHold().catch((err) => {
           debugLogger.warn("[Push-to-Talk] Leaving Hold for an unrecognized key failed", {
             error: err.message,
@@ -2811,7 +2749,11 @@ async function startApp() {
     });
 
     ipcMain.on("hotkey-changed", () => {
-      windowManager.resetWindowsPushState();
+      if (typeof windowManager.resetPushState === "function") {
+        windowManager.resetPushState();
+      } else {
+        windowManager.resetWindowsPushState?.();
+      }
       windowManager.reconcileNativeKeyListeners();
     });
   }

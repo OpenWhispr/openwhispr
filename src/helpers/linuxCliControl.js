@@ -68,20 +68,21 @@ function quoteShellPath(filePath) {
   return `'${filePath.replace(/'/g, "'\\''")}'`;
 }
 
-function resolveLinuxCompositorBindCommand() {
+function resolveLinuxCompositorBindCommand(slotName = "dictation") {
+  const flag = slotName === "voiceAgent" ? "--toggle-voice-agent" : "--toggle-dictation";
   if (process.env.APPIMAGE) {
-    return `${quoteShellPath(process.env.APPIMAGE)} --toggle-dictation`;
+    return `${quoteShellPath(process.env.APPIMAGE)} ${flag}`;
   }
   if (process.env.NODE_ENV === "development" || isBinaryOnPath("open-whispr")) {
-    return "open-whispr --toggle-dictation";
+    return `open-whispr ${flag}`;
   }
   if (isBinaryOnPath("openwhispr") && !process.execPath.endsWith("-app")) {
-    return "open-whispr --toggle-dictation";
+    return `open-whispr ${flag}`;
   }
   if (process.execPath.endsWith("-app")) {
-    return `${quoteShellPath(resolveExecutablePath())} --toggle-dictation`;
+    return `${quoteShellPath(resolveExecutablePath())} ${flag}`;
   }
-  return "open-whispr --toggle-dictation";
+  return `open-whispr ${flag}`;
 }
 
 module.exports = {

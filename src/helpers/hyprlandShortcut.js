@@ -733,10 +733,11 @@ class HyprlandShortcutManager {
       return true;
     }
 
-    const pressCommand = isPtt
-      ? `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.PttDown`
-      : buildToggleCommand(slotName);
-    const releaseCommand = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.PttUp`;
+    const pttDownMethod = slotName === "voiceAgent" ? "VoiceAgentPttDown" : "PttDown";
+    const pttUpMethod = slotName === "voiceAgent" ? "VoiceAgentPttUp" : "PttUp";
+    const pttDownCommand = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${pttDownMethod}`;
+    const pressCommand = isPtt ? pttDownCommand : buildToggleCommand(slotName);
+    const releaseCommand = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${pttUpMethod}`;
     const persistedPressBind =
       config.format === "lua"
         ? buildLuaBindExpression(
@@ -771,9 +772,7 @@ class HyprlandShortcutManager {
     } catch (err) {
       if (previousBinding === runtimeBinding) {
         try {
-          const previousPress = previousIsPtt
-            ? `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.PttDown`
-            : buildToggleCommand(slotName);
+          const previousPress = previousIsPtt ? pttDownCommand : buildToggleCommand(slotName);
           this._bindRuntime(config, converted, previousIsPtt, previousPress, releaseCommand);
         } catch {}
       }
@@ -818,8 +817,8 @@ class HyprlandShortcutManager {
     return this._registerForSlot(hotkey, "dictation", null, isPushToTalk);
   }
 
-  registerSlotKeybinding(hotkey, slotName, callback) {
-    return this._registerForSlot(hotkey, slotName, callback, false);
+  registerSlotKeybinding(hotkey, slotName, callback, isPushToTalk = false) {
+    return this._registerForSlot(hotkey, slotName, callback, isPushToTalk);
   }
 
   updateKeybinding(hotkey, isPushToTalk = false) {
