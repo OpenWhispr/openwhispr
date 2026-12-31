@@ -202,6 +202,8 @@ export interface ComposerPromptOptions {
   userContext?: string;
   /** Lets a reply be an answer to a question (readComposerDisposition reads which). Never for a rewrite. */
   allowAnswers?: boolean;
+  /** When true, selectedText is delivered inside the user message instead of inline in the system prompt. */
+  selectedTextInUserMessage?: boolean;
 }
 
 function selectedTextFenceTag(selectedText: string): string {
@@ -213,6 +215,19 @@ function selectedTextFenceTag(selectedText: string): string {
     suffix += 1;
   }
   return tag;
+}
+
+/**
+ * Formats the user turn for a selection rewrite so models (especially BYOK
+ * chat endpoints) receive the full multi-paragraph selection as primary user
+ * content alongside the spoken instruction rather than buried in the system
+ * prompt.
+ */
+export function buildRewriteUserMessage(instruction: string, selectedText: string): string {
+  const trimmed = selectedText.trim();
+  if (!trimmed) return instruction;
+  const tag = selectedTextFenceTag(trimmed);
+  return `Instruction: ${instruction}\n\n<${tag}>\n${trimmed}\n</${tag}>`;
 }
 
 /**
@@ -236,9 +251,15 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
 
   if (selectedText) {
     const tag = selectedTextFenceTag(selectedText);
-    parts.push(
-      `REWRITE TARGET:\nThe text inside <${tag}> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<${tag}>\n${selectedText}\n</${tag}>`,
-    );
+    if (options.selectedTextInUserMessage) {
+      parts.push(
+        `REWRITE TARGET:\nThe text inside <${tag}> in the user message is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.`,
+      );
+    } else {
+      parts.push(
+        `REWRITE TARGET:\nThe text inside <${tag}> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<${tag}>\n${selectedText}\n</${tag}>`,
+      );
+    }
   }
 
   const hasBefore = Boolean(contextBefore);

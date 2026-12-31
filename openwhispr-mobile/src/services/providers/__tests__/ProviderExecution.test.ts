@@ -127,23 +127,55 @@ describe('ProviderExecution text adapters', () => {
     expect(body).not.toHaveProperty('max_tokens');
   });
 
-  test('a completion cut off by the output limit is final so callers keep the raw text', async () => {
+  test.each(['length', 'LENGTH', 'max_tokens', 'MAX_TOKENS'])(
+    'a completion cut off by the output limit (%s) is final so callers keep the raw text',
+    async (finishReason) => {
+      const execution = createProviderExecution(
+        makeDependencies(
+          [
+            jsonResponse({
+              choices: [{ message: { content: 'truncated clean' }, finish_reason: finishReason }],
+            }),
+          ],
+          [],
+        ),
+      );
+      await expect(
+        execution.processProviderText({ route: route(), text: 'raw', systemPrompt: 'Clean' }),
+      ).rejects.toMatchObject({
+        code: 'PROVIDER_RESPONSE_TRUNCATED',
+        message: 'OpenAI stopped before finishing. Try a model with a larger output limit.',
+        retryable: false,
+      });
+    },
+  );
+
+  test('extracts multi-paragraph text from structured message content blocks', async () => {
     const execution = createProviderExecution(
       makeDependencies(
         [
           jsonResponse({
-            choices: [{ message: { content: 'truncated clean' }, finish_reason: 'length' }],
+            choices: [
+              {
+                message: {
+                  content: [
+                    { type: 'text', text: 'First paragraph.\n\n' },
+                    { type: 'output_text', text: 'Second paragraph.' },
+                  ],
+                },
+                finish_reason: 'stop',
+              },
+            ],
           }),
         ],
         [],
       ),
     );
     await expect(
-      execution.processProviderText({ route: route(), text: 'raw', systemPrompt: 'Clean' }),
-    ).rejects.toMatchObject({
-      code: 'PROVIDER_RESPONSE_TRUNCATED',
-      message: 'OpenAI stopped before finishing. Try a model with a larger output limit.',
-      retryable: false,
+      execution.processProviderText({ route: route(), text: 'rewrite', systemPrompt: 'Edit' }),
+    ).resolves.toEqual({
+      text: 'First paragraph.\n\nSecond paragraph.',
+      model: 'gpt-4o-mini',
     });
   });
 

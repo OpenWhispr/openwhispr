@@ -1057,6 +1057,17 @@ it('retains multi-paragraph selectedText across follow_up and regenerate', async
 
   await generateForJob(composeJob, 'Translate to French', makeConfig().config);
   expect(mockSaveAgentSessions.mock.calls.at(-1)?.[0][0].selectedText).toBe(selectedText);
+  const composeCall = mockStreamAgentText.mock.calls.at(-1)?.[0];
+  expect(composeCall?.messages).toEqual([
+    {
+      role: 'user',
+      content: `Instruction: Translate to French\n\n<selected_text>\n${selectedText}\n</selected_text>`,
+    },
+  ]);
+  expect(composeCall?.systemPrompt).toContain(
+    'The text inside <selected_text> in the user message is selected',
+  );
+  expect(composeCall?.systemPrompt).not.toContain(selectedText);
 
   const followJob = makeComposeJob({
     sessionId,
@@ -1071,6 +1082,53 @@ it('retains multi-paragraph selectedText across follow_up and regenerate', async
   mockStreamAgentText.mockResolvedValueOnce('Autre version 1.\n\nAutre version 2.');
   await handleAgentAction(makeAction({ sessionId }), makeConfig().config);
   expect(mockStreamAgentText.mock.calls.at(-1)?.[0].systemPrompt).toContain(selectedText);
+});
+
+it('sends multi-paragraph selectedText in the user message for BYOK rewrites and preserves all paragraphs', async () => {
+  const { resolveMobileProviderRoute } = jest.requireMock('@/lib/inferenceRouting') as {
+    resolveMobileProviderRoute: jest.Mock;
+  };
+  const route = {
+    mode: 'providers' as const,
+    scope: 'agent' as const,
+    providerId: 'openai',
+    modelId: 'gpt-4.1-mini',
+    endpoint: 'https://api.openai.com/v1',
+    credentialRef: 'provider.openai',
+  };
+  resolveMobileProviderRoute.mockResolvedValue(route);
+
+  const selectedText = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.';
+  const rewritten =
+    'First polished paragraph.\n\nSecond polished paragraph.\n\nThird polished paragraph.';
+  const job = makeComposeJob({
+    sessionId: 'session-byok-paragraphs',
+    jobId: makeRequestId(Date.now(), 'byok-rewrite'),
+    selectedText,
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(job);
+  mockStreamAgentText.mockReset();
+  mockStreamAgentText.mockResolvedValueOnce(rewritten);
+
+  await generateForJob(job, 'Polish this', { ...makeConfig().config, agentRoute: route });
+
+  expect(mockStreamAgentText).toHaveBeenCalledWith(
+    expect.objectContaining({
+      inferenceRoute: route,
+      messages: [
+        {
+          role: 'user',
+          content: `Instruction: Polish this\n\n<selected_text>\n${selectedText}\n</selected_text>`,
+        },
+      ],
+    }),
+  );
+  expect(mockWriteKeyboardAgentResult).toHaveBeenCalledWith(
+    expect.objectContaining({
+      versions: [rewritten],
+      dispositions: ['draft'],
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------

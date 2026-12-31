@@ -113,3 +113,26 @@ it('fails a direct provider draft that was only thinking instead of returning no
     streamAgentText({ messages: [{ role: 'user', content: 'write' }], systemPrompt: 'Compose.' }),
   ).rejects.toThrow('The provider returned no text. Try again.');
 });
+
+it('preserves multi-paragraph output across BYOK rewrites after stripping thinking blocks', async () => {
+  jest.mocked(processProviderText).mockResolvedValue({
+    text: '<think>edit all three paragraphs</think>\nParagraph one.\n\nParagraph two.\n\nParagraph three.',
+    model: route.modelId,
+  });
+  const userMessage =
+    'Instruction: Polish\n\n<selected_text>\nPara 1.\n\nPara 2.\n\nPara 3.\n</selected_text>';
+  await expect(
+    streamAgentText({
+      messages: [{ role: 'user', content: userMessage }],
+      systemPrompt: 'Edit all paragraphs.',
+      inferenceRoute: route,
+    }),
+  ).resolves.toBe('Paragraph one.\n\nParagraph two.\n\nParagraph three.');
+  expect(processProviderText).toHaveBeenCalledWith(
+    expect.objectContaining({
+      route,
+      text: userMessage,
+      systemPrompt: 'Edit all paragraphs.',
+    }),
+  );
+});

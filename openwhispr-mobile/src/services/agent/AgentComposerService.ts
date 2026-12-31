@@ -13,6 +13,7 @@ import { StorageService } from '@/services/storage/StorageService';
 import { streamAgentText, type AgentMessage } from './AgentStreamClient';
 import {
   buildComposerSystemPrompt,
+  buildRewriteUserMessage,
   readComposerDisposition,
   type ComposerDisposition,
 } from './composerPrompt';
@@ -512,10 +513,20 @@ export async function generateForJob(
     session.language = jobLanguage;
   }
 
+  // The job's selection as the prompt reads it: only whitespace is no selection.
+  const rewrittenText = (selectedText ?? session.selectedText)?.trim();
+  const selectedTextInUserMessage = kind === 'compose' && Boolean(rewrittenText);
+
   const userMessage: AgentMessage =
     kind === 'follow_up'
       ? { role: 'user', content: `Revise your latest version: ${instruction}` }
-      : { role: 'user', content: instruction };
+      : {
+          role: 'user',
+          content:
+            selectedTextInUserMessage && rewrittenText
+              ? buildRewriteUserMessage(instruction, rewrittenText)
+              : instruction,
+        };
 
   let userContext: string | undefined;
   if (kind === 'compose') {
@@ -530,8 +541,6 @@ export async function generateForJob(
     userContext = currentUserContext(session, user);
   }
 
-  // The job's selection as the prompt reads it: only whitespace is no selection.
-  const rewrittenText = (selectedText ?? session.selectedText)?.trim();
   const effectiveLanguage = jobLanguage === null ? undefined : (jobLanguage ?? resolveLanguage());
   const systemPrompt = buildComposerSystemPrompt({
     tone,
@@ -540,6 +549,7 @@ export async function generateForJob(
     contextBefore,
     contextAfter,
     selectedText: rewrittenText,
+    selectedTextInUserMessage,
     language: effectiveLanguage,
     userContext,
     allowAnswers: session.answers,
