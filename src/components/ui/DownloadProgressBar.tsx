@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "../icons";
 import { formatETA, type DownloadProgress } from "../../hooks/useModelDownload";
+import { formatDownloadBytes } from "../../utils/formatBytes";
 
 interface DownloadProgressBarProps {
   modelName: string;
@@ -8,12 +9,6 @@ interface DownloadProgressBarProps {
   isInstalling?: boolean;
   /** Checking a downloaded archive: shows its progress and can still be cancelled. */
   isVerifying?: boolean;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)}KB`;
-  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(1)}MB`;
-  return `${(bytes / 1_000_000_000).toFixed(2)}GB`;
 }
 
 export function DownloadProgressBar({
@@ -56,7 +51,7 @@ export function DownloadProgressBar({
             <div className="flex items-center gap-1.5 mt-0.5">
               {indeterminate && (
                 <span className="text-xs text-secondary/70 tabular-nums">
-                  {formatBytes(downloadedBytes)}
+                  {formatDownloadBytes(downloadedBytes)}
                 </span>
               )}
               {speedText && (
