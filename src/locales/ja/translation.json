@@ -1288,6 +1288,10 @@
       "cleanupTitle": "通常の音声入力の整形",
       "cleanupDescription": "Gemini Smart が担当します。カスタム指示、トーン・スタイル、リライトを使う場合のみ別の整形モデルが動きます。"
     },
+    "audioFormat": {
+      "rejected": "{{model}} が WebM/Opus と 16 kHz モノラル WAV の両方を拒否しました。別のモデルを選択して再試行してください。",
+      "conversionFailed": "録音を WAV に変換できませんでした。"
+    },
     "convertToWav": {
       "title": "音声を WAV（16 kHz モノラル）に変換",
       "description": "WebM/Opus などのコンテナを受け付けないエンドポイント向けに、WAV/MP3/FLAC 以外の音声をアップロード前に再エンコードします。"

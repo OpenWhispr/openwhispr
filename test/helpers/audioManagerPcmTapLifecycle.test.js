@@ -129,7 +129,7 @@ const offlineLocal = {
   showTranscriptionPreview: false,
 };
 
-test("only offline local engines get a tap", async (t) => {
+test("offline local engines and dictation models that need WAV get a tap", async (t) => {
   const { setSettings, createManager, window } = await loadWithSettings(t, offlineLocal);
   const manager = createManager({ getWorkletBlobUrl: () => "blob:worklet" });
   const taps = (settings) => {
@@ -154,6 +154,18 @@ test("only offline local engines get a tap", async (t) => {
     false,
     "online models commit their own stream"
   );
+  const { dictationFormatPreference } = await import("../../src/helpers/dictationAudioFormat.ts");
+  const openRouter = {
+    useLocalWhisper: false,
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "openrouter",
+    cloudTranscriptionModel: "vendor/stt",
+  };
+  assert.equal(taps(openRouter), false);
+  dictationFormatPreference(openRouter).remember("wav");
+  assert.equal(taps(openRouter), true);
+  assert.equal(taps({ ...openRouter, cloudTranscriptionModel: "vendor/other" }), false);
+  assert.equal(taps({ ...openRouter, cloudTranscriptionMode: "openwhispr" }), false);
   assert.equal(taps({ useLocalWhisper: false, cloudTranscriptionMode: "byok" }), false);
   assert.equal(taps({ useLocalWhisper: false, cloudTranscriptionMode: "openwhispr" }), false);
 });

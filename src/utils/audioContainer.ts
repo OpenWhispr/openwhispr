@@ -4,7 +4,8 @@
 // bytes themselves and reject anything outside WAV/MP3/FLAC — Azure's
 // MAI-Transcribe via OpenRouter or llama.cpp's llama-server, for example.
 // WAV re-encoding is configurable per Custom (on by default) and Self-Hosted
-// (off by default) endpoint; built-in providers always send Opus untouched.
+// (off by default) endpoint. OpenRouter and Custom dictation can learn a
+// different format after the server explicitly rejects a recording.
 //
 // The rejection is by content, not by labelling: renaming the part or rewriting
 // its Content-Type does not help, so the audio has to actually be re-encoded.

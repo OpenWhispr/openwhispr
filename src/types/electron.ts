@@ -259,6 +259,8 @@ export type TranscriptionErrorCode =
   | "PROVIDER_MODEL_NOT_FOUND"
   | "PROVIDER_PAYLOAD_TOO_LARGE"
   | "PROVIDER_BAD_REQUEST"
+  | "UNSUPPORTED_AUDIO_FORMAT"
+  | "AUDIO_CONVERSION_FAILED"
   | "PROVIDER_UNAVAILABLE"
   | "PROVIDER_TIMEOUT"
   | "PROVIDER_UNREACHABLE"
@@ -2479,6 +2481,7 @@ declare global {
           remoteTranscriptionModel?: string;
           remoteTranscriptionConvertToWav?: boolean;
           customTranscriptionConvertToWav?: boolean;
+          preferredAudioFormat?: "webm" | "wav";
           managed?: {
             kind: "managed";
             provider: "azure" | "openai-compatible";
@@ -2489,6 +2492,7 @@ declare global {
       ) => Promise<{
         success: boolean;
         transcription?: TranscriptionItem;
+        learnedAudioFormat?: "webm" | "wav";
         warning?: string;
         // The transcript as the provider rewrote it (AssemblyAI Dictation).
         cleanedText?: string;

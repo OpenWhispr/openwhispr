@@ -1288,6 +1288,10 @@
       "cleanupTitle": "Standard dictation cleanup",
       "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts, Tone & Style or rewrites."
     },
+    "audioFormat": {
+      "rejected": "{{model}} rejected both WebM/Opus and 16 kHz mono WAV. Choose a different model and retry.",
+      "conversionFailed": "Could not convert the recording to WAV."
+    },
     "convertToWav": {
       "title": "Convert audio to WAV (16 kHz mono)",
       "description": "Re-encode non-WAV/MP3/FLAC audio before upload for endpoints that reject WebM/Opus or other containers."

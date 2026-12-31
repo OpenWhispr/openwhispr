@@ -28,7 +28,8 @@ import {
   getProviderLanguageHint,
   getWhisperLanguageHint,
 } from "../utils/languageSupport";
-import { convertToWav, needsWavConversion } from "../utils/audioContainer";
+import { dictationFormatPreference, postDictationAudio } from "./dictationAudioFormat.ts";
+import { convertToWav } from "../utils/audioContainer";
 import { closeAudioContextQuietly, resumeAudioContextWithTimeout } from "../utils/audioContext";
 import { analyserRms } from "../utils/audioLevel";
 import {
@@ -1962,9 +1963,8 @@ class AudioManager {
     return Boolean(getSettings().useLocalWhisper) && !getManagedTranscriptionResolution();
   }
 
-  // Offline local engines decode a renderer-captured 16 kHz WAV as-is, so the
-  // batch recorder gets a PCM shadow (PcmTap). Online models commit their own
-  // stream and every cloud lane wants the smaller WebM, so those get none.
+  // Keep direct PCM for offline decoding and providers known to require WAV.
+  // The original WebM still goes to History and covers incomplete PCM taps.
   _startPcmTap() {
     const settings = getSettings();
     const { useLocalWhisper, localTranscriptionProvider, parakeetModel } = settings;
@@ -1972,8 +1972,15 @@ class AudioManager {
       useLocalWhisper &&
       !getManagedTranscriptionResolution() &&
       !(localTranscriptionProvider === "nvidia" && isOnlineParakeetModel(parakeetModel));
-    if (!offlineLocal) return null;
+    const cloudWav =
+      !useLocalWhisper &&
+      settings.cloudTranscriptionMode === "byok" &&
+      !isSelfHostedTranscription(settings) &&
+      dictationFormatPreference(settings)?.preferred === "wav" &&
+      !getManagedTranscriptionResolution();
+    if (!offlineLocal && !cloudWav) return null;
     const enableMacWindowCache =
+      offlineLocal &&
       localTranscriptionProvider === "nvidia" &&
       Boolean(parakeetModel) &&
       getPlatform() === "darwin" &&
@@ -5415,68 +5422,11 @@ class AudioManager {
         };
       }
 
-      // Some Custom or Self-Hosted endpoints decode the upload and reject anything
-      // that isn't WAV/MP3/FLAC (Azure MAI-Transcribe via OpenRouter or
-      // llama.cpp's llama-server), which Chromium's WebM/Opus recordings always
-      // are. Re-encode when enabled for the active route; a conversion failure
-      // falls through to the original bytes so this can only widen what works.
-      let uploadAudio = optimizedAudio;
-      if (
-        needsWavConversion(
-          route.provider,
-          optimizedAudio.type || "audio/webm",
-          optimizedAudio.size,
-          apiSettings
-        )
-      ) {
-        try {
-          const wavAudio = await convertToWav(optimizedAudio);
-          // Keep compressed recordings usable on size-capped endpoints when
-          // PCM expansion would exceed the upload limit.
-          if (route.sizeCapBytes == null || wavAudio.size <= route.sizeCapBytes) {
-            uploadAudio = wavAudio;
-          }
-          logger.debug(
-            "Prepared recording for endpoint",
-            {
-              provider: route.provider,
-              fromType: optimizedAudio.type,
-              fromSize: optimizedAudio.size,
-              toType: uploadAudio.type,
-              toSize: uploadAudio.size,
-            },
-            "transcription"
-          );
-        } catch (conversionError) {
-          logger.warn(
-            "WAV re-encode failed; uploading original container",
-            { error: conversionError?.message, type: optimizedAudio.type },
-            "transcription"
-          );
-        }
-      }
-
-      // Decoding can outlive cancellation and a newer recording's request.
-      throwIfRecordingCancelled(wasCancelled);
-      requestController.signal.throwIfAborted();
-
+      const preference =
+        route.provider === apiSettings.cloudTranscriptionProvider
+          ? dictationFormatPreference(apiSettings)
+          : undefined;
       const formData = new FormData();
-      // Determine the correct file extension based on the blob type
-      const mimeType = uploadAudio.type || "audio/webm";
-      const extension = audioExtensionForMime(mimeType);
-
-      logger.debug(
-        "FormData preparation",
-        {
-          mimeType,
-          extension,
-          optimizedSize: uploadAudio.size,
-          hasApiKey: !!apiKey,
-        },
-        "transcription"
-      );
-
-      formData.append("file", uploadAudio, `audio.${extension}`);
       formData.append("model", model);
 
       if (route.language && model !== HOSTED_STT_MODEL) {
@@ -5655,68 +5605,80 @@ class AudioManager {
         return res;
       };
 
-      let response = await postTranscription();
-      let responseContentType = response.headers.get("content-type") || "";
-
-      logger.debug(
-        "Transcription API response received",
-        {
-          status: response.status,
-          statusText: response.statusText,
-          contentType: responseContentType,
-          ok: response.ok,
-        },
-        "transcription"
-      );
-
-      if (!response.ok) {
-        let errorText = await response.text();
-        if (
-          selfHostedRoute &&
-          formData.has("prompt") &&
-          isUnsupportedPromptError(response.status, errorText)
-        ) {
-          logger.warn(
-            "Self-hosted transcription endpoint rejected prompt; retrying without prompt",
-            { endpoint, model, status: response.status },
-            "transcription"
-          );
-          formData.delete("prompt");
-          sendsDictionary = false;
+      let uploadAudio = optimizedAudio;
+      const { response, errorText, learned } = await postDictationAudio({
+        route,
+        original: optimizedAudio,
+        settings: apiSettings,
+        preferred: preference?.preferred,
+        toWav: async () => metadata.rawWav ?? convertToWav(optimizedAudio),
+        post: async (audio) => {
+          // Decoding can outlive cancellation and a newer recording.
+          throwIfRecordingCancelled(wasCancelled);
           requestController.signal.throwIfAborted();
-          response = await postTranscription();
-          responseContentType = response.headers.get("content-type") || "";
-          if (response.ok) {
-            // Only a prompt-free success shows that the prompt was the problem.
-            this._promptUnsupportedRoutes ??= new Set();
-            this._promptUnsupportedRoutes.add(promptRouteKey);
-          } else {
-            errorText = await response.text();
-          }
-        }
-        if (!response.ok) {
-          logger.error(
-            "Transcription API error response",
+          uploadAudio = audio;
+          formData.set("file", audio, `audio.${audioExtensionForMime(audio.type)}`);
+          let response = await postTranscription();
+          logger.debug(
+            "Transcription API response received",
             {
+              provider: route.provider,
+              model,
+              mimeType: audio.type,
+              size: audio.size,
               status: response.status,
-              errorText: redactProviderBody(errorText),
             },
             "transcription"
           );
-          throw Object.assign(
-            providerHttpError({
-              ...providerErrorContext,
-              status: response.status,
-              body: errorText,
-              headers: response.headers,
-            }),
-            batchTranscriptionHttpError(response.status, endpoint)
-          );
-        }
+          let errorText = response.ok ? "" : await response.text();
+          if (
+            !response.ok &&
+            selfHostedRoute &&
+            formData.has("prompt") &&
+            isUnsupportedPromptError(response.status, errorText)
+          ) {
+            logger.warn(
+              "Self-hosted transcription endpoint rejected prompt; retrying without prompt",
+              { endpoint, model, status: response.status },
+              "transcription"
+            );
+            formData.delete("prompt");
+            sendsDictionary = false;
+            throwIfRecordingCancelled(wasCancelled);
+            requestController.signal.throwIfAborted();
+            response = await postTranscription();
+            if (response.ok) {
+              this._promptUnsupportedRoutes ??= new Set();
+              this._promptUnsupportedRoutes.add(promptRouteKey);
+            } else {
+              errorText = await response.text();
+            }
+          }
+          return { response, errorText };
+        },
+      });
+      if (!response.ok) {
+        logger.error(
+          "Transcription API error response",
+          {
+            status: response.status,
+            errorText: redactProviderBody(errorText),
+          },
+          "transcription"
+        );
+        throw Object.assign(
+          providerHttpError({
+            ...providerErrorContext,
+            status: response.status,
+            body: errorText,
+            headers: response.headers,
+          }),
+          batchTranscriptionHttpError(response.status, endpoint)
+        );
       }
 
       let result;
-      const contentType = responseContentType;
+      const contentType = response.headers.get("content-type") || "";
 
       if (shouldStream && contentType.includes("text/event-stream")) {
         logger.debug("Processing streaming response", { contentType }, "transcription");
@@ -5784,6 +5746,7 @@ class AudioManager {
         ) {
           throw dictionaryEchoError();
         }
+        preference?.remember(learned);
         timings.transcriptionProcessingDurationMs = Math.round(performance.now() - apiCallStart);
         const rawText = this.stripTrailingDictionaryEcho(
           result.text,
@@ -5808,7 +5771,14 @@ class AudioManager {
           },
           "transcription"
         );
-        return { success: true, text, rawText, source, timings };
+        return {
+          success: true,
+          text,
+          rawText,
+          source,
+          timings,
+          ...(uploadAudio === metadata.rawWav && { decodedRawWav: true }),
+        };
       } else {
         // Log at info level so it shows without debug mode
         logger.info(
@@ -5819,8 +5789,8 @@ class AudioManager {
             endpoint,
             blobSize: audioBlob.size,
             blobType: audioBlob.type,
-            mimeType,
-            extension,
+            mimeType: uploadAudio.type,
+            extension: audioExtensionForMime(uploadAudio.type),
             resultKeys: Object.keys(result),
           },
           "transcription"
