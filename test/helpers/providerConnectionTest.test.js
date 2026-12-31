@@ -920,6 +920,33 @@ test("a speech server with no model list is checked at its transcription address
   }
 });
 
+test("a fallback model list cannot verify the configured transcription address", async (t) => {
+  for (const status of [404, 422]) {
+    const received = [];
+    const base = await listen(t, (request, response) => {
+      received.push(`${request.method} ${request.url}`);
+      if (request.url === "/v1/models") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ data: [{ id: "sensevoice" }] }));
+        return;
+      }
+      response.writeHead(request.method === "POST" ? status : 404).end("{}");
+    });
+    const check = (baseUrl) => testProviderConnection(speech(baseUrl, { model: "sensevoice" }));
+    const result = await check(base);
+    if (status === 404) {
+      assert.equal(result.errorCode, "transcriptionEndpointNotFound");
+    } else {
+      assert.deepEqual(result, { success: true });
+    }
+    assert.deepEqual(received, ["GET /models", "GET /v1/models", "POST /audio/transcriptions"]);
+
+    received.length = 0;
+    assert.deepEqual(await check(`${base}/v1`), { success: true });
+    assert.deepEqual(received, ["GET /v1/models"]);
+  }
+});
+
 test("the transcription address is the one the app sends audio to", async (t) => {
   const { base, received } = await speechServer(t, 422);
   assert.deepEqual(await testProviderConnection(speech(`${base}/v1`)), { success: true });
@@ -967,7 +994,7 @@ test("the transcription address's answers keep their meaning", async (t) => {
   assert.deepEqual([flaky.calls[2].init.method, flaky.calls[2].init.redirect], ["POST", "follow"]);
 });
 
-test("only a speech check with every model list missing asks that address", async (t) => {
+test("reasoning checks and other list failures skip the speech probe", async (t) => {
   const { base, received } = await speechServer(t, 422);
   // A language-model server keeps today's answer.
   const reasoning = await testProviderConnection({ ...speech(base), scope: "reasoning" });
