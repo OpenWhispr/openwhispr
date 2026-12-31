@@ -183,6 +183,8 @@ interface NativeDictation {
   exportDebugLog?(header: string): Promise<string>;
   /** The run id for the next meeting capture, so native and JS lines share it. */
   setMeetingRun?(run: string | null): void;
+  getDictationShortcut?(): string | null;
+  configureDictationShortcut?(): Promise<string | null>;
   /** Who holds the microphone, or null when it's free. */
   getMicrophoneOwner?(): MicrophoneOwner | null;
   getDebugInfo?(): DebugInfo;

@@ -309,6 +309,7 @@ const DISCLOSURE_READS: DisclosureRow[] = [
   ['Sparkles', 'disclosureSelectionTitle', 'disclosureSelectionBody'],
   ['BookText', 'disclosureFixesTitle', 'disclosureFixesBody'],
   ['Smartphone', 'disclosureAppTitle', 'disclosureAppBody'],
+  ['Command', 'disclosureShortcutTitle', 'disclosureShortcutBody'],
 ];
 const DISCLOSURE_NEVER: DisclosureRow[] = [
   ['Lock', 'disclosurePasswordsTitle', 'disclosurePasswordsBody'],

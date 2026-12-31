@@ -243,6 +243,8 @@ describe.each([
       'disclosureSelectionBody',
       'disclosureFixesTitle',
       'disclosureAppTitle',
+      'disclosureShortcutTitle',
+      'disclosureShortcutBody',
       'disclosurePasswordsTitle',
       'disclosureCloudBody',
     ])
