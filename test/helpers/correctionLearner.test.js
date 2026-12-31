@@ -20,6 +20,47 @@ test("a phonetic mishearing fixed by the user is learned", () => {
   assert.ok(result.includes("Sinead"));
 });
 
+test("adjacent words fixed together are each learned", () => {
+  assert.deepEqual(
+    extractCorrections(
+      "please call shunade oconner tomorrow",
+      "please call Sinead O'Connor tomorrow",
+      []
+    ),
+    ["Sinead", "O'Connor"]
+  );
+  assert.deepEqual(
+    extractCorrections(
+      "send mikael shoomaker and jon smyth the notes from today",
+      "send Michael Schumacher and John Smythe the notes from today",
+      []
+    ),
+    ["Michael", "Schumacher", "John", "Smythe"]
+  );
+});
+
+test("a correction next to a deleted and an inserted word is still learned", () => {
+  assert.deepEqual(
+    extractCorrections(
+      "we should use the graphana service today",
+      "we should use Grafana Cloud service today",
+      []
+    ),
+    ["Grafana"]
+  );
+  assert.deepEqual(
+    extractCorrections("please ask Smyth, Jon about it", "please ask John Smythe about it", []),
+    ["John"]
+  );
+});
+
+test("a word misheard as two is still learned from its closest half", () => {
+  assert.deepEqual(
+    extractCorrections("we set it up with terra form", "we set it up with Terraform", []),
+    ["Terraform"]
+  );
+});
+
 test("corrections already in the dictionary are not re-learned, case-insensitively", () => {
   const original = "Hey Shunade how are you";
   const edited = "Hey Sinead how are you";
