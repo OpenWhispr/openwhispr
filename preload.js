@@ -1021,8 +1021,6 @@ const fullElectronApi = {
   getActivationMode: () => ipcRenderer.invoke("get-activation-mode"),
   saveActivationMode: (mode) => ipcRenderer.invoke("save-activation-mode", mode),
   getVoiceAgentActivationMode: () => ipcRenderer.invoke("get-voice-agent-activation-mode"),
-  saveVoiceAgentActivationMode: (mode) =>
-    ipcRenderer.invoke("save-voice-agent-activation-mode", mode),
 
   saveAllKeysToEnv: () => ipcRenderer.invoke("save-all-keys-to-env"),
   syncStartupPreferences: (prefs) => ipcRenderer.invoke("sync-startup-preferences", prefs),

@@ -314,7 +314,13 @@ test("cancelDictationExternal cancels active Push-to-Talk without transcribing v
   fakeWm._clearExternalStartPending = () => {};
   fakeWm._isDictatingToggle = false;
   fakeWm._dictationLifecycleState = "recording";
-  fakeWm.winPushState = { active: true, isRecording: true, safetyTimeoutId: null };
+  fakeWm._pushReleaseWaiters = [];
+  fakeWm.winPushState = {
+    active: true,
+    slotName: "dictation",
+    isRecording: true,
+    safetyTimeoutId: null,
+  };
   fakeWm.macCompoundPushState = null;
   fakeWm.sendStopDictation = () => events.push("STOP_TRANSCRIBE");
   fakeWm.sendCancelDictation = () => events.push("CANCEL");

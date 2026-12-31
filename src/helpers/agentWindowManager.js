@@ -106,7 +106,7 @@ class AgentWindowManager {
   handleHotkey() {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
-    if (windowManager.hasActivePushSession?.()) return;
+    if (windowManager.hasActivePushSession()) return;
     if (windowManager.isDictationActive()) return;
     if (windowManager.annotateWindow?.isOpen?.() || windowManager.annotateWindow?.opening) {
       // Pressing the Voice Assistant hotkey while cropping in assistant-attach
@@ -132,58 +132,49 @@ class AgentWindowManager {
     this._send("agent-window-hotkey", { external });
   }
 
-  // Push-to-talk press: capture the active app and selection before the hold
-  // threshold passes so a short tap never flashes the window or starts a turn.
-  preparePushToTalk() {
+  _pushToTalkBlocked() {
     const windowManager = this.windowManager;
-    if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) {
+    return Boolean(
+      windowManager._onboardingActive ||
+      windowManager.hotkeyManager.isInListeningMode() ||
+      windowManager.isDictationActive() ||
+      this.isVoiceBusy() ||
+      windowManager.annotateWindow?.isOpen?.() ||
+      windowManager.annotateWindow?.opening
+    );
+  }
+
+  // Hold press: note the app in front before the hold threshold passes. The
+  // window isn't told or shown until then, so a short tap never flashes it.
+  preparePushToTalk() {
+    // A take already recording (the Mic button's) is sent by the press, as in Tap.
+    if (this.isRecording()) {
+      this.handleHotkey();
       return false;
     }
-    if (windowManager.isDictationActive()) return false;
-    if (this.isVoiceBusy()) return false;
-    if (windowManager.annotateWindow?.isOpen?.() || windowManager.annotateWindow?.opening) {
-      return false;
-    }
+    if (this._pushToTalkBlocked()) return false;
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
     if (external) {
-      targetPidPromise = windowManager.textEditMonitor?.captureTargetPid?.();
-      void windowManager.selectionManager?.captureTarget?.({ force: true });
+      targetPidPromise = this.windowManager.textEditMonitor?.captureTargetPid?.();
+      void this.windowManager.selectionManager?.captureTarget?.({ force: true });
       this._readSlackTitle(targetPidPromise);
     }
     this.pendingPushContext = { external, targetPidPromise };
     return true;
   }
 
-  // Hold threshold passed: show the assistant window and start recording
-  // explicitly without toggling off.
+  // Hold threshold passed: show the window and start the take.
   startPushToTalk() {
-    const windowManager = this.windowManager;
     const prepared = this.pendingPushContext;
     this.pendingPushContext = null;
-    if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) {
+    if (!prepared || this._pushToTalkBlocked()) {
       this._clearPressSlackTitle();
       return false;
     }
-    if (windowManager.isDictationActive() || this.isVoiceBusy()) {
-      this._clearPressSlackTitle();
-      return false;
-    }
-    if (windowManager.annotateWindow?.isOpen?.() || windowManager.annotateWindow?.opening) {
-      this._clearPressSlackTitle();
-      return false;
-    }
-    const win = this._ensureWindow();
-    const external = prepared ? prepared.external : !(win.isVisible() && win.isFocused());
-    let targetPidPromise = prepared?.targetPidPromise;
-    if (!prepared && external) {
-      targetPidPromise = windowManager.textEditMonitor?.captureTargetPid?.();
-      void windowManager.selectionManager?.captureTarget?.({ force: true });
-      this._readSlackTitle(targetPidPromise);
-    }
-    void this._show(() => windowManager._resolveActiveDisplay(targetPidPromise));
-    this._send("start-voice-agent", { external });
+    void this._show(() => this.windowManager._resolveActiveDisplay(prepared.targetPidPromise));
+    this._send("start-voice-agent", { external: prepared.external });
     return true;
   }
 
@@ -221,29 +212,22 @@ class AgentWindowManager {
     return true;
   }
 
-  // Released before MIN_HOLD_DURATION_MS: discard captured context without
-  // showing the overlay or firing an assistant turn.
+  // Released before the hold threshold: the window was never told of the press.
   cancelPushToTalkPreparation() {
     this.pendingPushContext = null;
     this._clearPressSlackTitle();
-    let clearedPendingStart = false;
+  }
+
+  // A hold dropped mid-take (macOS Fn+key navigation, a reset): only the take
+  // goes, never an open modal or a call.
+  cancelPushToTalk() {
+    this.cancelPushToTalkPreparation();
     if (this.pending?.channel === "start-voice-agent") {
       this.pending.resolve?.(false);
       this.pending = null;
-      clearedPendingStart = true;
-    }
-    if (clearedPendingStart && !this.ready) {
       this._hide();
+      return;
     }
-    if (this.window && !this.window.isDestroyed() && this.ready) {
-      this.window.webContents.send("cancel-voice-agent-preparation");
-    }
-  }
-
-  // Interrupted mid-hold (e.g. macOS Fn+key navigation): cancel only an active
-  // or opening voice take without closing open modals or ending calls.
-  cancelPushToTalk() {
-    this.cancelPushToTalkPreparation();
     if (this.window && !this.window.isDestroyed() && this.ready) {
       this.window.webContents.send("cancel-voice-agent");
     }

@@ -3113,7 +3113,8 @@
       },
       "voiceAgentHotkey": {
         "title": "Sprachassistent-Tastenkürzel",
-        "description": "Sprechen Sie eine Anfrage und der Assistent antwortet in seinem eigenen Fenster, mit Ihren Notizen, Ihrem Kalender und Web-Tools. Vorher markierter Text geht als Kontext mit."
+        "description": "Sprechen Sie eine Anfrage und der Assistent antwortet in seinem eigenen Fenster, mit Ihren Notizen, Ihrem Kalender und Web-Tools. Vorher markierter Text geht als Kontext mit.",
+        "waylandDescription": "Auf diesem Wayland-Desktop erkennt OpenWhispr Tastenkürzel nur, solange ein XWayland-Fenster fokussiert ist. Binden Sie diesen Befehl in Ihrer Compositor-Konfiguration, um den Sprachassistenten aus jeder App zu öffnen:"
       },
       "soundEffects": {
         "dictationSounds": "Diktat-Signaltöne",

@@ -855,7 +855,7 @@ function initializeCoreManagers() {
       cancelDictation: () => windowManager.cancelDictationExternal(),
       getStatus: () => windowManager.getDictationLifecycleState(),
     });
-    linuxDbus.setDefaultSlotCallback("voiceAgent", () => windowManager.sendToggleVoiceAgent());
+    linuxDbus.setDefaultSlotCallback("voiceAgent", windowManager.createVoiceAgentHotkeyCallback());
     linuxDbus.setDefaultSlotCallback("translation", () => windowManager.sendToggleTranslation());
     linuxDbus.setDefaultSlotCallback("annotate", () => windowManager.sendToggleAnnotate());
     linuxDbus.setDefaultTransformCallback((transformId) => {
@@ -1652,57 +1652,43 @@ async function dropUnsupportedStartupHold() {
     const failure = manager.getHoldFailure(hotkey, "dictation");
     if (failure) {
       if (failure.reason === "unrecognized_key") reportLinuxHotkeyRefusal(hotkey, failure.error);
-      const changed = await windowManager.setActivationModeCache("tap");
-      if (changed) {
-        if (typeof windowManager.resetPushState === "function") {
-          windowManager.resetPushState("dictation");
-        } else {
-          windowManager.resetWindowsPushState?.();
-        }
-        windowManager.reconcileNativeKeyListeners();
-        for (const browserWindow of BrowserWindow.getAllWindows()) {
-          if (!browserWindow.isDestroyed()) {
-            browserWindow.webContents.send("setting-updated", {
-              key: "activationMode",
-              value: "tap",
-              persist: false,
-            });
-          }
-        }
-      }
+      await fallBackToTap("dictation");
     }
   }
 
   await dropUnsupportedVoiceAgentStartupHold();
 }
 
-async function dropUnsupportedVoiceAgentStartupHold(candidateHotkeys) {
-  if (windowManager.getVoiceAgentActivationMode?.() !== "push") return;
+async function dropUnsupportedVoiceAgentStartupHold(hotkeys) {
+  if (windowManager.getVoiceAgentActivationMode() !== "push") return;
   const manager = windowManager.hotkeyManager;
-  const hotkeys =
-    candidateHotkeys !== undefined ? candidateHotkeys : manager.getSlotHotkeys("voiceAgent");
-  const failure = manager.getHoldFailure(hotkeys, "voiceAgent");
-  if (failure) {
-    if (failure.reason === "unrecognized_key" && failure.hotkey) {
-      reportLinuxHotkeyRefusal(failure.hotkey, failure.error);
-    }
-    const changed = await windowManager.setVoiceAgentActivationModeCache?.("tap");
-    if (changed) {
-      if (typeof windowManager.resetPushState === "function") {
-        windowManager.resetPushState("voiceAgent");
-      } else {
-        windowManager.resetWindowsPushState?.();
-      }
-      windowManager.reconcileNativeKeyListeners();
-      for (const browserWindow of BrowserWindow.getAllWindows()) {
-        if (!browserWindow.isDestroyed()) {
-          browserWindow.webContents.send("setting-updated", {
-            key: "voiceAgentActivationMode",
-            value: "tap",
-            persist: false,
-          });
-        }
-      }
+  const failure = manager.getHoldFailure(
+    hotkeys ?? manager.getSlotHotkeys("voiceAgent"),
+    "voiceAgent"
+  );
+  if (!failure) return;
+  if (failure.reason === "unrecognized_key" && failure.hotkey) {
+    reportLinuxHotkeyRefusal(failure.hotkey, failure.error);
+  }
+  await fallBackToTap("voiceAgent");
+}
+
+// Leaves Hold for this session: the saved preference stays for the next launch.
+async function fallBackToTap(slotName) {
+  const isVoiceAgent = slotName === "voiceAgent";
+  const changed = isVoiceAgent
+    ? await windowManager.setVoiceAgentActivationModeCache("tap")
+    : await windowManager.setActivationModeCache("tap");
+  if (!changed) return;
+  windowManager.resetPushState(slotName);
+  windowManager.reconcileNativeKeyListeners();
+  for (const browserWindow of BrowserWindow.getAllWindows()) {
+    if (!browserWindow.isDestroyed()) {
+      browserWindow.webContents.send("setting-updated", {
+        key: isVoiceAgent ? "voiceAgentActivationMode" : "activationMode",
+        value: "tap",
+        persist: false,
+      });
     }
   }
 }
@@ -1877,11 +1863,7 @@ async function startApp() {
               }
             }
           }
-          if (typeof windowManager.resetPushState === "function") {
-            windowManager.resetPushState(slotName);
-          } else {
-            windowManager.resetWindowsPushState?.();
-          }
+          windowManager.resetPushState(slotName);
           windowManager.reconcileNativeKeyListeners();
         };
         return windowManager.hotkeyManager?.runExclusive
@@ -2312,18 +2294,8 @@ async function startApp() {
       windowManager,
       textEditMonitor,
       debugLogger,
-      isMainWindowLive: () => isLiveWindow(windowManager.mainWindow),
     });
-    windowManager._getMacNativePushState = () => macNativePush.getState();
-    windowManager._onResetNativePushState = (slotName) => {
-      macNativePush.reset(slotName);
-    };
-    windowManager._onCancelNativePushState = (slotName) => {
-      macNativePush.cancelActive(slotName);
-    };
-    windowManager._stopMacNativePushExternal = (slotName) => macNativePush.stopExternal(slotName);
-    windowManager._cancelMacNativePushExternal = (slotName) =>
-      macNativePush.cancelExternal(slotName);
+    windowManager.macNativePush = macNativePush;
 
     const dispatchMacAuxiliarySlots = (matchesSlot) => {
       let matched = false;
@@ -2597,7 +2569,7 @@ async function startApp() {
         return;
       }
       if (hotkeyManager.slotHasHotkey("voiceAgent", key)) {
-        if (windowManager.getVoiceAgentActivationMode?.() === "push") {
+        if (windowManager.getVoiceAgentActivationMode() === "push") {
           windowManager.startWindowsPushToTalk(key, "voiceAgent");
         } else {
           windowManager.sendToggleVoiceAgent();
@@ -2693,13 +2665,6 @@ async function startApp() {
         }
       });
     } else {
-      const slotHoldUsesLinuxListener = (slotName) =>
-        typeof hotkeyManager.holdReliesOnLinuxKeyListener === "function"
-          ? hotkeyManager.holdReliesOnLinuxKeyListener(slotName)
-          : hotkeyManager.reliesOnLinuxKeyListener() ||
-            hotkeyManager.isUsingCosmic() ||
-            (slotName === "voiceAgent" && hotkeyManager.isUsingGnome());
-
       nativeKeyManager.on("permission-denied", () => {
         debugLogger.warn(
           "[Push-to-Talk] Linux key listener has no permission to access input devices"
@@ -2710,11 +2675,12 @@ async function startApp() {
         const unmanaged = hotkeyManager.reliesOnLinuxKeyListener();
         const dictationAffected =
           unmanaged ||
-          (slotHoldUsesLinuxListener("dictation") && windowManager.getActivationMode() === "push");
+          (hotkeyManager.holdReliesOnLinuxKeyListener("dictation") &&
+            windowManager.getActivationMode() === "push");
         const voiceAgentAffected =
           unmanaged ||
-          (slotHoldUsesLinuxListener("voiceAgent") &&
-            windowManager.getVoiceAgentActivationMode?.() === "push");
+          (hotkeyManager.holdReliesOnLinuxKeyListener("voiceAgent") &&
+            windowManager.getVoiceAgentActivationMode() === "push");
         if (!dictationAffected && !voiceAgentAffected) return;
         const affectedSlots = [
           ...(dictationAffected ? ["dictation"] : []),
@@ -2731,45 +2697,8 @@ async function startApp() {
         }
         const recoverSlots = async () => {
           for (const slotName of affectedSlots) {
-            if (slotName === "dictation" && windowManager.getActivationMode() === "push") {
-              const changed = await windowManager.setActivationModeCache("tap");
-              if (changed) {
-                if (typeof windowManager.resetPushState === "function") {
-                  windowManager.resetPushState("dictation");
-                } else {
-                  windowManager.resetWindowsPushState?.();
-                }
-                for (const browserWindow of BrowserWindow.getAllWindows()) {
-                  if (!browserWindow.isDestroyed()) {
-                    browserWindow.webContents.send("setting-updated", {
-                      key: "activationMode",
-                      value: "tap",
-                      persist: false,
-                    });
-                  }
-                }
-              }
-            } else if (
-              slotName === "voiceAgent" &&
-              windowManager.getVoiceAgentActivationMode?.() === "push"
-            ) {
-              const changed = await windowManager.setVoiceAgentActivationModeCache?.("tap");
-              if (changed) {
-                if (typeof windowManager.resetPushState === "function") {
-                  windowManager.resetPushState("voiceAgent");
-                } else {
-                  windowManager.resetWindowsPushState?.();
-                }
-                for (const browserWindow of BrowserWindow.getAllWindows()) {
-                  if (!browserWindow.isDestroyed()) {
-                    browserWindow.webContents.send("setting-updated", {
-                      key: "voiceAgentActivationMode",
-                      value: "tap",
-                      persist: false,
-                    });
-                  }
-                }
-              }
+            if (windowManager.getSlotActivationMode(slotName) === "push") {
+              await fallBackToTap(slotName);
             }
           }
           windowManager.reconcileNativeKeyListeners();
@@ -2787,12 +2716,12 @@ async function startApp() {
       // working alternates and leave Hold only if a watched slot can no longer hold.
       nativeKeyManager.on("unrecognized-key", (key) => {
         const dictationUsesListener =
-          slotHoldUsesLinuxListener("dictation") &&
+          hotkeyManager.holdReliesOnLinuxKeyListener("dictation") &&
           windowManager.getActivationMode() === "push" &&
           hotkeyManager.slotHasHotkey("dictation", key);
         const voiceAgentUsesListener =
-          slotHoldUsesLinuxListener("voiceAgent") &&
-          windowManager.getVoiceAgentActivationMode?.() === "push" &&
+          hotkeyManager.holdReliesOnLinuxKeyListener("voiceAgent") &&
+          windowManager.getVoiceAgentActivationMode() === "push" &&
           hotkeyManager.slotHasHotkey("voiceAgent", key);
         if (!dictationUsesListener && !voiceAgentUsesListener) return;
         const slotName = dictationUsesListener ? "dictation" : "voiceAgent";
@@ -2812,11 +2741,7 @@ async function startApp() {
     });
 
     ipcMain.on("hotkey-changed", () => {
-      if (typeof windowManager.resetPushState === "function") {
-        windowManager.resetPushState();
-      } else {
-        windowManager.resetWindowsPushState?.();
-      }
+      windowManager.resetPushState();
       windowManager.reconcileNativeKeyListeners();
     });
   }

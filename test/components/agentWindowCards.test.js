@@ -121,6 +121,7 @@ const MOCKS = {
       return {
         status: current, opening: isOpening,
         getPhase: () => (opening ? "opening" : status),
+        getRecordedMs: () => globalThis.__voice.recordedMs ?? 1000,
         readLevel: () => 0,
         streamingOnlyProvider: globalThis.__voice.streamingOnlyProvider ?? false,
         start: async () => {
@@ -197,7 +198,6 @@ async function mountWindow(t, { platform, desktopControlEnabled = false, desktop
     onAgentWindowHotkey: on("hotkey"),
     onStartVoiceAgent: on("startVoiceAgent"),
     onStopVoiceAgent: on("stopVoiceAgent"),
-    onCancelVoiceAgentPreparation: on("cancelVoiceAgentPreparation"),
     onCancelVoiceAgent: on("cancelVoiceAgent"),
     onAgentWindowOpen: on("open"),
     onAgentWindowCommand: on("command"),
@@ -4605,6 +4605,23 @@ test("Voice Assistant push-to-talk start never double-toggles off and stop submi
     "synchronous stop during opening cancels take"
   );
   assert.ok(hides > hidesBeforeSyncRace, "pill closes cleanly after fast release");
+  assert.equal(globalThis.__chat.newChats, 0, "a hold let go of early keeps the chat");
+
+  // A take the microphone barely opened for is dropped, never sent
+  globalThis.__voice.recordedMs = 120;
+  const cancelsBeforeShortTake = globalThis.__voice.cancels;
+  const eventsBeforeShortTake = globalThis.__voice.events.length;
+  await React.act(async () => {
+    view.main.handlers.startVoiceAgent({ external: true });
+    globalThis.__voice.set("recording");
+  });
+  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  await React.act(async () => globalThis.__voice.set("idle"));
+  await view.settle();
+  globalThis.__voice.recordedMs = undefined;
+  assert.ok(globalThis.__voice.cancels > cancelsBeforeShortTake);
+  assert.ok(!globalThis.__voice.events.slice(eventsBeforeShortTake).includes("stop:submit"));
+  assert.equal(globalThis.__chat.newChats, 0);
 
   // Dedicated cancelVoiceAgent during an idle open modal does NOT close the modal
   await React.act(async () => view.main.handlers.open({ layout: "modal" }));

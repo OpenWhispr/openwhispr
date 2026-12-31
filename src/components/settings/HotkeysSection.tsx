@@ -32,7 +32,7 @@ import { KeepAlive } from "./KeepAlive";
 interface Props {
   active: boolean;
   linuxPttAvailable: boolean;
-  voiceAgentLinuxPttAvailable?: boolean;
+  voiceAgentLinuxPttAvailable: boolean;
   showAlertDialog: (options: { title: string; description?: string }) => void;
   onOpenTransforms?: () => void;
 }
@@ -46,7 +46,7 @@ const meetingRegisterFn = async (hotkey: string) => {
 function HotkeysControls({
   active,
   linuxPttAvailable,
-  voiceAgentLinuxPttAvailable = linuxPttAvailable,
+  voiceAgentLinuxPttAvailable,
   showAlertDialog,
   onOpenTransforms,
 }: Props) {
@@ -477,9 +477,14 @@ function HotkeysControls({
                       {voiceAgentModeInfo.pushToTalkUnavailableReason}
                     </p>
                   )}
-                {getCachedPlatform() === "linux" && voiceAgentModeInfo.waylandXWaylandOnly && (
-                  <WaylandShortcutSetupInfo command={voiceAgentModeInfo.compositorBindCommand} />
-                )}
+                {getCachedPlatform() === "linux" &&
+                  voiceAgentKey &&
+                  voiceAgentModeInfo.waylandXWaylandOnly && (
+                    <WaylandShortcutSetupInfo
+                      command={voiceAgentModeInfo.compositorBindCommand}
+                      description={t("settingsPage.general.voiceAgentHotkey.waylandDescription")}
+                    />
+                  )}
                 {getCachedPlatform() === "linux" &&
                   !voiceAgentModeInfo.waylandXWaylandOnly &&
                   (voiceAgentActivationMode === "push" ||

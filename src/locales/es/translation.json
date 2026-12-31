@@ -2393,7 +2393,8 @@
       },
       "voiceAgentHotkey": {
         "title": "Atajo del asistente de voz",
-        "description": "Di una solicitud y el asistente responde en su propia ventana, usando tus notas, calendario y herramientas web. El texto que resaltes antes se envía con ella como contexto."
+        "description": "Di una solicitud y el asistente responde en su propia ventana, usando tus notas, calendario y herramientas web. El texto que resaltes antes se envía con ella como contexto.",
+        "waylandDescription": "En este escritorio Wayland, OpenWhispr solo detecta los atajos mientras una ventana XWayland tiene el foco. Asigna este comando en la configuración de tu compositor para abrir el asistente de voz desde cualquier aplicación:"
       },
       "soundEffects": {
         "dictationSounds": "Sonidos de dictado",

@@ -368,7 +368,14 @@ class GnomeShortcutManager {
   }
 
   // resolved: resolveFunctionKey(shortcut) when the caller already has it.
-  async registerKeybinding(shortcut = "<Alt>r", slotName = "dictation", resolved) {
+  // holdGrab: the binding only keeps the keys from the focused app; the Linux
+  // key listener reports the press and release.
+  async registerKeybinding(
+    shortcut = "<Alt>r",
+    slotName = "dictation",
+    resolved,
+    { holdGrab = false } = {}
+  ) {
     if (!GnomeShortcutManager.isGnome()) {
       debugLogger.log("[GnomeShortcut] Not running on GNOME, skipping registration");
       return false;
@@ -391,7 +398,7 @@ class GnomeShortcutManager {
     const binding = keysym ? shortcut.replace(EXTENDED_FUNCTION_KEY, keysym) : shortcut;
 
     const { path: keybindingPath, name: keybindingName } = getSlotConfig(slotName);
-    const command = buildToggleCommand(slotName);
+    const command = holdGrab ? "true" : buildToggleCommand(slotName);
 
     try {
       const existing = this.getExistingKeybindings();

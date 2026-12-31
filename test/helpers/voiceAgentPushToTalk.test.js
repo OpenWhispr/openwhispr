@@ -46,6 +46,7 @@ require.cache[debugLoggerPath] = {
 };
 
 const HotkeyManager = require("../../src/helpers/hotkeyManager");
+const GnomeShortcutManager = require("../../src/helpers/gnomeShortcut");
 const KDEShortcutManager = require("../../src/helpers/kdeShortcut");
 const LinuxDbusService = require("../../src/helpers/linuxDbusService");
 
@@ -149,12 +150,8 @@ test("GNOME voiceAgent Hold delegates to evdev without disturbing Dictation's po
     manager.gnomeManager = {
       supportsPushToTalk: () => true,
       setVoiceAgentCallback: () => {},
-      unregisterKeybinding: async (slot) => {
-        gnomeCalls.push(["unregister", slot]);
-        return true;
-      },
-      registerKeybinding: async (hotkey, slot) => {
-        gnomeCalls.push(["register", hotkey, slot]);
+      registerKeybinding: async (hotkey, slot, _resolved, { holdGrab }) => {
+        gnomeCalls.push(["register", hotkey, slot, holdGrab]);
         return true;
       },
     };
@@ -171,16 +168,18 @@ test("GNOME voiceAgent Hold delegates to evdev without disturbing Dictation's po
     assert.equal(manager.getHoldFailure("Alt+V", "voiceAgent").reason, "input_access_denied");
     assert.equal(manager.getGnomeHoldReleaseHelp("Alt+V", "voiceAgent").releaseKey, null);
 
-    // Readable evdev lets voiceAgent Hold unregister gsettings and restore on Tap
+    // Readable evdev lets voiceAgent Hold use the listener. The gsettings binding
+    // stays as a grab, so the held chord never reaches the focused app.
     manager.nativeListenerProbe = () => ({ available: true });
     assert.equal(await manager.setVoiceAgentActivationMode("push"), true);
-    assert.deepEqual(gnomeCalls, [["unregister", "voiceAgent"]]);
+    assert.deepEqual(gnomeCalls, [["register", "<Alt>v", "voiceAgent", true]]);
 
     assert.equal(await manager.setVoiceAgentActivationMode("tap"), true);
-    assert.deepEqual(gnomeCalls, [
-      ["unregister", "voiceAgent"],
-      ["register", "<Alt>v", "voiceAgent"],
-    ]);
+    assert.deepEqual(gnomeCalls.at(-1), ["register", "<Alt>v", "voiceAgent", false]);
+
+    manager.voiceAgentActivationMode = "push";
+    assert.equal((await manager.registerSlot("voiceAgent", "Alt+B", () => {})).success, true);
+    assert.deepEqual(gnomeCalls.at(-1), ["register", "<Alt>b", "voiceAgent", true]);
   });
 });
 
@@ -282,6 +281,19 @@ test("Hyprland and LinuxDbusService support VoiceAgentPttDown and VoiceAgentPttU
       exportedMethods.VoiceAgentPttDown();
       exportedMethods.VoiceAgentPttUp();
       assert.deepEqual(events, ["down", "up"]);
+
+      // A toggle is named, so it toggles whatever the activation mode
+      exportedMethods.ToggleVoiceAgent();
+      assert.deepEqual(events, ["down", "up", "toggle"]);
+
+      // Where no desktop backend set a callback (KDE, no backend), main's default takes all three
+      service.clearSlotCallback("voiceAgent");
+      const defaults = [];
+      service.setDefaultSlotCallback("voiceAgent", (_key, phase) => defaults.push(phase));
+      exportedMethods.VoiceAgentPttDown();
+      exportedMethods.VoiceAgentPttUp();
+      exportedMethods.ToggleVoiceAgent();
+      assert.deepEqual(defaults, ["down", "up", "toggle"]);
       service.close();
     } finally {
       if (origDbusNative) require.cache[dbusNativePath] = origDbusNative;
@@ -392,7 +404,7 @@ test("setVoiceAgentActivationMode ignores dictation nativeRegistrationPending an
       setVoiceAgentCallback: () => {},
       registerKeybinding: async (shortcut, slot) => {
         gnomeCalls.push(["register", shortcut, slot]);
-        return true;
+        return GnomeShortcutManager.isValidShortcut(shortcut);
       },
     };
     manager.voiceAgentActivationMode = "push";

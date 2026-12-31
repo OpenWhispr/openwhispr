@@ -2339,7 +2339,7 @@ declare global {
       onStopDictation?: (callback: () => void) => () => void;
       onPrepareDictation?: (callback: () => void) => () => void;
       onCancelDictationPreparation?: (callback: () => void) => () => void;
-      onStartVoiceAgent?: (callback: (payload?: { external?: boolean }) => void) => () => void;
+      onStartVoiceAgent?: (callback: (payload: { external: boolean }) => void) => () => void;
       onStopVoiceAgent?: (callback: () => void) => () => void;
       onPrepareVoiceAgent?: (callback: () => void) => () => void;
       onCancelVoiceAgentPreparation?: (callback: () => void) => () => void;
@@ -3944,7 +3944,6 @@ declare global {
       getActivationMode?: () => Promise<"tap" | "push">;
       saveActivationMode?: (mode: "tap" | "push") => Promise<void>;
       getVoiceAgentActivationMode?: () => Promise<"tap" | "push">;
-      saveVoiceAgentActivationMode?: (mode: "tap" | "push") => Promise<void>;
 
       // Debug logging
       getLogLevel?: () => Promise<string>;

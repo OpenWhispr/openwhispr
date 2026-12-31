@@ -35,6 +35,7 @@ export function useAgentVoice({
   const openingRef = useRef(false);
   const phaseRef = useRef<AgentVoicePhase>("idle");
   const captureEndedRef = useRef(true);
+  const recordingSinceRef = useRef(0);
   const report = useCallback((state: "idle" | "recording" | "transcribing") => {
     const attempt = attemptRef.current;
     if (!attempt) return;
@@ -108,6 +109,7 @@ export function useAgentVoice({
         return "failed";
       }
       phaseRef.current = "recording";
+      recordingSinceRef.current = performance.now();
       intentRef.current = "submit";
       void playStartCue();
       return "started";
@@ -137,11 +139,14 @@ export function useAgentVoice({
   );
 
   const getPhase = useCallback((): AgentVoicePhase => phaseRef.current, []);
+  /** How long the take has been recording, in ms. */
+  const getRecordedMs = useCallback(() => performance.now() - recordingSinceRef.current, []);
 
   return {
     status,
     opening,
     getPhase,
+    getRecordedMs,
     readLevel: voice.readLevel,
     streamingOnlyProvider: voice.streamingOnlyProvider,
     start,

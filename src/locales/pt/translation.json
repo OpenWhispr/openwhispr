@@ -2305,7 +2305,8 @@
       },
       "voiceAgentHotkey": {
         "title": "Atalho do assistente de voz",
-        "description": "Diga um pedido e o assistente responde na própria janela, usando suas notas, calendário e ferramentas web. O texto que você destacar antes vai junto como contexto."
+        "description": "Diga um pedido e o assistente responde na própria janela, usando suas notas, calendário e ferramentas web. O texto que você destacar antes vai junto como contexto.",
+        "waylandDescription": "Neste ambiente Wayland, o OpenWhispr só detecta atalhos enquanto uma janela XWayland está em foco. Associe este comando na configuração do seu compositor para abrir o assistente de voz em qualquer aplicativo:"
       },
       "soundEffects": {
         "dictationSounds": "Sons de ditado",

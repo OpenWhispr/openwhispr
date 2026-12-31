@@ -38,6 +38,10 @@ const {
 } = require("./dictationLifecycle");
 const { DEV_SERVER_PORT } = DevServerManager;
 const DRAG_MOVE_TOLERANCE_PX = 5;
+// A push starts recording once its key has been held this long, so a quick tap
+// records nothing, and ends by itself when no release arrives.
+const MIN_HOLD_DURATION_MS = 150;
+const MAX_PUSH_DURATION_MS = 300000;
 // Fractional DPI can round getBounds() outward by up to 2 DIPs (see win32WindowShape.js).
 const BASE_SIZE_TOLERANCE_DIP = 2;
 const DISPLAY_EVENTS = ["display-metrics-changed", "display-removed", "display-added"];
@@ -134,10 +138,12 @@ class WindowManager {
     this.loadErrorShown = false;
     this.macCompoundPushState = null;
     this.winPushState = null;
+    this._pushReleaseWaiters = [];
     this._nativeKeyListenersReady = false;
     this._cachedActivationMode = "tap";
     this._cachedVoiceAgentActivationMode = "tap";
-    this._onResetNativePushState = null;
+    // Set by main.js on macOS: the native-key push controller (macNativePushController.js).
+    this.macNativePush = null;
     this._floatingIconAutoHide = false;
     this._panelStartPosition = "bottom-right";
     this._activeHorizontalDirection = null;
@@ -773,152 +779,204 @@ class WindowManager {
   }
 
   createHotkeyCallback() {
-    const isPress = createHotkeyRepeatGate();
-
-    // globalShortcut registrations pass the hotkey that fired; native shortcuts
-    // use down/up phases and resolve their primary hotkey from the active slot.
-    return async (triggeredHotkey, phase) => {
-      if (this.hotkeyManager.isInListeningMode()) {
-        return;
-      }
-      if (phase === "start") {
-        this.startDictationExternal();
-        return;
-      }
-      if (phase === "stop") {
-        this.stopDictationExternal();
-        return;
-      }
-      if (phase === "cancel") {
-        this.cancelDictationExternal();
-        return;
-      }
-      if (this.isDictationProcessing()) {
-        return;
-      }
-
-      const activationMode = this.getActivationMode();
-      const currentHotkey = triggeredHotkey || this.hotkeyManager.getCurrentHotkey?.();
-
-      if (process.platform === "linux" && activationMode === "push") {
-        if (phase === "down") {
-          this.startWindowsPushToTalk(currentHotkey, "dictation");
-        } else if (phase === "up") {
-          this.handleWindowsPushKeyUp(currentHotkey, { slotName: "dictation" });
-        }
-        return;
-      }
-      if (phase === "up") return;
-
-      if (
-        process.platform === "darwin" &&
-        activationMode === "push" &&
-        currentHotkey &&
-        !isGlobeLikeHotkey(currentHotkey) &&
-        currentHotkey.includes("+")
-      ) {
-        this.startMacCompoundPushToTalk(currentHotkey, "dictation");
-        return;
-      }
-
-      // Push mode: defer to native listener (globalShortcut can't detect key-up)
-      if (
-        (process.platform === "win32" || process.platform === "linux") &&
-        activationMode === "push"
-      ) {
-        return;
-      }
-
-      if (!isPress()) return;
-      this.sendToggleDictation();
-    };
+    return this._createSlotHotkeyCallback("dictation");
   }
 
   createVoiceAgentHotkeyCallback() {
+    return this._createSlotHotkeyCallback("voiceAgent");
+  }
+
+  // The callback of a slot that can tap or hold. globalShortcut registrations
+  // pass the hotkey that fired; native shortcuts use down/up phases and resolve
+  // their primary hotkey from the slot.
+  _createSlotHotkeyCallback(slotName) {
     const isPress = createHotkeyRepeatGate();
+    const isDictation = slotName === "dictation";
 
     return async (triggeredHotkey, phase) => {
       if (this.hotkeyManager.isInListeningMode()) {
         return;
       }
-
-      const activationMode = this.getVoiceAgentActivationMode();
-      const currentHotkey = triggeredHotkey || this.hotkeyManager.getSlotHotkey?.("voiceAgent");
-
-      if (process.platform === "linux" && activationMode === "push") {
-        if (phase === "down") {
-          this.startWindowsPushToTalk(currentHotkey, "voiceAgent");
-        } else if (phase === "up") {
-          this.handleWindowsPushKeyUp(currentHotkey, { slotName: "voiceAgent" });
+      if (isDictation) {
+        if (phase === "start") {
+          this.startDictationExternal();
+          return;
         }
-        return;
-      }
-      if (phase === "up") return;
-
-      if (
-        process.platform === "darwin" &&
-        activationMode === "push" &&
-        currentHotkey &&
-        !isGlobeLikeHotkey(currentHotkey) &&
-        currentHotkey.includes("+")
-      ) {
-        this.startMacCompoundPushToTalk(currentHotkey, "voiceAgent");
-        return;
+        if (phase === "stop") {
+          this.stopDictationExternal();
+          return;
+        }
+        if (phase === "cancel") {
+          this.cancelDictationExternal();
+          return;
+        }
+        if (this.isDictationProcessing()) {
+          return;
+        }
       }
 
-      // Push mode: defer to native listener (globalShortcut can't detect key-up)
-      if (
-        (process.platform === "win32" || process.platform === "linux") &&
-        activationMode === "push"
-      ) {
-        return;
+      const activationMode = this.getSlotActivationMode(slotName);
+      const currentHotkey =
+        triggeredHotkey ||
+        (isDictation
+          ? this.hotkeyManager.getCurrentHotkey?.()
+          : this.hotkeyManager.getSlotHotkey?.(slotName));
+      // ToggleVoiceAgent over D-Bus (a script, or a compositor binding of the
+      // user's own) asks for a toggle whatever the shortcut's activation mode.
+      const explicitToggle = !isDictation && phase === "toggle";
+
+      if (!explicitToggle) {
+        if (process.platform === "linux" && activationMode === "push") {
+          if (phase === "down") {
+            this.startWindowsPushToTalk(currentHotkey, slotName);
+          } else if (phase === "up") {
+            this.handleWindowsPushKeyUp(currentHotkey, { slotName });
+          }
+          return;
+        }
+        if (phase === "up") return;
+
+        if (
+          process.platform === "darwin" &&
+          activationMode === "push" &&
+          currentHotkey &&
+          !isGlobeLikeHotkey(currentHotkey) &&
+          currentHotkey.includes("+")
+        ) {
+          this.startMacCompoundPushToTalk(currentHotkey, slotName);
+          return;
+        }
+
+        // Push mode: defer to native listener (globalShortcut can't detect key-up)
+        if (process.platform === "win32" && activationMode === "push") {
+          return;
+        }
       }
 
       if (!isPress()) return;
-      this.sendToggleVoiceAgent();
+      if (isDictation) {
+        this.sendToggleDictation();
+      } else {
+        this.sendToggleVoiceAgent();
+      }
     };
   }
 
   canStartSlotPush(slotName = "dictation") {
     if (this.hotkeyManager.isInListeningMode()) return false;
-    if (slotName === "voiceAgent") {
-      if (this._onboardingActive) {
-        if (!this._isOnboardingInputAllowed("assistant")) return false;
-        if (this._shouldBlockDictationInput()) return false;
-        if (this.isDictationProcessing()) return false;
-        return Boolean(this.mainWindow && !this.mainWindow.isDestroyed());
-      }
-      if (this.isDictationActive()) return false;
-      if (this.agentWindow?.isVoiceBusy?.()) return false;
-      if (this.annotateWindow?.isOpen?.() || this.annotateWindow?.opening) return false;
+    if (slotName === "voiceAgent" && !this._onboardingActive) {
+      // The agent window's own checks run in preparePushToTalk.
       return Boolean(this.agentWindow);
     }
-
-    if (!this._isOnboardingInputAllowed("dictation")) return false;
+    const inputKind = slotName === "voiceAgent" ? "assistant" : "dictation";
+    if (!this._isOnboardingInputAllowed(inputKind)) return false;
     if (this._shouldBlockDictationInput()) return false;
     if (this.isDictationProcessing()) return false;
     return Boolean(this.mainWindow && !this.mainWindow.isDestroyed());
   }
 
+  // The hold in progress, whichever source drives it: the Windows/Linux key
+  // listener, a macOS compound chord, or a macOS native key.
+  _activePushSessions() {
+    return [this.winPushState, this.macCompoundPushState, this.macNativePush?.getState()].filter(
+      Boolean
+    );
+  }
+
   hasActivePushSession(slotName = null) {
-    const winActive =
-      Boolean(this.winPushState?.active) &&
-      (!slotName || (this.winPushState.slotName || "dictation") === slotName);
-    const macCompoundActive =
-      Boolean(this.macCompoundPushState?.active) &&
-      (!slotName || (this.macCompoundPushState.slotName || "dictation") === slotName);
-    const macNativeState = this._getMacNativePushState?.();
-    const macNativeActive =
-      Boolean(macNativeState) &&
-      (!slotName || (macNativeState.slotName || "dictation") === slotName);
-    return winActive || macCompoundActive || macNativeActive;
+    return this._activePushSessions().some((session) => !slotName || session.slotName === slotName);
+  }
+
+  // What a slot does at key-down, before the hold threshold. False when the
+  // slot refuses the press.
+  preparePush(slotName, targetPidPromise) {
+    if (slotName === "voiceAgent") return this.sendPrepareVoiceAgent();
+    this.showDictationPanel({ reposition: true, targetPidPromise });
+    this.sendPrepareDictation();
+    return true;
+  }
+
+  // Arms a prepared session: recording starts once the key has been held for
+  // MIN_HOLD_DURATION_MS, and `onTimeout` ends a hold whose release never came.
+  // `isCurrent` says whether the session is still the one its source holds, and
+  // `drop` lets go of it when the start is refused.
+  armPush(session, { isCurrent, drop, onTimeout }) {
+    session.safetyTimeoutId = setTimeout(() => {
+      if (isCurrent()) onTimeout();
+    }, MAX_PUSH_DURATION_MS);
+    session.holdTimerId = setTimeout(() => {
+      session.holdTimerId = null;
+      if (!isCurrent() || session.isRecording) return;
+      const started =
+        session.slotName === "voiceAgent" ? this.sendStartVoiceAgent() : this.sendStartDictation();
+      if (started === false) {
+        // Refused at the threshold: undo the key-down's preparation, leaving a
+        // panel that is busy with something else where it is.
+        drop();
+        this._endPushSession(session);
+        if (session.slotName === "voiceAgent") {
+          this.sendCancelVoiceAgentPreparation();
+        } else {
+          this.sendCancelDictationPreparation();
+          this.hideDictationPanel({ onlyIfIdle: true });
+        }
+        return;
+      }
+      session.isRecording = true;
+    }, MIN_HOLD_DURATION_MS);
+  }
+
+  // Ends a session its source has already let go of. "release" is the user
+  // letting go and "cancel" drops the take. Every other reason ends a push whose
+  // trigger keys are still physically down: an injected paste shortcut then lands
+  // in a modifier state the target app cannot interpret, so the renderer is told
+  // to hold the transcript back before it stops.
+  settlePush(session, reason = "release") {
+    this._endPushSession(session);
+    const isVoiceAgent = session.slotName === "voiceAgent";
+    const cancelled = reason === "cancel";
+
+    if (!cancelled && reason !== "release" && (!isVoiceAgent || this._onboardingActive)) {
+      this._notifyPushForceStopped(reason);
+    }
+
+    if (session.isRecording) {
+      if (isVoiceAgent) {
+        if (cancelled) this.sendCancelVoiceAgent();
+        else this.sendStopVoiceAgent();
+      } else if (cancelled) {
+        this.sendCancelDictation();
+      } else {
+        this.sendStopDictation();
+      }
+    } else if (isVoiceAgent) {
+      this.sendCancelVoiceAgentPreparation();
+    } else {
+      this.sendCancelDictationPreparation();
+      this.hideDictationPanel();
+    }
+  }
+
+  _endPushSession(session) {
+    clearTimeout(session.holdTimerId);
+    clearTimeout(session.safetyTimeoutId);
+    for (const resolve of this._pushReleaseWaiters.splice(0)) resolve();
+  }
+
+  // Resolves once the slot's hold has ended (at once when it isn't held).
+  pushReleased(slotName) {
+    if (!this.hasActivePushSession(slotName)) return Promise.resolve();
+    return new Promise((resolve) => this._pushReleaseWaiters.push(resolve));
+  }
+
+  _notifyPushForceStopped(reason) {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send("dictation-force-stopped", { reason });
+    }
   }
 
   startMacCompoundPushToTalk(hotkey, slotName = "dictation") {
-    if (this.hasActivePushSession()) {
-      return;
-    }
-    if (!this.canStartSlotPush(slotName)) {
+    if (this.hasActivePushSession() || !this.canStartSlotPush(slotName)) {
       return;
     }
 
@@ -927,138 +985,50 @@ class WindowManager {
       return;
     }
 
-    const MIN_HOLD_DURATION_MS = 150;
-    const MAX_PUSH_DURATION_MS = 300000; // 5 minutes max recording
-    const downTime = Date.now();
-
-    if (slotName === "voiceAgent") {
-      if (!this.sendPrepareVoiceAgent()) return;
-    } else {
-      const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
-      this.showDictationPanel({ reposition: true, targetPidPromise });
-      this.sendPrepareDictation();
-    }
-
-    const safetyTimeoutId = setTimeout(() => {
-      if (this.macCompoundPushState?.active && this.macCompoundPushState.downTime === downTime) {
-        debugLogger.warn("Compound PTT safety timeout", { slotName }, "ptt");
-        this.forceStopMacCompoundPush("timeout");
-      }
-    }, MAX_PUSH_DURATION_MS);
+    if (!this.preparePush(slotName, this.textEditMonitor?.captureTargetPid?.())) return;
 
     const session = {
       active: true,
       slotName,
       hotkey,
-      downTime,
+      downTime: Date.now(),
       isRecording: false,
       requiredModifiers,
       holdTimerId: null,
-      safetyTimeoutId,
+      safetyTimeoutId: null,
     };
     this.macCompoundPushState = session;
-
-    session.holdTimerId = setTimeout(() => {
-      if (this.macCompoundPushState !== session || session.isRecording) {
-        return;
-      }
-      session.holdTimerId = null;
-      const started =
-        slotName === "voiceAgent" ? this.sendStartVoiceAgent() : this.sendStartDictation();
-      if (started === false) {
-        if (this.macCompoundPushState === session) {
-          clearTimeout(session.safetyTimeoutId);
-          this.macCompoundPushState = null;
-        }
-        return;
-      }
-      session.isRecording = true;
-    }, MIN_HOLD_DURATION_MS);
+    this.armPush(session, {
+      isCurrent: () => this.macCompoundPushState === session,
+      drop: () => {
+        this.macCompoundPushState = null;
+      },
+      onTimeout: () => {
+        debugLogger.warn("Compound PTT safety timeout", { slotName }, "ptt");
+        this.forceStopMacCompoundPush("timeout");
+      },
+    });
   }
 
   handleMacPushModifierUp(modifier) {
-    if (!this.macCompoundPushState?.active) {
-      return;
-    }
-
-    if (!this.macCompoundPushState.requiredModifiers.has(modifier)) {
+    const session = this.macCompoundPushState;
+    if (!session || !session.requiredModifiers.has(modifier)) {
       return;
     }
 
     // The press came through globalShortcut, which can't see the release.
-    this.hotkeyManager.logHotkeyEvent("macos-native", "up", this.macCompoundPushState.hotkey);
-
-    if (this.macCompoundPushState.holdTimerId) {
-      clearTimeout(this.macCompoundPushState.holdTimerId);
-    }
-    if (this.macCompoundPushState.safetyTimeoutId) {
-      clearTimeout(this.macCompoundPushState.safetyTimeoutId);
-    }
-
-    const wasRecording = this.macCompoundPushState.isRecording;
-    const slotName = this.macCompoundPushState.slotName || "dictation";
+    this.hotkeyManager.logHotkeyEvent("macos-native", "up", session.hotkey);
     this.macCompoundPushState = null;
-
-    if (wasRecording) {
-      if (slotName === "voiceAgent") {
-        this.sendStopVoiceAgent();
-      } else {
-        this.sendStopDictation();
-      }
-    } else if (slotName === "voiceAgent") {
-      this.sendCancelVoiceAgentPreparation();
-    } else {
-      this.sendCancelDictationPreparation();
-      this.hideDictationPanel();
-    }
+    this.settlePush(session);
   }
 
-  // A push that ends without a physical release leaves the trigger keys down, so
-  // an injected paste shortcut lands in a modifier state the target app cannot
-  // interpret and the transcript is lost. Tell the renderer to hold the text
-  // back instead of pasting it.
-  _notifyPushForceStopped(reason) {
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send("dictation-force-stopped", { reason });
-    }
-  }
-
-  forceStopMacCompoundPush(reason = "manual", { slotName: targetSlotName } = {}) {
-    if (!this.macCompoundPushState) {
+  forceStopMacCompoundPush(reason = "manual", { slotName } = {}) {
+    const session = this.macCompoundPushState;
+    if (!session || (slotName && session.slotName !== slotName)) {
       return;
     }
-
-    const slotName = this.macCompoundPushState.slotName || "dictation";
-    if (targetSlotName && slotName !== targetSlotName) {
-      return;
-    }
-
-    if (this.macCompoundPushState.holdTimerId) {
-      clearTimeout(this.macCompoundPushState.holdTimerId);
-    }
-    if (this.macCompoundPushState.safetyTimeoutId) {
-      clearTimeout(this.macCompoundPushState.safetyTimeoutId);
-    }
-
-    const wasRecording = this.macCompoundPushState.isRecording;
     this.macCompoundPushState = null;
-
-    if (slotName === "dictation" || this._onboardingActive) {
-      this._notifyPushForceStopped(reason);
-    }
-
-    if (wasRecording) {
-      if (slotName === "voiceAgent") {
-        this.sendStopVoiceAgent();
-      } else {
-        this.sendStopDictation();
-      }
-    } else if (slotName === "voiceAgent") {
-      this.sendCancelVoiceAgentPreparation();
-    } else {
-      this.sendCancelDictationPreparation();
-      this.hideDictationPanel();
-    }
+    this.settlePush(session, reason);
   }
 
   getMacRequiredModifiers(hotkey) {
@@ -1104,166 +1074,90 @@ class WindowManager {
   }
 
   startWindowsPushToTalk(key, slotName = "dictation") {
-    if (this.hasActivePushSession()) {
+    if (this.hasActivePushSession() || !this.canStartSlotPush(slotName)) {
       return;
     }
-    if (!this.canStartSlotPush(slotName)) {
-      return;
-    }
-
-    const MIN_HOLD_DURATION_MS = 150;
-    const MAX_PUSH_DURATION_MS = 300000;
-    const downTime = Date.now();
-
-    if (slotName === "voiceAgent") {
-      if (!this.sendPrepareVoiceAgent()) return;
-    } else {
-      this.showDictationPanel({ reposition: true });
-      this.sendPrepareDictation();
-    }
-
-    const safetyTimeoutId = setTimeout(() => {
-      if (!this.winPushState || this.winPushState.downTime !== downTime) return;
-      debugLogger.warn("Native PTT safety timeout", { slotName }, "ptt");
-      this.handleWindowsPushKeyUp(undefined, { reason: "timeout", slotName });
-    }, MAX_PUSH_DURATION_MS);
+    if (!this.preparePush(slotName)) return;
 
     const session = {
       active: true,
       slotName,
       key,
-      downTime,
+      downTime: Date.now(),
       isRecording: false,
       holdTimerId: null,
-      safetyTimeoutId,
+      safetyTimeoutId: null,
     };
     this.winPushState = session;
-
-    session.holdTimerId = setTimeout(() => {
-      if (this.winPushState !== session || session.isRecording) {
-        return;
-      }
-      session.holdTimerId = null;
-      const started =
-        slotName === "voiceAgent" ? this.sendStartVoiceAgent() : this.sendStartDictation();
-      if (started === false) {
-        if (this.winPushState === session) {
-          clearTimeout(session.safetyTimeoutId);
-          this.winPushState = null;
-        }
-        return;
-      }
-      session.isRecording = true;
-    }, MIN_HOLD_DURATION_MS);
+    this.armPush(session, {
+      isCurrent: () => this.winPushState === session,
+      drop: () => {
+        this.winPushState = null;
+      },
+      onTimeout: () => {
+        debugLogger.warn("Native PTT safety timeout", { slotName }, "ptt");
+        this.handleWindowsPushKeyUp(undefined, { reason: "timeout", slotName });
+      },
+    });
   }
 
   // With several hotkeys bound, only the slot and key that started the push may
-  // stop it; called without a key to force-stop. "release" is the user letting
-  // go; every other reason ends a push whose trigger keys are still physically
-  // down, which the renderer must know before it pastes.
+  // stop it; called without a key to force-stop.
   handleWindowsPushKeyUp(key, { reason = "release", slotName } = {}) {
-    if (!this.winPushState?.active) {
+    const session = this.winPushState;
+    if (!session) {
       return;
     }
-    const activeSlot = this.winPushState.slotName || "dictation";
-    if (slotName && slotName !== activeSlot) {
+    if (slotName && slotName !== session.slotName) {
       return;
     }
-    if (key && this.winPushState.key && key !== this.winPushState.key) {
+    if (key && session.key && key !== session.key) {
       return;
     }
-
-    if (this.winPushState.holdTimerId) {
-      clearTimeout(this.winPushState.holdTimerId);
-    }
-    if (this.winPushState.safetyTimeoutId) {
-      clearTimeout(this.winPushState.safetyTimeoutId);
-    }
-
-    const wasRecording = this.winPushState.isRecording;
     this.winPushState = null;
-
-    if (reason !== "release" && (activeSlot === "dictation" || this._onboardingActive)) {
-      this._notifyPushForceStopped(reason);
-    }
-
-    if (wasRecording) {
-      if (activeSlot === "voiceAgent") {
-        this.sendStopVoiceAgent();
-      } else {
-        this.sendStopDictation();
-      }
-    } else if (activeSlot === "voiceAgent") {
-      this.sendCancelVoiceAgentPreparation();
-    } else {
-      this.sendCancelDictationPreparation();
-      this.hideDictationPanel();
-    }
+    this.settlePush(session, reason);
   }
 
-  resetWindowsPushState(slotName) {
-    if (!this.winPushState?.active) {
-      return;
+  // Lets go of the hold in progress (of the slot, when one is named) without
+  // telling the renderer; the caller settles it.
+  _takePushSession(slotName = null) {
+    const matches = (session) => session && (!slotName || session.slotName === slotName);
+    let session = null;
+    if (matches(this.winPushState)) {
+      session = this.winPushState;
+      this.winPushState = null;
+    } else if (matches(this.macCompoundPushState)) {
+      session = this.macCompoundPushState;
+      this.macCompoundPushState = null;
+    } else {
+      session = this.macNativePush?.take(slotName) ?? null;
     }
-    const activeSlot = this.winPushState.slotName || "dictation";
-    if (slotName && activeSlot !== slotName) {
-      return;
-    }
+    if (session) this._endPushSession(session);
+    return session;
+  }
 
-    this.handleWindowsPushKeyUp(undefined, { reason: "reset", slotName: activeSlot });
+  // The resets end a hold as a forced stop: its shortcut or activation mode
+  // changed under it. Each takes a slot, or none for whichever slot is held.
+  resetWindowsPushState(slotName) {
+    this.handleWindowsPushKeyUp(undefined, { reason: "reset", slotName });
+  }
+
+  resetMacNativePushState(slotName) {
+    const session = this.macNativePush?.take(slotName);
+    if (session) this.settlePush(session, "reset");
+    this.macNativePush?.clearCooldown(slotName);
   }
 
   resetPushState(slotName) {
     this.resetWindowsPushState(slotName);
-    if (
-      this.macCompoundPushState?.active &&
-      (!slotName || (this.macCompoundPushState.slotName || "dictation") === slotName)
-    ) {
-      this.forceStopMacCompoundPush("reset", { slotName });
-    }
-    this._onResetNativePushState?.(slotName);
+    this.forceStopMacCompoundPush("reset", { slotName });
+    this.resetMacNativePushState(slotName);
   }
 
+  // Drops a hold with its take.
   cancelPushState(slotName = null) {
-    if (
-      this.winPushState?.active &&
-      (!slotName || (this.winPushState.slotName || "dictation") === slotName)
-    ) {
-      const session = this.winPushState;
-      this.winPushState = null;
-      if (session.holdTimerId) clearTimeout(session.holdTimerId);
-      if (session.safetyTimeoutId) clearTimeout(session.safetyTimeoutId);
-      const activeSlot = session.slotName || "dictation";
-      if (session.isRecording) {
-        if (activeSlot === "voiceAgent") this.sendCancelVoiceAgent();
-        else this.sendCancelDictation();
-      } else if (activeSlot === "voiceAgent") {
-        this.sendCancelVoiceAgentPreparation();
-      } else {
-        this.sendCancelDictationPreparation();
-        this.hideDictationPanel();
-      }
-    }
-    if (
-      this.macCompoundPushState?.active &&
-      (!slotName || (this.macCompoundPushState.slotName || "dictation") === slotName)
-    ) {
-      const session = this.macCompoundPushState;
-      this.macCompoundPushState = null;
-      if (session.holdTimerId) clearTimeout(session.holdTimerId);
-      if (session.safetyTimeoutId) clearTimeout(session.safetyTimeoutId);
-      const activeSlot = session.slotName || "dictation";
-      if (session.isRecording) {
-        if (activeSlot === "voiceAgent") this.sendCancelVoiceAgent();
-        else this.sendCancelDictation();
-      } else if (activeSlot === "voiceAgent") {
-        this.sendCancelVoiceAgentPreparation();
-      } else {
-        this.sendCancelDictationPreparation();
-        this.hideDictationPanel();
-      }
-    }
-    this._onCancelNativePushState?.(slotName);
+    const session = this._takePushSession(slotName);
+    if (session) this.settlePush(session, "cancel");
   }
 
   _isOnboardingInputAllowed(inputKind) {
@@ -1540,36 +1434,24 @@ class WindowManager {
     }
   }
 
+  // During onboarding the assistant demo records in the dictation window.
+  _sendOnboardingVoiceAgent(channel) {
+    if (!this.canStartSlotPush("voiceAgent")) return false;
+    const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+    void this.selectionManager?.captureTarget?.({ force: true });
+    this.showDictationPanel({ reposition: true, targetPidPromise });
+    this.mainWindow.webContents.send(channel);
+    return true;
+  }
+
   sendPrepareVoiceAgent() {
-    if (this._onboardingActive) {
-      if (!this._isOnboardingInputAllowed("assistant")) return false;
-      if (this._shouldBlockDictationInput()) return false;
-      if (this.hotkeyManager.isInListeningMode()) return false;
-      if (shouldIgnoreDictationHotkey(this._dictationLifecycleState)) return false;
-      if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
-      const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
-      void this.selectionManager?.captureTarget?.({ force: true });
-      this.showDictationPanel({ reposition: true, targetPidPromise });
-      this.mainWindow.webContents.send("prepare-voice-agent");
-      return true;
-    }
-    return Boolean(this.agentWindow?.preparePushToTalk?.());
+    if (this._onboardingActive) return this._sendOnboardingVoiceAgent("prepare-voice-agent");
+    return Boolean(this.agentWindow?.preparePushToTalk());
   }
 
   sendStartVoiceAgent() {
-    if (this._onboardingActive) {
-      if (!this._isOnboardingInputAllowed("assistant")) return false;
-      if (this._shouldBlockDictationInput()) return false;
-      if (this.hotkeyManager.isInListeningMode()) return false;
-      if (shouldIgnoreDictationHotkey(this._dictationLifecycleState)) return false;
-      if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
-      const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
-      void this.selectionManager?.captureTarget?.({ force: true });
-      this.showDictationPanel({ reposition: true, targetPidPromise });
-      this.mainWindow.webContents.send("start-voice-agent");
-      return true;
-    }
-    return Boolean(this.agentWindow?.startPushToTalk?.());
+    if (this._onboardingActive) return this._sendOnboardingVoiceAgent("start-voice-agent");
+    return Boolean(this.agentWindow?.startPushToTalk());
   }
 
   sendStopVoiceAgent() {
@@ -1582,7 +1464,7 @@ class WindowManager {
       }
       return;
     }
-    this.agentWindow?.stopPushToTalk?.();
+    this.agentWindow?.stopPushToTalk();
   }
 
   sendCancelVoiceAgentPreparation() {
@@ -1593,7 +1475,7 @@ class WindowManager {
       this.hideDictationPanel();
       return;
     }
-    this.agentWindow?.cancelPushToTalkPreparation?.();
+    this.agentWindow?.cancelPushToTalkPreparation();
   }
 
   sendCancelVoiceAgent() {
@@ -1607,7 +1489,7 @@ class WindowManager {
       }
       return;
     }
-    this.agentWindow?.cancelPushToTalk?.();
+    this.agentWindow?.cancelPushToTalk();
   }
 
   startDictationExternal() {
@@ -1637,18 +1519,12 @@ class WindowManager {
 
   stopDictationExternal() {
     if (this.hotkeyManager.isInListeningMode()) return false;
-    if (this.winPushState?.active && (this.winPushState.slotName || "dictation") === "dictation") {
-      this.handleWindowsPushKeyUp(undefined, { slotName: "dictation" });
-      return true;
-    }
-    if (
-      this.macCompoundPushState?.active &&
-      (this.macCompoundPushState.slotName || "dictation") === "dictation"
-    ) {
-      this.forceStopMacCompoundPush("external", { slotName: "dictation" });
-      return true;
-    }
-    if (this._stopMacNativePushExternal?.("dictation")) {
+    // The key listener's hold ends as a release; a macOS hold's keys are still
+    // down, so its paste is held back.
+    const heldByKeyListener = this.winPushState?.slotName === "dictation";
+    const pushSession = this._takePushSession("dictation");
+    if (pushSession) {
+      this.settlePush(pushSession, heldByKeyListener ? "release" : "external");
       return true;
     }
     if (
@@ -1677,38 +1553,9 @@ class WindowManager {
     const hadPendingStart = this._externalStartPending;
     this._clearExternalStartPending();
 
-    let hadActivePush = false;
-    let wasPushRecording = false;
-    if (this.winPushState?.active && (this.winPushState.slotName || "dictation") === "dictation") {
-      hadActivePush = true;
-      wasPushRecording = Boolean(this.winPushState.isRecording);
-      if (this.winPushState.holdTimerId) {
-        clearTimeout(this.winPushState.holdTimerId);
-      }
-      if (this.winPushState.safetyTimeoutId) {
-        clearTimeout(this.winPushState.safetyTimeoutId);
-      }
-      this.winPushState = null;
-    }
-    if (
-      this.macCompoundPushState?.active &&
-      (this.macCompoundPushState.slotName || "dictation") === "dictation"
-    ) {
-      hadActivePush = true;
-      wasPushRecording = wasPushRecording || Boolean(this.macCompoundPushState.isRecording);
-      if (this.macCompoundPushState.holdTimerId) {
-        clearTimeout(this.macCompoundPushState.holdTimerId);
-      }
-      if (this.macCompoundPushState.safetyTimeoutId) {
-        clearTimeout(this.macCompoundPushState.safetyTimeoutId);
-      }
-      this.macCompoundPushState = null;
-    }
-    const nativeCancel = this._cancelMacNativePushExternal?.("dictation");
-    if (nativeCancel?.hadActivePush) {
-      hadActivePush = true;
-      wasPushRecording = wasPushRecording || Boolean(nativeCancel.wasPushRecording);
-    }
+    const pushSession = this._takePushSession("dictation");
+    const hadActivePush = Boolean(pushSession);
+    const wasPushRecording = Boolean(pushSession?.isRecording);
 
     const isPreparing =
       this._dictationLifecycleState === DICTATION_LIFECYCLE.PREPARING ||

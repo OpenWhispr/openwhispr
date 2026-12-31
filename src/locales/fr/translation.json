@@ -3119,7 +3119,8 @@
       },
       "voiceAgentHotkey": {
         "title": "Raccourci de l'assistant vocal",
-        "description": "Dites une demande et l'assistant répond dans sa propre fenêtre, en utilisant vos notes, votre calendrier et les outils web. Le texte que vous surlignez avant l'accompagne comme contexte."
+        "description": "Dites une demande et l'assistant répond dans sa propre fenêtre, en utilisant vos notes, votre calendrier et les outils web. Le texte que vous surlignez avant l'accompagne comme contexte.",
+        "waylandDescription": "Sur ce bureau Wayland, OpenWhispr ne détecte les raccourcis que lorsqu'une fenêtre XWayland a le focus. Associez cette commande dans la configuration de votre compositeur pour ouvrir l'assistant vocal depuis n'importe quelle application :"
       },
       "soundEffects": {
         "dictationSounds": "Sons de dictée",

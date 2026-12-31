@@ -320,42 +320,9 @@ class HotkeyManager extends EventEmitter {
     }
 
     // On GNOME (X11 or Wayland), route named slots through native gsettings.
-    // Voice Assistant in Hold mode delegates to the Linux evdev listener so it
-    // never disturbs Dictation's single-list GlobalShortcuts portal session.
     if (this.useGnome && this.gnomeManager && isLinuxNativeTapSlot(slotName)) {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
-
-      if (slotName === "voiceAgent" && this.getSlotActivationMode("voiceAgent") === "push") {
-        const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(hotkey);
-        if (!gnomeHotkey || !GnomeShortcutManager.isValidShortcut(gnomeHotkey)) {
-          debugLogger.log(
-            `[HotkeyManager] Hotkey "${hotkey}" is not valid for GNOME fallback on slot "${slotName}"`
-          );
-          return {
-            success: false,
-            error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
-          };
-        }
-        const removed = await this.gnomeManager.unregisterKeybinding(slotName);
-        if (removed === false) {
-          return {
-            success: false,
-            error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
-          };
-        }
-        this.gnomeManager.setVoiceAgentCallback(callback);
-        const slot = this._ensureSlot(slotName);
-        slot.hotkeys = [hotkey];
-        slot.callback = callback;
-        slot.accelerators = [];
-        if (options?.label) slot.label = options.label;
-        this.slots.set(slotName, slot);
-        debugLogger.log(
-          `[HotkeyManager] GNOME push-to-talk slot "${slotName}" ("${hotkey}") delegated to Linux key listener`
-        );
-        return { success: true, hotkey };
-      }
 
       const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(hotkey);
       if (!gnomeHotkey) {
@@ -378,7 +345,15 @@ class HotkeyManager extends EventEmitter {
         this.gnomeManager.setSlotCallback(slotName, callback);
       }
 
-      const result = await this.gnomeManager.registerKeybinding(gnomeHotkey, slotName);
+      // Voice Assistant Hold presses and releases through the Linux key listener,
+      // leaving the Global Shortcuts portal's single session to Dictation. The
+      // listener doesn't take the keys from the focused app, so the binding stays
+      // registered with a command that does nothing, and Mutter keeps the chord.
+      const holdGrab =
+        slotName === "voiceAgent" && this.getSlotActivationMode("voiceAgent") === "push";
+      const result = await this.gnomeManager.registerKeybinding(gnomeHotkey, slotName, undefined, {
+        holdGrab,
+      });
       if (result !== true) {
         debugLogger.log(
           `[HotkeyManager] GNOME keybinding registration failed for slot "${slotName}" ("${hotkey}")`
@@ -460,10 +435,7 @@ class HotkeyManager extends EventEmitter {
       if (conflict) return conflict;
 
       if (slotName === "voiceAgent" && this.getSlotActivationMode("voiceAgent") === "push") {
-        if (
-          typeof CosmicShortcutManager.convertToCosmicBinding === "function" &&
-          !CosmicShortcutManager.convertToCosmicBinding(hotkey)
-        ) {
+        if (!CosmicShortcutManager.convertToCosmicBinding(hotkey)) {
           return {
             success: false,
             error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
@@ -476,7 +448,7 @@ class HotkeyManager extends EventEmitter {
             error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
           };
         }
-        this.cosmicManager.setSlotCallback?.(slotName, callback);
+        this.cosmicManager.setSlotCallback(slotName, callback);
         const slot = this._ensureSlot(slotName);
         slot.hotkeys = [hotkey];
         slot.callback = callback;
@@ -894,7 +866,6 @@ class HotkeyManager extends EventEmitter {
       this.useCosmic &&
       slotName === "voiceAgent" &&
       hotkey &&
-      typeof CosmicShortcutManager.convertToCosmicBinding === "function" &&
       !CosmicShortcutManager.convertToCosmicBinding(hotkey)
     ) {
       return { hotkey, error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }) };
@@ -1097,16 +1068,17 @@ class HotkeyManager extends EventEmitter {
     let result = true;
     try {
       if (this.useGnome && this.gnomeManager && primary && callback) {
-        if (nextMode === "push") {
-          result = await this.gnomeManager.unregisterKeybinding("voiceAgent");
+        const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(primary);
+        if (!gnomeHotkey) {
+          result = false;
         } else {
-          const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(primary);
-          if (!gnomeHotkey) {
-            result = false;
-          } else {
-            this.gnomeManager.setVoiceAgentCallback(callback);
-            result = await this.gnomeManager.registerKeybinding(gnomeHotkey, "voiceAgent");
-          }
+          this.gnomeManager.setVoiceAgentCallback(callback);
+          result = await this.gnomeManager.registerKeybinding(
+            gnomeHotkey,
+            "voiceAgent",
+            undefined,
+            { holdGrab: nextMode === "push" }
+          );
         }
       } else if (this.useHyprland && this.hyprlandManager && primary && callback) {
         result = await this.hyprlandManager.registerSlotKeybinding(

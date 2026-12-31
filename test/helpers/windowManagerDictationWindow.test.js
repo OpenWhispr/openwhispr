@@ -150,6 +150,7 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 const WindowManager = require("../../src/helpers/windowManager");
+const { createMacNativePushController } = require("../../src/helpers/macNativePushController");
 Module._load = originalLoad;
 
 function fakeWindow({ visible, focused = false }) {
@@ -753,11 +754,16 @@ function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
   const globeKeyManager = new EventEmitter();
   globeKeyManager.start = () => undefined;
   globeKeyManager.setConfiguration = () => undefined;
-  const timers = [];
   const clock = { now: 1_000_000 };
   vm.runInNewContext(block, {
     process: { platform: "darwin" },
     require: (request) => {
+      if (request === "./src/helpers/macNativePushController") {
+        return {
+          createMacNativePushController: (options) =>
+            createMacNativePushController({ ...options, now: () => clock.now }),
+        };
+      }
       assert.equal(request, "./src/helpers/hotkeyManager");
       return {
         isGlobeLikeHotkey: (key) => key === "GLOBE" || key === "Fn",
@@ -765,7 +771,7 @@ function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
       };
     },
     Date: { now: () => clock.now },
-    setTimeout: (callback) => timers.push(callback),
+    setTimeout,
     globeKeyManager,
     hotkeyManager: {
       getCurrentHotkey: () => hotkey,
@@ -785,11 +791,7 @@ function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
     startMacAccessibilityFeatures: null,
     syncMacNativeHotkeyConfiguration: () => undefined,
   });
-  return {
-    globeKeyManager,
-    clock,
-    runTimers: () => timers.splice(0).forEach((callback) => callback()),
-  };
+  return { globeKeyManager, clock };
 }
 
 const MAC_NATIVE_HOTKEYS = [
@@ -816,17 +818,15 @@ for (const { hotkey, down } of MAC_NATIVE_HOTKEYS) {
 }
 
 for (const { hotkey, down, up } of MAC_NATIVE_HOTKEYS) {
-  test(`${hotkey} push-to-talk captures the app in front at each press, never at release`, () => {
+  test(`${hotkey} push-to-talk captures the app in front at each press, never at release`, (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.after(() => t.mock.timers.reset());
     const monitor = fakeTargetMonitor(EDITOR_PID);
     const { manager, sent } = dictationManager(monitor, "push");
-    const { globeKeyManager, clock, runTimers } = loadMacHotkeyHandlers({
-      manager,
-      monitor,
-      hotkey,
-    });
+    const { globeKeyManager, clock } = loadMacHotkeyHandlers({ manager, monitor, hotkey });
 
     globeKeyManager.emit(down, hotkey);
-    runTimers();
+    t.mock.timers.tick(150);
     startRecording(manager, "attempt-1");
     const capturesWhileHeld = monitor.captures;
     monitor.frontmostPid = BROWSER_PID;
@@ -887,7 +887,7 @@ test("sendRunTransform skips during active push-to-talk hold and re-checks guard
   manager.macCompoundPushState = { active: true };
   await manager.sendRunTransform("polish");
   assert.deepEqual(sent, []);
-  manager.macCompoundPushState = { active: false };
+  manager.macCompoundPushState = null;
 
   let resolveTargetPid;
   manager.textEditMonitor = {

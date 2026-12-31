@@ -236,6 +236,7 @@ test("macOS native push controller handles Globe, RightOption, MouseButton4, coo
     windowManager: manager,
     now: () => fakeNow,
   });
+  manager.macNativePush = controller;
 
   // Press ignored while voiceAgent is busy -> release must be a no-op
   manager.agentWindow.busy = true;
@@ -301,7 +302,7 @@ test("macOS native push controller handles Globe, RightOption, MouseButton4, coo
     true
   );
   t.mock.timers.tick(150);
-  controller.reset("voiceAgent");
+  manager.resetPushState("voiceAgent");
   assert.deepEqual(agentCalls.slice(-3), ["prepare", "start", "stop"]);
   assert.equal(controller.getState(), null);
 });
@@ -343,7 +344,7 @@ test("rejected start clears push session across all controllers and avoids spuri
   t.mock.timers.tick(150);
   assert.equal(manager.winPushState, null, "winPushState cleared when start returns false");
   manager.handleWindowsPushKeyUp("Control+Alt+V", { slotName: "voiceAgent" });
-  assert.deepEqual(agentCalls, ["prepare", "start-failed"]);
+  assert.deepEqual(agentCalls, ["prepare", "start-failed", "cancel-preparation"]);
 
   // macOS compound push
   agentCalls.length = 0;
@@ -351,7 +352,7 @@ test("rejected start clears push session across all controllers and avoids spuri
   t.mock.timers.tick(150);
   assert.equal(manager.macCompoundPushState, null, "macCompoundPushState cleared on start failure");
   manager.handleMacPushModifierUp("control");
-  assert.deepEqual(agentCalls, ["prepare", "start-failed"]);
+  assert.deepEqual(agentCalls, ["prepare", "start-failed", "cancel-preparation"]);
 
   // macOS native push controller
   agentCalls.length = 0;
@@ -366,7 +367,7 @@ test("rejected start clears push session across all controllers and avoids spuri
     controller.handleUp({ source: "rightModifier", key: "RightOption", slotName: "voiceAgent" }),
     false
   );
-  assert.deepEqual(agentCalls, ["prepare", "start-failed"]);
+  assert.deepEqual(agentCalls, ["prepare", "start-failed", "cancel-preparation"]);
 });
 
 test("cross-slot mutual exclusion blocks macOS compound & Tap during macNativePush, scopes force-stop, and cancels on onboarding transitions", (t) => {
@@ -377,10 +378,7 @@ test("cross-slot mutual exclusion blocks macOS compound & Tap during macNativePu
   manager._cachedActivationMode = "tap";
   manager._cachedVoiceAgentActivationMode = "push";
   const controller = createMacNativePushController({ windowManager: manager, now: () => 10_000 });
-  manager._getMacNativePushState = () => controller.getState();
-  manager._onCancelNativePushState = (slot) => controller.cancelActive(slot);
-  manager._stopMacNativePushExternal = (slot) => controller.stopExternal(slot);
-  manager._cancelMacNativePushExternal = (slot) => controller.cancelExternal(slot);
+  manager.macNativePush = controller;
 
   // Hold RightOption for Voice Assistant -> blocks Tap Dictation and macOS compound Dictation
   assert.equal(
@@ -428,4 +426,122 @@ test("cross-slot mutual exclusion blocks macOS compound & Tap during macNativePu
   const channelsBeforeTick = mainChannels().length;
   t.mock.timers.tick(150);
   assert.equal(mainChannels().length, channelsBeforeTick, "cancelled hold timer must not start");
+});
+
+async function withPlatform(platform, run) {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: platform, configurable: true });
+  try {
+    return await run();
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+}
+
+test("the Voice Assistant shortcut toggles in Tap, and an explicit toggle works in Hold", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const { manager, agentCalls } = makeHarness();
+
+  // Tap: a press toggles, on every platform
+  for (const platform of ["darwin", "win32", "linux"]) {
+    agentCalls.length = 0;
+    const callback = manager.createVoiceAgentHotkeyCallback();
+    await withPlatform(platform, () => callback("Control+Alt+V"));
+    assert.deepEqual(agentCalls, ["toggle"], platform);
+  }
+
+  // Hold on Linux: down and up hold; a bare press waits for the listener
+  manager._cachedVoiceAgentActivationMode = "push";
+  agentCalls.length = 0;
+  const callback = manager.createVoiceAgentHotkeyCallback();
+  await withPlatform("linux", async () => {
+    await callback("Control+Alt+V");
+    assert.deepEqual(agentCalls, []);
+
+    await callback(undefined, "down");
+    t.mock.timers.tick(150);
+    await callback(undefined, "up");
+    assert.deepEqual(agentCalls, ["prepare", "start", "stop"]);
+
+    // ToggleVoiceAgent over D-Bus toggles whatever the activation mode
+    agentCalls.length = 0;
+    await callback(undefined, "toggle");
+    assert.deepEqual(agentCalls, ["toggle"]);
+  });
+});
+
+test("a Linux selection read waits for the Voice Assistant hold to end", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const { manager } = makeHarness();
+  let released = false;
+  await manager.pushReleased("voiceAgent");
+
+  manager.startWindowsPushToTalk("Control+Alt+V", "voiceAgent");
+  t.mock.timers.tick(150);
+  const waiting = manager.pushReleased("voiceAgent").then(() => {
+    released = true;
+  });
+  await Promise.resolve();
+  assert.equal(released, false, "the keys are still down");
+
+  manager.handleWindowsPushKeyUp("Control+Alt+V", { slotName: "voiceAgent" });
+  await waiting;
+  assert.equal(released, true);
+});
+
+test("macOS native-key dictation: a short tap records nothing, and a hold with no release is force-stopped", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const { manager, mainSent, mainChannels, hides } = makeHarness();
+  manager._cachedActivationMode = "push";
+  let fakeNow = 1000;
+  const controller = createMacNativePushController({
+    windowManager: manager,
+    now: () => fakeNow,
+  });
+  manager.macNativePush = controller;
+  const key = { source: "rightModifier", key: "RightOption", slotName: "dictation" };
+
+  assert.equal(controller.handleDown(key), true);
+  t.mock.timers.tick(80);
+  assert.equal(controller.handleUp(key), true);
+  assert.deepEqual(mainChannels(), ["prepare-dictation", "cancel-dictation-preparation"]);
+  assert.deepEqual(hides, [true]);
+
+  fakeNow += 1000;
+  mainSent.length = 0;
+  assert.equal(controller.handleDown(key), true);
+  t.mock.timers.tick(150);
+  assert.equal(manager.hasActivePushSession("dictation"), true);
+  t.mock.timers.tick(300000);
+  assert.deepEqual(mainChannels(), [
+    "prepare-dictation",
+    "start-dictation",
+    "dictation-force-stopped",
+    "stop-dictation",
+  ]);
+  assert.deepEqual(mainSent.at(-2).payload, { reason: "timeout" });
+  assert.equal(controller.getState(), null);
+  assert.equal(controller.handleUp(key), false, "the late release finds nothing to stop");
+});
+
+test("a dictation start refused at the hold threshold undoes the key-down's preparation", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const { manager, mainChannels } = makeHarness();
+  const hidden = [];
+  manager.hideDictationPanel = (options) => hidden.push(options);
+  manager.startWindowsPushToTalk("F8", "dictation");
+  manager.hotkeyManager.isInListeningMode = () => true;
+  t.mock.timers.tick(150);
+
+  assert.equal(manager.winPushState, null);
+  assert.deepEqual(mainChannels(), ["prepare-dictation", "cancel-dictation-preparation"]);
+  assert.deepEqual(hidden, [{ onlyIfIdle: true }]);
 });

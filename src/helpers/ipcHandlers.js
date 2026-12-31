@@ -6333,6 +6333,10 @@ class IPCHandlers {
         this.windowManager.agentWindow?._readSlackTitle(targetPidPromise);
         if (options.readSelection === false) return { status: "none" };
       }
+      // Linux reads a selection with a copy chord, which can't be injected into
+      // the keys of a hold still down (the read would give up as modifiers_held),
+      // so a held take's selection is read at its release.
+      if (process.platform === "linux") await this.windowManager.pushReleased("voiceAgent");
       return this.selectionManager.captureSelectedText({
         assistant: isFromWindow(event, this.windowManager.agentWindow?.window),
         probeEditable: options.probeEditable === true,
@@ -7828,7 +7832,7 @@ class IPCHandlers {
         } else if (enabled && process.platform === "darwin") {
           // Capture disables mouse-button hooks and blocks stop delivery while
           // listening; settle any active macOS native push before entering capture.
-          this.windowManager._onResetNativePushState?.();
+          this.windowManager.resetMacNativePushState();
         }
         this.windowManager.setHotkeyListeningMode(enabled);
         ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
@@ -8106,9 +8110,11 @@ class IPCHandlers {
       const holdFailure = hotkeyManager.getHoldFailure(holdCheckHotkeys, slotName);
       const isUsingNativeShortcut = this.windowManager.isUsingNativeShortcutHotkeys();
       const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(primaryHotkey, slotName);
+      // Dictation keeps its answer: only a session with no desktop backend. The
+      // Voice Assistant also holds through the listener on COSMIC and GNOME.
       const holdReliesOnLinuxListener =
-        typeof hotkeyManager.holdReliesOnLinuxKeyListener === "function"
-          ? hotkeyManager.holdReliesOnLinuxKeyListener(slotName)
+        slotName === "voiceAgent"
+          ? hotkeyManager.holdReliesOnLinuxKeyListener("voiceAgent")
           : hotkeyManager.reliesOnLinuxKeyListener();
 
       return {
@@ -9370,10 +9376,6 @@ class IPCHandlers {
 
     ipcMain.handle("get-voice-agent-activation-mode", async () => {
       return this.windowManager.getVoiceAgentActivationMode();
-    });
-
-    ipcMain.handle("save-voice-agent-activation-mode", async (event, mode) => {
-      return this.environmentManager.saveVoiceAgentActivationMode(mode);
     });
 
     ipcMain.handle("get-ui-language", async () => {
@@ -22205,15 +22207,15 @@ class IPCHandlers {
           const removed = await hotkeyManager.unregisterSlot("voiceAgent");
           if (removed === false) return { success: false };
           this.environmentManager.saveVoiceAgentKey?.("");
-          this.windowManager.resetPushState?.("voiceAgent");
+          this.windowManager.resetPushState("voiceAgent");
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
           return { success: true, message: "Voice assistant shortcut cleared" };
         }
 
         const hotkeys = parseHotkeyList(hotkey);
-        if (hotkeyManager.getSlotActivationMode?.("voiceAgent") === "push") {
-          const holdFailure = hotkeyManager.getHoldFailure?.(hotkeys, "voiceAgent");
+        if (hotkeyManager.getSlotActivationMode("voiceAgent") === "push") {
+          const holdFailure = hotkeyManager.getHoldFailure(hotkeys, "voiceAgent");
           if (holdFailure) {
             return { success: false, message: holdFailure.error };
           }
@@ -22223,7 +22225,7 @@ class IPCHandlers {
           atomic: true,
         });
         if (result.success) {
-          this.windowManager.resetPushState?.("voiceAgent");
+          this.windowManager.resetPushState("voiceAgent");
           this.windowManager.reconcileNativeKeyListeners();
           this.environmentManager.saveVoiceAgentKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
