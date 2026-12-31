@@ -8,6 +8,7 @@ import { isDesktopControlReleaseEnabled } from "../../config/desktopControlRelea
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
+import { isTruncatedFinishReason } from "../../services/ai/chatRequestBody";
 import {
   getCloudModel,
   getLocalModel,
@@ -2576,7 +2577,8 @@ export function createChatTurnEngine(
         const hasDeliverableContent = fullContent.trim().length > 0;
         // Visible text or a tool call of this stream; one with neither still ends in a reply.
         const responseShown = hasDeliverableContent || toolCalls.length > carriedCallCount;
-        if (!responseShown) {
+        const outputLimitReached = allowInteractions && isTruncatedFinishReason(finishReason);
+        if (!responseShown && !outputLimitReached) {
           // The stream ended without a visible token or tool call (think-only
           // local model, empty completion). Show that as a reply so every
           // listener — the agent window's thinking state included — sees a
@@ -2590,7 +2592,11 @@ export function createChatTurnEngine(
         turn = {
           ...turn,
           finishedAt: Date.now(),
-          status: stepLimitReached ? "step_limit" : "complete",
+          status: stepLimitReached
+            ? "step_limit"
+            : outputLimitReached
+              ? "output_limit"
+              : "complete",
           ...(unbackedClaim ? { unbackedClaim: true } : {}),
         };
         lastVoiceReply =

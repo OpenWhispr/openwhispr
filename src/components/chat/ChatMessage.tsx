@@ -283,6 +283,9 @@ export function TurnNotes({
       {turn.unbackedClaim && (
         <p className="mt-1.5 text-[11px] text-red/80">{t("agentMode.turn.unbackedClaim")}</p>
       )}
+      {turn.status === "output_limit" && (
+        <p className="mt-1.5 text-[11px] text-secondary/80">{t("agentMode.turn.outputLimit")}</p>
+      )}
       {turn.status === "step_limit" && (
         <p className="mt-1.5 flex items-center gap-2 text-[11px] text-secondary/80">
           {t("agentMode.turn.stepLimit")}
