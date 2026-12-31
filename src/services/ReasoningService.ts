@@ -57,6 +57,7 @@ import {
 } from "./ai/openaiBase";
 import {
   applyChatCompletionsParams,
+  chatMaxOutputTokens,
   chosenReasoningEffort,
   emptyResponseError,
   fetchWithParamFallback,
@@ -1466,6 +1467,11 @@ class ReasoningService extends BaseReasoningService {
       });
 
       const useTemperature = isLocalProvider || isLanChat || apiConfig.supportsTemperature;
+      const maxOutputTokens = chatMaxOutputTokens(
+        isLanChat ? "lan" : provider,
+        model,
+        config.maxTokens
+      );
 
       // The step that answers at the cap keeps the tools but may not call them:
       // providers that check a conversation's tool use need the tools defined.
@@ -1505,7 +1511,7 @@ class ReasoningService extends BaseReasoningService {
           }),
           abortSignal: abortController.signal,
           ...(useTemperature ? { temperature: config.temperature ?? 0.3 } : {}),
-          maxOutputTokens: config.maxTokens || 4096,
+          maxOutputTokens,
           ...(hasProviderOptions ? { providerOptions } : {}),
         });
       let prompt = messages.map((m) => ({
