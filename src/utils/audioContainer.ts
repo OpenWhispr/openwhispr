@@ -33,6 +33,50 @@ export interface WavConversionSettings {
   customTranscriptionConvertToWav?: boolean;
 }
 
+export const DEFAULT_UPLOAD_CHUNK_SECONDS = 30;
+export const MIN_UPLOAD_CHUNK_SECONDS = 10;
+export const MAX_UPLOAD_CHUNK_SECONDS = 600;
+
+export interface UploadChunkingSettings {
+  remoteTranscriptionChunkingEnabled?: boolean;
+  remoteTranscriptionChunkSeconds?: number;
+  customTranscriptionChunkingEnabled?: boolean;
+  customTranscriptionChunkSeconds?: number;
+}
+
+export function clampUploadChunkSeconds(raw: unknown): number {
+  const n =
+    raw === null || raw === undefined || raw === "" ? DEFAULT_UPLOAD_CHUNK_SECONDS : Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_UPLOAD_CHUNK_SECONDS;
+  return Math.min(MAX_UPLOAD_CHUNK_SECONDS, Math.max(MIN_UPLOAD_CHUNK_SECONDS, Math.round(n)));
+}
+
+export function shouldChunkHttpBatchUpload(
+  provider: string | undefined,
+  settings?: UploadChunkingSettings
+): boolean {
+  if (provider === "self-hosted") {
+    return settings?.remoteTranscriptionChunkingEnabled === true;
+  }
+  if (provider === "custom") {
+    return settings?.customTranscriptionChunkingEnabled === true;
+  }
+  return false;
+}
+
+export function resolveHttpBatchChunkSeconds(
+  provider: string | undefined,
+  settings?: UploadChunkingSettings
+): number {
+  if (provider === "self-hosted") {
+    return clampUploadChunkSeconds(settings?.remoteTranscriptionChunkSeconds);
+  }
+  if (provider === "custom") {
+    return clampUploadChunkSeconds(settings?.customTranscriptionChunkSeconds);
+  }
+  return DEFAULT_UPLOAD_CHUNK_SECONDS;
+}
+
 // Custom endpoints historically opted into WAV re-encoding by default because
 // several OpenAI-compatible gateways reject WebM/Opus; Self-Hosted keeps WAV
 // conversion off by default (sending raw Opus) unless explicitly enabled.

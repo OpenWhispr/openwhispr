@@ -1291,6 +1291,12 @@
     "convertToWav": {
       "title": "音声を WAV（16 kHz モノラル）に変換",
       "description": "WebM/Opus などのコンテナを受け付けないエンドポイント向けに、WAV/MP3/FLAC 以外の音声をアップロード前に再エンコードします。"
+    },
+    "uploadChunking": {
+      "title": "長い音声をチャンクに分割",
+      "description": "1リクエストあたりの時間制限があるサーバー（llama-server など）向けに分割してアップロードします。",
+      "secondsLabel": "チャンク長",
+      "secondsHint": "1リクエストあたり {{min}}〜{{max}} 秒"
     }
   },
   "hooks": {

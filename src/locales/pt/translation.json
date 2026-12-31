@@ -1255,6 +1255,12 @@
     "convertToWav": {
       "title": "Converter áudio para WAV (16 kHz mono)",
       "description": "Recodificar áudio que não seja WAV/MP3/FLAC antes do envio para endpoints que rejeitem WebM/Opus ou outros contêineres."
+    },
+    "uploadChunking": {
+      "title": "Dividir áudio longo em partes",
+      "description": "Enviar gravações em partes para servidores com limite de duração por requisição (ex.: llama-server).",
+      "secondsLabel": "Duração da parte",
+      "secondsHint": "{{min}}–{{max}} segundos por requisição"
     }
   },
   "hooks": {

@@ -99,6 +99,7 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/ui/PromptStudio.tsx": ["auto", "auto"],
   "src/components/ui/ProviderCheckField.tsx": ["ltr"],
   "src/components/ui/SearchableModelList.tsx": ["ltr"],
+  "src/components/ui/UploadChunkingRow.tsx": ["ltr"],
 };
 
 const EXPECTED_NATIVE_FIELD_DIRECTIONS = {

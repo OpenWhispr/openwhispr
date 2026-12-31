@@ -314,3 +314,42 @@ test(
     assert.equal(fs.existsSync(mergeDir), false, "merge temp directory is cleaned up");
   }
 );
+
+test(
+  "splitAudioFile emits 16 kHz mono WAV chunks when outputFormat is wav",
+  { skip: !ffmpegPath && "no ffmpeg binary available" },
+  async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-ffmpeg-wav-split-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const source = path.join(dir, "long.webm");
+    execFileSync(ffmpegPath, [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=2.5",
+      "-c:a",
+      "libopus",
+      "-y",
+      source,
+    ]);
+    const out = path.join(dir, "wav-pieces");
+    fs.mkdirSync(out);
+
+    const { chunkPaths } = await splitAudioFile(source, out, {
+      segmentDuration: 1,
+      audioOnly: true,
+      outputFormat: "wav",
+    });
+
+    assert.ok(chunkPaths.length >= 2, `expected several WAV pieces, got ${chunkPaths.length}`);
+    for (const piece of chunkPaths) {
+      assert.equal(path.extname(piece), ".wav");
+      const header = fs.readFileSync(piece).subarray(0, 12);
+      assert.equal(header.subarray(0, 4).toString("ascii"), "RIFF");
+      assert.equal(header.subarray(8, 12).toString("ascii"), "WAVE");
+      assert.equal(isPcm16Mono16kWav(fs.readFileSync(piece)), true);
+    }
+  }
+);

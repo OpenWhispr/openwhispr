@@ -1291,6 +1291,12 @@
     "convertToWav": {
       "title": "Audio in WAV (16 kHz Mono) konvertieren",
       "description": "Audio außerhalb von WAV/MP3/FLAC vor dem Hochladen neu kodieren, wenn ein Endpunkt WebM/Opus oder andere Container ablehnt."
+    },
+    "uploadChunking": {
+      "title": "Lange Audiodateien in Abschnitte teilen",
+      "description": "Aufnahmen stückweise für Server mit begrenzter Anfragedauer hochladen (z. B. llama-server).",
+      "secondsLabel": "Abschnittslänge",
+      "secondsHint": "{{min}}–{{max}} Sekunden pro Anfrage"
     }
   },
   "hooks": {

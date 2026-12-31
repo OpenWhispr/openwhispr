@@ -4273,6 +4273,8 @@ declare global {
         remoteTranscriptionUrl?: string;
         remoteTranscriptionModel?: string;
         convertToWav?: boolean;
+        chunkingEnabled?: boolean;
+        chunkSeconds?: number;
         managed?: {
           kind: "managed";
           provider: "azure" | "openai-compatible";

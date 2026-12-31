@@ -165,3 +165,49 @@ test("encodeWav refuses an empty channel list rather than emitting a headerless 
   const { encodeWav } = await load();
   assert.throws(() => encodeWav([], 16000), /at least one channel/);
 });
+
+test("upload chunking helpers apply defaults, clamps, and provider gating", async () => {
+  const {
+    DEFAULT_UPLOAD_CHUNK_SECONDS,
+    MIN_UPLOAD_CHUNK_SECONDS,
+    MAX_UPLOAD_CHUNK_SECONDS,
+    clampUploadChunkSeconds,
+    shouldChunkHttpBatchUpload,
+    resolveHttpBatchChunkSeconds,
+  } = await load();
+
+  assert.equal(DEFAULT_UPLOAD_CHUNK_SECONDS, 30);
+  assert.equal(clampUploadChunkSeconds(undefined), 30);
+  assert.equal(clampUploadChunkSeconds(""), 30);
+  assert.equal(clampUploadChunkSeconds("abc"), 30);
+  assert.equal(clampUploadChunkSeconds(2), MIN_UPLOAD_CHUNK_SECONDS);
+  assert.equal(clampUploadChunkSeconds(9999), MAX_UPLOAD_CHUNK_SECONDS);
+  assert.equal(clampUploadChunkSeconds(45.6), 46);
+
+  assert.equal(shouldChunkHttpBatchUpload("custom"), false);
+  assert.equal(
+    shouldChunkHttpBatchUpload("custom", { customTranscriptionChunkingEnabled: true }),
+    true
+  );
+  assert.equal(shouldChunkHttpBatchUpload("self-hosted"), false);
+  assert.equal(
+    shouldChunkHttpBatchUpload("self-hosted", { remoteTranscriptionChunkingEnabled: true }),
+    true
+  );
+  assert.equal(
+    shouldChunkHttpBatchUpload("openai", {
+      customTranscriptionChunkingEnabled: true,
+      remoteTranscriptionChunkingEnabled: true,
+    }),
+    false
+  );
+
+  assert.equal(
+    resolveHttpBatchChunkSeconds("custom", { customTranscriptionChunkSeconds: 5 }),
+    MIN_UPLOAD_CHUNK_SECONDS
+  );
+  assert.equal(
+    resolveHttpBatchChunkSeconds("self-hosted", { remoteTranscriptionChunkSeconds: 90 }),
+    90
+  );
+});

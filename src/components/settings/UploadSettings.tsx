@@ -52,6 +52,10 @@ export function UploadTranscriptionPanel() {
     setUploadRemoteTranscriptionModel,
     uploadRemoteTranscriptionConvertToWav,
     setUploadRemoteTranscriptionConvertToWav,
+    uploadRemoteTranscriptionChunkingEnabled,
+    setUploadRemoteTranscriptionChunkingEnabled,
+    uploadRemoteTranscriptionChunkSeconds,
+    setUploadRemoteTranscriptionChunkSeconds,
     uploadSelfHostedSttHeaders,
     setSelfHostedSttHeaders,
   } = useSettingsStore(
@@ -83,6 +87,10 @@ export function UploadTranscriptionPanel() {
       setUploadRemoteTranscriptionModel: s.setUploadRemoteTranscriptionModel,
       uploadRemoteTranscriptionConvertToWav: s.uploadRemoteTranscriptionConvertToWav,
       setUploadRemoteTranscriptionConvertToWav: s.setUploadRemoteTranscriptionConvertToWav,
+      uploadRemoteTranscriptionChunkingEnabled: s.uploadRemoteTranscriptionChunkingEnabled,
+      setUploadRemoteTranscriptionChunkingEnabled: s.setUploadRemoteTranscriptionChunkingEnabled,
+      uploadRemoteTranscriptionChunkSeconds: s.uploadRemoteTranscriptionChunkSeconds,
+      setUploadRemoteTranscriptionChunkSeconds: s.setUploadRemoteTranscriptionChunkSeconds,
       uploadSelfHostedSttHeaders: s.selfHostedSttHeaders.upload,
       setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
     }))
@@ -263,6 +271,10 @@ export function UploadTranscriptionPanel() {
           onHeadersChange={(rows) => setSelfHostedSttHeaders("upload", rows)}
           convertToWav={uploadRemoteTranscriptionConvertToWav}
           onConvertToWavChange={setUploadRemoteTranscriptionConvertToWav}
+          chunkingEnabled={uploadRemoteTranscriptionChunkingEnabled}
+          onChunkingEnabledChange={setUploadRemoteTranscriptionChunkingEnabled}
+          chunkSeconds={uploadRemoteTranscriptionChunkSeconds}
+          onChunkSecondsChange={setUploadRemoteTranscriptionChunkSeconds}
         />
       )}
     </div>

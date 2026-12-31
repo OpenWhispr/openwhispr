@@ -14,6 +14,7 @@ import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./ico
 import { ProviderIcon } from "./ui/ProviderIcon";
 import { Toggle } from "./ui/toggle";
 import { ConvertToWavRow } from "./ui/ConvertToWavRow";
+import { UploadChunkingRow } from "./ui/UploadChunkingRow";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "./ui/SettingsSection";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
@@ -742,6 +743,18 @@ export default function TranscriptionModelPicker({
     transcriptionContext === "upload"
       ? s.setUploadCustomTranscriptionConvertToWav
       : s.setCustomTranscriptionConvertToWav
+  );
+  const uploadCustomTranscriptionChunkingEnabled = useSettingsStore(
+    (s) => s.uploadCustomTranscriptionChunkingEnabled
+  );
+  const setUploadCustomTranscriptionChunkingEnabled = useSettingsStore(
+    (s) => s.setUploadCustomTranscriptionChunkingEnabled
+  );
+  const uploadCustomTranscriptionChunkSeconds = useSettingsStore(
+    (s) => s.uploadCustomTranscriptionChunkSeconds
+  );
+  const setUploadCustomTranscriptionChunkSeconds = useSettingsStore(
+    (s) => s.setUploadCustomTranscriptionChunkSeconds
   );
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
@@ -2330,6 +2343,15 @@ export default function TranscriptionModelPicker({
                     checked={customTranscriptionConvertToWav}
                     onChange={setCustomTranscriptionConvertToWav}
                   />
+
+                  {transcriptionContext === "upload" && (
+                    <UploadChunkingRow
+                      enabled={uploadCustomTranscriptionChunkingEnabled}
+                      onEnabledChange={setUploadCustomTranscriptionChunkingEnabled}
+                      seconds={uploadCustomTranscriptionChunkSeconds}
+                      onSecondsChange={setUploadCustomTranscriptionChunkSeconds}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2">
