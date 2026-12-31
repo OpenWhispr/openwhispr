@@ -1,5 +1,4 @@
 const fsp = require("node:fs/promises");
-const os = require("node:os");
 const path = require("node:path");
 const { unwrapCohereOnnxManifest } = require("../../model-registry/lib/cohereOnnxManifest.cjs");
 const {
@@ -9,6 +8,7 @@ const {
   resolvePromptIds,
   argmax,
 } = require("./cohereOnnxPipeline");
+const { resolveIntraOpThreads } = require("./onnxThreads");
 const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const DEFAULT_DECODER_LAYERS = 4;
@@ -16,7 +16,7 @@ const DEFAULT_SELF_KV_HEADS = 4;
 const DEFAULT_HEAD_DIM = 128;
 const SELF_CACHE_KEY_RE = /^input\.cache\.self_attention_cache\.layers\.(\d+)\.keys$/;
 
-const intraOpNumThreads = Math.min(4, Math.max(2, Math.floor((os.cpus()?.length || 4) / 2)));
+const intraOpNumThreads = resolveIntraOpThreads();
 
 function toPositiveInt(value) {
   const n = Number(value);
