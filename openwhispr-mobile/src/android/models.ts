@@ -1,10 +1,11 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { AndroidDictation } from '../../modules/android-dictation/src';
 import { create } from 'zustand';
 import i18n from './strings';
 import { withAndroidInference } from './inferenceQueue';
 import { MOONSHINE_MODELS } from './moonshineModels';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { MEETING_MODELS } from './meetingModels';
 import { dlog, startTimer } from './lib/debugLog';
 import type { AndroidTextEditModelId } from './types';
@@ -194,10 +195,7 @@ function publishProgress(id: AndroidModelId, fraction?: number) {
     return { progress };
   });
 }
-const active = new Map<
-  AndroidModelId,
-  { download?: FileSystem.DownloadResumable; cancelled: boolean }
->();
+const active = new Map<AndroidModelId, DownloadJob>();
 const verifiedFiles = new Map<string, { modified: number; sha256: string }>();
 
 export function modelPath(id: AndroidModelId): string {
@@ -252,18 +250,71 @@ function pingModelManifest(manifestUrl: string | undefined): void {
     .finally(() => clearTimeout(timer));
 }
 
+const CONNECTION_LOST =
+  /connection abort|connection reset|failed to connect|unable to resolve host|network is unreachable|network request failed|sockettimeout|timed out/i;
+
 function mapTransferError(error: unknown, cancelled: boolean): never {
   if (cancelled) throw new Error(i18n.t('downloadCancelled'));
   if (error instanceof Error && /\bENOSPC\b|no space left on device/i.test(error.message))
     throw new Error(i18n.t('downloadStorage'));
-  if (
-    error instanceof Error &&
-    /connection abort|connection reset|failed to connect|unable to resolve host|network is unreachable|network request failed|sockettimeout|timed out/i.test(
-      error.message,
-    )
-  )
+  if (error instanceof Error && CONNECTION_LOST.test(error.message))
     throw new Error(i18n.t('downloadConnection'));
   throw error;
+}
+
+function appOnScreen(): Promise<void> {
+  if (AppState.currentState !== 'background') return Promise.resolve();
+  return new Promise((resolve) => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') return;
+      subscription.remove();
+      resolve();
+    });
+  });
+}
+
+type DownloadJob = { download?: FileSystem.DownloadResumable; cancelled: boolean };
+
+/**
+ * Downloads `url` to `temporary`. Android cuts the network seconds after the app leaves the
+ * screen, so a connection lost that way continues from the bytes on disk once the app is back.
+ */
+async function transferFile(
+  job: DownloadJob,
+  url: string,
+  temporary: string,
+  onBytes: (written: number) => void,
+): Promise<void> {
+  let written = 0;
+  for (;;) {
+    if (job.cancelled) throw new Error(i18n.t('downloadCancelled'));
+    let leftScreen = AppState.currentState === 'background';
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') leftScreen = true;
+    });
+    try {
+      job.download = FileSystem.createDownloadResumable(
+        url,
+        temporary,
+        {},
+        (event) => onBytes(event.totalBytesWritten),
+        written ? String(written) : undefined,
+      );
+      const response = await (written ? job.download.resumeAsync() : job.download.downloadAsync());
+      if (job.cancelled || !response) throw new Error(i18n.t('downloadCancelled'));
+      if (response.status !== (written ? 206 : 200))
+        throw new Error(i18n.t('downloadFailed', { status: response.status }));
+      return;
+    } catch (error) {
+      const lost = error instanceof Error && CONNECTION_LOST.test(error.message);
+      if (job.cancelled || !leftScreen || !lost) mapTransferError(error, job.cancelled);
+    } finally {
+      subscription.remove();
+    }
+    await appOnScreen();
+    const partial = await FileSystem.getInfoAsync(temporary);
+    written = partial.exists ? partial.size : 0;
+  }
 }
 
 const downloads = new Map<AndroidModelId, Promise<void>>();
@@ -311,8 +362,9 @@ async function downloadModelFiles(
         : 'This model requires 12 GB+ of RAM.',
     );
   if (active.has(id)) throw new Error(i18n.t('downloadBusy'));
-  const job: { download?: FileSystem.DownloadResumable; cancelled: boolean } = { cancelled: false };
+  const job: DownloadJob = { cancelled: false };
   active.set(id, job);
+  activateKeepAwakeAsync(id).catch(() => undefined);
   const elapsed = startTimer();
   // The debug log gets the 25 % steps only, not every progress event.
   let loggedStep = 0;
@@ -357,16 +409,9 @@ async function downloadModelFiles(
         intermediates: true,
       });
       try {
-        if (job.cancelled) throw new Error(i18n.t('downloadCancelled'));
-        job.download = FileSystem.createDownloadResumable(archive.url, temporary, {}, (event) =>
-          progress(Math.min(0.95, event.totalBytesWritten / archive.bytes)),
+        await transferFile(job, archive.url, temporary, (written) =>
+          progress(Math.min(0.95, written / archive.bytes)),
         );
-        const response = await job.download
-          .downloadAsync()
-          .catch((error: unknown) => mapTransferError(error, job.cancelled));
-        if (job.cancelled || !response) throw new Error(i18n.t('downloadCancelled'));
-        if (response.status !== 200)
-          throw new Error(i18n.t('downloadFailed', { status: response.status }));
         const info = await FileSystem.getInfoAsync(temporary);
         if (
           !info.exists ||
@@ -429,20 +474,9 @@ async function downloadModelFiles(
           { intermediates: true },
         );
         try {
-          // Cancellation during file preparation has no native transfer to pause yet.
-          if (job.cancelled) throw new Error(i18n.t('downloadCancelled'));
-          job.download = FileSystem.createDownloadResumable(
-            (file as { url: string }).url,
-            temporary,
-            {},
-            (event) => progress(Math.min(0.98, (completed + event.totalBytesWritten) / totalBytes)),
+          await transferFile(job, (file as { url: string }).url, temporary, (written) =>
+            progress(Math.min(0.98, (completed + written) / totalBytes)),
           );
-          const response = await job.download
-            .downloadAsync()
-            .catch((error: unknown) => mapTransferError(error, job.cancelled));
-          if (job.cancelled || !response) throw new Error(i18n.t('downloadCancelled'));
-          if (response.status !== 200)
-            throw new Error(i18n.t('downloadFailed', { status: response.status }));
           const info = await FileSystem.getInfoAsync(temporary);
           if (
             !info.exists ||
@@ -481,6 +515,7 @@ async function downloadModelFiles(
     throw error;
   } finally {
     active.delete(id);
+    deactivateKeepAwake(id).catch(() => undefined);
     publishProgress(id);
   }
 }

@@ -8,6 +8,10 @@ jest.mock('expo-file-system/legacy', () => ({
   moveAsync: jest.fn(async () => undefined),
   deleteAsync: jest.fn(async () => undefined),
 }));
+jest.mock('expo-keep-awake', () => ({
+  activateKeepAwakeAsync: jest.fn(async () => undefined),
+  deactivateKeepAwake: jest.fn(async () => undefined),
+}));
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: {
     sha256: jest.fn(),
@@ -33,8 +37,9 @@ const mockConfigState: {
 jest.mock('@/android/store/useConfigStore', () => ({
   useConfigStore: { getState: () => mockConfigState },
 }));
-import { Platform } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import {
   ANDROID_MODELS,
@@ -256,6 +261,70 @@ it.each([
   expect(FileSystem.moveAsync).toHaveBeenCalledWith({
     from: `${modelPath(id)}.part`,
     to: modelPath(id),
+  });
+});
+
+describe('a connection lost while the app is off screen', () => {
+  const screen = AppState as { currentState: AppStateStatus };
+  const listeners = new Set<(state: AppStateStatus) => void>();
+  const show = (state: AppStateStatus) => {
+    screen.currentState = state;
+    [...listeners].forEach((listener) => listener(state));
+  };
+  const missing = { exists: false, isDirectory: false, uri: modelPath(id) } as const;
+  const info = (size: number) =>
+    ({ exists: true, isDirectory: false, size, modificationTime: modified, uri: '' }) as const;
+  const original = screen.currentState;
+  const subscribe = AppState.addEventListener;
+  beforeEach(() => {
+    screen.currentState = 'active';
+    AppState.addEventListener = ((_type: string, listener: (state: AppStateStatus) => void) => {
+      listeners.add(listener);
+      return { remove: () => listeners.delete(listener) };
+    }) as never;
+    jest
+      .mocked(FileSystem.getInfoAsync)
+      .mockResolvedValueOnce(missing)
+      .mockResolvedValueOnce(info(1000));
+    jest.mocked(FileSystem.createDownloadResumable).mockReturnValueOnce({
+      downloadAsync: jest.fn(async () => {
+        show('background');
+        throw new Error('Software caused connection abort');
+      }),
+    } as never);
+  });
+  afterEach(() => {
+    screen.currentState = original;
+    AppState.addEventListener = subscribe;
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('continues from the bytes on disk once the app is back', async () => {
+    const resumeAsync = jest.fn(async () => ({ status: 206 }));
+    jest.mocked(FileSystem.createDownloadResumable).mockReturnValueOnce({ resumeAsync } as never);
+    const download = downloadAndroidModel(id);
+    await flush();
+    expect(FileSystem.createDownloadResumable).toHaveBeenCalledTimes(1);
+    expect(deactivateKeepAwake).not.toHaveBeenCalled();
+    show('active');
+    await download;
+    expect(jest.mocked(FileSystem.createDownloadResumable).mock.calls[1][4]).toBe('1000');
+    expect(resumeAsync).toHaveBeenCalledTimes(1);
+    expect(FileSystem.moveAsync).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+    expect(activateKeepAwakeAsync).toHaveBeenCalledWith(id);
+    expect(deactivateKeepAwake).toHaveBeenCalledWith(id);
+  });
+
+  it('never installs a file when the server ignores the range', async () => {
+    jest.mocked(FileSystem.createDownloadResumable).mockReturnValueOnce({
+      resumeAsync: jest.fn(async () => ({ status: 200 })),
+    } as never);
+    const outcome = downloadAndroidModel(id).catch((error: unknown) => error);
+    await flush();
+    show('active');
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(FileSystem.moveAsync).not.toHaveBeenCalled();
   });
 });
 
