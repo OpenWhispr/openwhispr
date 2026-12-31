@@ -116,6 +116,25 @@ extension DirectDictationTests {
       true,
       "prompt: non-colliding fence tag prevents </selected_text> breakout"
     )
+    let userMsgRef = DirectAssistantRequests.systemPrompt(
+      withRewrite, tone: nil, field: DirectAssistantField(selectedText: adversarial), selectedTextInUserMessage: true
+    )
+    expect(
+      userMsgRef.contains("The text inside <selected_text_3> in the user message is selected in the field")
+        && !userMsgRef.contains(adversarial),
+      true,
+      "prompt: selectedTextInUserMessage references fenced user turn without duplicating selectedText"
+    )
+    expect(
+      DirectAssistantRequests.rewriteUserMessage("Polish", selectedText: "  \(adversarial)  "),
+      "Instruction: Polish\n\n<selected_text_3>\n\(adversarial)\n</selected_text_3>",
+      "prompt: rewriteUserMessage uses matching collision-free fence tag"
+    )
+    expect(
+      DirectAssistantRequests.rewriteUserMessage("Write", selectedText: "  \n "),
+      "Write",
+      "prompt: rewriteUserMessage returns bare instruction for whitespace selection"
+    )
     let bare = DirectDictationConfig.Assistant(promptPrefix: "BASE", promptSuffix: "", tones: [:])
     expect(
       DirectAssistantRequests.systemPrompt(bare, tone: "formal", field: DirectAssistantField(contextAfter: "bye")),
@@ -177,13 +196,18 @@ extension DirectDictationTests {
     expect(parse(200, stream([])), .rejected, "stream: done with no text")
     expect(
       parse(200, stream(["cut off"], done: false) + #"{"type":"done","finishReason":"length"}"# + "\n"),
-      .rejected,
-      "stream: length truncation rejected instead of returning partial text"
+      .truncated,
+      "stream: length truncation rejected as truncated instead of returning partial text"
     )
     expect(
       parse(200, stream(["cut off"], done: false) + #"{"type":"done","finishReason":"max_tokens"}"# + "\n"),
-      .rejected,
-      "stream: max_tokens truncation rejected"
+      .truncated,
+      "stream: max_tokens truncation rejected as truncated"
+    )
+    expect(
+      parse(200, stream(["cut off"], done: false) + #"{"type":"done","finishReason":"max-tokens"}"# + "\n"),
+      .truncated,
+      "stream: hyphenated max-tokens truncation rejected as truncated"
     )
     expect(parse(0, ""), .retryable, "stream: transport error")
     expect(parse(401, ""), .unauthorized, "stream: 401")
@@ -307,10 +331,14 @@ extension DirectDictationTests {
     expect(h.transport.sends.count, 1, "assistant happy: one agent request")
     let sent = sentJSON(h.transport.sends.first)
     expect(h.transport.sends.first?.request.url?.path, "/api/agent/stream", "assistant happy: agent endpoint")
-    expect(sentMessages(h.transport.sends.first), ["user|write a hello"], "assistant happy: the instruction, trimmed")
+    expect(
+      sentMessages(h.transport.sends.first),
+      ["user|Instruction: write a hello\n\n<selected_text>\nold\n</selected_text>"],
+      "assistant happy: fenced rewrite user message"
+    )
     expect(sent["systemPrompt"] as? String,
-           "BASE\n\nREWRITE TARGET:\nThe text inside <selected_text> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<selected_text>\nold\n</selected_text>\n\nOutput in language code: en",
-           "assistant happy: prompt carries the selection")
+           "BASE\n\nREWRITE TARGET:\nThe text inside <selected_text> in the user message is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\nOutput in language code: en",
+           "assistant happy: prompt references fenced selection in the user message")
     h.transport.sends.first?.complete(200, stream(["Hello", "!"]))
     expect(h.state, .idle, "assistant happy: idle")
     expect(a.results.map { $0.versions }, [["Hello!"]], "assistant happy: one version for the card")
@@ -379,26 +407,58 @@ extension DirectDictationTests {
     expect(h.state, .idle, "assistant: a refused start changes nothing")
     expect(h.dictation.regenerateAssistant(sessionId: "another"), .sessionExpired, "assistant: unknown session")
 
-    // Multi-paragraph selected text stays attached across regenerate and follow-up.
+    // Multi-paragraph selected text avoids duplication while turn 0 is in window, then inlines on window eviction.
     let s = AssistantHarness()
     defer { s.h.cleanup() }
-    s.instruct("translate to french", field: DirectAssistantField(selectedText: "First paragraph.\n\nSecond paragraph."))
+    let multiPara = "First paragraph.\n\nSecond paragraph."
+    s.instruct("translate to french", field: DirectAssistantField(selectedText: multiPara))
+    expect(
+      sentMessages(s.h.transport.sends.last),
+      ["user|Instruction: translate to french\n\n<selected_text>\n\(multiPara)\n</selected_text>"],
+      "assistant compose: fenced multi-paragraph selection in user message"
+    )
+    expect(
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains(multiPara),
+      false,
+      "assistant compose: does not duplicate multi-paragraph selection in system prompt"
+    )
     s.h.transport.sends.last?.complete(200, stream([#"Premier.\n\nDeuxieme."#]))
     let selSession = s.results.last?.sessionId ?? ""
     _ = s.h.dictation.regenerateAssistant(sessionId: selSession)
     expect(
-      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains("First paragraph.\n\nSecond paragraph."),
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains(multiPara),
+      false,
+      "assistant regenerate (in window): avoids duplicating selectedText in system prompt"
+    )
+    expect(
+      sentMessages(s.h.transport.sends.last).first?.contains(multiPara),
       true,
-      "assistant regenerate: keeps selectedText rewrite target"
+      "assistant regenerate (in window): turn 0 carries selectedText"
     )
     s.h.transport.sends.last?.complete(200, stream([#"Alt premier.\n\nAlt deuxieme."#]))
     s.instruct("make it formal", followUpOf: selSession)
     expect(
-      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains("First paragraph.\n\nSecond paragraph."),
-      true,
-      "assistant follow-up: keeps selectedText rewrite target"
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains(multiPara),
+      false,
+      "assistant follow-up (in window): avoids duplicating selectedText in system prompt"
     )
     s.h.transport.sends.last?.complete(200, stream([#"Formel."#]))
+    // Turn 4 (7 messages <= 8): still in window.
+    _ = s.h.dictation.regenerateAssistant(sessionId: selSession)
+    s.h.transport.sends.last?.complete(200, stream([#"Version 4."#]))
+    // Turn 5 (9 messages > 8): turn 0 evicted, systemPrompt must inline selectedText.
+    _ = s.h.dictation.regenerateAssistant(sessionId: selSession)
+    expect(
+      sentMessages(s.h.transport.sends.last).first?.contains(multiPara),
+      false,
+      "assistant regenerate (evicted): turn 0 dropped from window"
+    )
+    expect(
+      (sentJSON(s.h.transport.sends.last)["systemPrompt"] as? String)?.contains("<selected_text>\n\(multiPara)\n</selected_text>"),
+      true,
+      "assistant regenerate (evicted): inlines selectedText in systemPrompt"
+    )
+    s.h.transport.sends.last?.complete(200, stream([#"Version 5."#]))
   }
 
   static func assistantFailures() {
@@ -427,6 +487,18 @@ extension DirectDictationTests {
       expect(a.results.count, 1, "assistant fail: no new card")
       expect(a.h.dictation.assistantResult?.sessionId, sessionId, "assistant fail: session kept")
       expect(a.h.dictation.regenerateAssistant(sessionId: sessionId) == nil, true, "assistant fail: can ask again")
+    }
+    // Truncated response fails immediately with .responseTruncated without retrying.
+    do {
+      let a = AssistantHarness()
+      defer { a.h.cleanup() }
+      a.instruct("polish", field: DirectAssistantField(selectedText: "Long selection."))
+      a.h.transport.sends.last?.complete(
+        200, stream(["cut off"], done: false) + #"{"type":"done","finishReason":"max_tokens"}"# + "\n"
+      )
+      expect(a.h.state, .failed(.responseTruncated), "assistant truncated: fails with responseTruncated")
+      expect(a.h.transport.sends.count, 1, "assistant truncated: not retried")
+      expect(a.results.isEmpty, true, "assistant truncated: no partial card shown")
     }
     // Only a dead session turns ordinary dictation off too.
     let refusals: [(Int, DirectFailure, Bool)] = [

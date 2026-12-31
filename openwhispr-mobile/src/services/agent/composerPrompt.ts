@@ -98,7 +98,7 @@ export function readComposerDisposition(reply: string): {
   };
 }
 
-const REWRITE_BASE_PROMPT = `You are a text editing assistant embedded in a keyboard. The user's message is always an INSTRUCTION describing how to edit or transform the selected text below — never text to transcribe and never a question for you to answer.
+const REWRITE_BASE_PROMPT = `You are a text editing assistant embedded in a keyboard. The user's message provides an INSTRUCTION describing how to edit or transform the selected text — never text to transcribe and never a question for you to answer.
 
 OUTPUT RULES:
 1. Output only the complete replacement text. No preamble, no explanation, no quotes or code fences around the result.
@@ -202,6 +202,8 @@ export interface ComposerPromptOptions {
   userContext?: string;
   /** Lets a reply be an answer to a question (readComposerDisposition reads which). Never for a rewrite. */
   allowAnswers?: boolean;
+  /** When true, selectedText is delivered inside the user message instead of inline in the system prompt. */
+  selectedTextInUserMessage?: boolean;
 }
 
 function selectedTextFenceTag(selectedText: string): string {
@@ -213,6 +215,19 @@ function selectedTextFenceTag(selectedText: string): string {
     suffix += 1;
   }
   return tag;
+}
+
+/**
+ * Formats the user turn for a selection rewrite so models (especially BYOK
+ * chat endpoints) receive the full multi-paragraph selection as primary user
+ * content alongside the spoken instruction rather than buried in the system
+ * prompt.
+ */
+export function buildRewriteUserMessage(instruction: string, selectedText: string): string {
+  const trimmed = selectedText.trim();
+  if (!trimmed) return instruction;
+  const tag = selectedTextFenceTag(trimmed);
+  return `Instruction: ${instruction}\n\n<${tag}>\n${trimmed}\n</${tag}>`;
 }
 
 /**
@@ -236,8 +251,12 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
 
   if (selectedText) {
     const tag = selectedTextFenceTag(selectedText);
+    const location = options.selectedTextInUserMessage ? ' in the user message' : '';
+    const block = options.selectedTextInUserMessage
+      ? ''
+      : `\n\n<${tag}>\n${selectedText}\n</${tag}>`;
     parts.push(
-      `REWRITE TARGET:\nThe text inside <${tag}> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<${tag}>\n${selectedText}\n</${tag}>`,
+      `REWRITE TARGET:\nThe text inside <${tag}>${location} is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.${block}`,
     );
   }
 

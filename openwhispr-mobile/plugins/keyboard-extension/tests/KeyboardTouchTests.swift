@@ -2781,6 +2781,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   checks.check("direct: capture unavailable reads Tap to open app", keyboard.touchTestPillTitle == "Tap to open app")
   direct.push(.failed(.noSpeech))
   checks.check("direct: no speech reads No speech", keyboard.touchTestPillTitle == "No speech")
+  direct.push(.failed(.responseTruncated))
+  checks.check("direct: truncated reply reads Reply too long", keyboard.touchTestPillTitle == "Reply too long")
 
   direct.push(.idle)
 

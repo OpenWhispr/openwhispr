@@ -308,12 +308,38 @@ describe('buildKeyboardDirectConfig', () => {
           }),
         );
       }
+      expect(
+        assemble(
+          assistant!.prompt,
+          'formal',
+          [
+            'REWRITE TARGET:\nThe text inside <selected_text> in the user message is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.',
+            "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\nAfter cursor: Thanks",
+          ],
+          true,
+        ),
+      ).toBe(
+        buildComposerSystemPrompt({
+          ...options,
+          tone: 'formal',
+          selectedText: ' Old draft ',
+          selectedTextInUserMessage: true,
+          contextBefore: ' Hi Sam ',
+          contextAfter: ' Thanks ',
+        }),
+      );
       const swift = fs.readFileSync(
         path.resolve(__dirname, '../../../plugins/keyboard-extension/ios/DirectAssistant.swift'),
         'utf8',
       );
       expect(swift).toContain(
-        'REWRITE TARGET:\\nThe text inside <\\(tag)> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\\n\\n<\\(tag)>\\n\\(selectedText)\\n</\\(tag)>',
+        'let location = selectedTextInUserMessage ? " in the user message" : ""',
+      );
+      expect(swift).toContain(
+        'let block = selectedTextInUserMessage ? "" : "\\n\\n<\\(tag)>\\n\\(selectedText)\\n</\\(tag)>"',
+      );
+      expect(swift).toContain(
+        'REWRITE TARGET:\\nThe text inside <\\(tag)>\\(location) is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\\(block)',
       );
       expect(swift).toContain(
         "The following is text near the cursor — match its tone and thread, don't repeat it.",

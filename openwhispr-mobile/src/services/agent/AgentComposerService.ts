@@ -13,6 +13,7 @@ import { StorageService } from '@/services/storage/StorageService';
 import { streamAgentText, type AgentMessage } from './AgentStreamClient';
 import {
   buildComposerSystemPrompt,
+  buildRewriteUserMessage,
   readComposerDisposition,
   type ComposerDisposition,
 } from './composerPrompt';
@@ -66,6 +67,8 @@ export interface AgentSession {
   inferenceRoute?: InferenceSelection;
   sessionId: string;
   selectedText?: string;
+  /** True when messages[0] carries the fenced `<selected_text>` block from the initial compose turn. */
+  selectedTextInFirstTurn?: boolean;
   tone?: KeyboardTone;
   customStyle?: string;
   /** Explicit style-rule language override: null = auto-detect, undefined = global config. */
@@ -150,6 +153,7 @@ function toPersisted(session: AgentSession): PersistedAgentSession {
     sessionId: session.sessionId,
     inferenceRoute: session.inferenceRoute,
     ...(session.selectedText !== undefined && { selectedText: session.selectedText }),
+    ...(session.selectedTextInFirstTurn && { selectedTextInFirstTurn: true }),
     ...(session.tone !== undefined && { tone: session.tone }),
     ...(session.customStyle !== undefined && { customStyle: session.customStyle }),
     ...(session.language !== undefined && { language: session.language }),
@@ -335,6 +339,31 @@ function windowMessages(messages: AgentMessage[]): AgentMessage[] {
   return windowed;
 }
 
+/**
+ * True while the initial turn's fenced `<selected_text>` block is still sent
+ * inside the windowed messages, avoiding duplicating the selection in the
+ * system prompt (and keeping the system prompt cache-stable) until turn 0 ages
+ * out of `MAX_WINDOW_TURNS` or on pre-PR rehydrated sessions.
+ */
+function keepsSelectedTextInWindow(
+  session: AgentSession,
+  userMessage: AgentMessage,
+  rewrittenText: string | undefined,
+): boolean {
+  if (!rewrittenText || !session.selectedTextInFirstTurn) return false;
+  if (session.messages.length === 0 || rewrittenText !== session.selectedText) return false;
+  return windowMessages([...session.messages, userMessage])[0] === session.messages[0];
+}
+
+function isTruncatedResponseError(err: unknown): boolean {
+  if (err instanceof ApiError && err.code === 'AGENT_RESPONSE_TRUNCATED') return true;
+  return (
+    err instanceof Error &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'PROVIDER_RESPONSE_TRUNCATED'
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Shared streaming pipeline
 // ---------------------------------------------------------------------------
@@ -356,6 +385,10 @@ function reportStreamError(
   // clears it, so the keyboard must not present it as retryable.
   if (isAccountRequiredError(err)) {
     setKeyboardStatus('agent_error', 'account_required');
+    return;
+  }
+  if (isTruncatedResponseError(err)) {
+    setKeyboardStatus('agent_error', 'response_truncated');
     return;
   }
   const detail = err instanceof Error ? err.message : 'agent_error';
@@ -512,10 +545,25 @@ export async function generateForJob(
     session.language = jobLanguage;
   }
 
+  // The job's selection as the prompt reads it: only whitespace is no selection.
+  const rewrittenText = selectedText?.trim() || session.selectedText?.trim() || undefined;
+  if (kind === 'compose' && rewrittenText) {
+    session.selectedTextInFirstTurn = true;
+  }
+
   const userMessage: AgentMessage =
     kind === 'follow_up'
       ? { role: 'user', content: `Revise your latest version: ${instruction}` }
-      : { role: 'user', content: instruction };
+      : {
+          role: 'user',
+          content: rewrittenText
+            ? buildRewriteUserMessage(instruction, rewrittenText)
+            : instruction,
+        };
+  const selectedTextInUserMessage =
+    kind === 'compose'
+      ? Boolean(rewrittenText)
+      : keepsSelectedTextInWindow(session, userMessage, rewrittenText);
 
   let userContext: string | undefined;
   if (kind === 'compose') {
@@ -530,8 +578,6 @@ export async function generateForJob(
     userContext = currentUserContext(session, user);
   }
 
-  // The job's selection as the prompt reads it: only whitespace is no selection.
-  const rewrittenText = (selectedText ?? session.selectedText)?.trim();
   const effectiveLanguage = jobLanguage === null ? undefined : (jobLanguage ?? resolveLanguage());
   const systemPrompt = buildComposerSystemPrompt({
     tone,
@@ -540,6 +586,7 @@ export async function generateForJob(
     contextBefore,
     contextAfter,
     selectedText: rewrittenText,
+    selectedTextInUserMessage,
     language: effectiveLanguage,
     userContext,
     allowAnswers: session.answers,
@@ -598,6 +645,13 @@ export async function handleAgentAction(
 
   setKeyboardStatus('agent_generating', undefined);
 
+  const userMessage: AgentMessage = {
+    role: 'user',
+    content:
+      session.dispositions?.at(-1) === 'answer'
+        ? REGENERATE_ANSWER_INSTRUCTION
+        : REGENERATE_INSTRUCTION,
+  };
   const regenLanguage =
     session.language === null ? undefined : (session.language ?? resolveLanguage());
   const systemPrompt = buildComposerSystemPrompt({
@@ -605,6 +659,11 @@ export async function handleAgentAction(
     customStyle: session.customStyle,
     ...resolveDictionary(),
     selectedText: session.selectedText,
+    selectedTextInUserMessage: keepsSelectedTextInWindow(
+      session,
+      userMessage,
+      session.selectedText,
+    ),
     language: regenLanguage,
     userContext: currentUserContext(session, user),
     allowAnswers: session.answers,
@@ -613,13 +672,7 @@ export async function handleAgentAction(
   await runGeneration({
     session,
     requestId,
-    userMessage: {
-      role: 'user',
-      content:
-        session.dispositions?.at(-1) === 'answer'
-          ? REGENERATE_ANSWER_INSTRUCTION
-          : REGENERATE_INSTRUCTION,
-    },
+    userMessage,
     systemPrompt,
     setKeyboardStatus,
     readsDisposition: !!session.answers && !session.selectedText,

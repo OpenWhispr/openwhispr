@@ -64,6 +64,8 @@ enum DirectFailure: Equatable {
   case tryAgain
   /// "Start over": the assistant session a change or another version was asked of has ended.
   case sessionExpired
+  /// "Reply too long": the model hit its output limit before finishing.
+  case responseTruncated
 }
 
 enum DirectDictationState: Equatable {
@@ -199,6 +201,7 @@ final class DirectDictation {
     let sessionId: String
     let owner: AssistantOwner
     var selectedText: String? = nil
+    var selectedTextInFirstTurn = false
     var customStyle: String? = nil
     /// The calendar block the session started with. Later versions are written from the same
     /// one, for as long as the app still lets the assistant read the calendar.
@@ -1609,11 +1612,13 @@ final class DirectDictation {
       translationLabel: nil, isAssistantInstruction: true
     )
     // As the app: another version keeps any custom style and rewrite target while dropping built-in tone and cursor context.
+    let userMessage = DirectAssistantMessage.user(DirectAssistantRequests.regenerateInstruction)
     generate(
-      session: session, userMessage: .user(DirectAssistantRequests.regenerateInstruction),
+      session: session, userMessage: userMessage,
       systemPrompt: DirectAssistantRequests.systemPrompt(
         assistant, tone: nil, customStyle: session.customStyle,
-        field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext
+        field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext,
+        selectedTextInUserMessage: keepsSelectedTextInWindow(session)
       ),
       context: context
     )
@@ -1699,18 +1704,23 @@ final class DirectDictation {
       }
       session.customStyle = assistantCustomStyle
       // As the app: a change keeps the tone/style and any rewrite target while dropping cursor context.
+      let userMessage = DirectAssistantMessage.user(DirectAssistantRequests.followUpInstruction(instruction))
       generate(
-        session: session, userMessage: .user(DirectAssistantRequests.followUpInstruction(instruction)),
+        session: session, userMessage: userMessage,
         systemPrompt: DirectAssistantRequests.systemPrompt(
           assistant, tone: assistantTone, customStyle: assistantCustomStyle,
-          field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext
+          field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext,
+          selectedTextInUserMessage: keepsSelectedTextInWindow(session)
         ),
         context: context
       )
       return
     }
+    let trimmedSelection = (take.field.selectedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasSelection = !trimmedSelection.isEmpty
     let session = AssistantSession(
-      sessionId: deps.makeJobId(), owner: owner, selectedText: take.field.selectedText,
+      sessionId: deps.makeJobId(), owner: owner, selectedText: hasSelection ? trimmedSelection : nil,
+      selectedTextInFirstTurn: hasSelection,
       customStyle: assistantCustomStyle,
       userContext: DirectAssistantRequests.userContext(
         DirectAssistantContext.decode(deps.readAssistantContextJSON()), userId: context.config.userId,
@@ -1719,14 +1729,27 @@ final class DirectDictation {
       messages: [], versions: [],
       lastActivityAtMs: deps.store.now()
     )
+    let userMessage: DirectAssistantMessage = hasSelection
+      ? .user(DirectAssistantRequests.rewriteUserMessage(instruction, selectedText: trimmedSelection))
+      : .user(instruction)
     generate(
-      session: session, userMessage: .user(instruction),
+      session: session, userMessage: userMessage,
       systemPrompt: DirectAssistantRequests.systemPrompt(
         assistant, tone: assistantTone, customStyle: assistantCustomStyle, field: take.field,
-        userContext: session.userContext
+        userContext: session.userContext, selectedTextInUserMessage: hasSelection
       ),
       context: context
     )
+  }
+
+  private func keepsSelectedTextInWindow(_ session: AssistantSession) -> Bool {
+    guard session.selectedTextInFirstTurn,
+      let selected = session.selectedText,
+      !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let first = session.messages.first,
+      first.role == "user"
+    else { return false }
+    return session.messages.count + 1 <= DirectAssistantRequests.maxWindowTurns
   }
 
   private func generate(
@@ -1803,6 +1826,8 @@ final class DirectDictation {
       failGeneration(.setUpInApp)
     case .limitReached:
       failGeneration(.limitReached)
+    case .truncated:
+      failGeneration(.responseTruncated)
     case .retryable, .rejected:
       failGeneration(.tryAgain)
     }

@@ -7716,6 +7716,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .limitReached: return "Limit reached"
     case .tryAgain: return "Try again"
     case .sessionExpired: return "Start over"
+    case .responseTruncated: return "Reply too long"
     }
   }
 
@@ -8108,6 +8109,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case "account_required": title = "Create an account"
     // No agent provider is chosen for the Providers mode; retrying can't help.
     case "agent_setup_required": title = "Set up in app"
+    // The model hit its output limit before finishing; retrying the same selection won't help.
+    case "response_truncated": title = "Reply too long"
     default: title = "Try again"
     }
     if isAgentActionInFlight, !agentReviewVersions.isEmpty {

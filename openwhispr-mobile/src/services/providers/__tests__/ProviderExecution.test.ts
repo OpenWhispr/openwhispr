@@ -127,23 +127,94 @@ describe('ProviderExecution text adapters', () => {
     expect(body).not.toHaveProperty('max_tokens');
   });
 
-  test('a completion cut off by the output limit is final so callers keep the raw text', async () => {
+  test.each(['length', 'LENGTH', 'max_tokens', 'MAX_TOKENS', 'max-tokens'])(
+    'a completion cut off by the output limit (%s) is final so callers keep the raw text',
+    async (finishReason) => {
+      const execution = createProviderExecution(
+        makeDependencies(
+          [
+            jsonResponse({
+              choices: [
+                {
+                  message: { content: [{ type: 'text', text: 'truncated clean' }] },
+                  finish_reason: finishReason,
+                },
+              ],
+            }),
+          ],
+          [],
+        ),
+      );
+      await expect(
+        execution.processProviderText({ route: route(), text: 'raw', systemPrompt: 'Clean' }),
+      ).rejects.toMatchObject({
+        code: 'PROVIDER_RESPONSE_TRUNCATED',
+        message: 'OpenAI stopped before finishing. Try a model with a larger output limit.',
+        retryable: false,
+      });
+    },
+  );
+
+  test('extracts multi-paragraph text from structured message content blocks while ignoring thought and non-text parts', async () => {
     const execution = createProviderExecution(
       makeDependencies(
         [
           jsonResponse({
-            choices: [{ message: { content: 'truncated clean' }, finish_reason: 'length' }],
+            choices: [
+              {
+                message: {
+                  content: [
+                    { type: 'thinking', text: 'hidden thinking' },
+                    { type: 'reasoning', text: 'hidden reasoning' },
+                    { type: 'refusal', refusal: 'nope' },
+                    { text: 'hidden gemini thought', thought: true },
+                    { type: 'text', text: 'First paragraph.\n\n' },
+                    { text: 'Second paragraph.\n\n' },
+                    { type: 'output_text', text: 'Third paragraph.' },
+                  ],
+                },
+                finish_reason: 'stop',
+              },
+            ],
           }),
         ],
         [],
       ),
     );
     await expect(
-      execution.processProviderText({ route: route(), text: 'raw', systemPrompt: 'Clean' }),
+      execution.processProviderText({ route: route(), text: 'rewrite', systemPrompt: 'Edit' }),
+    ).resolves.toEqual({
+      text: 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.',
+      model: 'gpt-4o-mini',
+    });
+  });
+
+  test('rejects structured message content that contains only non-text or thought blocks', async () => {
+    const execution = createProviderExecution(
+      makeDependencies(
+        [
+          jsonResponse({
+            choices: [
+              {
+                message: {
+                  content: [
+                    { type: 'thinking', text: 'internal' },
+                    { text: 'gemini thought', thought: true },
+                    { type: 'text', text: '   ' },
+                  ],
+                },
+                finish_reason: 'stop',
+              },
+            ],
+          }),
+        ],
+        [],
+      ),
+    );
+    await expect(
+      execution.processProviderText({ route: route(), text: 'rewrite', systemPrompt: 'Edit' }),
     ).rejects.toMatchObject({
-      code: 'PROVIDER_RESPONSE_TRUNCATED',
-      message: 'OpenAI stopped before finishing. Try a model with a larger output limit.',
-      retryable: false,
+      code: 'PROVIDER_RESPONSE_INVALID',
     });
   });
 

@@ -353,18 +353,42 @@ function requireText(text: string | null, providerId: string): string {
   );
 }
 
+function isTruncatedFinishReason(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const normalized = value.toLowerCase();
+  return normalized === 'length' || normalized === 'max_tokens' || normalized === 'max-tokens';
+}
+
+function extractMessageContent(value: unknown): string | null {
+  if (typeof value === 'string') return nonEmptyText(value);
+  if (!Array.isArray(value)) return null;
+  const parts: string[] = [];
+  for (const item of value) {
+    const part = objectValue(item);
+    if (!part) continue;
+    if (
+      part.thought !== true &&
+      (part.type === undefined || part.type === 'text' || part.type === 'output_text') &&
+      typeof part.text === 'string'
+    ) {
+      parts.push(part.text);
+    }
+  }
+  return nonEmptyText(parts.join(''));
+}
+
 function responseTextFromChat(payload: unknown, providerId: string): string | null {
   const choices = objectValue(payload)?.choices;
   if (!Array.isArray(choices)) return null;
   const choice = objectValue(choices[0]);
-  // A cut-off cleanup would silently replace the full transcript it was given.
-  if (choice?.finish_reason === 'length') {
+  // A cut-off cleanup or rewrite would silently replace the full text it was given.
+  if (isTruncatedFinishReason(choice?.finish_reason)) {
     throw new ProviderExecutionError(
       'PROVIDER_RESPONSE_TRUNCATED',
       `${providerDisplayName(providerId)} stopped before finishing. Try a model with a larger output limit.`,
     );
   }
-  return nonEmptyText(objectValue(choice?.message)?.content);
+  return extractMessageContent(objectValue(choice?.message)?.content);
 }
 
 function transcriptionDuration(payload: unknown): number {
