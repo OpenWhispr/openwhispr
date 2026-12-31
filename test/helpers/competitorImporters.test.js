@@ -1060,3 +1060,39 @@ test("PR audit regression fixes: Gboard v1 columns, explicit ms durations, Notio
   );
   assert.equal(vttSegs[0].text, "R&D <team>");
 });
+
+test("HTML imports decode named, decimal and hex character references once", async () => {
+  const { htmlToMarkdown } = await import("../../src/helpers/importers/shared/markdown.js");
+  const { parseGoogleDocsEntries } =
+    await import("../../src/helpers/importers/sources/googleImport.js");
+  const toMarkdown = (text) => htmlToMarkdown(`<p>${text}</p>`).markdown;
+
+  assert.equal(toMarkdown("caf&eacute; &uuml;&ccedil;&atilde;o &szlig;"), "café üção ß");
+  assert.equal(toMarkdown("&Eacute;t&eacute; &Oslash;&oslash;"), "Été Øø");
+  assert.equal(toMarkdown("&bdquo;x&ldquo; &bull; &euro; &deg;"), "„x“ • € °");
+  assert.equal(toMarkdown("&#233;&#xE9;&#XE9; &#128522;&#x1F60A;"), "ééé 😊😊");
+  assert.equal(toMarkdown("a&nbsp;b &AMP; c"), "a b & c");
+
+  // One pass only: an escaped reference stays as the text the author wrote.
+  assert.equal(toMarkdown("&amp;eacute; &amp;lt;b&amp;gt;"), "&eacute; &lt;b&gt;");
+  // Unknown names stay as written, including names found on Object.prototype.
+  const unknown = "&unknown; &constructor; &toString; &eacute R&D;";
+  assert.equal(toMarkdown(unknown), unknown);
+  // A name in the wrong case is unknown too, not the character of its lowercase twin.
+  assert.equal(toMarkdown("&EACUTE; &Rarr; &Int;"), "&EACUTE; &Rarr; &Int;");
+  // Punctuation names have always been accepted in any case.
+  assert.equal(toMarkdown("&LT;a&GT; &QUOT;b&NBSP;c&Rsquo;"), '<a> "b c’');
+
+  const bundle = await parseGoogleDocsEntries(
+    new Map([
+      [
+        "ata.html",
+        Buffer.from(
+          '<html><head><meta content="text/html; charset=UTF-8" http-equiv="content-type"></head>' +
+            '<body class="doc-content"><p><span>Reuni&atilde;o: decis&otilde;es</span></p></body></html>'
+        ),
+      ],
+    ])
+  );
+  assert.equal(bundle.notes[0].content, "Reunião: decisões");
+});
