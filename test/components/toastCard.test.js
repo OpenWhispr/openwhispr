@@ -51,6 +51,13 @@ test("the timer stays on the straight top edge, inset by the corner radius", asy
   assert.doesNotMatch(html, /<svg|<path/);
 });
 
+test("a persistent error can expose its close button without hovering", async (t) => {
+  const html = await renderCard(t, { onDismiss() {}, alwaysShowClose: true });
+  const button = html.match(/<button[^>]*aria-label="common\.close"[^>]*>/)?.[0] ?? "";
+  assert.ok(button);
+  assert.doesNotMatch(button, /\bopacity-0\b/);
+});
+
 test("a single action wraps under the text instead of squeezing it", async (t) => {
   const action = { label: "Open Settings", onClick() {} };
   const html = await renderCard(t, { actions: [action] });

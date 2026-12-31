@@ -45,6 +45,8 @@ function baseProps(overrides = {}) {
     setFloatingIconAutoHide: () => {},
     panelStartPosition: "bottom-right",
     setPanelStartPosition: () => {},
+    dictationErrorDuration: "auto",
+    setDictationErrorDuration: () => {},
     microphoneSelectionMode: "system",
     selectedMicDeviceId: "",
     selectedMicDeviceLabel: "",
@@ -73,6 +75,30 @@ function baseProps(overrides = {}) {
     ...overrides,
   };
 }
+
+test("the dictation error duration selector reads and updates the preference", async (t) => {
+  const { dom, container, render } = await mountAuditDom(t);
+  const { PreferencesSection } = await loadModules(t);
+  const changes = [];
+  await render(
+    React.createElement(
+      PreferencesSection,
+      baseProps({
+        dictationErrorDuration: "10s",
+        setDictationErrorDuration: (duration) => changes.push(duration),
+      })
+    )
+  );
+  const select = container.querySelector(
+    'select[aria-label="settingsPage.general.dictation.errorDuration"]'
+  );
+  assert.equal(select.value, "10s");
+  await React.act(async () => {
+    select.value = "until-closed";
+    select.dispatchEvent(new dom.Event("change", { bubbles: true }));
+  });
+  assert.deepEqual(changes, ["until-closed"]);
+});
 
 test("After dictation maps bijectively onto autoPasteEnabled + keepTranscriptionInClipboard and gates Auto-learn", async (t) => {
   const { container, render } = await mountAuditDom(t);

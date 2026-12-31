@@ -11,9 +11,10 @@ import {
 import { isDictationPanelWindow } from "../../utils/windowContext";
 import {
   getDictationErrorActionCount,
-  getDictationErrorDuration,
+  resolveToastDuration,
   resolveToastPresentation,
 } from "../../helpers/toastPresentation";
+import { useSettingsStore } from "../../stores/settingsStore";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { DictationErrorCard } from "../dictation/DictationErrorCard";
 import { ToastCard } from "./ToastCard";
@@ -65,13 +66,11 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         variant: props.variant,
         isDictationPanel: isDictationPanelWindow(),
       });
-      const duration =
-        props.duration ??
-        (presentation === "dictation-error"
-          ? getDictationErrorDuration(props.title, props.description)
-          : props.variant === "destructive"
-            ? 6000
-            : 3500);
+      const duration = resolveToastDuration({
+        ...props,
+        presentation,
+        preference: useSettingsStore.getState().dictationErrorDuration,
+      });
       const newToast: ToastState = {
         ...props,
         presentation,
@@ -351,6 +350,7 @@ const Toast: React.FC<
           description={description}
           descriptionHotkey={descriptionHotkey}
           onDismiss={dismissible ? onClose : undefined}
+          alwaysShowClose={duration === 0}
           actions={actions ?? []}
           onAction={handleStructuredAction}
           role={isDestructive ? "alert" : "status"}

@@ -102,6 +102,28 @@ test("apps ignored from another window arrive as a list", async (t) => {
   assert.deepEqual(useSettingsStore.getState().meetingDetectionIgnoredApps, apps);
 });
 
+test("dictation error duration persists and follows changes from another window", async (t) => {
+  const storageListeners = [];
+  const key = "dictationErrorDuration";
+  const { storage, useSettingsStore } = await startSettings(t, {
+    initialStorage: { [key]: "10s" },
+    storageListeners,
+  });
+
+  assert.equal(useSettingsStore.getState().dictationErrorDuration, "10s");
+  useSettingsStore.getState().setDictationErrorDuration("until-closed");
+  assert.equal(storage.getItem(key), "until-closed");
+
+  for (const [newValue, expected] of [
+    ["5s", "5s"],
+    ["invalid", "auto"],
+    [null, "auto"],
+  ]) {
+    storageListeners.forEach((listener) => listener({ key, newValue, storageArea: storage }));
+    assert.equal(useSettingsStore.getState().dictationErrorDuration, expected);
+  }
+});
+
 // A null entry would crash the Settings rows on `app.id`.
 const CORRUPT_IGNORED_APPS = JSON.stringify([
   null,

@@ -15,6 +15,10 @@ import { selectUiLanguage } from "../locales/uiLanguageRuntime";
 import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
 import { chooseDictionaryStartupAction } from "../helpers/dictionaryStartup";
+import {
+  DEFAULT_DICTATION_ERROR_DURATION,
+  normalizeDictationErrorDuration,
+} from "../helpers/toastPresentation";
 import logger from "../utils/logger";
 import whisperVadConstants from "../constants/whisperVad.json";
 import type {
@@ -373,6 +377,8 @@ function snapAnnotateRetention(value: number): number {
 
 /** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
 export type MeetingMicChannel = 0 | 1;
+
+export type DictationErrorDuration = ReturnType<typeof normalizeDictationErrorDuration>;
 
 function snapMeetingMicChannel(value: number): MeetingMicChannel {
   return value === 1 ? 1 : 0;
@@ -1387,6 +1393,7 @@ export interface SettingsState
   whisperVadSpeechPadMs: number;
   whisperVadSamplesOverlap: number;
   panelStartPosition: "bottom-right" | "center" | "bottom-left";
+  dictationErrorDuration: DictationErrorDuration;
   showTranscriptionPreview: boolean;
   autoPasteEnabled: boolean;
   keepTranscriptionInClipboard: boolean;
@@ -1797,6 +1804,7 @@ export interface SettingsState
   setWhisperVadSpeechPadMs: (value: number) => void;
   setWhisperVadSamplesOverlap: (value: number) => void;
   setPanelStartPosition: (position: "bottom-right" | "center" | "bottom-left") => void;
+  setDictationErrorDuration: (value: DictationErrorDuration) => void;
   setShowTranscriptionPreview: (value: boolean) => void;
   setAutoPasteEnabled: (value: boolean) => void;
   setKeepTranscriptionInClipboard: (value: boolean) => void;
@@ -2328,6 +2336,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (v === "bottom-right" || v === "center" || v === "bottom-left") return v;
     return "bottom-right" as const;
   })(),
+  dictationErrorDuration: normalizeDictationErrorDuration(
+    readString("dictationErrorDuration", DEFAULT_DICTATION_ERROR_DURATION)
+  ),
   showTranscriptionPreview: readBoolean("showTranscriptionPreview", false),
   autoPasteEnabled: readBoolean("autoPasteEnabled", true),
   keepTranscriptionInClipboard: readBoolean("keepTranscriptionInClipboard", false),
@@ -3387,6 +3398,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (isBrowser) {
       window.electronAPI?.notifyPanelStartPositionChanged?.(position);
     }
+  },
+  setDictationErrorDuration: (value: DictationErrorDuration) => {
+    const normalized = normalizeDictationErrorDuration(value);
+    if (isBrowser) localStorage.setItem("dictationErrorDuration", normalized);
+    set({ dictationErrorDuration: normalized });
   },
 
   setShowTranscriptionPreview: createBooleanSetter("showTranscriptionPreview"),
@@ -4912,6 +4928,16 @@ export async function initializeSettings(): Promise<void> {
       return;
     }
     if (
+      event.storageArea === localStorage &&
+      event.key === "dictationErrorDuration" &&
+      event.newValue === null
+    ) {
+      useSettingsStore.setState({
+        dictationErrorDuration: DEFAULT_DICTATION_ERROR_DURATION,
+      });
+      return;
+    }
+    if (
       !event.key ||
       event.key === "agentName" ||
       event.storageArea !== localStorage ||
@@ -5017,6 +5043,8 @@ export async function initializeSettings(): Promise<void> {
       value = normalizeAppRules(newValue);
     } else if (key === "englishVariantPreference") {
       value = normalizeEnglishVariantPreference(newValue);
+    } else if (key === "dictationErrorDuration") {
+      value = normalizeDictationErrorDuration(newValue);
     } else {
       value = newValue;
     }
@@ -5586,13 +5614,14 @@ export async function initializeSettings(): Promise<void> {
       data.key in state &&
       typeof (state as unknown as Record<string, unknown>)[data.key] !== "function"
     ) {
+      const value =
+        data.key === "dictationErrorDuration"
+          ? normalizeDictationErrorDuration(data.value)
+          : data.value;
       if (data.persist !== false) {
-        localStorage.setItem(
-          data.key,
-          typeof data.value === "string" ? data.value : JSON.stringify(data.value)
-        );
+        localStorage.setItem(data.key, typeof value === "string" ? value : JSON.stringify(value));
       }
-      useSettingsStore.setState({ [data.key]: data.value });
+      useSettingsStore.setState({ [data.key]: value });
     }
   });
 
