@@ -226,6 +226,12 @@ const fullElectronApi = {
     (callback) => (_event, payload) => callback(payload)
   ),
   micWarmHoldChanged: (active) => ipcRenderer.send("mic-warm-hold-changed", active),
+  dictationCleanupStarted: (attempt) => ipcRenderer.send("dictation-cleanup-started", attempt),
+  getDictationProgress: () => ipcRenderer.invoke("get-dictation-progress"),
+  onDictationProgress: registerListener(
+    "dictation-progress",
+    (callback) => (_event, progress) => callback(progress)
+  ),
   dictationLifecycleStateChanged: (state, attempt, voiceAgentRequested = false) =>
     ipcRenderer.invoke("dictation-lifecycle-state-changed", state, attempt, voiceAgentRequested),
 
@@ -273,8 +279,8 @@ const fullElectronApi = {
   deleteAllAudio: () => ipcRenderer.invoke("delete-all-audio"),
   syncRetentionSettings: (settings) => ipcRenderer.send("retention-settings-changed", settings),
   retryTranscription: (id, settings) => ipcRenderer.invoke("retry-transcription", id, settings),
-  updateTranscriptionText: (id, text, rawText) =>
-    ipcRenderer.invoke("update-transcription-text", id, text, rawText),
+  updateTranscriptionText: (id, text, rawText, expected) =>
+    ipcRenderer.invoke("update-transcription-text", id, text, rawText, expected),
   getTranscriptionById: (id) => ipcRenderer.invoke("get-transcription-by-id", id),
 
   // Dictionary functions
@@ -1404,6 +1410,10 @@ const fullElectronApi = {
   onDictationRealtimeFinal: registerListener(
     "dictation-realtime-final",
     (callback) => (_event, data) => callback(data)
+  ),
+  onDictationRealtimeCleanupStart: registerListener(
+    "dictation-realtime-cleanup-start",
+    (callback) => () => callback()
   ),
   onDictationRealtimeLanguage: registerListener(
     "dictation-realtime-language",

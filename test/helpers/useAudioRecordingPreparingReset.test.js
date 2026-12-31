@@ -138,6 +138,7 @@ async function mountRecording(t, fixture = {}) {
           listeners.agentRecording = callback;
           return () => {};
         },
+        dictationCleanupStarted: (attempt) => main.dictationCleanupStarted(attempt),
         dictationLifecycleStateChanged:
           fixture.admission ??
           (async (state, attempt, voiceAgentRequested) => {
@@ -202,6 +203,25 @@ async function mountRecording(t, fixture = {}) {
     },
   };
 }
+
+test("late preparation cancellation preserves cleanup progress for a processing take", async (t) => {
+  const h = await mountRecording(t, { startResult: true });
+  await React.act(async () => {
+    await h.api().startRecording();
+    await flush();
+    h.fixture.manager.state = { isRecording: false, isProcessing: true };
+    h.fixture.manager.emit();
+    await flush();
+  });
+  const start = h.main.dictationProgress;
+  assert.equal(start.stage, "transcribing");
+  await React.act(async () => {
+    h.listeners.CancelDictationPreparation();
+    h.fixture.manager.callbacks.onCleanupStart();
+    await flush();
+  });
+  assert.deepEqual(h.main.dictationProgress, { ...start, stage: "cleanup" });
+});
 
 test("only dictation and translation warm cleanup across successive assistant and plain takes", async (t) => {
   const h = await mountRecording(t, { startResult: true });

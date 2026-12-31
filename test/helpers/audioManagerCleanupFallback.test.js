@@ -72,7 +72,9 @@ test("cleanup failure details ride the raw result instead of notifying before pa
       technicalDetails,
     }
   );
+  const stages = [];
   const manager = createManager({
+    onCleanupStart: () => stages.push("cleanup"),
     voiceAgentRequested: false,
     translationRequested: false,
     pendingCleanupFailure: null,
@@ -80,13 +82,19 @@ test("cleanup failure details ride the raw result instead of notifying before pa
     pendingSelectionEdit: null,
     isReasoningAvailable: async () => true,
     processWithReasoningModel: async () => {
+      assert.deepEqual(stages, ["cleanup"]);
       throw failure;
     },
   });
 
+  const route = { kind: "cleanup", cleanupReachable: true };
+  manager._noteCleanupRoute({}, route, { skipCleanup: true });
+  manager._noteCleanupRoute({}, route, { cleanupStarted: true });
+  assert.deepEqual(stages, []);
   const text = await manager.processTranscriptionCore("original dictation", "local");
 
   assert.equal(text, "original dictation");
+  assert.deepEqual(stages, ["cleanup"]);
   assert.deepEqual(globalThis.__cleanupFallbackImmediateNotifications, []);
   assert.deepEqual(manager._takePendingResultExtras().cleanupFailure, {
     message: failure.message,

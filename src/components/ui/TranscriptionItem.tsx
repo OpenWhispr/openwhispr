@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { canRetryCleanup } from "../../utils/canRetryCleanup";
 import { useTranslation } from "react-i18next";
 import { Button } from "./button";
 import { Tooltip } from "./tooltip";
@@ -50,6 +51,7 @@ interface TranscriptionItemProps {
   onCopy: (text: string) => void;
   onDelete: (id: number) => void;
   onShowAudioInFolder?: (id: number) => void;
+  onRetryCleanup?: (item: TranscriptionItemType) => Promise<void>;
   onRetryTranscription?: (id: number, options?: { isRecover?: boolean }) => Promise<void>;
   onOpenSettings?: (section?: string) => void;
 }
@@ -59,6 +61,7 @@ export default function TranscriptionItem({
   onCopy,
   onDelete,
   onShowAudioInFolder,
+  onRetryCleanup,
   onRetryTranscription,
   onOpenSettings,
 }: TranscriptionItemProps) {
@@ -84,6 +87,20 @@ export default function TranscriptionItem({
       setIsRetrying(false);
     }
   };
+
+  const retryCleanup =
+    onRetryCleanup && canRetryCleanup(item)
+      ? async () => {
+          if (isRetrying) return;
+          setIsRetrying(true);
+          try {
+            await onRetryCleanup(item);
+          } finally {
+            setIsRetrying(false);
+          }
+        }
+      : null;
+  const cleanupFailed = item.error_code === "CLEANUP_FAILED";
 
   const isFailed = item.status === "failed";
   const isDiscarded = item.status === "discarded";
@@ -127,6 +144,13 @@ export default function TranscriptionItem({
 
   // Copy stays visible as the one-tap action; everything else lives in the menu.
   const candidateActions: (MenuAction | false)[] = [
+    !cleanupFailed &&
+      !!retryCleanup && {
+        key: "retry-cleanup",
+        icon: RotateCcw,
+        label: t("controlPanel.history.retryCleanup"),
+        onSelect: retryCleanup,
+      },
     isDiscarded &&
       hasAudio && {
         key: "recover",
@@ -231,6 +255,25 @@ export default function TranscriptionItem({
         </div>
       </div>
 
+      {cleanupFailed && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className="inline-flex items-center gap-1.5 text-amber">
+            <AlertCircle aria-hidden size={13} />
+            {t("controlPanel.history.cleanupFailed")}
+          </span>
+          {retryCleanup && (
+            <button
+              type="button"
+              disabled={isRetrying}
+              onClick={retryCleanup}
+              className="inline-flex items-center gap-1 font-medium text-primary hover:underline disabled:opacity-60"
+            >
+              <RotateCcw aria-hidden size={12} className={isRetrying ? "animate-spin" : ""} />
+              {t("controlPanel.history.retryCleanup")}
+            </button>
+          )}
+        </div>
+      )}
       <div className="mt-1.5">
         {isFailed ? (
           <div className="flex items-start gap-2">

@@ -21,7 +21,24 @@ async function mountHistoryView(t) {
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
-  installBrowserGlobals(t);
+  let notify;
+  let resolveSnapshot;
+  const snapshot = new Promise((resolve) => {
+    resolveSnapshot = resolve;
+  });
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getDictationProgress: () => snapshot,
+        onDictationProgress: (listener) => {
+          notify = listener;
+          return () => {
+            notify = null;
+          };
+        },
+      },
+    },
+  });
   const container = installInteractiveDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-history-greeting-test-",
@@ -74,7 +91,7 @@ async function mountHistoryView(t) {
       (element) =>
         element.tagName === "H2" && element.textContent.startsWith("controlPanel.history.welcome")
     );
-  return { render, greeting };
+  return { render, greeting, container, resolveSnapshot, progress: (value) => notify(value) };
 }
 
 test("a user with no dictations yet is welcomed, not welcomed back", async (t) => {
@@ -106,4 +123,18 @@ test("the user's name is isolated from the greeting's direction", async (t) => {
   assert.equal(name.textContent, "J.");
   assert.equal(name.getAttribute("dir"), "auto");
   assert.match(greeting().textContent, /^controlPanel\.history\.welcomeBackNamed:/);
+});
+
+test("History ignores an old snapshot after a live stage change and clears on idle", async (t) => {
+  const { render, container, resolveSnapshot, progress } = await mountHistoryView(t);
+  await render({ history: [] });
+  const startedAt = Date.now() - 12500;
+  await React.act(async () => {
+    progress({ stage: "cleanup", startedAt });
+    resolveSnapshot({ stage: "transcribing", startedAt });
+  });
+  assert.match(container.textContent, /controlPanel.history.cleaningUp/);
+  assert.doesNotMatch(container.textContent, /controlPanel.history.transcribing/);
+  await React.act(async () => progress(null));
+  assert.doesNotMatch(container.textContent, /controlPanel.history.cleaningUp/);
 });

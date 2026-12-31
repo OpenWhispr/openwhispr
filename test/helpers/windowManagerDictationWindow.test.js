@@ -578,6 +578,27 @@ test("while the agent window records, every dictation press is held off", () => 
   assert.ok(sent.includes("toggle-dictation"));
 });
 
+test("History tracks one dictation across stages and ignores late cleanup events", () => {
+  const manager = normalWindowManager();
+  const events = [];
+  manager.sendToControlPanel = (channel, data) => events.push([channel, data]);
+  manager.setDictationLifecycleState("preparing", "first");
+  manager.setDictationLifecycleState("processing", "first");
+  const startedAt = manager.dictationProgress.startedAt;
+  manager.dictationCleanupStarted("first");
+  manager.setDictationLifecycleState("idle", "first");
+  manager.dictationCleanupStarted("first");
+  manager.setDictationLifecycleState("preparing", "second");
+  manager.setDictationLifecycleState("processing", "second", true);
+  manager.dictationCleanupStarted("first");
+  assert.equal(manager.dictationProgress, null);
+  assert.deepEqual(events, [
+    ["dictation-progress", { stage: "transcribing", startedAt }],
+    ["dictation-progress", { stage: "cleanup", startedAt }],
+    ["dictation-progress", null],
+  ]);
+});
+
 test("idle-only hide refuses to hide the dictation pill while a dictation is active", () => {
   const manager = normalWindowManager();
   const fake = fakeWindow({ visible: true });

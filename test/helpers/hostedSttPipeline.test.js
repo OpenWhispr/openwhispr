@@ -152,12 +152,16 @@ test(
       const streaming = fixture(t, { type: "transcript", text: final.raw_text });
       let errors = 0;
       let finals = 0;
+      const progress = [];
+      streaming.onCleanupStart = (...args) => progress.push(args);
       streaming.onError = () => errors++;
       streaming.onFinalTranscript = () => finals++;
       await streaming.connect(validateSession(session, true));
       streaming.sendAudio(Buffer.alloc(320));
       const pending = streaming.finalize();
       await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(progress, [[]]);
+      assert.equal(finals, 0);
       interrupt(streaming);
       const result = await pending;
       assert.equal(result.text, final.raw_text);
