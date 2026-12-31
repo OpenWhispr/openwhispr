@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import i18n from './strings';
 import { withAndroidInference } from './inferenceQueue';
 import { MOONSHINE_MODELS } from './moonshineModels';
+import { TINYASR_MODELS } from './tinyAsrModels';
 import { Platform } from 'react-native';
 import { MEETING_MODELS } from './meetingModels';
 import { dlog, startTimer } from './lib/debugLog';
@@ -45,6 +46,7 @@ export const ANDROID_MODELS = {
     ],
   },
   ...MOONSHINE_MODELS,
+  ...TINYASR_MODELS,
   ...MEETING_MODELS,
   'parakeet-v3': {
     title: 'Parakeet v3',
@@ -169,6 +171,7 @@ export function modelSupported(
   totalMemBytes: number | null | undefined = undefined,
 ): boolean {
   if (id.startsWith('moonshine-')) return Number(Platform.Version) >= 26;
+  if (id === 'tinyasr') return AndroidDictation?.supportsTinyAsr?.() === true;
   if (id === 'openwhispr-text-edit-4b-v1-q4_k_m') {
     const ram = totalMemBytes === undefined ? readTotalMemoryBytes() : totalMemBytes;
     return typeof ram === 'number' && ram >= TWELVE_GB_THRESHOLD_BYTES;
@@ -308,7 +311,9 @@ async function downloadModelFiles(
     throw new Error(
       id.startsWith('moonshine-')
         ? i18n.t('moonshineAndroidVersion')
-        : 'This model requires 12 GB+ of RAM.',
+        : id === 'tinyasr'
+          ? i18n.t('tinyAsrPhone')
+          : 'This model requires 12 GB+ of RAM.',
     );
   if (active.has(id)) throw new Error(i18n.t('downloadBusy'));
   const job: { download?: FileSystem.DownloadResumable; cancelled: boolean } = { cancelled: false };
@@ -405,6 +410,7 @@ async function downloadModelFiles(
         await FileSystem.deleteAsync(temporary, { idempotent: true });
       }
     } else {
+      const unpackedBytes = 'unpackedBytes' in entry ? entry.unpackedBytes : 0;
       for (const file of filesFor(id)) {
         if (job.cancelled) throw new Error(i18n.t('downloadCancelled'));
         const existing = await FileSystem.getInfoAsync(file.destination);
@@ -422,7 +428,7 @@ async function downloadModelFiles(
         const temporary = `${file.destination}.part`;
         // A process interruption can leave this file occupying the space needed for a retry.
         await FileSystem.deleteAsync(temporary, { idempotent: true });
-        if ((await FileSystem.getFreeDiskStorageAsync()) < file.bytes * 1.15)
+        if ((await FileSystem.getFreeDiskStorageAsync()) < (file.bytes + unpackedBytes) * 1.15)
           throw new Error(i18n.t('downloadStorage'));
         await FileSystem.makeDirectoryAsync(
           file.destination.slice(0, file.destination.lastIndexOf('/')),

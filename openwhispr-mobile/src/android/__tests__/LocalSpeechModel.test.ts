@@ -4,6 +4,8 @@ jest.mock('../../../modules/android-dictation/src', () => ({
     cancelParakeet: jest.fn(),
     transcribeMoonshine: jest.fn(),
     cancelMoonshine: jest.fn(),
+    transcribeTinyAsr: jest.fn(),
+    cancelTinyAsr: jest.fn(),
     releaseParakeet: jest.fn(async () => undefined),
     releaseMoonshine: jest.fn(async () => undefined),
   },
@@ -44,6 +46,9 @@ beforeEach(() => {
   jest
     .mocked(AndroidDictation!.transcribeMoonshine)
     .mockResolvedValue({ text: 'Hello.', duration: 1, processingMs: 50 });
+  jest
+    .mocked(AndroidDictation!.transcribeTinyAsr)
+    .mockResolvedValue({ text: 'Hallo.', duration: 1, processingMs: 50 });
   jest.mocked(modelReady).mockResolvedValue(true);
   jest.mocked(AndroidDictation!.transcribeParakeet).mockResolvedValue({
     text: 'Hello.',
@@ -112,6 +117,57 @@ it('rejects a non-English Moonshine request without switching engines or using t
   ).rejects.toThrow('English only');
   expect(AndroidDictation!.transcribeMoonshine).not.toHaveBeenCalled();
   expect(AndroidDictation!.transcribeParakeet).not.toHaveBeenCalled();
+});
+it.each([
+  ['the one spoken language', 'de-DE', [], ['de']],
+  ['every listed language', 'auto', ['en', 'ru', 'de'], ['en', 'ru', 'de']],
+  ['no languages on auto-detect', 'auto', [], []],
+])('tells TinyASR %s', async (_, language, preferred, expected) => {
+  jest.mocked(selectedSpeechModel).mockReturnValue('tinyasr');
+  jest.mocked(getPreferredTranscriptionLanguages).mockReturnValue(preferred);
+  const result = await LocalSpeechModel.transcribe('file:///sample.wav', { language });
+  expect(result).toMatchObject({ endpoint: 'tinyasr', text: 'Hallo.' });
+  expect(AndroidDictation!.transcribeTinyAsr).toHaveBeenCalledWith(
+    'file:///sample.wav',
+    'file:///models/tinyasr',
+    expected,
+  );
+  expect(AndroidDictation!.releaseParakeet).toHaveBeenCalled();
+  expect(AndroidDictation!.releaseMoonshine).toHaveBeenCalled();
+});
+it('rejects a language TinyASR does not know', async () => {
+  jest.mocked(selectedSpeechModel).mockReturnValue('tinyasr');
+  await expect(
+    LocalSpeechModel.transcribe('file:///sample.wav', { language: 'ru' }),
+  ).rejects.toThrow('TinyASR supports');
+  expect(AndroidDictation!.transcribeTinyAsr).not.toHaveBeenCalled();
+});
+it('names the supported languages when TinyASR hears another one', async () => {
+  jest.mocked(selectedSpeechModel).mockReturnValue('tinyasr');
+  jest
+    .mocked(AndroidDictation!.transcribeTinyAsr)
+    .mockRejectedValue(Object.assign(new Error('native'), { code: 'ERR_TINYASR_LANGUAGE' }));
+  await expect(LocalSpeechModel.transcribe('file:///sample.wav', {})).rejects.toMatchObject({
+    message: expect.stringContaining('TinyASR supports'),
+    retryable: false,
+  });
+});
+it('cancels the TinyASR engine when a TinyASR dictation is cancelled', async () => {
+  jest.mocked(selectedSpeechModel).mockReturnValue('tinyasr');
+  let finish!: () => void;
+  jest.mocked(AndroidDictation!.transcribeTinyAsr).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ text: 'Hallo.', duration: 1, processingMs: 50 });
+      }),
+  );
+  const pending = LocalSpeechModel.transcribe('file:///sample.wav', {});
+  await new Promise(setImmediate);
+  LocalSpeechModel.cancel();
+  finish();
+  await expect(pending).rejects.toThrow(/cancel/i);
+  expect(AndroidDictation!.cancelTinyAsr).toHaveBeenCalled();
+  expect(AndroidDictation!.cancelMoonshine).not.toHaveBeenCalled();
 });
 it('rejects a multilingual selection the model knows none of', async () => {
   jest.mocked(selectedSpeechModel).mockReturnValue('moonshine-small');

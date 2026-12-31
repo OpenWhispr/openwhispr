@@ -14,6 +14,7 @@ import ja from '../locales/ja/translation.json';
 import ar from '../locales/ar/translation.json';
 import { AndroidDictation } from '../../modules/android-dictation/src';
 import { SELECTION_EDIT_STRINGS } from './selectionEditStrings';
+import { TINYASR_STRINGS } from './tinyAsrStrings';
 
 export const androidEnglish = en.android;
 const resources = { en, es, fr, de, pt, it, ru, 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ar };
@@ -31,8 +32,9 @@ if (!i18n.isInitialized)
     resources,
     defaultNS: 'android',
   });
-for (const [language, strings] of Object.entries(SELECTION_EDIT_STRINGS))
-  i18n.addResourceBundle(language, 'android', strings, true, false);
+for (const bundle of [SELECTION_EDIT_STRINGS, TINYASR_STRINGS])
+  for (const [language, strings] of Object.entries(bundle))
+    i18n.addResourceBundle(language, 'android', strings, true, false);
 
 export function observeAndroidLanguage(): () => void {
   const refresh = () => {

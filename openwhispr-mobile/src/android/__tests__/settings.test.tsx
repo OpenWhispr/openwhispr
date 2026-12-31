@@ -76,7 +76,7 @@ jest.mock('../models', () => {
     DEFAULT_TEXT_MODEL: 'qwen-small',
     defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
     recommendedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
-    modelSupported: () => true,
+    modelSupported: (id: string) => id in models,
     modelBytes: (id: string) => models[id]?.bytes ?? 0,
     removeAndroidModel: (id: string) => mockRemoveModel(id),
     modelReady: async () => mockReady,

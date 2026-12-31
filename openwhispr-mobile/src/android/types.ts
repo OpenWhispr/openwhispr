@@ -19,7 +19,8 @@ export type AndroidSpeechModelId =
   | 'openwhispr-ribbon-1'
   | 'parakeet-v3'
   | 'moonshine-tiny'
-  | 'moonshine-small';
+  | 'moonshine-small'
+  | 'tinyasr';
 export type AndroidTextEditModelId =
   | 'openwhispr-text-edit-0.8b-v1-q8_0'
   | 'openwhispr-text-edit-2b-v1-q4_k_m'

@@ -100,4 +100,22 @@ class SpeechRuntimeTest {
       }
     } finally { moonshine.close(); parakeet.close() }
   }
+
+  /** Needs the tinyasr files, and english.wav and german.wav: a few seconds of speech each. */
+  @Test fun tinyAsrDetectsTheSpokenLanguage() {
+    val engine = TinyAsrEngine(context)
+    fun text(audio: String, languages: List<String>): String {
+      val result = Result()
+      engine.transcribe(File(fixtures, audio), File(fixtures, "tinyasr"), languages, result)
+      return result.await()["text"] as String
+    }
+    try {
+      for ((audio, language) in listOf("english.wav" to "en", "german.wav" to "de")) {
+        val expected = text(audio, listOf(language))
+        assertTrue("No text for $audio", expected.isNotBlank())
+        assertEquals(expected, text(audio, listOf("en", "de")))
+        assertEquals(expected, text(audio, emptyList()))
+      }
+    } finally { engine.close() }
+  }
 }
