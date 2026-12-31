@@ -91,7 +91,9 @@ fi
 # upscaling its surfaces leaves Chromium with no scale to read, so the UI
 # renders at 1x on a fractionally scaled display. Only Hyprland is probed:
 # forcing a scale on a compositor that already upscales (Mutter, KWin) would
-# apply it twice. Runs after the user flags so an explicit one wins.
+# apply it twice. A scale of 1 is passed on too: without the flag Chromium takes
+# GDK_SCALE instead, so a session that sets it to 2 would draw the UI at 2x on a
+# 1x display. Runs after the user flags so an explicit one wins.
 if [ "$XDG_SESSION_TYPE" = "wayland" ] && [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] &&
   ! printf '%s\\n' "\${FLAGS[@]}" "$@" | grep -q '^--force-device-scale-factor' &&
   ! printf '%s\\n' "\${FLAGS[@]:1}" "$@" | grep -q '^--ozone-platform' &&
@@ -103,7 +105,7 @@ if [ "$XDG_SESSION_TYPE" = "wayland" ] && [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] 
     /^[[:space:]]*focused: yes/ { if (current != "") focused = current }
     END { print (focused != "" ? focused : first) }')"
   if [[ "$SCALE" =~ ^[0-9]+(\\.[0-9]+)?$ ]] &&
-    LC_ALL=C awk -v s="$SCALE" 'BEGIN { d = s - 1; exit !(s > 0 && (d > 0.01 || d < -0.01)) }'; then
+    LC_ALL=C awk -v s="$SCALE" 'BEGIN { exit !(s > 0) }'; then
     FLAGS+=("--force-device-scale-factor=$SCALE")
   fi
 fi
