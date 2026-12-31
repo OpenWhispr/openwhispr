@@ -66,6 +66,8 @@ enum DirectAssistantOutcome: Equatable {
   case policyBlocked
   /// 429
   case limitReached
+  /// The model stopped at its output limit (`length` / `max_tokens`).
+  case truncated
   /// A transport error (status 0), or a stream that ended in an error line or without its done
   /// marker: the app retries those once.
   case retryable
@@ -86,6 +88,14 @@ enum DirectAssistantRequests {
 
   static func followUpInstruction(_ instruction: String) -> String {
     "Revise your latest version: \(instruction)"
+  }
+
+  /// Formats the initial user turn for a selection rewrite, matching `buildRewriteUserMessage`.
+  static func rewriteUserMessage(_ instruction: String, selectedText: String) -> String {
+    let selection = trimmed(selectedText)
+    guard !selection.isEmpty else { return instruction }
+    let tag = selectedTextFenceTag(selection)
+    return "Instruction: \(instruction)\n\n<\(tag)>\n\(selection)\n</\(tag)>"
   }
 
   /// A calendar the app read longer ago than this is left out: it may have changed since.
@@ -133,7 +143,7 @@ enum DirectAssistantRequests {
   /// suffix. The same text `buildComposerSystemPrompt` builds in the app.
   static func systemPrompt(
     _ assistant: DirectDictationConfig.Assistant, tone: String?, customStyle: String? = nil,
-    field: DirectAssistantField, userContext: String? = nil
+    field: DirectAssistantField, userContext: String? = nil, selectedTextInUserMessage: Bool = false
   ) -> String {
     let selectedText = trimmed(field.selectedText)
     let contextBefore = trimmed(field.contextBefore)
@@ -142,8 +152,10 @@ enum DirectAssistantRequests {
     var parts = [isRewrite ? (assistant.rewritePromptPrefix ?? assistant.promptPrefix) : assistant.promptPrefix]
     if isRewrite {
       let tag = selectedTextFenceTag(selectedText)
+      let location = selectedTextInUserMessage ? " in the user message" : ""
+      let block = selectedTextInUserMessage ? "" : "\n\n<\(tag)>\n\(selectedText)\n</\(tag)>"
       parts.append(
-        "REWRITE TARGET:\nThe text inside <\(tag)> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<\(tag)>\n\(selectedText)\n</\(tag)>"
+        "REWRITE TARGET:\nThe text inside <\(tag)>\(location) is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\(block)"
       )
     }
     if !contextBefore.isEmpty || !contextAfter.isEmpty {
@@ -250,9 +262,9 @@ enum DirectAssistantRequests {
         if let piece = object["text"] as? String { text += piece }
       case "done":
         if let finishReason = (object["finishReason"] as? String)?.lowercased(),
-          finishReason == "length" || finishReason == "max_tokens"
+          finishReason == "length" || finishReason == "max_tokens" || finishReason == "max-tokens"
         {
-          return .rejected
+          return .truncated
         }
         let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return answer.isEmpty ? .rejected : .text(answer)

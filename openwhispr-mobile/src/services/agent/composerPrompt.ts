@@ -98,7 +98,7 @@ export function readComposerDisposition(reply: string): {
   };
 }
 
-const REWRITE_BASE_PROMPT = `You are a text editing assistant embedded in a keyboard. The user's message is always an INSTRUCTION describing how to edit or transform the selected text below — never text to transcribe and never a question for you to answer.
+const REWRITE_BASE_PROMPT = `You are a text editing assistant embedded in a keyboard. The user's message provides an INSTRUCTION describing how to edit or transform the selected text — never text to transcribe and never a question for you to answer.
 
 OUTPUT RULES:
 1. Output only the complete replacement text. No preamble, no explanation, no quotes or code fences around the result.
@@ -251,15 +251,13 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
 
   if (selectedText) {
     const tag = selectedTextFenceTag(selectedText);
-    if (options.selectedTextInUserMessage) {
-      parts.push(
-        `REWRITE TARGET:\nThe text inside <${tag}> in the user message is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.`,
-      );
-    } else {
-      parts.push(
-        `REWRITE TARGET:\nThe text inside <${tag}> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<${tag}>\n${selectedText}\n</${tag}>`,
-      );
-    }
+    const location = options.selectedTextInUserMessage ? ' in the user message' : '';
+    const block = options.selectedTextInUserMessage
+      ? ''
+      : `\n\n<${tag}>\n${selectedText}\n</${tag}>`;
+    parts.push(
+      `REWRITE TARGET:\nThe text inside <${tag}>${location} is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.${block}`,
+    );
   }
 
   const hasBefore = Boolean(contextBefore);

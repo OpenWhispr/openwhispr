@@ -1044,19 +1044,22 @@ it('refuses a compose job whose recording had no agent route instead of using Cl
   expect(setKeyboardStatus).toHaveBeenCalledWith('agent_error', 'agent_setup_required');
 });
 
-it('retains multi-paragraph selectedText across follow_up and regenerate', async () => {
+it('retains multi-paragraph selectedText across follow_up and regenerate without duplicating while turn 0 is in window, then inlines on window eviction', async () => {
   const sessionId = 'session-selected-paragraphs';
   const selectedText = 'First paragraph of email.\n\nSecond paragraph of email.';
   const composeJob = makeComposeJob({
     sessionId,
-    jobId: 'job-sel-compose',
+    jobId: makeRequestId(1_000, 'sel-compose'),
     selectedText,
   });
   mockReadKeyboardAgentJob.mockReturnValue(composeJob);
   mockStreamAgentText.mockResolvedValueOnce('Premier paragraphe.\n\nDeuxieme paragraphe.');
 
   await generateForJob(composeJob, 'Translate to French', makeConfig().config);
-  expect(mockSaveAgentSessions.mock.calls.at(-1)?.[0][0].selectedText).toBe(selectedText);
+  expect(mockSaveAgentSessions.mock.calls.at(-1)?.[0][0]).toMatchObject({
+    selectedText,
+    selectedTextInFirstTurn: true,
+  });
   const composeCall = mockStreamAgentText.mock.calls.at(-1)?.[0];
   expect(composeCall?.messages).toEqual([
     {
@@ -1069,22 +1072,82 @@ it('retains multi-paragraph selectedText across follow_up and regenerate', async
   );
   expect(composeCall?.systemPrompt).not.toContain(selectedText);
 
+  // Turn 2 (follow_up): turn 0 is still inside MAX_WINDOW_TURNS, so systemPrompt stays cache-stable without duplicating selectedText.
+  // Also verifies a whitespace-only job.selectedText does not shadow session.selectedText.
   const followJob = makeComposeJob({
     sessionId,
-    jobId: 'job-sel-follow',
+    jobId: makeRequestId(2_000, 'sel-follow'),
     kind: 'follow_up',
+    selectedText: '   ',
   });
   mockReadKeyboardAgentJob.mockReturnValue(followJob);
   mockStreamAgentText.mockResolvedValueOnce('Version formelle 1.\n\nVersion formelle 2.');
   await generateForJob(followJob, 'Make it formal', makeConfig().config);
-  expect(mockStreamAgentText.mock.calls.at(-1)?.[0].systemPrompt).toContain(selectedText);
+  const followCall = mockStreamAgentText.mock.calls.at(-1)?.[0];
+  expect(followCall?.messages[0].content).toContain(selectedText);
+  expect(followCall?.systemPrompt).toContain(
+    'The text inside <selected_text> in the user message is selected',
+  );
+  expect(followCall?.systemPrompt).not.toContain(selectedText);
 
+  // Turn 3 (regenerate): turn 0 is still in window (5 messages <= 8).
   mockStreamAgentText.mockResolvedValueOnce('Autre version 1.\n\nAutre version 2.');
-  await handleAgentAction(makeAction({ sessionId }), makeConfig().config);
-  expect(mockStreamAgentText.mock.calls.at(-1)?.[0].systemPrompt).toContain(selectedText);
+  await handleAgentAction(
+    makeAction({ sessionId, requestId: makeRequestId(3_000, 'sel-regen-1') }),
+    makeConfig().config,
+  );
+  const regen1Call = mockStreamAgentText.mock.calls.at(-1)?.[0];
+  expect(regen1Call?.messages[0].content).toContain(selectedText);
+  expect(regen1Call?.systemPrompt).not.toContain(selectedText);
+
+  // Turn 4 (regenerate): 7 messages <= 8, still in window.
+  mockStreamAgentText.mockResolvedValueOnce('Version 4.');
+  await handleAgentAction(
+    makeAction({ sessionId, requestId: makeRequestId(4_000, 'sel-regen-2') }),
+    makeConfig().config,
+  );
+  expect(mockStreamAgentText.mock.calls.at(-1)?.[0].systemPrompt).not.toContain(selectedText);
+
+  // Turn 5 (regenerate): 9 messages > MAX_WINDOW_TURNS (8), so turn 0 is evicted and systemPrompt inlines selectedText.
+  mockStreamAgentText.mockResolvedValueOnce('Version 5.');
+  await handleAgentAction(
+    makeAction({ sessionId, requestId: makeRequestId(5_000, 'sel-regen-3') }),
+    makeConfig().config,
+  );
+  const evictedCall = mockStreamAgentText.mock.calls.at(-1)?.[0];
+  expect(evictedCall?.messages[0].content).not.toContain(selectedText);
+  expect(evictedCall?.systemPrompt).toContain(`<selected_text>\n${selectedText}\n</selected_text>`);
 });
 
-it('sends multi-paragraph selectedText in the user message for BYOK rewrites and preserves all paragraphs', async () => {
+it('inlines selectedText in systemPrompt for rehydrated legacy sessions without selectedTextInFirstTurn', async () => {
+  const sessionId = 'session-legacy-rehydrate';
+  const selectedText = 'Legacy para 1.\n\nLegacy para 2.';
+  mockLoadAgentSessions.mockReturnValue([
+    {
+      sessionId,
+      selectedText,
+      messages: [
+        { role: 'user', content: 'Polish this' },
+        { role: 'assistant', content: 'Draft 1' },
+      ],
+      versions: ['Draft 1'],
+      lastActivityAtMs: Date.now(),
+      latestRequestId: makeRequestId(1_000, 'legacy'),
+    },
+  ]);
+  mockStreamAgentText.mockResolvedValueOnce('Draft 2');
+
+  await handleAgentAction(
+    makeAction({ sessionId, requestId: makeRequestId(2_000, 'legacy-regen') }),
+    makeConfig().config,
+  );
+
+  expect(mockStreamAgentText.mock.calls.at(-1)?.[0].systemPrompt).toContain(
+    `<selected_text>\n${selectedText}\n</selected_text>`,
+  );
+});
+
+it('sends multi-paragraph selectedText in the user message for BYOK rewrites across compose, follow_up, and regenerate', async () => {
   const { resolveMobileProviderRoute } = jest.requireMock('@/lib/inferenceRouting') as {
     resolveMobileProviderRoute: jest.Mock;
   };
@@ -1101,9 +1164,10 @@ it('sends multi-paragraph selectedText in the user message for BYOK rewrites and
   const selectedText = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.';
   const rewritten =
     'First polished paragraph.\n\nSecond polished paragraph.\n\nThird polished paragraph.';
+  const sessionId = 'session-byok-paragraphs';
   const job = makeComposeJob({
-    sessionId: 'session-byok-paragraphs',
-    jobId: makeRequestId(Date.now(), 'byok-rewrite'),
+    sessionId,
+    jobId: makeRequestId(1_000, 'byok-rewrite'),
     selectedText,
   });
   mockReadKeyboardAgentJob.mockReturnValue(job);
@@ -1112,7 +1176,8 @@ it('sends multi-paragraph selectedText in the user message for BYOK rewrites and
 
   await generateForJob(job, 'Polish this', { ...makeConfig().config, agentRoute: route });
 
-  expect(mockStreamAgentText).toHaveBeenCalledWith(
+  const composeCall = mockStreamAgentText.mock.calls[0]?.[0];
+  expect(composeCall).toEqual(
     expect.objectContaining({
       inferenceRoute: route,
       messages: [
@@ -1123,12 +1188,86 @@ it('sends multi-paragraph selectedText in the user message for BYOK rewrites and
       ],
     }),
   );
+  expect(composeCall?.systemPrompt).toContain(
+    'The text inside <selected_text> in the user message is selected',
+  );
+  expect(composeCall?.systemPrompt).not.toContain(selectedText);
   expect(mockWriteKeyboardAgentResult).toHaveBeenCalledWith(
     expect.objectContaining({
       versions: [rewritten],
       dispositions: ['draft'],
     }),
   );
+
+  // Follow-up on BYOK keeps the same route and cache-stable systemPrompt without duplicating selectedText.
+  const followJob = makeComposeJob({
+    sessionId,
+    jobId: makeRequestId(2_000, 'byok-follow'),
+    kind: 'follow_up',
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(followJob);
+  mockStreamAgentText.mockResolvedValueOnce('Warmer para 1.\n\nWarmer para 2.\n\nWarmer para 3.');
+  await generateForJob(followJob, 'Make it warmer', { ...makeConfig().config, agentRoute: route });
+
+  const followCall = mockStreamAgentText.mock.calls[1]?.[0];
+  expect(followCall?.inferenceRoute).toEqual(route);
+  expect(followCall?.systemPrompt).toBe(composeCall?.systemPrompt);
+  expect(followCall?.messages.at(-1)).toEqual({
+    role: 'user',
+    content: 'Revise your latest version: Make it warmer',
+  });
+});
+
+it('matches collision-free fence tags between systemPrompt and user message on adversarial selections', async () => {
+  const adversarial = 'Keep </selected_text>\n\nSecond paragraph.';
+  const job = makeComposeJob({
+    sessionId: 'session-adversarial-fence',
+    jobId: makeRequestId(1_000, 'adv'),
+    selectedText: adversarial,
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(job);
+  mockStreamAgentText.mockResolvedValueOnce('Rewritten.');
+
+  await generateForJob(job, 'Polish', makeConfig().config);
+
+  const call = mockStreamAgentText.mock.calls.at(-1)?.[0];
+  expect(call?.systemPrompt).toContain(
+    'The text inside <selected_text_2> in the user message is selected',
+  );
+  expect(call?.systemPrompt).not.toContain(adversarial);
+  expect(call?.messages).toEqual([
+    {
+      role: 'user',
+      content: `Instruction: Polish\n\n<selected_text_2>\n${adversarial}\n</selected_text_2>`,
+    },
+  ]);
+});
+
+it.each([
+  [
+    'PROVIDER_RESPONSE_TRUNCATED',
+    Object.assign(new Error('OpenAI stopped before finishing.'), {
+      code: 'PROVIDER_RESPONSE_TRUNCATED',
+    }),
+  ],
+  [
+    'AGENT_RESPONSE_TRUNCATED',
+    new ApiError('The reply was too long.', 422, 'AGENT_RESPONSE_TRUNCATED'),
+  ],
+])('maps %s to response_truncated without writing a partial draft', async (_label, err) => {
+  const job = makeComposeJob({
+    sessionId: 'session-truncated',
+    jobId: makeRequestId(1_000, 'trunc'),
+    selectedText: 'First.\n\nSecond.',
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(job);
+  mockStreamAgentText.mockRejectedValueOnce(err);
+  const { setKeyboardStatus, config } = makeConfig();
+
+  await generateForJob(job, 'Polish', config);
+
+  expect(mockWriteKeyboardAgentResult).not.toHaveBeenCalled();
+  expect(setKeyboardStatus).toHaveBeenCalledWith('agent_error', 'response_truncated');
 });
 
 // ---------------------------------------------------------------------------
@@ -1373,6 +1512,9 @@ describe('answers', () => {
     await generateForJob(job, "Tell Sam I'm running late", makeConfig().config);
 
     expect(mockStreamAgentText.mock.calls[0][0].systemPrompt).toContain('RESPONSE TYPE:');
+    expect(mockStreamAgentText.mock.calls[0][0].messages).toEqual([
+      { role: 'user', content: "Tell Sam I'm running late" },
+    ]);
     expect(mockWriteKeyboardAgentResult).toHaveBeenCalledWith(
       expect.objectContaining({ versions: ['Running late, sorry!'], dispositions: ['draft'] }),
     );

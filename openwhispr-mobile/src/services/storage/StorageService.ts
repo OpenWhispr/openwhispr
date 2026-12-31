@@ -14,6 +14,7 @@ export interface StoredAgentSession {
   inferenceRoute?: InferenceSelection;
   sessionId: string;
   selectedText?: string;
+  selectedTextInFirstTurn?: boolean;
   messages: { role: 'user' | 'assistant'; content: string }[];
   versions: string[];
   dispositions?: ('draft' | 'answer')[];

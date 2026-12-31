@@ -356,7 +356,7 @@ function requireText(text: string | null, providerId: string): string {
 function isTruncatedFinishReason(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const normalized = value.toLowerCase();
-  return normalized === 'length' || normalized === 'max_tokens';
+  return normalized === 'length' || normalized === 'max_tokens' || normalized === 'max-tokens';
 }
 
 function extractMessageContent(value: unknown): string | null {
@@ -367,6 +367,7 @@ function extractMessageContent(value: unknown): string | null {
     const part = objectValue(item);
     if (!part) continue;
     if (
+      part.thought !== true &&
       (part.type === undefined || part.type === 'text' || part.type === 'output_text') &&
       typeof part.text === 'string'
     ) {

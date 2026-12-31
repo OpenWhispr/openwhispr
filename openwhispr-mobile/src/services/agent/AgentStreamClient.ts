@@ -85,7 +85,7 @@ class RetryableStreamError extends Error {
 function isTruncatedFinishReason(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const normalized = value.toLowerCase();
-  return normalized === 'length' || normalized === 'max_tokens';
+  return normalized === 'length' || normalized === 'max_tokens' || normalized === 'max-tokens';
 }
 
 function truncatedResponseError(): ApiError {
