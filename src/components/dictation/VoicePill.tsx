@@ -1,5 +1,5 @@
 import { forwardRef, type HTMLAttributes } from "react";
-import { ChevronUp } from "../icons";
+import { AlertTriangle, ChevronUp } from "../icons";
 import { cn } from "../lib/utils";
 import { PillWaveform } from "./PillWaveform";
 import { VoiceIdentityIcon } from "./VoiceIdentityIcon";
@@ -29,6 +29,8 @@ interface VoicePillProps extends Omit<HTMLAttributes<HTMLDivElement>, "children"
   liquidFused?: boolean;
   agentMode?: boolean;
   showExpandChevron?: boolean;
+  silentMicWarning?: boolean;
+  silentMicWarningLabel?: string;
   isDragging?: boolean;
   horizontalDirection?: "left" | "right";
 }
@@ -71,6 +73,8 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
     liquidFused = false,
     agentMode = false,
     showExpandChevron = false,
+    silentMicWarning = false,
+    silentMicWarningLabel,
     isDragging = false,
     horizontalDirection = "right",
     className,
@@ -83,6 +87,8 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
   const isProcessing = state === "processing";
   const isThinking = state === "thinking";
   const isUnavailable = state === "unavailable";
+  const showSilentWarning = isRecording && silentMicWarning;
+  const showWarningIcon = showSilentWarning && !showExpandChevron;
   // One Signal glow (comet orbit over a breathing halo) serves both
   // identities; only the palette differs. It lights for the real thinking
   // state alone — glowing during the entrance or while listening would read
@@ -130,6 +136,7 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
       data-agent-mode={agentMode || undefined}
       data-agent-beam-active={(agentMode && isThinking) || undefined}
       data-expand-chevron={showExpandChevron || undefined}
+      data-silent-mic-warning={showSilentWarning || undefined}
       {...props}
     >
       <div
@@ -145,7 +152,9 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
         <span
           className={cn(
             "voice-pill-identity-logo absolute inset-0 transition-[opacity,transform] duration-200 ease-out",
-            showExpandChevron ? "translate-y-1 scale-75 opacity-0" : "scale-100 opacity-100"
+            showExpandChevron || showWarningIcon
+              ? "translate-y-1 scale-75 opacity-0"
+              : "scale-100 opacity-100"
           )}
         >
           <VoiceIdentityIcon
@@ -158,6 +167,9 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
             )}
           />
         </span>
+        {showWarningIcon && (
+          <AlertTriangle aria-hidden="true" className="absolute inset-0 m-auto size-5 text-amber" />
+        )}
         <ChevronUp
           className={cn(
             "voice-pill-expand-chevron absolute inset-0 m-auto size-5 transition-[opacity,transform] duration-200 ease-out",
@@ -216,6 +228,11 @@ export const VoicePill = forwardRef<HTMLDivElement, VoicePillProps>(function Voi
 
       {isUnavailable && (
         <div className="pointer-events-none absolute inset-0 rounded-full border-2 border-text-primary/30 animate-pulse" />
+      )}
+      {silentMicWarningLabel && (
+        <span className="sr-only" role="status" aria-live="polite">
+          {showSilentWarning ? silentMicWarningLabel : ""}
+        </span>
       )}
     </div>
   );
