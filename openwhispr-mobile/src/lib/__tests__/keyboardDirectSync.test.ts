@@ -1082,6 +1082,149 @@ describe('startKeyboardDirectSync', () => {
     unsupported.stop();
   });
 
+  it('preserves the previous launch snapshot for Local Ribbon 1 + BYOK cleanup until auth and local engine resolve', () => {
+    const ribbonWithByokCleanup = {
+      provider: 'local' as const,
+      cleanupMode: 'providers' as const,
+      cleanupUnavailable: false,
+    };
+    const sync = harness(
+      inputs({
+        route: ribbonWithByokCleanup,
+        userId: null,
+        authInitialized: false,
+        localEngine: null,
+        localEnginePending: true,
+      }),
+    );
+    // Neither auth nor local model availability has resolved yet: do not clobber App Group snapshot.
+    expect(sync.written).toEqual([]);
+
+    // Auth resolves first while local availability is still pending: still wait.
+    sync.change({ userId: 'u1', authInitialized: true });
+    expect(sync.written).toEqual([]);
+
+    // Local availability resolves with Ribbon 1: write the enabled snapshot once.
+    sync.change({
+      localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+      localEnginePending: false,
+    });
+    expect(sync.written).toHaveLength(1);
+    expect(JSON.parse(sync.written[0])).toMatchObject({
+      enabled: true,
+      engine: 'local',
+      local: { model: 'openwhispr-ribbon-1' },
+      userId: 'u1',
+    });
+    sync.stop();
+
+    // Turning the setting off writes immediately even while startup probes are still pending.
+    const disabled = harness(
+      inputs({
+        settingEnabled: false,
+        route: ribbonWithByokCleanup,
+        userId: null,
+        authInitialized: false,
+        localEngine: null,
+        localEnginePending: true,
+      }),
+    );
+    expect(disabled.written).toHaveLength(1);
+    expect(JSON.parse(disabled.written[0])).toMatchObject({
+      enabled: false,
+      disabledReason: 'setting_off',
+    });
+    disabled.stop();
+
+    // OpenAI route with setting disabled also writes setting_off and withdraws key immediately.
+    const disabledOpenAI = harness(
+      inputs({
+        settingEnabled: false,
+        supportsDirectOpenAI: true,
+        openAIOwner: undefined,
+        authInitialized: false,
+        route: {
+          provider: 'byok',
+          cleanupMode: 'providers',
+          cleanupUnavailable: false,
+          openAI: { model: 'gpt-4o-transcribe', cleanupModel: 'gpt-5-mini', policyAllows: true },
+        },
+      }),
+    );
+    expect(disabledOpenAI.written).toHaveLength(1);
+    expect(JSON.parse(disabledOpenAI.written[0])).toMatchObject({
+      enabled: false,
+      disabledReason: 'setting_off',
+    });
+    expect(disabledOpenAI.keyOwners).toEqual([null]);
+    disabledOpenAI.stop();
+
+    // Cloud route defers while authInitialized is false, but does not wait on localEnginePending.
+    const cloud = harness(
+      inputs({
+        userId: null,
+        hasSessionCookie: false,
+        authInitialized: false,
+        localEnginePending: true,
+      }),
+    );
+    expect(cloud.written).toEqual([]);
+    cloud.change({ userId: 'u1', hasSessionCookie: true, authInitialized: true });
+    expect(cloud.written).toHaveLength(1);
+    expect(JSON.parse(cloud.written[0])).toMatchObject({
+      enabled: true,
+      engine: 'cloud',
+      userId: 'u1',
+    });
+    // Subsequent updates after initial write proceed normally.
+    cloud.change({ userId: null, hasSessionCookie: false });
+    expect(cloud.written).toHaveLength(2);
+    expect(JSON.parse(cloud.written[1])).toMatchObject({
+      enabled: false,
+      disabledReason: 'signed_out',
+    });
+    cloud.stop();
+
+    // Local route resolves to signed_out immediately once auth settles with no user,
+    // without waiting for localEnginePending.
+    const signedOutLocal = harness(
+      inputs({
+        route: ribbonWithByokCleanup,
+        userId: null,
+        authInitialized: false,
+        localEngine: null,
+        localEnginePending: true,
+      }),
+    );
+    expect(signedOutLocal.written).toEqual([]);
+    signedOutLocal.change({ authInitialized: true });
+    expect(signedOutLocal.written).toHaveLength(1);
+    expect(JSON.parse(signedOutLocal.written[0])).toMatchObject({
+      enabled: false,
+      disabledReason: 'signed_out',
+    });
+    signedOutLocal.stop();
+
+    // Local route writes local_model_missing once availability finishes with no Parakeet model.
+    const missingModel = harness(
+      inputs({
+        route: ribbonWithByokCleanup,
+        userId: 'u1',
+        authInitialized: true,
+        localEngine: null,
+        localEnginePending: true,
+      }),
+    );
+    expect(missingModel.written).toEqual([]);
+    missingModel.change({ localEngine: null, localEnginePending: false });
+    expect(missingModel.written).toHaveLength(1);
+    expect(JSON.parse(missingModel.written[0])).toMatchObject({
+      enabled: false,
+      disabledReason: 'local_model_missing',
+    });
+    missingModel.stop();
+  });
+
   it('does not rewrite an identical snapshot', () => {
     const sync = harness(inputs());
     sync.change({ appVersion: '1.2.6' });

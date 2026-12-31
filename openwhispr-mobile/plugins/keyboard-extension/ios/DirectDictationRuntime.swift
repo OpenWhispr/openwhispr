@@ -8,6 +8,7 @@ import UIKit
 @MainActor
 protocol DirectDictationControlling: AnyObject {
   var canRecordHere: Bool { get }
+  var canRecordHereWithoutPreparing: Bool { get }
   var state: DirectDictationState { get }
   var isStartingOverBluetooth: Bool { get }
   var readDocumentID: (() -> UUID?)? { get set }
@@ -62,6 +63,10 @@ protocol DirectDictationControlling: AnyObject {
   /// Both return why nothing started, or nil once under way.
   func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure?
   func regenerateAssistant(sessionId: String) -> DirectFailure?
+}
+
+extension DirectDictationControlling {
+  var canRecordHereWithoutPreparing: Bool { canRecordHere }
 }
 
 /// Real dependencies for `DirectDictation`, one per keyboard process. The view controller is
@@ -225,6 +230,9 @@ final class DirectDictationRuntime {
   /// enabled).
   var canRecordHere: Bool { canCapture(dictation.isEligible) }
 
+  /// Read-only eligibility for idle polling: avoids starting a Core ML load while typing.
+  var canRecordHereWithoutPreparing: Bool { canCapture(dictation.isEligibleWithoutPreparing) }
+
   /// As `canRecordHere`, for an instruction to the voice assistant.
   var canAssistHere: Bool { canCapture(dictation.canAssist) }
 
@@ -236,7 +244,7 @@ final class DirectDictationRuntime {
   /// keyboard that can dictate this way.
   func attach(to view: UIView) {
     attachedView = view
-    guard hasContainer, dictation.isEligibleIgnoringTranslation else { return }
+    guard hasContainer, dictation.isEligibleIgnoringTranslation(prepareLocal: false) else { return }
     capture.attach(to: view)
   }
 

@@ -100,7 +100,8 @@ function writeAgentMirrorKeys(): void {
 
   const effectiveConfig = config ?? { defaultMode: 'cloud' as const };
   const enabled = isDictationAgentEnabled(effectiveConfig);
-  const user = authStore().getState().user;
+  const auth = authStore().getState();
+  const user = auth.user;
   const access =
     onboardingAgentTryActive && user?.isAnonymous && mode === 'cloud'
       ? 'account'
@@ -111,7 +112,11 @@ function writeAgentMirrorKeys(): void {
   const shareContext = config?.dictationAgentShareContext ?? false;
 
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_AGENT_ENABLED, enabled ? '1' : '0');
-  AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_AGENT_APPLICABLE, applicable ? '1' : '0');
+  // Preserve the previous launch's applicability while auth restoration is still pending on
+  // launch, unless the assistant itself is off or already applicable without an account.
+  if (!enabled || applicable || auth.isInitialized !== false) {
+    AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_AGENT_APPLICABLE, applicable ? '1' : '0');
+  }
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_AGENT_NAME, name);
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_AGENT_SHARE_CONTEXT, shareContext ? '1' : '0');
 }

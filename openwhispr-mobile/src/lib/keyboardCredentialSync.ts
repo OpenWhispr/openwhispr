@@ -25,7 +25,11 @@ export function startKeyboardCredentialSync(): () => void {
   let written: string | null | undefined;
   const sync = (): void => {
     const enabled = keyboardDirectDictationEnabled(useConfigStore.getState().config);
-    const next = enabled ? keyboardCredential(useAuthStore.getState()) : null;
+    const auth = useAuthStore.getState();
+    // On launch, auth restoration may not have finished yet: preserve the previous launch's
+    // Keychain session cookie rather than wiping it while `keyboard_direct_config` is kept.
+    if (enabled && written === undefined && auth.isInitialized === false) return;
+    const next = enabled ? keyboardCredential(auth) : null;
     if (next === written) return;
     if (AppGroupStorage.setKeyboardSessionCredential(next)) written = next;
   };

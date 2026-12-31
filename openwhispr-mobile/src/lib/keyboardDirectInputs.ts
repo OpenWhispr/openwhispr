@@ -9,6 +9,7 @@ import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHint
 import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
 import { getLocalReasoningReadiness, isAppleLocalIntelligenceEnabled } from '@/lib/localReasoning';
 import {
+  hasResolvedKeyboardLocalEngine,
   readKeyboardLocalEngine,
   refreshKeyboardLocalEngine,
   subscribeKeyboardLocalEngine,
@@ -151,6 +152,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     settingEnabled: keyboardDirectDictationEnabled(config),
     pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
     userId: guest ? null : (user?.id ?? null),
+    authInitialized: auth.isInitialized,
     openAIOwner: keyboardOpenAIOwner(auth),
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
@@ -194,6 +196,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
       ? snippetState.entries.map(({ trigger, replacement }) => ({ trigger, replacement }))
       : [],
     localEngine: readKeyboardLocalEngine(),
+    localEnginePending: !hasResolvedKeyboardLocalEngine(),
     // Parakeet takes the hint only for exactly one selected language, as the cloud API does.
     localLanguageHint: language,
     translationApplies: isTranslationApplicable({

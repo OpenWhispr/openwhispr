@@ -31,6 +31,7 @@ jest.mock('@/store/useAuthStore', () => {
       sessionCookie: null,
       isGuest: false,
       isLoading: false,
+      isInitialized: true,
     })),
   };
 });
@@ -58,7 +59,13 @@ beforeEach(() => {
   setIOSVersion('26.1');
   useConfigStore.setState({ config: { defaultMode: 'cloud', keyboardDirectDictation: true } });
   mockSetCredential.mockClear();
-  useAuthStore.setState({ user: null, sessionCookie: null, isGuest: false, isLoading: false });
+  useAuthStore.setState({
+    user: null,
+    sessionCookie: null,
+    isGuest: false,
+    isLoading: false,
+    isInitialized: true,
+  });
 });
 
 describe('startKeyboardCredentialSync', () => {
@@ -141,6 +148,33 @@ describe('startKeyboardCredentialSync', () => {
       [credential('u1', 'a=1')],
     ]);
     stop();
+  });
+
+  it('preserves the previous launch credential while auth restoration is pending', () => {
+    useAuthStore.setState({ user: null, sessionCookie: null, isInitialized: false });
+    const stop = startKeyboardCredentialSync();
+    expect(mockSetCredential).not.toHaveBeenCalled();
+
+    useAuthStore.setState({ user: realUser, sessionCookie: 'a=1', isInitialized: true });
+    expect(mockSetCredential.mock.calls).toEqual([[credential('u1', 'a=1')]]);
+    stop();
+
+    // Resolves to signed-out: clears the stale credential once auth finishes.
+    mockSetCredential.mockClear();
+    useAuthStore.setState({ user: null, sessionCookie: null, isInitialized: false });
+    const signedOutStop = startKeyboardCredentialSync();
+    expect(mockSetCredential).not.toHaveBeenCalled();
+    useAuthStore.setState({ user: null, sessionCookie: null, isInitialized: true });
+    expect(mockSetCredential.mock.calls).toEqual([[null]]);
+    signedOutStop();
+
+    // Turning the setting off clears immediately even while auth restoration is pending.
+    mockSetCredential.mockClear();
+    useConfigStore.setState({ config: { defaultMode: 'cloud', keyboardDirectDictation: false } });
+    useAuthStore.setState({ user: null, sessionCookie: null, isInitialized: false });
+    const disabledStop = startKeyboardCredentialSync();
+    expect(mockSetCredential.mock.calls).toEqual([[null]]);
+    disabledStop();
   });
 
   it('stops following the store once stopped', () => {

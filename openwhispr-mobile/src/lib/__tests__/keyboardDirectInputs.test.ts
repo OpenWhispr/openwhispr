@@ -26,6 +26,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 }));
 
 import { AppGroupStorage } from '../../../modules/app-group-storage/src';
+import { hasResolvedKeyboardLocalEngine } from '@/lib/keyboardLocalEngine';
 
 let mockPolicy: InferencePolicy = { status: 'unmanaged' };
 const mockFetchPolicy = jest.fn(async () => mockPolicy);
@@ -50,7 +51,9 @@ jest.mock('@/services/storage/StorageService', () => ({
 
 jest.mock('@/store/useAuthStore', () => {
   const { create } = jest.requireActual('zustand');
-  return { useAuthStore: create(() => ({ user: null, sessionCookie: null })) };
+  return {
+    useAuthStore: create(() => ({ user: null, sessionCookie: null, isInitialized: true })),
+  };
 });
 
 jest.mock('@/store/useDictionaryStore', () => {
@@ -113,6 +116,7 @@ jest.mock('@/lib/localReasoning', () => ({
 }));
 
 jest.mock('@/lib/keyboardLocalEngine', () => ({
+  hasResolvedKeyboardLocalEngine: jest.fn(() => true),
   readKeyboardLocalEngine: jest.fn(() => null),
   refreshKeyboardLocalEngine: jest.fn(async () => {}),
   subscribeKeyboardLocalEngine: jest.fn(() => jest.fn()),
@@ -132,7 +136,8 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
   };
 
   beforeEach(() => {
-    useAuthStore.setState({ user: baseUser, sessionCookie: 'session=abc' });
+    useAuthStore.setState({ user: baseUser, sessionCookie: 'session=abc', isInitialized: true });
+    jest.mocked(hasResolvedKeyboardLocalEngine).mockReturnValue(true);
     useProcessingModeStore.setState({ activeMode: 'cloud' });
     useConfigStore.setState({ config: baseConfig });
     useDictionaryStore.setState({
@@ -148,6 +153,22 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
     useSnippetsStore.setState({
       entries: [{ trigger: 'my email', replacement: 'a@b.co' }],
       isLoaded: true,
+    });
+  });
+
+  it('forwards authInitialized and localEnginePending from auth and local engine state', () => {
+    useAuthStore.setState({ isInitialized: false });
+    jest.mocked(hasResolvedKeyboardLocalEngine).mockReturnValue(false);
+    expect(gatherKeyboardDirectInputs()).toMatchObject({
+      authInitialized: false,
+      localEnginePending: true,
+    });
+
+    useAuthStore.setState({ isInitialized: true });
+    jest.mocked(hasResolvedKeyboardLocalEngine).mockReturnValue(true);
+    expect(gatherKeyboardDirectInputs()).toMatchObject({
+      authInitialized: true,
+      localEnginePending: false,
     });
   });
 

@@ -76,9 +76,14 @@ private final class FakeDirectDictation: DirectDictationControlling {
   private var recordEligible = true
   private var assistEligible = false
   private(set) var assistEligibilityReads = 0
+  private(set) var passiveRecordEligibilityReads = 0
   var canRecordHere: Bool {
     get { recordEligible && (!requiresDocumentID || readDocumentID?() != nil) }
     set { recordEligible = newValue }
+  }
+  var canRecordHereWithoutPreparing: Bool {
+    passiveRecordEligibilityReads += 1
+    return canRecordHere
   }
   var canAssistHere: Bool {
     get {
@@ -3581,6 +3586,174 @@ private extension KeyboardViewController {
       direct.cancels == cancelsBeforeTake + 1
     )
     direct.push(.idle)
+
+    // 3e. Poll re-syncs direct eligibility at rest so an expiring cooldown / stopped audio
+    //     disarms the handoff link without requiring a keyboard dismiss, while throttling
+    //     checks within the poll interval.
+    TestEnvironment.fullAccess = true
+    direct.requiresDocumentID = false
+    direct.canRecordHere = false
+    direct.canAssistHere = false
+    keyboard.touchTestUseDirect(direct)
+    keyboard.refreshRecordButton()
+    checks.check(
+      "direct poll recovery: pill starts on handoff while canRecordHere is false",
+      keyboard.touchTestPillLinkLive && keyboard.touchTestPillOpensApp
+    )
+    checks.check(
+      "direct poll recovery: wand starts on handoff while canAssistHere is false",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+    )
+
+    // Within the throttle interval, polling does not immediately redraw or re-read eligibility.
+    let passiveReadsBeforeThrottle = direct.passiveRecordEligibilityReads
+    let assistReadsBeforeThrottle = direct.assistEligibilityReads
+    direct.canRecordHere = true
+    direct.canAssistHere = true
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: poll throttles eligibility checks within 1s",
+      keyboard.touchTestPillLinkLive
+        && keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+        && direct.passiveRecordEligibilityReads == passiveReadsBeforeThrottle
+        && direct.assistEligibilityReads == assistReadsBeforeThrottle
+    )
+
+    // Once the poll interval elapses, polling disarms the handoff link for both pill and wand
+    // and attaches the capture view on false -> true recovery.
+    let attachesBeforeRecover = direct.attaches
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: pill switches from handoff to direct once eligible",
+      !keyboard.touchTestPillLinkLive && !keyboard.touchTestPillOpensApp
+        && keyboard.touchTestPillActions == ["handleDirectRecordTapped"]
+        && direct.attaches == attachesBeforeRecover + 1
+    )
+    checks.check(
+      "direct poll recovery: wand switches from handoff to direct once eligible",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
+    )
+
+    // And if eligibility drops while open (e.g., other audio starts), polling re-arms handoff
+    // without re-attaching the capture view.
+    let attachesBeforeDrop = direct.attaches
+    direct.canRecordHere = false
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: pill switches back to handoff when eligibility drops",
+      keyboard.touchTestPillLinkLive && keyboard.touchTestPillOpensApp
+        && direct.attaches == attachesBeforeDrop
+    )
+
+    // Independent wand-only recovery exercises the else-if directAssistChanged branch and attaches.
+    direct.canRecordHere = false
+    direct.canAssistHere = false
+    keyboard.refreshRecordButton()
+    checks.check(
+      "direct poll recovery: wand starts on handoff for independent assist recovery",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+    )
+    let attachesBeforeWandRecover = direct.attaches
+    direct.canAssistHere = true
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: wand recovers independently when canRecordHere stays false",
+      keyboard.touchTestPillLinkLive
+        && keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
+        && direct.attaches == attachesBeforeWandRecover + 1
+    )
+
+    // Mid-touch deferral on the pill: polling while a finger is down never swaps Link <-> target.
+    direct.canRecordHere = true
+    keyboard.refreshRecordButton()
+    let pillPress = TestLongPress()
+    pillPress.state = .began
+    keyboard.handleRecordButtonPress(pillPress)
+    direct.canRecordHere = false
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: pill does not flip to handoff mid-press",
+      !keyboard.touchTestPillLinkLive && keyboard.touchTestPillActions == ["handleDirectRecordTapped"]
+    )
+    pillPress.state = .cancelled
+    keyboard.handleRecordButtonPress(pillPress)
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: pill catches up to handoff after press ends",
+      keyboard.touchTestPillLinkLive && keyboard.touchTestPillOpensApp
+    )
+
+    // Mid-touch deferral on the wand: polling while a finger is down never re-arms the Link
+    // (which would poison keyboard_agent_request and stick isAgentRecordingActive on lift).
+    direct.canRecordHere = true
+    direct.canAssistHere = true
+    keyboard.refreshRecordButton()
+    let wandPress = TestLongPress()
+    wandPress.state = .began
+    keyboard.handleAgentButtonPress(wandPress)
+    direct.canRecordHere = false
+    direct.canAssistHere = false
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: wand does not re-arm handoff Link mid-press",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
+    )
+    wandPress.state = .cancelled
+    keyboard.handleAgentButtonPress(wandPress)
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: wand catches up to handoff after press ends",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+    )
+
+    // Guards: active direct take, hidden agent button, and non-owner controller skip polling.
+    direct.canRecordHere = false
+    direct.canAssistHere = false
+    keyboard.refreshRecordButton()
+    direct.push(.recording)
+    direct.canRecordHere = true
+    direct.canAssistHere = true
+    let passiveBeforeActive = direct.passiveRecordEligibilityReads
+    let assistBeforeActive = direct.assistEligibilityReads
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: active direct take skips eligibility polling",
+      direct.passiveRecordEligibilityReads == passiveBeforeActive
+        && direct.assistEligibilityReads == assistBeforeActive
+    )
+    direct.push(.idle)
+
+    // When the review card is open, polling does not evaluate canAssistHere.
+    keyboard.isAgentReviewShown = true
+    let assistBeforeReview = direct.assistEligibilityReads
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: review card skips canAssistHere polling",
+      direct.assistEligibilityReads == assistBeforeReview
+    )
+    keyboard.isAgentReviewShown = false
+
+    // Superseded controller (Self.directOwner !== self) never polls direct eligibility.
+    let newerKeyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402)
+    newerKeyboard.touchTestUseDirect(direct)
+    let passiveBeforeSuperseded = direct.passiveRecordEligibilityReads
+    let assistBeforeSuperseded = direct.assistEligibilityReads
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: superseded controller skips eligibility polling",
+      direct.passiveRecordEligibilityReads == passiveBeforeSuperseded
+        && direct.assistEligibilityReads == assistBeforeSuperseded
+    )
   }
 }
 
