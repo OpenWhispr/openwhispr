@@ -147,7 +147,7 @@ test("command search lists only the active workspace's notes", async (t) => {
   assert.match(text, /Other plan/);
   assert.doesNotMatch(text, /Acme private/, "another workspace's Private stays out of search");
   assert.doesNotMatch(text, /Acme roadmap/);
-  assert.ok(queriedSpaceIds.length > 0);
+  assert.equal(queriedSpaceIds.length, 1, "opening the picker requests one note page");
   for (const ids of queriedSpaceIds) assert.deepEqual(ids, [3, 4]);
 });
 
@@ -237,4 +237,40 @@ test("conversations mode leaves out chats about another workspace's notes", asyn
   });
   assert.deepEqual(searched, ["note"]);
   assertScoped(textOf(container), "search results");
+});
+
+test("command search previews uploads from a scoped page and ignores late text searches", async (t) => {
+  const calls = [];
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const { text, container } = await openSearch(t, {
+    spaces: [{ id: 3, kind: "private", workspace_id: "other", name: "Personal" }],
+    api: {
+      getNotes: async (_type, _limit, _folderId, _spaceId, spaceIds, options) => {
+        calls.push({ spaceIds, options });
+        return [
+          {
+            ...note(1, "Audio", 3),
+            note_type: "upload",
+            transcript: JSON.stringify([{ text: "Upload preview" }]),
+          },
+        ];
+      },
+      searchNotes: async () => {
+        started.resolve();
+        return pending.promise;
+      },
+    },
+  });
+  assert.match(text, /Upload preview/);
+  assert.deepEqual(calls, [{ spaceIds: [3], options: { view: "command" } }]);
+  const input = findNode(container, "INPUT");
+  const change = (value) =>
+    React.act(async () => reactProps(input).onChange({ target: { value } }));
+  await change("stale");
+  await started.promise;
+  await change("");
+  await React.act(async () => pending.resolve([note(2, "Stale result", 3)]));
+  assert.match(textOf(container), /Upload preview/);
+  assert.doesNotMatch(textOf(container), /Stale result/);
 });

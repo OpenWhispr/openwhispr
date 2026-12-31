@@ -4334,3 +4334,27 @@ test("_pasteImageAndText retries once via onPasteNotRead on PASTE_NOT_READ and p
   assert.equal(fakeClipboard.text, "Still no focused box");
   assert.ok(fakeClipboard.image);
 });
+
+test("batch paste uses the short delay only after main has confirmed the target", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const { manager } = loadMacPasteManager(
+    createReadReportingSpawn(calls, { lines: ["PASTE_POSTED", "PASTE_READ 900"] })
+  );
+  for (const [targetConfirmed, delay] of [
+    [true, 15],
+    [false, 120],
+  ]) {
+    const count = calls.length;
+    const pasting = manager.pasteMacOS(ORIGINAL, {
+      targetConfirmed,
+      expectedClipboardText: "dictated text",
+    });
+    t.mock.timers.tick(delay - 1);
+    assert.equal(calls.length, count);
+    t.mock.timers.tick(1);
+    const result = await pasting;
+    assert.equal(calls.length, count + 1);
+    await result.restoreComplete;
+  }
+});

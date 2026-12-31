@@ -1,7 +1,3 @@
-import { createOpenAI } from "@ai-sdk/openai";
-import { createGroq } from "@ai-sdk/groq";
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import type { LanguageModel } from "ai";
 import type { LanguageModelV3 } from "@ai-sdk/provider";
 import type { InferenceMode } from "../../types/electron";
@@ -52,11 +48,12 @@ async function createAIModel(
   }
 ): Promise<LanguageModel> {
   switch (provider) {
-    case "openai":
-      return createOpenAI({ apiKey })(model);
-    case "groq":
+    case "groq": {
+      const { createGroq } = await import("@ai-sdk/groq");
       return createGroq({ apiKey })(model);
-    case "anthropic":
+    }
+    case "anthropic": {
+      const { createAnthropic } = await import("@ai-sdk/anthropic");
       // The agent window keeps Chromium's default webSecurity. Anthropic
       // only answers browser-origin requests that opt in with this header;
       // the dictation path avoids the issue by going through IPC.
@@ -64,10 +61,20 @@ async function createAIModel(
         apiKey,
         headers: { "anthropic-dangerous-direct-browser-access": "true" },
       })(model);
-    case "gemini":
+    }
+    case "gemini": {
+      const { createGoogleGenerativeAI } = await import("@ai-sdk/google");
       return createGoogleGenerativeAI({ apiKey })(model);
+    }
     case "tinfoil":
       return getTinfoilLanguageModel(apiKey, model);
+  }
+
+  // The remaining providers share the OpenAI-compatible transport.
+  const { createOpenAI } = await import("@ai-sdk/openai");
+  switch (provider) {
+    case "openai":
+      return createOpenAI({ apiKey })(model);
     case "corti":
       // Corti's gateway is Chat Completions-compatible, not the OpenAI Responses API.
       return createOpenAI({ apiKey, baseURL: API_ENDPOINTS.CORTI_MODELS_BASE }).chat(model);

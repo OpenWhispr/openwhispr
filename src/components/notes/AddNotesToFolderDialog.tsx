@@ -14,7 +14,7 @@ import { canOrganizeNote, resolveNotePermission } from "../../lib/notePermission
 import { privateSectionSpaces } from "../../lib/privateSection";
 import { localMutationErrorKey } from "../../lib/localMutationError";
 import { useToast } from "../ui/useToast";
-import type { NoteItem, NoteMutationResult } from "../../types/electron";
+import type { NoteSummary, NoteMutationResult } from "../../types/electron";
 
 interface AddNotesToFolderDialogProps {
   open: boolean;
@@ -24,11 +24,11 @@ interface AddNotesToFolderDialogProps {
 }
 
 function groupNotesByDate(
-  notes: NoteItem[],
+  notes: NoteSummary[],
   t: (key: string) => string,
   locale: string
-): [string, NoteItem[]][] {
-  const groups = new Map<string, NoteItem[]>();
+): [string, NoteSummary[]][] {
+  const groups = new Map<string, NoteSummary[]>();
   for (const note of notes) {
     const key = formatDateGroup(note.updated_at, t, locale);
     const arr = groups.get(key) || [];
@@ -46,9 +46,9 @@ export default function AddNotesToFolderDialog({
 }: AddNotesToFolderDialogProps) {
   const { t } = useTranslation();
   const locale = useUiLocale();
-  const [allNotes, setAllNotes] = useState<NoteItem[]>([]);
+  const [allNotes, setAllNotes] = useState<NoteSummary[]>([]);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Map<number, NoteSummary>>(new Map());
   const [isAdding, setIsAdding] = useState(false);
   // The tree's scope: adding a note moves it into this folder's space, so one the tree hides
   // (another workspace's teamspace or Private) must never be offered. The query always names the
@@ -66,13 +66,32 @@ export default function AddNotesToFolderDialog({
   useEffect(() => {
     if (!open) return;
     setSearch("");
-    setSelected(new Set());
-  }, [open]);
+    setSelected(new Map());
+    setAllNotes([]);
+  }, [open, targetFolderId, visibleSpaceIds, user?.id]);
 
   useEffect(() => {
     if (!open) return;
-    window.electronAPI.getNotes(null, 500, null, null, visibleSpaceIds).then(setAllNotes);
-  }, [open, visibleSpaceIds]);
+    let stale = false;
+    const query = search.trim() ? search : "";
+    const load = async () => {
+      try {
+        const rows = await window.electronAPI.getNotes(null, 500, null, null, visibleSpaceIds, {
+          view: "list",
+          search: query,
+        });
+        if (!stale) setAllNotes(rows);
+      } catch {
+        if (!stale) setAllNotes([]);
+      }
+    };
+    const timer = query ? setTimeout(load, 150) : null;
+    if (!query) void load();
+    return () => {
+      stale = true;
+      if (timer != null) clearTimeout(timer);
+    };
+  }, [open, visibleSpaceIds, search, user?.id]);
 
   // Adding a note moves it into the folder's space, so it follows the tree's move rules: a note
   // from that space, or one spaceTransferAction lets move there that the user may move. A team
@@ -80,7 +99,7 @@ export default function AddNotesToFolderDialog({
   // synced one anyway.
   const availableNotes = useMemo(() => {
     const targetSpaceId = folders.find((f) => f.id === targetFolderId)?.space_id;
-    const to = spaces.find((s) => s.id === targetSpaceId);
+    const to = visibleSpaces.find((s) => s.id === targetSpaceId);
     if (!to) return [];
     // As the tree's crossesUnknownWorkspace: until the default workspace is known, the Private
     // section's pending Private may be another workspace's, so a move between its Privates could
@@ -93,7 +112,7 @@ export default function AddNotesToFolderDialog({
       sectionIds.has(to.id);
     return allNotes.filter((note) => {
       if (note.folder_id === targetFolderId) return false;
-      const from = spaces.find((s) => s.id === note.space_id);
+      const from = visibleSpaces.find((s) => s.id === note.space_id);
       if (!from) return false;
       const isTeamNote = from.kind === "team";
       const entry = note.cloud_id ? shareByCloudId.get(note.cloud_id) : null;
@@ -115,7 +134,6 @@ export default function AddNotesToFolderDialog({
     allNotes,
     targetFolderId,
     folders,
-    spaces,
     visibleSpaces,
     shareByCloudId,
     defaultWorkspaceId,
@@ -123,24 +141,17 @@ export default function AddNotesToFolderDialog({
     user?.id,
   ]);
 
-  const filteredNotes = useMemo(() => {
-    if (!search.trim()) return availableNotes;
-    const q = search.toLowerCase();
-    return availableNotes.filter(
-      (n) => n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)
-    );
-  }, [availableNotes, search]);
-
   const grouped = useMemo(
-    () => groupNotesByDate(filteredNotes, t, locale),
-    [filteredNotes, t, locale]
+    () => groupNotesByDate(availableNotes, t, locale),
+    [availableNotes, t, locale]
   );
 
-  const toggleNote = useCallback((id: number) => {
+  // Keep selections (and their labels for move errors) across searches.
+  const toggleNote = useCallback((note: NoteSummary) => {
     setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      const next = new Map(prev);
+      if (next.has(note.id)) next.delete(note.id);
+      else next.set(note.id, note);
       return next;
     });
   }, []);
@@ -150,7 +161,7 @@ export default function AddNotesToFolderDialog({
     setIsAdding(true);
     try {
       const results = await Promise.all(
-        Array.from(selected).map(async (id) => {
+        Array.from(selected.keys()).map(async (id) => {
           let result: NoteMutationResult;
           try {
             result = await window.electronAPI.updateNote(id, { folder_id: targetFolderId });
@@ -166,7 +177,7 @@ export default function AddNotesToFolderDialog({
       if (refused.length < results.length) onNotesAdded();
       if (refused.length > 0) {
         const [first] = refused;
-        const firstNote = allNotes.find((note) => note.id === first.id);
+        const firstNote = selected.get(first.id);
         const space = spaces.find((s) => s.id === firstNote?.space_id);
         toast({
           title: t("notes.addToFolder.notAdded", { count: refused.length }),
@@ -184,7 +195,7 @@ export default function AddNotesToFolderDialog({
     } finally {
       setIsAdding(false);
     }
-  }, [selected, targetFolderId, onNotesAdded, onOpenChange, allNotes, spaces, t, toast]);
+  }, [selected, targetFolderId, onNotesAdded, onOpenChange, spaces, t, toast]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -226,7 +237,7 @@ export default function AddNotesToFolderDialog({
                   return (
                     <button
                       key={note.id}
-                      onClick={() => toggleNote(note.id)}
+                      onClick={() => toggleNote(note)}
                       className={cn(
                         "w-full flex items-center gap-3 px-2 py-2 rounded-md transition-colors",
                         "hover:bg-text-primary/3",

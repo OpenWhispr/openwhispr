@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 // BYOK API-key bridges, built once instead of hand-listed per key. Sandboxed
 // preloads can't require local modules, so the {base, get, save} tuples are
@@ -65,6 +65,26 @@ const registerListener = (channel, handlerFactory) => {
     };
   };
 };
+
+// Subscribe before the lazy-loaded sync service can miss the initial state.
+let controlPanelVisible;
+const panelVisibilityChannel = "control-panel-visibility-changed";
+if (/(?:^\?|&)panel=true(?:&|$)/.test(String(globalThis.location?.search || ""))) {
+  let trimTimer;
+  ipcRenderer.on(panelVisibilityChannel, (_event, visible) => {
+    if (visible === controlPanelVisible) return;
+    controlPanelVisible = visible;
+    if (process.platform !== "darwin") return;
+    clearTimeout(trimTimer);
+    if (visible) return;
+    // Keep the document, unsaved edits and recording state. Only trim a large
+    // unused resource cache after a prolonged absence to avoid cache churn.
+    trimTimer = setTimeout(() => {
+      const { images } = webFrame.getResourceUsage();
+      if (images.size - images.liveSize >= 16 * 1024 * 1024) webFrame.clearCache();
+    }, 5 * 60_000);
+  });
+}
 
 const isGuideOverlayContext = /(?:^\?|&)guide-overlay=true(?:&|$)/.test(
   String(globalThis.location?.search || "")
@@ -372,9 +392,12 @@ const fullElectronApi = {
       writeGuard
     ),
   getNote: (id) => ipcRenderer.invoke("db-get-note", id),
-  getNotes: (noteType, limit, folderId, spaceId, spaceIds) =>
-    ipcRenderer.invoke("db-get-notes", noteType, limit, folderId, spaceId, spaceIds),
-  getSpaceNotes: (spaceId, limit) => ipcRenderer.invoke("db-get-space-notes", spaceId, limit),
+  getNotes: (noteType, limit, folderId, spaceId, spaceIds, options) =>
+    ipcRenderer.invoke("db-get-notes", noteType, limit, folderId, spaceId, spaceIds, options),
+  getSpaceNotes: (spaceId, limit, options) =>
+    ipcRenderer.invoke("db-get-space-notes", spaceId, limit, options),
+  checkpointTranscript: (id, checkpoint) =>
+    ipcRenderer.invoke("db-checkpoint-transcript", id, checkpoint),
   updateNote: (id, updates, options) => ipcRenderer.invoke("db-update-note", id, updates, options),
   getNoteUndos: () => ipcRenderer.invoke("db-get-note-undos"),
   claimNoteUndo: (token) => ipcRenderer.invoke("db-claim-note-undo", token),
@@ -878,6 +901,15 @@ const fullElectronApi = {
   setMainWindowInteractivity: (interactive) =>
     ipcRenderer.invoke("set-main-window-interactivity", interactive),
   setMainWindowInputRegion: (region) => ipcRenderer.invoke("set-main-window-input-region", region),
+  onControlPanelVisibilityChanged: (callback) => {
+    if (typeof callback === "function" && controlPanelVisible !== undefined) {
+      callback(controlPanelVisible);
+    }
+    return registerListener(
+      panelVisibilityChannel,
+      (cb) => (_event, visible) => cb(visible)
+    )(callback);
+  },
   onMainWindowVisibilityChanged: registerListener(
     "main-window-visibility-changed",
     (callback) => (_event, visible) => callback(visible)

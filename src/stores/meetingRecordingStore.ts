@@ -220,6 +220,7 @@ interface MeetingRecordingState {
     spaceId: number;
     folderId: number | null;
     lostTitle: string;
+    transcriptChanged?: boolean;
   } | null;
 }
 
@@ -681,6 +682,9 @@ let sessionSystemAudioActive = false;
 // True while the recording's own note is deleted mid-recording, so a live save
 // never writes the transcript back onto its tombstone.
 let recordingNoteDeleted = false;
+// Another writer replaced the last acknowledged transcript. Keep their
+// revision in place and continue this recording in its own Private note.
+let recordingTranscriptChanged = false;
 // The user deleted the recording's note here, so its transcript goes with it. A note
 // deleted any other way (on another device, with its folder) goes on in a copy.
 let recordingNoteDeletedByUser = false;
@@ -688,6 +692,11 @@ let recordingNoteDeletedByUser = false;
 // note lives, so a Private note's copy stays in that Private.
 let recordingOwnerAccountId: string | null | undefined;
 let recordingOwnerPromise: Promise<void> | null = null;
+let liveCheckpoint: {
+  noteId: number;
+  revision: string;
+  segments: readonly TranscriptSegment[];
+} | null = null;
 interface UnsavedFinalTranscript {
   noteId: number;
   transcript: string;
@@ -1956,6 +1965,8 @@ async function startRecordingAttempt(
 
       segmentsRefValue = seed;
       recordingSequence++;
+      recordingTranscriptChanged = false;
+      liveCheckpoint = null;
       sessionSeedLength = seed.length;
       sessionRecorderName = args.recorderName;
       speakerIdentifications = [];
@@ -3280,6 +3291,7 @@ export function forgetFinalTranscripts(noteId: number): void {
 }
 
 export function resetMeetingPersistenceForAccountChange(): void {
+  liveCheckpoint = null;
   unsavedFinalTranscripts.clear();
   recordingNoteCopies.clear();
   recordingOwnerAccountId = undefined;
@@ -3387,7 +3399,8 @@ async function saveTranscriptCopy(
 // main if the account changes on the way. Answers the note the transcript now goes to.
 async function copyRecordingNote(lostNoteId: number): Promise<number | null> {
   const api = window.electronAPI;
-  const row = await api?.getNote?.(lostNoteId);
+  const transcriptChanged = recordingTranscriptChanged;
+  const row = transcriptChanged ? null : await api?.getNote?.(lostNoteId);
   // Moved or unfiled rather than removed: the recording keeps its note.
   if (row && !row.deleted_at) {
     if (useMeetingRecordingStore.getState().recordingNoteId === lostNoteId) {
@@ -3419,6 +3432,8 @@ async function copyRecordingNote(lostNoteId: number): Promise<number | null> {
     sessionSeedLength = 0;
     segmentsRefValue = ownSegments;
     recordingNoteDeleted = false;
+    recordingTranscriptChanged = false;
+    liveCheckpoint = null;
     recordingNoteSpaceId = copy.space_id;
     useMeetingRecordingStore.setState({
       recordingNoteId: copy.id,
@@ -3436,6 +3451,7 @@ async function copyRecordingNote(lostNoteId: number): Promise<number | null> {
       spaceId: copy.space_id,
       folderId: copy.folder_id,
       lostTitle: recordingNoteTitle ?? "",
+      ...(transcriptChanged && { transcriptChanged }),
     },
   });
   return copy.id;
@@ -3511,27 +3527,65 @@ export function recordingNoteInFolders(
   })();
 }
 
-// Writes the live segments to the recording's note, serialized exactly as the
-// stop path writes them. Shared by the 30-second crash-safety save and the
-// flush before an unload. A no-op once a stop has begun: that
-// stop has already written the final transcript (or will write main's, for a
-// recording with no segments), and a second write could overwrite it. Answers false when the
-// segments aren't stored, once a vanished note's copy is made or has failed.
-export async function persistLiveTranscript(): Promise<boolean> {
+// The periodic save can reuse an acknowledged immutable prefix. A speaker
+// correction or other change to an earlier row replaces that prefix. Quit
+// and unload always post a self-contained snapshot before the first await.
+export async function persistLiveTranscript({ periodic = false } = {}): Promise<boolean> {
   const { recordingNoteId, segments } = useMeetingRecordingStore.getState();
   if (!isRecordingFlag || recordingNoteId == null) return true;
   if (segments.length === 0) return true;
   // Gone: the copy the recording goes on in takes the transcript once made.
-  if (recordingNoteDeleted) {
+  if (recordingNoteDeleted || recordingTranscriptChanged) {
     if (segments.length <= sessionSeedLength) return true;
     return rescuedLiveTranscript(recordingNoteId);
   }
   try {
-    // Posted before the first await: during beforeunload nothing after it is
-    // guaranteed to run.
-    const result = await window.electronAPI?.updateNote?.(recordingNoteId, {
-      transcript: serializeTranscriptSegments(segments),
-    });
+    const checkpoint = window.electronAPI?.checkpointTranscript;
+    const accountId = recordingOwnerAccountId;
+    let result;
+    if (periodic && checkpoint && accountId !== undefined) {
+      const session = activeRecordingSessionId;
+      const previous = liveCheckpoint;
+      const append =
+        previous?.noteId === recordingNoteId &&
+        previous.segments.every((row, i) => row === segments[i]);
+      if (append && previous.segments.length === segments.length) return true;
+      result = await checkpoint(recordingNoteId, {
+        accountId,
+        base: previous?.noteId === recordingNoteId ? previous.revision : undefined,
+        append,
+        segments: serializeTranscriptSegments(
+          append ? segments.slice(previous.segments.length) : segments
+        ),
+      });
+      if (
+        !isRecordingFlag ||
+        session !== activeRecordingSessionId ||
+        useMeetingRecordingStore.getState().recordingNoteId !== recordingNoteId ||
+        recordingOwnerAccountId !== accountId
+      )
+        return false;
+      if (result.code === "STALE_CHECKPOINT") {
+        recordingTranscriptChanged = true;
+        return rescuedLiveTranscript(recordingNoteId);
+      }
+      if (!result.success && result.code !== "NOTE_GONE") {
+        logger.error(
+          "Meeting checkpoint refused",
+          { code: result.code, noteId: recordingNoteId },
+          "meeting"
+        );
+        return false;
+      }
+      if (result.success && result.revision) {
+        liveCheckpoint = { noteId: recordingNoteId, revision: result.revision, segments };
+      }
+    } else {
+      liveCheckpoint = null;
+      result = await window.electronAPI?.updateNote?.(recordingNoteId, {
+        transcript: serializeTranscriptSegments(segments),
+      });
+    }
     if (result && !result.success) {
       logger.error(
         "Failed to persist live meeting transcript",
@@ -3727,6 +3781,7 @@ export async function stopRecording(
     const sessionId = activeRecordingSessionId;
     lastStoppingSequence = recordingSequence;
     activeRecordingSessionId = null;
+    liveCheckpoint = null;
     isRecordingFlag = false;
     isStartingFlag = false;
     isStoppingFlag = true;
@@ -3749,7 +3804,9 @@ export async function stopRecording(
         if (recordingNoteId == null) return;
         try {
           if (
-            (recordingNoteDeleted || recordingNoteCopies.has(recordingNoteId)) &&
+            (recordingNoteDeleted ||
+              recordingTranscriptChanged ||
+              recordingNoteCopies.has(recordingNoteId)) &&
             !recordingNoteDeletedByUser
           ) {
             await persistToRecordingCopy(recordingNoteId, transcript);

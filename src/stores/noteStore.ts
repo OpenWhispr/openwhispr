@@ -46,6 +46,8 @@ import type {
   MoveRefusalCode,
   NoteAccessState,
   NoteItem,
+  NoteListItem,
+  NoteSummary,
   NoteShareInvitation,
   ShareSettings,
   SpaceItem,
@@ -67,14 +69,14 @@ export interface ActiveContext {
 }
 
 interface NoteState {
-  notes: NoteItem[];
+  notes: NoteListItem[];
   spaces: SpaceItem[];
   folders: FolderItem[];
   folderCounts: Record<number, number>;
   // Notes sitting at a space root (folder_id NULL), keyed by space id — the
   // tree's space rows show true totals without loading containers.
   spaceRootCounts: Record<number, number>;
-  notesByContainer: Record<string, NoteItem[]>;
+  notesByContainer: Record<string, NoteListItem[]>;
   expandedContainers: Set<string>;
   activeContext: ActiveContext | null;
   activeNoteId: number | null;
@@ -396,13 +398,13 @@ function folderAndSubfolderKeys(folders: FolderItem[], folderId: number): string
   return [folderId, ...subfolderIds].map(folderContainerKey);
 }
 
-function noteContainerKey(note: NoteItem): string {
+function noteContainerKey(note: NoteListItem): string {
   return note.folder_id != null
     ? folderContainerKey(note.folder_id)
     : spaceContainerKey(note.space_id);
 }
 
-function findNoteInState(state: NoteState, id: number): NoteItem | null {
+function findNoteInState(state: NoteState, id: number): NoteListItem | null {
   for (const items of Object.values(state.notesByContainer)) {
     const note = items.find((n) => n.id === id);
     if (note) return note;
@@ -412,7 +414,7 @@ function findNoteInState(state: NoteState, id: number): NoteItem | null {
 
 /** Apply a notesByContainer replacement, mirroring the active container into the flat `notes` list. */
 function applyContainers(
-  notesByContainer: Record<string, NoteItem[]>,
+  notesByContainer: Record<string, NoteListItem[]>,
   extra: Partial<NoteState> = {}
 ): void {
   const state = useNoteStore.getState();
@@ -727,7 +729,7 @@ export function subscribeMeetingNotificationFolders(): (() => void) | undefined 
 }
 
 const containerLoadGenerations = new Map<string, number>();
-const containerLoadsInFlight = new Map<string, Promise<NoteItem[]>>();
+const containerLoadsInFlight = new Map<string, Promise<NoteListItem[]>>();
 
 /**
  * Synchronously remove account-scoped renderer state and invalidate every
@@ -774,16 +776,21 @@ export async function loadContainerNotes(
   key: string,
   noteType: string | null = null,
   limit = DEFAULT_LIMIT
-): Promise<NoteItem[]> {
+): Promise<NoteListItem[]> {
   const gen = (containerLoadGenerations.get(key) ?? 0) + 1;
   containerLoadGenerations.set(key, gen);
-  const load = (async (): Promise<NoteItem[]> => {
+  const load = (async (): Promise<NoteListItem[]> => {
     const [kind, idStr] = key.split(":");
     const id = Number(idStr);
     const items =
-      kind === "f"
-        ? ((await window.electronAPI.getNotes(noteType, limit, id)) ?? [])
-        : ((await window.electronAPI.getNotes(noteType, limit, null, id)) ?? []);
+      (await window.electronAPI.getNotes(
+        noteType,
+        limit,
+        kind === "f" ? id : null,
+        kind === "f" ? null : id,
+        null,
+        { view: "overview" }
+      )) ?? [];
     // Refreshing an older open note adds another async boundary; a newer
     // load or account reset must supersede the entire result.
     if (containerLoadGenerations.get(key) !== gen) return items;
@@ -804,21 +811,70 @@ export async function loadContainerNotes(
   }
 }
 
-// The open note can sit past its container's loaded page (ensureNoteLoaded, or
-// newer notes pushing it down); a reload must not close it.
-async function withOpenNote(key: string, items: NoteItem[]): Promise<NoteItem[]> {
+// A refresh must never downgrade a mounted editor to a summary, even when
+// its note is no longer on the first page. A newer edit or deletion wins.
+async function withOpenNote(key: string, items: NoteListItem[]): Promise<NoteListItem[]> {
   const { activeNoteId, notesByContainer } = useNoteStore.getState();
-  if (activeNoteId == null || items.some((note) => note.id === activeNoteId)) return items;
+  if (activeNoteId == null) return items;
   const open = notesByContainer[key]?.find((note) => note.id === activeNoteId);
   if (!open) return items;
+  const listed = items.find((note) => note.id === activeNoteId);
+  if (listed && !("list_only" in listed)) return items;
   const refreshed = await window.electronAPI.getNote(activeNoteId);
   const state = useNoteStore.getState();
-  if (state.activeNoteId !== activeNoteId) return items;
   const current = state.notesByContainer[key]?.find((note) => note.id === activeNoteId);
-  // IPC updates and deletions arriving during the lookup are newer than its snapshot.
   const note = current === open ? refreshed : current;
-  return note && !note.deleted_at && noteContainerKey(note) === key ? [...items, note] : items;
+  if (!note || ("deleted_at" in note && note.deleted_at) || noteContainerKey(note) !== key) {
+    items = items.filter((row) => row.id !== activeNoteId);
+    if (state.activeNoteId === activeNoteId) return items;
+  }
+  // If selection changed during IPC, keep the new editor mounted too.
+  const selected =
+    state.activeNoteId === activeNoteId
+      ? note
+      : state.notesByContainer[key]?.find((row) => row.id === state.activeNoteId);
+  if (!selected) return items;
+  if (!items.some((row) => row.id === selected.id)) return [...items, selected];
+  return items.map((row) => (row.id === selected.id ? selected : row));
 }
+
+const pendingBodies = new WeakMap<NoteSummary, Promise<void>>();
+
+function loadNoteBody(summary: NoteSummary): Promise<void> {
+  const pending = pendingBodies.get(summary);
+  if (pending) return pending;
+  const generation = accountGeneration;
+  const load = window.electronAPI
+    .getNote(summary.id)
+    .then((note) => {
+      // An update, removal, new list or account reset supersedes this read.
+      if (generation !== accountGeneration || getNoteListItemFromStore(summary.id) !== summary)
+        return;
+      if (!note || note.deleted_at) removeNote(summary.id);
+      else updateNoteInStore(note);
+    })
+    .finally(() => pendingBodies.delete(summary));
+  pendingBodies.set(summary, load);
+  return load;
+}
+
+// Selection can change by clicking, a jump, picking the first row on startup,
+// or removing the open note. Only the selected row needs a body.
+useNoteStore.subscribe((state, previous) => {
+  const id = state.activeNoteId;
+  if (
+    id == null ||
+    (id === previous.activeNoteId && state.notesByContainer === previous.notesByContainer)
+  )
+    return;
+  const row = getNoteListItemFromStore(id);
+  if (!row || !("list_only" in row)) return;
+  void loadNoteBody(row).catch((error) => {
+    if (getActiveNoteIdValue() === id && getNoteListItemFromStore(id) === row)
+      setActiveNoteId(null);
+    logger.warn("Failed to load note", { error: String(error) }, "notes");
+  });
+});
 
 /**
  * Jump navigation opens a note by id, but the notes view only shows notes in
@@ -826,13 +882,16 @@ async function withOpenNote(key: string, items: NoteItem[]): Promise<NoteItem[]>
  * and added to its container.
  */
 export async function ensureNoteLoaded(id: number): Promise<void> {
-  if (getNoteFromStore(id)) return;
+  const row = getNoteListItemFromStore(id);
+  if (row) return "list_only" in row ? loadNoteBody(row) : undefined;
   const accountGen = accountGeneration;
   const note = await window.electronAPI.getNote(id);
   if (accountGen !== accountGeneration || !note || note.deleted_at) return;
   const key = noteContainerKey(note);
   await ensureContainerLoaded(key);
   if (accountGen !== accountGeneration) return;
+  const loaded = getNoteListItemFromStore(id);
+  if (loaded) return "list_only" in loaded ? loadNoteBody(loaded) : undefined;
   const refreshed = await window.electronAPI.getNote(id);
   if (
     accountGen !== accountGeneration ||
@@ -849,7 +908,7 @@ export async function ensureNoteLoaded(id: number): Promise<void> {
   });
 }
 
-export async function ensureContainerLoaded(key: string): Promise<NoteItem[]> {
+export async function ensureContainerLoaded(key: string): Promise<NoteListItem[]> {
   const cached = useNoteStore.getState().notesByContainer[key];
   if (cached) return cached;
   return containerLoadsInFlight.get(key) ?? loadContainerNotes(key);
@@ -1016,7 +1075,7 @@ export async function initializeNotes(
   noteType?: string | null,
   limit = DEFAULT_LIMIT,
   folderId?: number | null
-): Promise<NoteItem[]> {
+): Promise<NoteListItem[]> {
   currentLimit = limit;
   ensureIpcListeners();
   if (folderId != null) {
@@ -1493,8 +1552,16 @@ export function getActiveNoteIdValue(): number | null {
   return useNoteStore.getState().activeNoteId;
 }
 
-export function getNoteFromStore(id: number): NoteItem | null {
+export function getNoteListItemFromStore(id: number): NoteListItem | null {
   return findNoteInState(useNoteStore.getState(), id);
+}
+
+function fullNote(row: NoteListItem | null): NoteItem | null {
+  return row && !("list_only" in row) ? row : null;
+}
+
+export function getNoteFromStore(id: number): NoteItem | null {
+  return fullNote(getNoteListItemFromStore(id));
 }
 
 export function getActiveFolderIdValue(): number | null {
@@ -1510,7 +1577,7 @@ export function getSpacesValue(): SpaceItem[] {
   return useNoteStore.getState().spaces;
 }
 
-export function useNotes(): NoteItem[] {
+export function useNotes(): NoteListItem[] {
   return useNoteStore((state) => state.notes);
 }
 
@@ -1530,7 +1597,7 @@ export function useSpaceRootCounts(): Record<number, number> {
   return useNoteStore((state) => state.spaceRootCounts);
 }
 
-export function useNotesByContainer(): Record<string, NoteItem[]> {
+export function useNotesByContainer(): Record<string, NoteListItem[]> {
   return useNoteStore((state) => state.notesByContainer);
 }
 
@@ -1556,7 +1623,7 @@ export function useActiveFolderId(): number | null {
 
 export function useActiveNote(): NoteItem | null {
   return useNoteStore((state) =>
-    state.activeNoteId != null ? findNoteInState(state, state.activeNoteId) : null
+    state.activeNoteId != null ? fullNote(findNoteInState(state, state.activeNoteId)) : null
   );
 }
 

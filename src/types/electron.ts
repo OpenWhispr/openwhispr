@@ -661,6 +661,32 @@ export interface DeviceNotesFailure {
   error: string;
 }
 
+// Only full rows may be used as editor drafts or mutation snapshots.
+export type NoteSummary = Pick<
+  NoteItem,
+  | "id"
+  | "title"
+  | "note_type"
+  | "folder_id"
+  | "space_id"
+  | "cloud_id"
+  | "is_shared"
+  | "owner_user_id"
+  | "created_by_user_id"
+  | "updated_by_user_id"
+  | "created_at"
+  | "updated_at"
+  | "client_note_id"
+  | "sync_status"
+> & { list_only: 1; snippet?: string | null };
+
+export type NoteListItem = NoteItem | NoteSummary;
+
+export type CommandSearchNote = Pick<
+  NoteItem,
+  "id" | "title" | "note_type" | "folder_id" | "space_id" | "updated_at" | "content" | "transcript"
+>;
+
 export interface NoteItem {
   id: number;
   title: string;
@@ -2607,14 +2633,47 @@ declare global {
         code?: "AUTH_CONTEXT_CHANGED";
       }>;
       getNote: (id: number) => Promise<NoteItem | null>;
-      getNotes: (
+      getNotes(
         noteType?: string | null,
         limit?: number,
         folderId?: number | null,
         spaceId?: number | null,
         spaceIds?: number[] | null
-      ) => Promise<NoteItem[]>;
-      getSpaceNotes: (spaceId: number, limit?: number) => Promise<NoteItem[]>;
+      ): Promise<NoteItem[]>;
+      getNotes(
+        noteType: string | null,
+        limit: number,
+        folderId: number | null,
+        spaceId: number | null,
+        spaceIds: number[] | null,
+        options: { view: "list"; search?: string } | { view: "overview" }
+      ): Promise<NoteSummary[]>;
+      getNotes(
+        noteType: string | null,
+        limit: number,
+        folderId: number | null,
+        spaceId: number | null,
+        spaceIds: number[] | null,
+        options: { view: "links" }
+      ): Promise<Pick<NoteItem, "id" | "title" | "content" | "enhanced_content" | "updated_at">[]>;
+      getNotes(
+        noteType: string | null,
+        limit: number | undefined,
+        folderId: number | null,
+        spaceId: number | null,
+        spaceIds: number[],
+        options: { view: "command" }
+      ): Promise<CommandSearchNote[]>;
+      getSpaceNotes(spaceId: number, limit?: number): Promise<NoteItem[]>;
+      getSpaceNotes(
+        spaceId: number,
+        limit: number,
+        options: { view: "overview" }
+      ): Promise<NoteSummary[]>;
+      checkpointTranscript?: (
+        id: number,
+        checkpoint: { accountId: string | null; base?: string; append: boolean; segments: string }
+      ) => Promise<{ success: boolean; revision?: string; code?: string; error?: string }>;
       updateNote: (
         id: number,
         updates: {
@@ -3541,6 +3600,7 @@ declare global {
       stopControlPanelDrag: () => Promise<void>;
       setMainWindowInteractivity: (interactive: boolean) => Promise<void>;
       setMainWindowInputRegion: (region: MainWindowInputRegion | null) => Promise<boolean>;
+      onControlPanelVisibilityChanged: (callback: (visible: boolean) => void) => () => void;
       onMainWindowVisibilityChanged: (callback: (visible: boolean) => void) => () => void;
       setNotificationInteractivity: (interactive: boolean) => Promise<void>;
       resizeMainWindow: (

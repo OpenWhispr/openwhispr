@@ -299,6 +299,9 @@ const RECORDING_TIMESLICE_MS = 250; // flush chunks periodically so short record
 const PREVIEW_FLUSH_WATCHDOG_MS = 1000;
 const STREAMING_PCM_SAMPLE_RATE = 16000;
 const STREAMING_PCM_FRAME_BYTES = STREAMING_PCM_FRAME_SAMPLES * Int16Array.BYTES_PER_ELEMENT;
+const PRE_ROLL_MAX_FRAMES = Math.floor(
+  (PRE_ROLL_MAX_AGE_MS * STREAMING_PCM_SAMPLE_RATE) / (1000 * STREAMING_PCM_FRAME_SAMPLES)
+);
 const neverCancelled = () => false;
 const MIN_SPARSE_RECORDING_DURATION_SECONDS = 3;
 const MIN_UNIQUE_WORD_GAIN = 2;
@@ -309,6 +312,14 @@ function throwIfRecordingCancelled(wasCancelled, transcript = "") {
     if (typeof transcript === "string" && transcript) error.transcript = transcript;
     throw error;
   }
+}
+
+function createStreamingProcessor(context) {
+  // Downmix before the PCM worklet reads its single input channel.
+  return new AudioWorkletNode(context, "pcm-streaming-processor", {
+    channelCount: 1,
+    channelCountMode: "explicit",
+  });
 }
 
 function createAssemblyAiAudioQueue(send) {
@@ -1899,7 +1910,8 @@ class AudioManager {
             pcmTap: null,
             startedAt: Date.now(),
           };
-          if (!this.shouldUseStreaming()) this._startPreRollRecorder(value, pcmTap);
+          if (this.shouldUseStreaming()) this._prepareStreamingPreRoll(value);
+          else this._startPreRollRecorder(value, pcmTap);
           if (!value.pcmTap) pcmTap?.close();
           return value;
         } catch (error) {
@@ -1953,6 +1965,53 @@ class AudioManager {
       prepared.pcmTap = pcmTap;
     } catch (e) {
       logger.debug("Pre-roll recorder unavailable", { error: e.message }, "audio");
+    }
+  }
+
+  // Reuse a warm graph only for routes that already queue PCM until the
+  // provider accepts the session. Nothing is sent or spooled on a key-down.
+  _prepareStreamingPreRoll(prepared) {
+    const context = this.persistentAudioContext;
+    if (context?.state !== "running" || !this.workletModuleLoaded) return;
+    try {
+      const providerName = this.getStreamingProviderName();
+      const { cloudTranscriptionMode, cloudTranscriptionModel } = getSettings();
+      if (
+        !holdsAudioUntilConnected({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
+      )
+        return;
+      const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
+      this._startPreRollRecorder(prepared, null);
+      if (!prepared.recorder) return;
+      const source = context.createMediaStreamSource(prepared.stream);
+      const processor = createStreamingProcessor(context);
+      const frames = [];
+      prepared.streaming = {
+        source,
+        processor,
+        frames,
+        matches: (route) =>
+          context === this.persistentAudioContext &&
+          context.state === "running" &&
+          route.providerName === providerName &&
+          route.cloudTranscriptionMode === cloudTranscriptionMode &&
+          route.cloudTranscriptionModel === cloudTranscriptionModel &&
+          sameOwner(),
+      };
+      processor.port.onmessage = ({ data }) => {
+        if (
+          frames.length >= PRE_ROLL_MAX_FRAMES ||
+          Date.now() - prepared.startedAt > PRE_ROLL_MAX_AGE_MS
+        ) {
+          discardPreRoll(prepared);
+          return;
+        }
+        if (data.byteLength === STREAMING_PCM_FRAME_BYTES) frames.push(data);
+      };
+      source.connect(processor);
+    } catch (error) {
+      discardPreRoll(prepared);
+      logger.debug("Streaming pre-roll unavailable", { error: error.message }, "streaming");
     }
   }
 
@@ -2240,6 +2299,7 @@ class AudioManager {
       this._cancelRequestedDuringMicRecovery = false;
       this._receivedAudioData = false;
       const preRollUsable =
+        !prepared?.streaming &&
         prepared?.recorder?.state === "recording" &&
         Date.now() - prepared.startedAt <= PRE_ROLL_MAX_AGE_MS;
       if (!preRollUsable) discardPreRoll(prepared);
@@ -6636,11 +6696,7 @@ class AudioManager {
         // Pre-load AudioWorklet module so first recording is faster
         try {
           const audioContext = await this.getOrCreateAudioContext();
-          if (!this.workletModuleLoaded) {
-            await audioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
-            this.workletModuleLoaded = true;
-            logger.debug("AudioWorklet module pre-loaded during warmup", {}, "streaming");
-          }
+          await this._loadStreamingWorklet(audioContext);
         } catch (e) {
           logger.debug(
             "AudioWorklet pre-load failed (will retry on recording)",
@@ -6688,8 +6744,24 @@ class AudioManager {
     );
   }
 
+  // Warmup and a hotkey start can race. A processor name may only be
+  // registered once per context, and a late load cannot prime a replacement.
+  async _loadStreamingWorklet(context) {
+    if (this.workletModuleLoaded) return;
+    if (this._workletLoad?.context === context) return this._workletLoad.promise;
+    const promise = context.audioWorklet.addModule(this.getWorkletBlobUrl());
+    this._workletLoad = { context, promise };
+    try {
+      await promise;
+      if (this.persistentAudioContext === context) this.workletModuleLoaded = true;
+    } finally {
+      if (this._workletLoad?.promise === promise) this._workletLoad = null;
+    }
+  }
+
   _discardPersistentAudioContext() {
     closeAudioContextQuietly(this.persistentAudioContext);
+    this._workletLoad = null;
     this.persistentAudioContext = null;
     this.workletModuleLoaded = false;
   }
@@ -6701,6 +6773,7 @@ class AudioManager {
         return existing;
       }
       const resumed = await resumeAudioContextWithTimeout(existing);
+      if (existing !== this.persistentAudioContext) return this.getOrCreateAudioContext();
       if (resumed && existing.state === "running") {
         return existing;
       }
@@ -6721,10 +6794,10 @@ class AudioManager {
     return created;
   }
 
-  startStreamingFallbackRecorder(stream) {
+  startStreamingFallbackRecorder(stream, prepared) {
     try {
-      const chunks = [];
-      const recorder = new MediaRecorder(stream);
+      const chunks = prepared?.chunks ?? [];
+      const recorder = prepared?.recorder ?? new MediaRecorder(stream);
       const spoolChunk = this._recordingSpool?.addSegment(recorder.mimeType || "audio/webm");
       recorder.ondataavailable = (event) => {
         if (event.data?.size > 0) {
@@ -6732,11 +6805,16 @@ class AudioManager {
           spoolChunk?.(event.data);
         }
       };
-      recorder.start(RECORDING_TIMESLICE_MS);
+      if (prepared) {
+        if (spoolChunk) chunks.forEach((chunk) => spoolChunk(chunk));
+      } else {
+        recorder.start(RECORDING_TIMESLICE_MS);
+      }
       this.streamingFallbackRecorder = recorder;
       this.streamingFallbackChunks = chunks;
       return recorder;
     } catch (error) {
+      if (prepared) discardPreRoll(prepared);
       logger.debug("Fallback recorder failed to start", { error: error.message }, "streaming");
       this.streamingFallbackRecorder = null;
       return null;
@@ -6886,7 +6964,7 @@ class AudioManager {
     forceDefaultMic = false,
     sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES)
   ) {
-    let usedPreparedCapture = false;
+    let prepared = null;
     let sessionId = null;
     let providerName = null;
     let streamingPreviewOpened = false;
@@ -6985,11 +7063,7 @@ class AudioManager {
       this._assemblyAiAudioQueue = assemblyAiAudioQueue;
 
       const t0 = performance.now();
-      const prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();
-      // Prepared while batch mode was expected; keep the stream, drop the pre-roll
-      // (the streaming transcript comes from the PCM worklet, not these chunks).
-      discardPreRoll(prepared);
-      usedPreparedCapture = !!prepared;
+      prepared = forceDefaultMic ? null : await this.preparedMicCapture.take();
       // A cancelled preparation resolves to null. Do not open a replacement mic.
       if (startWasCancelled()) {
         this._disposePrepared(prepared);
@@ -7005,6 +7079,7 @@ class AudioManager {
       const stream = prepared?.stream ?? (await this._acquireCaptureStream(constraints));
       const tMedia = performance.now();
       if (startWasCancelled() || !sameOwner()) {
+        discardPreRoll(prepared);
         stream.getTracks().forEach((track) => track.stop());
         this._markCaptureStreamReleased();
         throw new DOMException("Transcription cancelled", "AbortError");
@@ -7032,19 +7107,37 @@ class AudioManager {
         );
       }
 
-      // Start fallback recorder in case streaming produces no results.
+      const route = {
+        providerName,
+        cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
+        cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
+      };
+      const holdUntilConnected = holdsAudioUntilConnected(route);
+      const age = prepared ? Date.now() - prepared.startedAt : 0;
+      const reusePreRoll =
+        holdUntilConnected &&
+        age >= 0 &&
+        age <= PRE_ROLL_MAX_AGE_MS &&
+        prepared?.recorder?.state === "recording" &&
+        prepared.streaming?.matches(route);
+      if (!reusePreRoll) discardPreRoll(prepared);
+
+      // Adopt the matching WebM opening too, so a later fallback loses no words.
       this._streamingFallbackSegments = [];
       this._recordingSpool = this._startRecordingSpool();
-      this.startStreamingFallbackRecorder(stream);
+      this.startStreamingFallbackRecorder(stream, reusePreRoll ? prepared : null);
+      const preRoll = prepared?.streaming;
 
       // 2. Set up the audio pipeline to capture while the provider connects.
-      const audioContext = await this.getOrCreateAudioContext();
+      const audioContext = preRoll
+        ? this.persistentAudioContext
+        : await this.getOrCreateAudioContext();
       if (startWasCancelled()) {
         this._settleStreamingStart();
         return false;
       }
       this.streamingAudioContext = audioContext;
-      this.streamingSource = audioContext.createMediaStreamSource(stream);
+      this.streamingSource = preRoll?.source ?? audioContext.createMediaStreamSource(stream);
 
       // Level source for the live waveform: the batch path reads the
       // speech-gate analyser, which never attaches to streaming recordings.
@@ -7052,40 +7145,22 @@ class AudioManager {
       this.streamingAnalyser.fftSize = 2048;
       this.streamingSource.connect(this.streamingAnalyser);
 
-      if (!this.workletModuleLoaded) {
-        await audioContext.audioWorklet.addModule(this.getWorkletBlobUrl());
-        this.workletModuleLoaded = true;
-      }
+      if (!this.workletModuleLoaded) await this._loadStreamingWorklet(audioContext);
 
       if (startWasCancelled()) {
         this._settleStreamingStart();
         return false;
       }
-      // Downmix in Web Audio before the PCM worklet reads its single input channel.
-      this.streamingProcessor = new AudioWorkletNode(audioContext, "pcm-streaming-processor", {
-        channelCount: 1,
-        channelCountMode: "explicit",
-      });
-      // Decided once per session, so a config refresh mid-recording cannot
-      // change how this session's stream errors are handled. Only a
-      // session whose fallback recorder started has a capture to fail over
-      // to; stop finishes that recorder before a refused commit can arrive.
-      const holdUntilConnected = holdsAudioUntilConnected({
-        providerName,
-        cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
-        cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
-      });
-      const failsOver =
-        Boolean(this.streamingFallbackRecorder) &&
-        failsOverStreamingSession({
-          providerName,
-          cloudTranscriptionMode: captureSettings.cloudTranscriptionMode,
-          cloudTranscriptionModel: captureSettings.cloudTranscriptionModel,
-        });
+      this.streamingProcessor = preRoll?.processor ?? createStreamingProcessor(audioContext);
+      if (preRoll) prepared.streaming = null;
+      const failsOver = Boolean(this.streamingFallbackRecorder) && failsOverStreamingSession(route);
       // These routes cue the user before their session exists, and main can drop
       // what reaches a connection it replaces (a warmup for another route, a failed
       // one, a session retry). So the audio waits here until the session has started.
-      let heldFrames = holdUntilConnected ? [] : null;
+      let heldFrames = holdUntilConnected ? (preRoll?.frames ?? []) : null;
+      for (const frame of heldFrames ?? []) {
+        recordPcm16SpeechWindow(this._streamingSpeechGateState, frame);
+      }
       let workletFlushed = false;
 
       this.streamingProcessor.port.onmessage = (event) => {
@@ -7108,7 +7183,7 @@ class AudioManager {
       };
 
       this.isStreaming = true;
-      this.streamingSource.connect(this.streamingProcessor);
+      if (!preRoll) this.streamingSource.connect(this.streamingProcessor);
 
       const tPipeline = performance.now();
 
@@ -7200,7 +7275,7 @@ class AudioManager {
         return false;
       }
       this.isRecording = true;
-      this.recordingStartTime = Date.now();
+      this.recordingStartTime = preRoll ? prepared.startedAt : Date.now();
       this.onStateChange?.({ isRecording: true, isProcessing: false, isStreaming: true });
       const openStreamingPreview = () => {
         if (streamingPreviewOpened) return;
@@ -7407,7 +7482,7 @@ class AudioManager {
           wsConnectMs: Math.round(tWs - tPipeline),
           totalMs: Math.round(tWs - t0),
           usedWarmConnection: result.usedWarmConnection,
-          usedPreparedCapture,
+          usedPreparedCapture: Boolean(prepared),
           micWarm: isMicWarm(this._micWarmedAt, Date.now()),
         },
         "streaming"
@@ -7420,6 +7495,8 @@ class AudioManager {
       }
       return true;
     } catch (error) {
+      // Until the graph changes hands, normal streaming cleanup cannot see it.
+      if (prepared?.streaming) discardPreRoll(prepared);
       const stopRequested = this.stopRequestedDuringStreamingStart;
       this._cancelActivationCapture(this._takeActivationCapture());
       this._settleStreamingStart();

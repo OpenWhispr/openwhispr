@@ -1,8 +1,8 @@
-import type { NoteItem } from "../types/electron";
+import type { NoteListItem } from "../types/electron";
 
 export interface NoteListsState {
-  notesByContainer: Record<string, NoteItem[]>;
-  notes: NoteItem[];
+  notesByContainer: Record<string, NoteListItem[]>;
+  notes: NoteListItem[];
   activeNoteId: number | null;
 }
 
@@ -11,23 +11,23 @@ export interface RemoveNoteResult extends NoteListsState {
 }
 
 export interface NoteContainerState {
-  notesByContainer: Record<string, NoteItem[]>;
+  notesByContainer: Record<string, NoteListItem[]>;
   expandedContainers: Set<string>;
   activeNoteId: number | null;
 }
 
 export interface TeardownContainersResult extends NoteContainerState {
-  removedNotes: NoteItem[];
+  removedNotes: NoteListItem[];
 }
 
 export function createClearedAccountNoteState<TSpace, TFolder, TShare, TConflict>() {
   return {
-    notes: [] as NoteItem[],
+    notes: [] as NoteListItem[],
     spaces: [] as TSpace[],
     folders: [] as TFolder[],
     folderCounts: {} as Record<number, number>,
     spaceRootCounts: {} as Record<number, number>,
-    notesByContainer: {} as Record<string, NoteItem[]>,
+    notesByContainer: {} as Record<string, NoteListItem[]>,
     expandedContainers: new Set<string>(),
     activeContext: null,
     activeNoteId: null,
@@ -53,7 +53,7 @@ export function invalidateKeyedLoadGenerations(generations: Map<string, number>)
  */
 export function removeNoteFromLists(state: NoteListsState, id: number): RemoveNoteResult {
   const notesByContainer = { ...state.notesByContainer };
-  let sourceItems: NoteItem[] | null = null;
+  let sourceItems: NoteListItem[] | null = null;
   let sourceKey: string | null = null;
   let changed = false;
   for (const [key, items] of Object.entries(state.notesByContainer)) {
@@ -91,8 +91,8 @@ export function teardownNoteContainers(
   keys: Iterable<string>
 ): TeardownContainersResult {
   const removedKeys = new Set(keys);
-  const notesByContainer: Record<string, NoteItem[]> = {};
-  const removedNotes: NoteItem[] = [];
+  const notesByContainer: Record<string, NoteListItem[]> = {};
+  const removedNotes: NoteListItem[] = [];
 
   for (const [key, items] of Object.entries(state.notesByContainer)) {
     if (removedKeys.has(key)) removedNotes.push(...items);

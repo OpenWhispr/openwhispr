@@ -164,7 +164,7 @@ async function mountTree(
         export const useActiveNote = () => null;
         export const useIsTreeLoading = () => false;
         export const useShareCache = () => new Map();
-        export const getNoteFromStore = (id) => s().notes.find((note) => note.id === id) ?? null;
+        export const getNoteListItemFromStore = (id) => s().notes.find((note) => note.id === id) ?? null;
         export const getFoldersValue = () => s().folders;
         export const getSpacesValue = () => s().spaces;
         export const setActiveContext = () => {};

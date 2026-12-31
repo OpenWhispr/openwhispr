@@ -52,12 +52,12 @@ test("Live Transcript entrance beats land strictly after one another", async () 
   assert.ok(timeline.contentAtMs > timeline.panelAtMs);
   assert.ok(timeline.streamAtMs > timeline.contentAtMs);
   assert.ok(
-    timeline.contentAtMs <= 600,
-    `expected Live Transcript content reveal within 600ms, got ${timeline.contentAtMs}ms`
+    timeline.contentAtMs <= 250,
+    `expected Live Transcript content reveal within 250ms, got ${timeline.contentAtMs}ms`
   );
   assert.ok(
-    timeline.streamAtMs <= 650,
-    `expected Live Transcript streaming start within 650ms, got ${timeline.streamAtMs}ms`
+    timeline.streamAtMs <= 275,
+    `expected Live Transcript streaming start within 275ms, got ${timeline.streamAtMs}ms`
   );
 });
 
@@ -266,33 +266,18 @@ test("listening entrance expands before revealing the waveform", async () => {
   );
 });
 
-test("listening entrance settles at full width before revealing the waveform", async () => {
-  const { resolveListeningEntrancePresentation } = await load();
-  const settled = resolveListeningEntrancePresentation({
-    isRecording: true,
-    phase: "settled",
-  });
-  const waveform = resolveListeningEntrancePresentation({
-    isRecording: true,
-    phase: "waveform",
-  });
-
-  assert.deepEqual(settled, {
+test("listening entrance reveals the waveform as the pill expands", async () => {
+  const { getListeningEntranceTimeline, resolveListeningEntrancePresentation } = await load();
+  const timeline = getListeningEntranceTimeline();
+  assert.ok(timeline.expandAtMs > 0);
+  assert.ok(timeline.waveformAtMs > timeline.expandAtMs);
+  assert.ok(timeline.waveformAtMs < 50);
+  assert.deepEqual(resolveListeningEntrancePresentation({ isRecording: true, phase: "waveform" }), {
     activeState: "recording",
     collapseToLogo: false,
     compactPill: true,
-    waveformVisible: false,
+    waveformVisible: true,
   });
-  assert.deepEqual(waveform, { ...settled, waveformVisible: true });
-});
-
-test("listening entrance timers preserve the visual order", async () => {
-  const { getListeningEntranceTimeline } = await load();
-
-  const timeline = getListeningEntranceTimeline();
-  assert.ok(timeline.expandAtMs > 0);
-  assert.ok(timeline.settleAtMs > timeline.expandAtMs);
-  assert.ok(timeline.waveformAtMs > timeline.settleAtMs);
 });
 
 test("stopping during the entrance cancels the staged recording presentation", async () => {

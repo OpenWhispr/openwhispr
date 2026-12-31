@@ -19,14 +19,10 @@ export const VOICE_PILL_FOOTPRINT = Object.freeze({
 export const VOICE_PILL_CANCEL = Object.freeze({ size: 28, gap: 8 });
 
 export const LISTENING_ENTRANCE_TIMING = Object.freeze({
-  // A brief beat that lets the start frame commit cleanly before the pill
-  // expands; BASE and RECORDING share one native box (windowConfig.js), so
-  // keeping this short prevents the pill from feeling stuck closed on start.
-  thinkingMs: 40,
-  expansionMs: 200,
-  // Brief settle after expansion so the waveform reveal reads cleanly without
-  // making the expanded pill sit blank.
-  waveformDelayMs: 20,
+  // Start the fade while the pill grows. Both states share a native window.
+  thinkingMs: 16,
+  expansionMs: 140,
+  waveformDelayMs: 16,
 });
 
 // The pill's morph between the two VOICE_PILL_FOOTPRINT boxes. The cancel
@@ -37,16 +33,16 @@ export const VOICE_PILL_GROW_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 export const VOICE_PILL_GROW_TRANSITION = `${LISTENING_ENTRANCE_TIMING.expansionMs}ms ${VOICE_PILL_GROW_EASING}`;
 
 export const LIVE_TRANSCRIPT_ENTRANCE_TIMING = Object.freeze({
-  encapsulateMs: 90,
-  encapsulateHoldMs: 15,
-  horizontalMs: 160,
-  controlsDelayMs: 10,
-  controlsRevealMs: 20,
-  contentDelayMs: 10,
-  measurementSettleMs: 20,
-  panelExpansionMs: 160,
-  contentRevealDelayMs: 10,
-  contentSettleMs: 150,
+  encapsulateMs: 32,
+  encapsulateHoldMs: 0,
+  horizontalMs: 80,
+  controlsDelayMs: 0,
+  controlsRevealMs: 16,
+  contentDelayMs: 0,
+  measurementSettleMs: 32,
+  panelExpansionMs: 80,
+  contentRevealDelayMs: 0,
+  contentSettleMs: 16,
 });
 
 export function getLiveTranscriptEntranceTimeline(timing = LIVE_TRANSCRIPT_ENTRANCE_TIMING) {
@@ -113,11 +109,9 @@ export function resolveVoicePillDock({
 }
 
 export function getListeningEntranceTimeline(timing = LISTENING_ENTRANCE_TIMING) {
-  const settleAtMs = timing.thinkingMs + timing.expansionMs;
   return {
     expandAtMs: timing.thinkingMs,
-    settleAtMs,
-    waveformAtMs: settleAtMs + timing.waveformDelayMs,
+    waveformAtMs: timing.thinkingMs + timing.waveformDelayMs,
   };
 }
 
@@ -149,23 +143,11 @@ export function resolveListeningEntrancePresentation({ isRecording, phase }) {
     };
   }
 
-  if (effectivePhase === "expanding" || effectivePhase === "settled") {
-    // Both phases render identically on purpose: "settled" exists only as a
-    // timing beat that holds the finished footprint before the waveform
-    // reveal, so the presentation must not change between them.
-    return {
-      activeState: "recording",
-      collapseToLogo: false,
-      compactPill: true,
-      waveformVisible: false,
-    };
-  }
-
   return {
     activeState: "recording",
     collapseToLogo: false,
     compactPill: true,
-    waveformVisible: true,
+    waveformVisible: effectivePhase === "waveform",
   };
 }
 

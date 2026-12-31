@@ -1340,3 +1340,142 @@ test("a chat whose create was sent stays a tombstone for its late receipt when i
       .some((pending) => pending.id === chat.id && pending.cloud_id === "cloud-conv-late")
   );
 });
+
+test("note projections keep bodies out of the tree and transcripts out of links", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const space = createTestTeamSpace(db, { name: "Eng" }).space;
+  const folder = db.createFolder("Docs", space.id).folder;
+  const note = db.saveNote("Meeting", "Body", "meeting", null, null, folder.id, space.id).note;
+  const summary = "[[Summary]] ".repeat(500);
+  const transcript = "Long recording".repeat(10000);
+  db.db
+    .prepare("UPDATE notes SET enhanced_content = ?, transcript = ? WHERE id = ?")
+    .run(summary, transcript, note.id);
+  const [row] = db.getNotes(null, 50, folder.id, null, null, { view: "overview" });
+  assert.equal(row.id, note.id);
+  assert.equal(row.list_only, 1);
+  assert.equal(row.snippet, summary.slice(0, 600));
+  for (const key of ["content", "enhanced_content", "transcript", "participants", "share_token"]) {
+    assert.equal(Object.hasOwn(row, key), false, key);
+  }
+  assert.deepEqual(db.getNotesForSpace(space.id, 50, { view: "overview" }), [row]);
+  assert.deepEqual(db.getNotes(null, 50, null, space.id, null, { view: "overview" }), []);
+  const [links] = db.getNotes(null, 2000, null, null, null, { view: "links" });
+  assert.equal(links.content, "", "no possible note link in the body");
+  assert.equal(links.enhanced_content, summary);
+  assert.equal(Object.hasOwn(links, "transcript"), false);
+  assert.equal(db.getNotes(null, 50, folder.id)[0].transcript, transcript);
+  assert.equal(db.getNote(note.id).transcript, transcript);
+  const scope = db._accountScopeCondition("notes");
+  const plan = db.db
+    .prepare(
+      `EXPLAIN QUERY PLAN SELECT id, title FROM notes WHERE deleted_at IS NULL AND ${scope.sql}
+     AND folder_id = ? ORDER BY updated_at DESC LIMIT ?`
+    )
+    .all(...scope.params, folder.id, 50);
+  const detail = plan.map((step) => step.detail).join(" ");
+  assert.match(detail, /idx_notes_live_folder_updated/);
+  assert.doesNotMatch(detail, /TEMP B-TREE FOR ORDER BY/);
+});
+
+test("picker search matches literal Unicode in titles and bodies within account and spaces", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const shown = createTestTeamSpace(db, { name: "Visible" }).space;
+  const hidden = createTestTeamSpace(db, { name: "Hidden" }).space;
+  const save = (title, content, space = shown) =>
+    db.saveNote(title, content, "personal", null, null, null, space.id).note;
+  const match = save("One", "ÉCOLE %_");
+  const title = save("École %_", "");
+  save("Not a wildcard", "École 321");
+  save("École %_", "hidden", hidden);
+  db.setActiveAccountId("other-account");
+  const otherAccount = db.saveNote("École %_", "another private account").note;
+  db.setActiveAccountId("test-account");
+  const deleted = save("École %_", "deleted");
+  db.markNoteSynced(deleted.id, "cloud-note-picker");
+  db.deleteNote(deleted.id);
+  const pick = (spaceIds) =>
+    db.getNotes(null, 500, null, null, spaceIds, {
+      view: "list",
+      search: "école %_",
+    });
+  assert.equal(db.getNote(otherAccount.id), null);
+  const rows = pick([shown.id, otherAccount.space_id]);
+  assert.deepEqual(new Set(rows.map((row) => row.id)), new Set([match.id, title.id]));
+  assert.equal(
+    rows.some((row) => "content" in row || "snippet" in row || "transcript" in row),
+    false
+  );
+  assert.deepEqual(pick([]), []);
+  assert.deepEqual(pick(["bad id"]), []);
+  assert.deepEqual(pick(null), []);
+});
+
+test("a 50-meeting folder transfers only one full transcript when opened", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const space = createTestTeamSpace(db, { name: "Team" }).space;
+  const folder = db.createFolder("Meetings", space.id).folder;
+  const transcript = "speech ".repeat(11714);
+  const body = "Meeting notes ".repeat(100);
+  db.db.transaction(() => {
+    const update = db.db.prepare("UPDATE notes SET transcript = ? WHERE folder_id = ?");
+    for (let i = 0; i < 50; i++) {
+      db.saveNote(`Meeting ${i}`, body, "meeting", null, null, folder.id, space.id);
+    }
+    update.run(transcript, folder.id);
+  })();
+  const full = () => db.getNotes(null, 50, folder.id);
+  const overview = () => db.getNotes(null, 50, folder.id, null, null, { view: "overview" });
+  const page = overview();
+  assert.equal(page.length, 50);
+  assert.equal(page[0].snippet, body.slice(0, 600));
+  const { serialize } = require("node:v8");
+  const measure = (query) => {
+    const times = [];
+    let bytes;
+    for (let i = 0; i < 11; i++) {
+      const start = performance.now();
+      bytes = query().reduce((sum, payload) => sum + serialize(payload).length, 0);
+      if (i) times.push(performance.now() - start);
+    }
+    times.sort((a, b) => a - b);
+    return { bytes, medianMs: ((times[4] + times[5]) / 2).toFixed(2) };
+  };
+  const before = measure(() => [full()]);
+  const after = measure(() => {
+    const rows = overview();
+    return [rows, db.getNote(rows[0].id)];
+  });
+  t.diagnostic(`SQLite + V8 serialization, 10 warm runs: ${JSON.stringify({ before, after })}`);
+  assert.ok(after.bytes < before.bytes / 20);
+});
+
+test("command search previews omit meeting transcripts and retain uploaded audio text", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const space = createTestTeamSpace(db, { name: "Visible" }).space;
+  const other = createTestTeamSpace(db, { name: "Other" }).space;
+  const transcript = JSON.stringify([{ text: "Uploaded audio" }]);
+  const meeting = db.saveNote("Minutes", "Raw notes", "meeting", null, null, null, space.id).note;
+  const upload = db.saveNote("Audio", "", "upload", null, null, null, space.id).note;
+  db.saveNote("Outside", "hidden", "personal", null, null, null, other.id);
+  db.db
+    .prepare("UPDATE notes SET transcript = ?, enhanced_content = 'Summary' WHERE space_id = ?")
+    .run(transcript, space.id);
+  const browse = (ids) => db.getNotes(null, undefined, null, null, ids, { view: "command" });
+  const page = browse([space.id]);
+  assert.equal(page.length, 2);
+  const preview = page.find((row) => row.id === meeting.id);
+  assert.equal(preview.content, "Raw notes");
+  assert.equal(preview.transcript, null);
+  assert.equal(Object.hasOwn(preview, "enhanced_content"), false);
+  assert.equal(page.find((row) => row.id === upload.id).transcript, transcript);
+  assert.equal(db.getNote(meeting.id).transcript, transcript);
+  assert.deepEqual(browse([]), []);
+  assert.deepEqual(browse(null), []);
+  db.setActiveAccountId("unrelated");
+  assert.deepEqual(browse([space.id]), []);
+});

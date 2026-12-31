@@ -73,7 +73,7 @@ async function renderTree(t, deviceNotes = NO_DEVICE_NOTES) {
         export const useActiveNote = () => null;
         export const useIsTreeLoading = () => false;
         export const useShareCache = () => new Map();
-        export const getNoteFromStore = (id) => notes.find((note) => note.id === id);
+        export const getNoteListItemFromStore = (id) => notes.find((note) => note.id === id);
         export const getFoldersValue = () => folders;
         export const getSpacesValue = () => spaces;
         export const setActiveContext = () => {};

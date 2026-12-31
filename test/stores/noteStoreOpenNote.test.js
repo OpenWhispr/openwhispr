@@ -221,3 +221,82 @@ test("openNote invokes the registered view handler and cleanup unregisters it", 
   store.openNote(notes[0]);
   assert.equal(opened, 1);
 });
+
+async function summaryFixture(t) {
+  const { store } = await fixture(t);
+  store.setActiveNoteId(null);
+  globalThis.window.electronAPI.getNotes = async (type, limit, folderId, spaceId, ids, options) => {
+    assert.equal(folderId, 10);
+    assert.equal(options.view, "overview");
+    return notes.slice(0, PAGE).map((row) => ({ ...row, list_only: 1, snippet: "Preview" }));
+  };
+  await store.loadContainerNotes(store.folderContainerKey(10));
+  return store;
+}
+
+test("the editor never sees a preview and a jump shares the selection's body lookup", async (t) => {
+  const store = await summaryFixture(t);
+  const lookup = deferred();
+  const calls = [];
+  globalThis.window.electronAPI.getNote = (id) => {
+    calls.push(id);
+    return lookup.promise;
+  };
+  store.setActiveNoteId(102);
+  const loaded = store.ensureNoteLoaded(102);
+  assert.deepEqual(calls, [102]);
+  assert.equal(store.getNoteFromStore(102), null);
+  assert.equal(store.getNoteListItemFromStore(102).snippet, "Preview");
+  const full = { ...notes[1], content: "Full original", transcript: "Saved meeting" };
+  lookup.resolve(full);
+  await loaded;
+  assert.deepEqual(store.getNoteFromStore(102), full);
+  assert.equal(store.getNoteFromStore(101), null);
+  await store.loadContainerNotes(store.folderContainerKey(10));
+  assert.deepEqual(store.getNoteFromStore(102), full);
+});
+
+for (const mutation of ["edit", "delete", "account reset"]) {
+  test(`a deferred editor body cannot overwrite a later ${mutation}`, async (t) => {
+    const store = await summaryFixture(t);
+    const lookup = deferred();
+    globalThis.window.electronAPI.getNote = (id) =>
+      id === 102 ? lookup.promise : Promise.resolve(notes[0]);
+    store.setActiveNoteId(102);
+    const loaded = store.ensureNoteLoaded(102);
+    const edited = { ...notes[1], content: "Just typed" };
+    if (mutation === "edit") store.updateNoteInStore(edited);
+    if (mutation === "delete") store.removeNote(102);
+    if (mutation === "account reset") store.resetForAccountChange();
+    lookup.resolve({ ...notes[1], content: "Stale" });
+    await loaded;
+    assert.deepEqual(store.getNoteFromStore(102), mutation === "edit" ? edited : null);
+    if (mutation === "delete") {
+      assert.equal(store.getActiveNoteIdValue(), 101);
+      assert.equal(store.getNoteFromStore(101)?.id, 101);
+    }
+  });
+}
+
+test("a folder reload keeps an editor opened while another body was refreshing", async (t) => {
+  const store = await summaryFixture(t);
+  store.setActiveNoteId(101);
+  await store.ensureNoteLoaded(101);
+  const lookup = deferred();
+  const started = deferred();
+  const second = { ...notes[1], content: "Newer editor" };
+  globalThis.window.electronAPI.getNote = async (id) => {
+    if (id === 102) return second;
+    started.resolve();
+    return lookup.promise;
+  };
+  const reloading = store.loadContainerNotes(store.folderContainerKey(10));
+  await started.promise;
+  store.setActiveNoteId(102);
+  await store.ensureNoteLoaded(102);
+  const edit = { ...second, content: "Newer edit" };
+  store.updateNoteInStore(edit);
+  lookup.resolve(notes[0]);
+  await reloading;
+  assert.deepEqual(store.getNoteFromStore(102), edit);
+});

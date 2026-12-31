@@ -54,6 +54,55 @@ function resolveResourcesDir(context) {
     : path.join(context.appOutDir, "resources");
 }
 
+// Extractors can materialize each version alias as another full Mach-O.
+// Restore only same-directory aliases with identical bytes before signing.
+function linkDuplicateLibraries(dir) {
+  if (!fs.existsSync(dir)) return 0;
+  const canonical = new Map();
+  let saved = 0;
+  const libraries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".dylib"))
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const { name } of libraries) {
+    const match = /^(lib[\w-]+)(?:\.\d+)*\.dylib$/.exec(name);
+    if (!match) continue;
+    const fullPath = path.join(dir, name);
+    const { size } = fs.statSync(fullPath);
+    const key = match[1] + ":" + size;
+    const original = canonical.get(key);
+    if (!original) {
+      canonical.set(key, name);
+      continue;
+    }
+    if (!fs.readFileSync(fullPath).equals(fs.readFileSync(path.join(dir, original)))) continue;
+    fs.unlinkSync(fullPath);
+    fs.symlinkSync(original, fullPath);
+    saved += size;
+  }
+  return saved;
+}
+
+function linkMacLibraries(context) {
+  const root = resolveResourcesDir(context);
+  let saved = linkDuplicateLibraries(path.join(root, "bin", LLAMA_SERVER_BIN_SUBDIR));
+  for (const arch of ["arm64", "x64"]) {
+    saved += linkDuplicateLibraries(
+      path.join(
+        root,
+        "app.asar.unpacked",
+        "node_modules",
+        "onnxruntime-node",
+        "bin",
+        "napi-v6",
+        "darwin",
+        arch
+      )
+    );
+  }
+  if (saved) console.log(`  afterPack: linked ${saved} duplicate dylib bytes`);
+}
+
 function collectFiles(rootDir, skipDirs = new Set()) {
   if (!fs.existsSync(rootDir)) {
     return [];
@@ -542,6 +591,13 @@ exports.default = async function (context) {
   if (shouldVerifyLinuxSqliteBaseline(context.electronPlatformName, Arch[context.arch])) {
     verifyLinuxSqliteBaseline(context.appOutDir, `${context.packager.executableName}-app`);
   }
+  if (context.electronPlatformName === "darwin") {
+    await require("./lib/pack-mac-sidecars").packMacSidecars(
+      resolveResourcesDir(context),
+      Arch[context.arch]
+    );
+    linkMacLibraries(context);
+  }
   registerMacResourceBinariesForSigning(context);
   await signWindowsNativeModules(context);
 };
@@ -558,3 +614,5 @@ exports.prepareVoiceDependencies = prepareVoiceDependencies;
 exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;
 exports.verifyWindowsLlamaRuntime = verifyWindowsLlamaRuntime;
 exports.verifyRegistryPinned = verifyRegistryPinned;
+
+exports.linkDuplicateLibraries = linkDuplicateLibraries;

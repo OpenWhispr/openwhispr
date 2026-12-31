@@ -46,6 +46,7 @@ const { PARAKEET_UNSUPPORTED_OS_CODE } = require("./parakeetCapability");
 const { getModelType, isCohereModelType, isSherpaLocalProvider } = require("./parakeetModelInfo");
 const { resolveMeetingLocalModel } = require("./meetingTranscriptionRouting");
 const { bufferToFloat32, normalizeEmbedding } = require("./speakerEmbeddings");
+const { saveLiveTranscriptCheckpoint } = require("./liveTranscriptCheckpoint");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { registerVoiceConversationIpc } = require("./voiceConversationIpc");
 const { isFromWindow } = require("./ipcSender");
@@ -4416,13 +4417,15 @@ class IPCHandlers {
       return this.databaseManager.getNote(id);
     });
 
-    ipcMain.handle("db-get-notes", async (event, noteType, limit, folderId, spaceId, spaceIds) => {
-      return this.databaseManager.getNotes(noteType, limit, folderId, spaceId, spaceIds);
-    });
+    ipcMain.handle(
+      "db-get-notes",
+      (_event, noteType, limit, folderId, spaceId, spaceIds, options) =>
+        this.databaseManager.getNotes(noteType, limit, folderId, spaceId, spaceIds, options)
+    );
 
-    ipcMain.handle("db-get-space-notes", async (event, spaceId, limit) => {
-      return this.databaseManager.getNotesForSpace(spaceId, limit);
-    });
+    ipcMain.handle("db-get-space-notes", (_event, spaceId, limit, options) =>
+      this.databaseManager.getNotesForSpace(spaceId, limit, options)
+    );
 
     ipcMain.handle("db-get-note-undos", () => this.databaseManager.getNoteUndos());
     ipcMain.handle("db-claim-note-undo", (_event, token) =>
@@ -4439,6 +4442,16 @@ class IPCHandlers {
         this._asyncMirrorWrite(result.note);
       }
       return result;
+    });
+
+    ipcMain.handle("db-checkpoint-transcript", (_event, id, checkpoint) => {
+      const { note, ...ack } = saveLiveTranscriptCheckpoint(this.databaseManager, id, checkpoint);
+      if (note) {
+        setImmediate(() => broadcastToWindows("note-updated", note));
+        this.notifyVectorChanges();
+        this._asyncMirrorWrite(note);
+      }
+      return ack;
     });
 
     ipcMain.handle("db-update-note", async (event, id, updates, options) => {
@@ -6444,8 +6457,11 @@ class IPCHandlers {
       // Activating the target by PID is more reliable than hide()'s implicit
       // focus hand-off for Chromium apps like Claude desktop and Brave (#668).
       let activated = false;
+      let alreadyFrontmost = false;
       if (process.platform === "darwin" && this.textEditMonitor) {
-        activated = await this.textEditMonitor.activateTargetPid();
+        activated = await this.textEditMonitor.activateTargetPid(() => {
+          alreadyFrontmost = true;
+        });
       }
 
       if (!activated && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
@@ -6492,6 +6508,7 @@ class IPCHandlers {
       try {
         pasteResult = await this.clipboardManager.pasteText(textToPaste, {
           ...pasteOptions,
+          targetConfirmed: alreadyFrontmost,
           webContents: event.sender,
           targetWindow,
           silentAccessibilityCheck: true,

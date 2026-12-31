@@ -25,7 +25,7 @@ import { OverviewNoteList } from "./OverviewNoteList";
 import { OverviewTemplatesAndActions } from "./OverviewTemplatesAndActions";
 import type { ActionManagerRequest } from "../ActionManagerDialog";
 import { defaultFolderDisplayName, folderPathLabel, folderTree } from "../shared";
-import type { NoteItem, SpaceItem, FolderItem } from "../../../types/electron";
+import type { NoteSummary, SpaceItem, FolderItem } from "../../../types/electron";
 
 const SPACE_NOTES_LIMIT = 50;
 
@@ -53,7 +53,7 @@ export function ContainerOverview({
   const notesByContainer = useNotesByContainer();
   const folderCounts = useFolderCounts();
   const spaceRootCounts = useSpaceRootCounts();
-  const [spaceNotes, setSpaceNotes] = useState<NoteItem[] | null>(null);
+  const [spaceNotes, setSpaceNotes] = useState<NoteSummary[] | null>(null);
   const [spaceNotesError, setSpaceNotesError] = useState(false);
   const [folderNotesError, setFolderNotesError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -66,7 +66,7 @@ export function ContainerOverview({
     if (folder) return;
     let stale = false;
     window.electronAPI
-      .getSpaceNotes(space.id, SPACE_NOTES_LIMIT)
+      .getSpaceNotes(space.id, SPACE_NOTES_LIMIT, { view: "overview" })
       .then((rows) => {
         if (!stale) {
           setSpaceNotes(rows ?? []);

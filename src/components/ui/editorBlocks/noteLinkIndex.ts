@@ -33,7 +33,9 @@ export function loadNotes(maxAgeMs = 15000): Promise<IndexedNote[]> {
   if (inflight) return inflight;
   inflight = (async () => {
     try {
-      const rows: any[] = await api().getNotes(null, 2000);
+      const rows = await window.electronAPI.getNotes(null, 2000, null, null, null, {
+        view: "links",
+      });
       notes = rows.map((r) => ({
         id: r.id,
         title: (r.title || "").trim(),

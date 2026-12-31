@@ -1,4 +1,4 @@
-import { buildWav } from "../utils/wavBuilder";
+import { buildWavBuffer } from "../utils/wavBuilder";
 
 const SAMPLE_RATE = 16000;
 // Longer recordings fall back to the WebM path: the WAV crosses IPC in one
@@ -14,16 +14,6 @@ const CHECKPOINT_FIRST_SAMPLES = Math.round(17.5 * SAMPLE_RATE);
 const CHECKPOINT_STEP_SAMPLES = 14 * SAMPLE_RATE;
 
 let checkpointSessionSeq = 0;
-
-function concatInt16Chunks(chunks, total) {
-  const samples = new Int16Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    samples.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return samples;
-}
 
 // A 16 kHz mono PCM16 shadow of the batch MediaRecorder, so an offline local
 // engine decodes it as-is instead of waiting for FFmpeg to unpack WebM/Opus
@@ -100,14 +90,13 @@ export class PcmTap {
   }
 
   _sendCheckpoint() {
-    const snapshot = concatInt16Chunks(this._chunks, this._samples);
+    const snapshot = this._chunks.slice();
     this._checkpointInFlight = true;
     Promise.resolve()
-      .then(() => buildWav(snapshot, SAMPLE_RATE).arrayBuffer())
-      .then((wavBuffer) => {
+      .then(() => {
         if (this._closed || !this._onCheckpoint) return null;
         this._hasSession = true;
-        return this._onCheckpoint(wavBuffer, this._sessionId);
+        return this._onCheckpoint(buildWavBuffer(snapshot, SAMPLE_RATE), this._sessionId);
       })
       .then((res) => {
         if (res?.skipped) {
@@ -155,7 +144,7 @@ export class PcmTap {
     const sessionId = this._hasSession ? this._sessionId : null;
     this.close();
     if (!flushed || dropped || !covered || total === 0) return null;
-    const wav = buildWav(concatInt16Chunks(chunks, total), SAMPLE_RATE);
+    const wav = new Blob([buildWavBuffer(chunks, SAMPLE_RATE)], { type: "audio/wav" });
     if (sessionId) wav.sessionId = sessionId;
     return wav;
   }

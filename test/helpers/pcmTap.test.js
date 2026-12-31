@@ -300,3 +300,13 @@ test("stop preserves sessionId even when an already-dispatched checkpoint is sti
   assert.match(finalWav.sessionId, /^tap-/);
   resolveCheckpoint({ success: true });
 });
+
+test("a checkpoint writes the exact chunk views into one WAV without their backing buffers", async () => {
+  const { buildWavBuffer } = await import("../../src/utils/wavBuilder.ts");
+  const source = Int16Array.from([1, -2, 3, -4, 5]);
+  const wav = buildWavBuffer([source.subarray(1, 3), source.subarray(3, 4)], 16000);
+  source.fill(0);
+  assert.equal(wav.byteLength, 50);
+  assert.equal(new DataView(wav).getUint32(40, true), 6);
+  assert.deepEqual(Array.from(new Int16Array(wav, 44)), [-2, 3, -4]);
+});

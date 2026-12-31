@@ -682,3 +682,28 @@ test("manual Insert polls webContents.isFocused() until focus drops on darwin an
     Object.defineProperty(process, "platform", original);
   }
 });
+
+test("paste-text keeps the focus handoff delay after activating another app", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => {
+    Object.defineProperty(process, "platform", original);
+    target.textEditMonitor = null;
+  });
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  const confirmed = [];
+  target.windowManager = { isOnboardingDemoActive: () => false };
+  target.clipboardManager = {
+    pasteText: async (_text, options) => confirmed.push(options.targetConfirmed),
+  };
+  for (const alreadyFrontmost of [true, false]) {
+    target.textEditMonitor = {
+      lastTargetPid: 42,
+      activateTargetPid: async (onAlreadyFrontmost) => {
+        if (alreadyFrontmost) onAlreadyFrontmost();
+        return true;
+      },
+    };
+    await handlers.get("paste-text")({ sender: {} }, "text", { targetConfirmed: true });
+  }
+  assert.deepEqual(confirmed, [true, false]);
+});

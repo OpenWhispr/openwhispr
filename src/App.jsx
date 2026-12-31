@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import "./index.css";
+import "./styles/dictation-panel.css";
 import { useToast } from "./components/ui/useToast";
 import { useHotkey } from "./hooks/useHotkey";
 import { formatHotkeyListLabel } from "./utils/hotkeys";
@@ -8,7 +8,6 @@ import { useWindowDrag } from "./hooks/useWindowDrag";
 import { useLinuxPillInteractivity } from "./hooks/useLinuxPillInteractivity";
 import { useWindowsPillShape } from "./hooks/useWindowsPillShape";
 import { useAudioRecording } from "./hooks/useAudioRecording";
-import { useOnboardingAssistantDemo } from "./hooks/useOnboardingAssistantDemo";
 import { useLiveTranscriptPanel } from "./hooks/useLiveTranscriptPanel";
 import { useMainWindowSizeOwner } from "./hooks/useMainWindowSizeOwner";
 import { useMainProcessNotifications } from "./hooks/useMainProcessNotifications";
@@ -52,7 +51,7 @@ const UNMOUNTED_RESIZE = {
   message: "Resize coordinator not mounted",
 };
 
-export default function App() {
+export default function App({ onDemoEvent, onOnboardingAssistantCommand }) {
   const [isHovered, setIsHovered] = useState(false);
   const [isCommandMenuOpen, setIsCommandMenuOpen] = useState(false);
   const buttonRef = useRef(null);
@@ -153,18 +152,6 @@ export default function App() {
   // cycle; it is read only at event time, never during render.
   const liveTranscriptApiRef = useRef(null);
 
-  // Demo sessions only exist while onboarding is incomplete — skip the IPC otherwise.
-  const publishOnboardingDemoEvent = useCallback((event) => {
-    if (localStorage.getItem("onboardingCompleted") === "true") return;
-    window.electronAPI?.publishOnboardingDemoEvent?.(event);
-  }, []);
-  const runOnboardingAssistantDemo = useOnboardingAssistantDemo(
-    useCallback(
-      (event) => publishOnboardingDemoEvent({ ...event, kind: "assistant" }),
-      [publishOnboardingDemoEvent]
-    )
-  );
-
   const handleDictationError = React.useCallback(() => {
     liveTranscriptApiRef.current?.dismissForError();
   }, []);
@@ -178,8 +165,8 @@ export default function App() {
 
   const recording = useAudioRecording(toast, {
     onToggle: handleDictationToggle,
-    onDemoEvent: publishOnboardingDemoEvent,
-    onOnboardingAssistantCommand: runOnboardingAssistantDemo,
+    onDemoEvent,
+    onOnboardingAssistantCommand,
     dismissDictationError,
     onDictationError: handleDictationError,
     onShowTranscript: (text) => liveTranscriptApiRef.current?.showFinalText(text),

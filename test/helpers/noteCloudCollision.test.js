@@ -190,6 +190,13 @@ for (const collision of collisions) {
     }
     store.setActiveContext(privateSpaceId, null);
     const expectedProtectedId = collision.accountId === "account-a" ? protectedRow.id : null;
+    // Opening a container lists summaries. Check the list before requesting a body,
+    // then exercise the scoped lookup even for the account that cannot see this id.
+    const listedId = () => store.getNoteListItemFromStore(protectedRow.id)?.id ?? null;
+    assert.equal(listedId(), expectedProtectedId);
+    assert.equal(store.getNoteFromStore(protectedRow.id), null);
+    if (expectedProtectedId != null) store.setActiveNoteId(protectedRow.id);
+    await store.ensureNoteLoaded(protectedRow.id);
     assert.equal(store.getNoteFromStore(protectedRow.id)?.id ?? null, expectedProtectedId);
 
     const complete = await service.pullNotes(false, false, false);
@@ -204,7 +211,9 @@ for (const collision of collisions) {
         results,
         events,
         vectorChanges,
+        protectedListId: listedId(),
         protectedRendererId: store.getNoteFromStore(protectedRow.id)?.id ?? null,
+        protectedContent: store.getNoteFromStore(protectedRow.id)?.content ?? null,
         validRendererContent: store.getNoteFromStore(accepted.id)?.content ?? null,
       },
       {
@@ -212,7 +221,9 @@ for (const collision of collisions) {
         results: [null, accepted.id],
         events: [["note-synced", accepted.id]],
         vectorChanges: 1,
+        protectedListId: expectedProtectedId,
         protectedRendererId: expectedProtectedId,
+        protectedContent: expectedProtectedId == null ? null : protectedRow.content,
         validRendererContent: "Visible to the active account",
       }
     );

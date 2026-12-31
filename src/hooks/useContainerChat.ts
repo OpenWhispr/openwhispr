@@ -4,7 +4,7 @@ import { useChatStreaming } from "../components/chat/useChatStreaming";
 import { useChatMessageSender } from "../components/chat/useChatMessageSender";
 import type { Message, AgentState } from "../components/chat/types";
 import { deriveConversationTitle } from "../lib/conversationTitle";
-import type { SpaceItem, FolderItem, NoteItem } from "../types/electron";
+import type { SpaceItem, FolderItem, NoteListItem } from "../types/electron";
 import type { ContainerScope } from "../types/chat";
 
 const MAX_CONTEXT_NOTES = 12;
@@ -15,7 +15,7 @@ interface UseContainerChatOptions {
   folder: FolderItem | null;
   // The folder as the UI names it, with its parent for a subfolder.
   folderLabel: string | null;
-  notes: NoteItem[];
+  notes: NoteListItem[];
   // The container's real total: notes holds at most a page of each container.
   noteCount: number;
 }
@@ -65,7 +65,8 @@ export function useContainerChat({
       ? `The user is viewing the folder "${folderLabel}" in the space "${space.name}" (${noteCount} notes).`
       : `The user is viewing the space "${space.name}" (${noteCount} notes).`;
     const noteBlocks = notes.slice(0, MAX_CONTEXT_NOTES).map((note) => {
-      const body = (note.enhanced_content || note.content || "").slice(0, NOTE_SNIPPET_LENGTH);
+      const text = "list_only" in note ? note.snippet : note.enhanced_content || note.content;
+      const body = (text ?? "").slice(0, NOTE_SNIPPET_LENGTH);
       return `<note id="${note.id}" title="${note.title}" updated="${note.updated_at}">\n${body}\n</note>`;
     });
     return [header, ...noteBlocks].join("\n\n");

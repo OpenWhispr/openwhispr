@@ -2095,18 +2095,20 @@ export const useAudioRecording = (toast, options = {}) => {
   );
 
   useEffect(() => {
-    if (!isRecording) return undefined;
+    if (!isRecording || !onDemoEvent || localStorage.getItem("onboardingCompleted") === "true") {
+      return undefined;
+    }
 
     const reportAudioLevel = () => {
       const level = getAudioLevel();
       if (level === null) return;
       // The onboarding demo's pill draws its waveform from these levels.
-      onDemoEventRef.current?.({ kind: demoKindRef.current, status: "level", level });
+      onDemoEvent({ kind: demoKindRef.current, status: "level", level });
     };
     reportAudioLevel();
     const interval = setInterval(reportAudioLevel, DEMO_AUDIO_LEVEL_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [getAudioLevel, isRecording]);
+  }, [getAudioLevel, isRecording, onDemoEvent]);
 
   const toggleListening = async ({
     voiceAgentRequested = false,

@@ -28,7 +28,7 @@ import {
   getLlmStreamingFirstByteTimeoutSeconds,
   llmRequestTimeoutError,
 } from "../helpers/llmRequestTimeout.js";
-import { streamText, stepCountIs, type LanguageModel } from "ai";
+import type { LanguageModel } from "ai";
 import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import {
   isNoteLookupTool,
@@ -38,7 +38,6 @@ import {
   singleMatchingTitle,
   VoiceNoteLookups,
 } from "./voice/voiceNotes";
-import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer, type LocalPromptOptions } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
 import {
@@ -909,6 +908,9 @@ class ReasoningService extends BaseReasoningService {
               }
               return { role: role as "user" | "assistant" | "system", content };
             });
+          const { streamText } = await import("ai");
+          if (abortController.signal.aborted) return;
+          check();
           const response = streamText({
             model: createEnterpriseChatModel(
               resolved.provider as EnterpriseTextProvider,
@@ -1352,6 +1354,11 @@ class ReasoningService extends BaseReasoningService {
           assertStreamAllowed
         ));
       }
+      // Regular dictation and raw endpoint streaming never need the chat SDK.
+      const [{ streamText, stepCountIs }, { getAIModel }] = await Promise.all([
+        import("ai"),
+        import("./ai/providers"),
+      ]);
       assertStreamAllowed();
       if (abortController.signal.aborted) {
         yield { type: "done", finishReason: "abort" };

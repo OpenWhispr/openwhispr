@@ -1120,6 +1120,39 @@ test("cancelled notification navigation releases its note session", async () => 
   assert.deepEqual(closed, ["notification-session"]);
 });
 
+test("the panel reports its visibility without releasing meeting ownership", async (t) => {
+  const manager = createNormalWindowManager();
+  const closeCurrentMeetingNote = t.mock.fn();
+  manager.meetingDetectionEngine = { closeCurrentMeetingNote };
+  manager.registerExternalLinkHandlers = () => {};
+  manager.loadControlPanel = async () => {};
+  manager._hideNormalAppSurfaces = () => {};
+  manager.endOnboardingDemo = () => {};
+  await manager.createControlPanelWindow();
+  t.after(() => manager._clearControlPanelVisibilityTimer());
+  const panel = manager.controlPanelWindow;
+  panel.setTitle = () => {};
+  panel.webContents.isCrashed = () => false;
+  panel.isVisible = () => false;
+  panel.isMinimized = () => false;
+  panel.webContents.emit("did-finish-load");
+  panel.isVisible = () => true;
+  panel.emit("show");
+  panel.isMinimized = () => true;
+  panel.emit("minimize");
+  panel.isMinimized = () => false;
+  panel.emit("restore");
+  panel.isVisible = () => false;
+  panel.emit("hide");
+  assert.deepEqual(
+    panel.messages
+      .filter((m) => m.channel === "control-panel-visibility-changed")
+      .map((m) => m.payload),
+    [false, true, false, true, false]
+  );
+  assert.equal(closeCurrentMeetingNote.mock.callCount(), 0);
+});
+
 test("control panel reload releases note ownership without consuming initial navigation", async (t) => {
   const manager = createNormalWindowManager();
   let closes = 0;
@@ -1132,6 +1165,8 @@ test("control panel reload releases note ownership without consuming initial nav
   t.after(() => manager._clearControlPanelVisibilityTimer());
   const panel = manager.controlPanelWindow;
   panel.setTitle = () => {};
+  panel.webContents.isCrashed = () => false;
+  panel.isVisible = () => false;
   panel.webContents.emit("did-navigate");
   panel.webContents.emit("did-finish-load");
   assert.equal(closes, 0, "initial load must retain the pending meeting navigation");

@@ -43,3 +43,21 @@ test("no longer ships a llama-server left in bin itself", (t) => {
     []
   );
 });
+
+test("keeps SQLite runtime files and excludes build inputs and raw emoji data", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "app-filter-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const filter = new FileMatcher(root, "out", (p) => p, config.files).createFilter();
+  const included = (file) => {
+    const full = path.join(root, "node_modules", file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, "");
+    return filter(full, fs.statSync(full));
+  };
+  assert.equal(included("better-sqlite3/build/Release/better_sqlite3.node"), true);
+  assert.equal(included("better-sqlite3/lib/database.js"), true);
+  assert.equal(included("better-sqlite3/deps/sqlite3/sqlite3.c"), false);
+  assert.equal(included("better-sqlite3/build/Release/obj/gen/sqlite3/sqlite3.c"), false);
+  assert.equal(included("better-sqlite3/build/Release/test_extension.node"), false);
+  assert.equal(included("emojibase-data/en/data.json"), false);
+});
