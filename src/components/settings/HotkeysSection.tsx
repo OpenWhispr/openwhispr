@@ -63,6 +63,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
     setAnnotateAutoSubmit,
     annotateNewChat,
     setAnnotateNewChat,
+    annotateOmitEmptyScreenshot,
+    setAnnotateOmitEmptyScreenshot,
     annotateCropMode,
     setAnnotateCropMode,
     annotateSaveCaptures,
@@ -95,6 +97,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
       setAnnotateAutoSubmit: settings.setAnnotateAutoSubmit,
       annotateNewChat: settings.annotateNewChat,
       setAnnotateNewChat: settings.setAnnotateNewChat,
+      annotateOmitEmptyScreenshot: settings.annotateOmitEmptyScreenshot,
+      setAnnotateOmitEmptyScreenshot: settings.setAnnotateOmitEmptyScreenshot,
       annotateCropMode: settings.annotateCropMode,
       setAnnotateCropMode: settings.setAnnotateCropMode,
       annotateSaveCaptures: settings.annotateSaveCaptures,
@@ -759,6 +763,23 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                         ariaLabel={t("settingsPage.general.annotateHotkey.newChatLabel")}
                         checked={annotateNewChat}
                         onChange={setAnnotateNewChat}
+                      />
+                    </SettingsRow>
+                  </SettingsPanelRow>
+
+                  <SettingsPanelRow>
+                    <SettingsRow
+                      label={t("settingsPage.general.annotateHotkey.omitEmptyScreenshotLabel")}
+                      description={t(
+                        "settingsPage.general.annotateHotkey.omitEmptyScreenshotDescription"
+                      )}
+                    >
+                      <Toggle
+                        ariaLabel={t(
+                          "settingsPage.general.annotateHotkey.omitEmptyScreenshotLabel"
+                        )}
+                        checked={annotateOmitEmptyScreenshot}
+                        onChange={setAnnotateOmitEmptyScreenshot}
                       />
                     </SettingsRow>
                   </SettingsPanelRow>

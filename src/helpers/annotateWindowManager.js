@@ -719,6 +719,68 @@ class AnnotateWindowManager {
       return { success: false, error: "policy_blocked" };
     }
 
+    const includeScreenshot =
+      session.mode === "assistant-attach" ? true : payload?.includeScreenshot !== false;
+
+    if (!includeScreenshot) {
+      const transcript = typeof payload?.transcript === "string" ? payload.transcript : "";
+      if (!transcript.trim()) {
+        return { success: false, error: "empty_prompt" };
+      }
+
+      const targetId = typeof payload?.targetId === "string" ? payload.targetId : "previous";
+      const resolvedTarget =
+        session.targets.find((t) => t.id === targetId) ||
+        session.targets.find((t) => t.id === "previous") ||
+        session.targets.find((t) => t.id === "clipboard");
+      const autoSubmit = payload?.autoSubmit === true;
+      const newChat = payload?.newChat === true;
+
+      this._endSession();
+
+      if (resolvedTarget?.deliveryMode === "assistant-direct") {
+        if (this.isAgentBlocked()) {
+          return { success: false, error: "policy_blocked", sessionEnded: true };
+        }
+        const accountId = this._getActiveAccountId();
+        const delivered = Boolean(
+          await this.windowManager.agentWindow?.deliverCommand(
+            { text: transcript.trim() },
+            {
+              isCurrent: () => this._getActiveAccountId() === accountId && !this.isAgentBlocked(),
+            }
+          )
+        );
+        return {
+          success: delivered,
+          delivered,
+          mode: "assistant-direct",
+          deliveredVia: "text_only",
+          targetLabel: resolvedTarget.label,
+          ...(delivered ? {} : { error: "assistant_unavailable", sessionEnded: true }),
+        };
+      }
+
+      this.delivering = true;
+      try {
+        const result = await deliverTextToApp({
+          transcript,
+          target: resolvedTarget,
+          autoSubmit,
+          newChat,
+          clipboardManager: this.clipboardManager,
+          textEditMonitor: this.windowManager.textEditMonitor,
+          selectionManager: this.windowManager.selectionManager,
+          platform: this.platform,
+        });
+        return result?.success
+          ? { ...result, deliveredVia: "text_only" }
+          : { ...result, sessionEnded: true };
+      } finally {
+        this.delivering = false;
+      }
+    }
+
     // A bad image leaves the session open: the renderer shows the error and
     // the user can submit again.
     const rawBase64 = typeof payload?.pngBase64 === "string" ? payload.pngBase64 : "";

@@ -649,6 +649,7 @@ const BOOLEAN_SETTINGS = new Set([
   "annotateEnabled",
   "annotateAutoSubmit",
   "annotateNewChat",
+  "annotateOmitEmptyScreenshot",
   "annotateSaveCaptures",
   "useDictationAgentVisionModel",
   "useDictationTranslation",
@@ -1486,6 +1487,7 @@ export interface SettingsState
   annotateLastTargetId: string;
   annotateAutoSubmit: boolean;
   annotateNewChat: boolean;
+  annotateOmitEmptyScreenshot: boolean;
   annotateCropMode: "full" | "region";
   annotateSaveCaptures: boolean;
   annotateCaptureRetentionDays: number;
@@ -1732,6 +1734,7 @@ export interface SettingsState
   setAnnotateLastTargetId: (targetId: string) => void;
   setAnnotateAutoSubmit: (enabled: boolean) => void;
   setAnnotateNewChat: (enabled: boolean) => void;
+  setAnnotateOmitEmptyScreenshot: (enabled: boolean) => void;
   setAnnotateCropMode: (mode: "full" | "region") => void;
   setAnnotateSaveCaptures: (enabled: boolean) => void;
   setAnnotateCaptureRetentionDays: (days: number) => void;
@@ -2602,6 +2605,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   annotateLastTargetId: readString("annotateLastTargetId", ""),
   annotateAutoSubmit: readBoolean("annotateAutoSubmit", false),
   annotateNewChat: readBoolean("annotateNewChat", false),
+  annotateOmitEmptyScreenshot: readBoolean("annotateOmitEmptyScreenshot", false),
   annotateCropMode: readString("annotateCropMode", "full") === "region" ? "region" : "full",
   annotateSaveCaptures: readBoolean("annotateSaveCaptures", false),
   annotateCaptureRetentionDays: (() => {
@@ -2669,6 +2673,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setAnnotateLastTargetId: createStringSetter("annotateLastTargetId"),
   setAnnotateAutoSubmit: createBooleanSetter("annotateAutoSubmit"),
   setAnnotateNewChat: createBooleanSetter("annotateNewChat"),
+  setAnnotateOmitEmptyScreenshot: createBooleanSetter("annotateOmitEmptyScreenshot"),
   setAnnotateCropMode: (mode: "full" | "region") => {
     const normalized = mode === "region" ? "region" : "full";
     if (isBrowser) localStorage.setItem("annotateCropMode", normalized);

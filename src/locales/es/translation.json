@@ -2632,6 +2632,8 @@
         "autoSubmitDescription": "Pulsa Enter automáticamente tras pegar la captura y la transcripción en tu agente",
         "newChatLabel": "Iniciar un nuevo chat",
         "newChatDescription": "Abre una conversación nueva antes de pegar en aplicaciones compatibles (Claude Desktop, ChatGPT Desktop)",
+        "omitEmptyScreenshotLabel": "Enviar solo texto si no se dibuja nada",
+        "omitEmptyScreenshotDescription": "Cuando hablas o escribes una nota sin dibujar anotaciones, se envía solo el texto a tu agente en lugar de adjuntar una captura de pantalla completa",
         "saveCapturesLabel": "Guardar capturas para los agentes de IA",
         "saveCapturesDescription": "Conserva en local las capturas anotadas y originales a resolución completa para que los agentes puedan inspeccionarlas y ampliarlas mediante el puente CLI de OpenWhispr",
         "retentionLabel": "Conservar las capturas guardadas:",

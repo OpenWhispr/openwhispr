@@ -955,3 +955,122 @@ test("open payload strips raw window titles, ignores pre-reveal confirm, and rej
   assert.equal(manager.setVoiceState(event, "recording", "late-attempt"), false);
   assert.equal(manager.isRecording(), false);
 });
+
+test("submit with includeScreenshot: false delivers text-only without PNG, skips saved capture, and rejects empty prompt", async () => {
+  createdWindows.length = 0;
+  let pastedText = null;
+  let pastedImage = false;
+  let pressedEnter = false;
+  let savedCaptureCalled = false;
+  const wm = makeWindowManager({
+    textEditMonitor: {
+      captureTargetPid: async () => 123,
+      getTargetWindowBounds: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      listRunningWindows: async () => [
+        {
+          pid: 123,
+          appName: "Cursor",
+          bundleId: "com.todesktop.230313mzl4w4u92",
+          windowTitles: ["Cursor"],
+        },
+      ],
+      _readFrontmostPid: async () => 123,
+      activateAppByPid: async () => true,
+      raiseWindowByTitle: async () => true,
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, {
+    platform: "darwin",
+    clipboardManager: {
+      pasteText: async (text) => {
+        pastedText = text;
+        return { pasted: true };
+      },
+      pasteImageAndText: async () => {
+        pastedImage = true;
+        return { pasted: true };
+      },
+      pressEnter: async () => {
+        pressedEnter = true;
+        return true;
+      },
+      writeText: async () => {},
+    },
+    databaseManager: {
+      saveCapture: () => {
+        savedCaptureCalled = true;
+        return { id: 1 };
+      },
+    },
+  });
+  assert.equal(await manager.handleHotkey(), true);
+  const win = createdWindows[0];
+  const event = eventFrom(win);
+  manager.markReady(event);
+  const sessionId = win.sent[0].payload.sessionId;
+  manager.markFrameReady(event, sessionId);
+
+  // Empty transcript with includeScreenshot: false fails cleanly and leaves session open.
+  const emptyRes = await manager.submit(event, {
+    sessionId,
+    includeScreenshot: false,
+    transcript: "   ",
+    targetId: "clipboard",
+    autoSubmit: false,
+  });
+  assert.equal(emptyRes.success, false);
+  assert.equal(emptyRes.error, "empty_prompt");
+  assert.equal(manager.isOpen(), true);
+
+  // Non-empty transcript delivers text-only via deliverTextToApp and skips image/capture save.
+  const res = await manager.submit(event, {
+    sessionId,
+    includeScreenshot: false,
+    transcript: "Summarize the deployment logs",
+    targetId: "previous",
+    autoSubmit: true,
+    saveCapture: true,
+  });
+  assert.equal(res.success, true);
+  assert.equal(res.delivered, true);
+  assert.equal(res.deliveredVia, "text_only");
+  assert.equal(res.autoSubmitted, true);
+  assert.equal(pastedText, "Summarize the deployment logs");
+  assert.equal(pastedImage, false);
+  assert.equal(pressedEnter, true);
+  assert.equal(savedCaptureCalled, false);
+  assert.equal(manager.isOpen(), false);
+});
+
+test("submit with includeScreenshot: false targeting assistant-direct sends text without image attachment", async () => {
+  createdWindows.length = 0;
+  let deliveredCommand = null;
+  const wm = makeWindowManager({
+    agentWindow: {
+      deliverCommand: async (cmd) => {
+        deliveredCommand = cmd;
+        return true;
+      },
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+  assert.equal(await manager.handleHotkey(), true);
+  const win = createdWindows[0];
+  const event = eventFrom(win);
+  manager.markReady(event);
+  const sessionId = win.sent[0].payload.sessionId;
+  manager.markFrameReady(event, sessionId);
+
+  const res = await manager.submit(event, {
+    sessionId,
+    includeScreenshot: false,
+    transcript: "Draft a short reply",
+    targetId: "assistant",
+    autoSubmit: false,
+  });
+  assert.equal(res.success, true);
+  assert.equal(res.delivered, true);
+  assert.equal(res.mode, "assistant-direct");
+  assert.equal(res.deliveredVia, "text_only");
+  assert.deepEqual(deliveredCommand, { text: "Draft a short reply" });
+});

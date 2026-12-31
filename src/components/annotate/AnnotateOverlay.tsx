@@ -394,15 +394,26 @@ export default function AnnotateOverlay() {
       const settings = useSettingsStore.getState();
       const effectiveDeliverCropMode: AnnotateCropMode =
         cropModeRef.current === "region" && finalStrokes.length > 0 ? "region" : "full";
-      const [voiceResult, flattened] = await Promise.all([
-        voiceRef.current.stopAndCollect(),
+      const canOmitScreenshot = settings.annotateOmitEmptyScreenshot && finalStrokes.length === 0;
+
+      const flattenForDelivery = () =>
         flattenAnnotatedImage({
           dataUrl: currentSession.screenshot.dataUrl,
           strokes: finalStrokes,
           cropMode: effectiveDeliverCropMode,
           alsoExportFull: settings.annotateSaveCaptures && effectiveDeliverCropMode === "region",
-        }),
-      ]);
+        });
+
+      let voiceResult;
+      let flattened = null;
+      if (canOmitScreenshot) {
+        voiceResult = await voiceRef.current.stopAndCollect();
+      } else {
+        [voiceResult, flattened] = await Promise.all([
+          voiceRef.current.stopAndCollect(),
+          flattenForDelivery(),
+        ]);
+      }
 
       if (submitGenRef.current !== myGen) return;
 
@@ -419,23 +430,36 @@ export default function AnnotateOverlay() {
       }
 
       const combinedTranscript = [voiceResult.text, extraNote].filter(Boolean).join("\n\n");
+      const omitScreenshot = canOmitScreenshot && combinedTranscript.length > 0;
+      if (!omitScreenshot && !flattened) {
+        flattened = await flattenForDelivery();
+        if (submitGenRef.current !== myGen) return;
+      }
       const targetId = targetIdRef.current;
 
       const result = await window.electronAPI?.annotateWindowSubmit?.({
         sessionId: currentSession.sessionId,
-        pngBase64: flattened.pngBase64,
-        width: flattened.width,
-        height: flattened.height,
-        cropMode: effectiveDeliverCropMode,
-        fullPngBase64: flattened.fullPngBase64,
-        fullWidth: flattened.fullWidth,
-        fullHeight: flattened.fullHeight,
+        ...(omitScreenshot
+          ? {
+              includeScreenshot: false,
+              saveCapture: false,
+            }
+          : {
+              includeScreenshot: true,
+              pngBase64: flattened!.pngBase64,
+              width: flattened!.width,
+              height: flattened!.height,
+              cropMode: effectiveDeliverCropMode,
+              fullPngBase64: flattened!.fullPngBase64,
+              fullWidth: flattened!.fullWidth,
+              fullHeight: flattened!.fullHeight,
+              saveCapture: settings.annotateSaveCaptures,
+            }),
         annotations: summarizeStrokeAnnotations(finalStrokes),
         transcript: combinedTranscript,
         targetId,
         autoSubmit: settings.annotateAutoSubmit,
         newChat: newChatRef.current,
-        saveCapture: settings.annotateSaveCaptures,
         retentionDays: settings.annotateCaptureRetentionDays,
       });
 
