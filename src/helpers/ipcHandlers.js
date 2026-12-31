@@ -6336,7 +6336,7 @@ class IPCHandlers {
       // Linux reads a selection with a copy chord, which can't be injected into
       // the keys of a hold still down (the read would give up as modifiers_held),
       // so a held take's selection is read at its release.
-      if (process.platform === "linux") await this.windowManager.pushReleased("voiceAgent");
+      if (process.platform === "linux") await this.windowManager?.pushReleased?.("voiceAgent");
       return this.selectionManager.captureSelectedText({
         assistant: isFromWindow(event, this.windowManager.agentWindow?.window),
         probeEditable: options.probeEditable === true,
