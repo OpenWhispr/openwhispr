@@ -1216,6 +1216,46 @@ it('sends multi-paragraph selectedText in the user message for BYOK rewrites acr
     role: 'user',
     content: 'Revise your latest version: Make it warmer',
   });
+
+  // Regenerate on BYOK also keeps the provider route and avoids duplicating selectedText while turn 0 is in window.
+  mockStreamAgentText.mockResolvedValueOnce('Alt para 1.\n\nAlt para 2.\n\nAlt para 3.');
+  await handleAgentAction(
+    makeAction({ sessionId, requestId: makeRequestId(3_000, 'byok-regen') }),
+    makeConfig().config,
+  );
+  const regenCall = mockStreamAgentText.mock.calls[2]?.[0];
+  expect(regenCall?.inferenceRoute).toEqual(route);
+  expect(regenCall?.systemPrompt).toBe(composeCall?.systemPrompt);
+  expect(regenCall?.messages[0].content).toContain(selectedText);
+});
+
+it('inlines selectedText in systemPrompt if follow_up or regenerate runs after a failed initial compose', async () => {
+  const sessionId = 'session-failed-compose-followup';
+  const selectedText = 'Para one.\n\nPara two.';
+  const composeJob = makeComposeJob({
+    sessionId,
+    jobId: makeRequestId(1_000, 'fail-compose'),
+    selectedText,
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(composeJob);
+  mockStreamAgentText.mockRejectedValueOnce(new Error('network blip'));
+
+  await generateForJob(composeJob, 'Polish', makeConfig().config);
+
+  const followJob = makeComposeJob({
+    sessionId,
+    jobId: makeRequestId(2_000, 'after-fail-follow'),
+    kind: 'follow_up',
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(followJob);
+  mockStreamAgentText.mockResolvedValueOnce('Polished one.\n\nPolished two.');
+  await generateForJob(followJob, 'Make it concise', makeConfig().config);
+
+  const followCall = mockStreamAgentText.mock.calls.at(-1)?.[0];
+  expect(followCall?.systemPrompt).toContain(`<selected_text>\n${selectedText}\n</selected_text>`);
+  expect(followCall?.messages).toEqual([
+    { role: 'user', content: 'Revise your latest version: Make it concise' },
+  ]);
 });
 
 it('matches collision-free fence tags between systemPrompt and user message on adversarial selections', async () => {

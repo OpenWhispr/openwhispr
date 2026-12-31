@@ -351,8 +351,7 @@ function keepsSelectedTextInWindow(
   rewrittenText: string | undefined,
 ): boolean {
   if (!rewrittenText || !session.selectedTextInFirstTurn) return false;
-  if (session.messages.length === 0) return true;
-  if (rewrittenText !== session.selectedText) return false;
+  if (session.messages.length === 0 || rewrittenText !== session.selectedText) return false;
   return windowMessages([...session.messages, userMessage])[0] === session.messages[0];
 }
 
@@ -561,7 +560,10 @@ export async function generateForJob(
             ? buildRewriteUserMessage(instruction, rewrittenText)
             : instruction,
         };
-  const selectedTextInUserMessage = keepsSelectedTextInWindow(session, userMessage, rewrittenText);
+  const selectedTextInUserMessage =
+    kind === 'compose'
+      ? Boolean(rewrittenText)
+      : keepsSelectedTextInWindow(session, userMessage, rewrittenText);
 
   let userContext: string | undefined;
   if (kind === 'compose') {

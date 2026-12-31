@@ -1618,7 +1618,7 @@ final class DirectDictation {
       systemPrompt: DirectAssistantRequests.systemPrompt(
         assistant, tone: nil, customStyle: session.customStyle,
         field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext,
-        selectedTextInUserMessage: keepsSelectedTextInWindow(session, userMessage: userMessage)
+        selectedTextInUserMessage: keepsSelectedTextInWindow(session)
       ),
       context: context
     )
@@ -1710,7 +1710,7 @@ final class DirectDictation {
         systemPrompt: DirectAssistantRequests.systemPrompt(
           assistant, tone: assistantTone, customStyle: assistantCustomStyle,
           field: DirectAssistantField(selectedText: session.selectedText), userContext: session.userContext,
-          selectedTextInUserMessage: keepsSelectedTextInWindow(session, userMessage: userMessage)
+          selectedTextInUserMessage: keepsSelectedTextInWindow(session)
         ),
         context: context
       )
@@ -1742,15 +1742,14 @@ final class DirectDictation {
     )
   }
 
-  private func keepsSelectedTextInWindow(
-    _ session: AssistantSession, userMessage: DirectAssistantMessage
-  ) -> Bool {
+  private func keepsSelectedTextInWindow(_ session: AssistantSession) -> Bool {
     guard session.selectedTextInFirstTurn,
       let selected = session.selectedText,
-      !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let first = session.messages.first,
+      first.role == "user"
     else { return false }
-    if session.messages.isEmpty { return true }
-    return DirectAssistantRequests.window(session.messages + [userMessage]).first == session.messages.first
+    return session.messages.count + 1 <= DirectAssistantRequests.maxWindowTurns
   }
 
   private func generate(
