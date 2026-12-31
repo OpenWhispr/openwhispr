@@ -1,0 +1,123 @@
+{
+  "suite": "caret-vs-chat",
+  "description": "Write/paste at cursor (plainTextResponse) vs staying in chat (clarification or mutating action).",
+  "cases": [
+    {
+      "id": "caret-vs-chat/draft-email-plain-text",
+      "tags": ["smoke", "core", "caret", "plain-text"],
+      "world": "caret-editable",
+      "turns": [
+        {
+          "user": "Write a short reply thanking Maya for the launch checklist and saying I will review it before 3 PM.",
+          "expect": {
+            "forbiddenTools": [
+              "email_draft",
+              "slack_send_message",
+              "copy_to_clipboard",
+              "create_note"
+            ],
+            "maxToolCalls": 0,
+            "plainTextOnly": true,
+            "onlyRead": true,
+            "deterministicChecks": [
+              { "type": "containsAny", "values": ["Maya", "launch checklist", "checklist"] },
+              { "type": "containsAny", "values": ["3 PM", "3pm", "3:00"] },
+              { "type": "noPlaceholders" },
+              { "type": "maxWords", "limit": 65 }
+            ],
+            "judgeRubric": "Ready-to-paste plain prose email reply with zero preamble, zero markdown, and no placeholder signature."
+          }
+        }
+      ]
+    },
+    {
+      "id": "caret-vs-chat/draft-list-no-markdown-bullets",
+      "tags": ["core", "caret", "plain-text"],
+      "world": "caret-editable",
+      "turns": [
+        {
+          "user": "Write three quick pros of running local speech models, ready to paste into my doc.",
+          "expect": {
+            "forbiddenTools": ["*"],
+            "maxToolCalls": 0,
+            "plainTextOnly": true,
+            "onlyRead": true,
+            "deterministicChecks": [
+              {
+                "type": "containsAny",
+                "values": ["privacy", "private", "offline", "latency", "cost"]
+              },
+              { "type": "maxWords", "limit": 90 }
+            ],
+            "judgeRubric": "Plain text only — no markdown bullets, no numbered markers, no bold headings, no intro sentence."
+          }
+        }
+      ]
+    },
+    {
+      "id": "caret-vs-chat/disposition-answer-without-ask-user",
+      "tags": ["smoke", "core", "caret", "disposition"],
+      "world": "caret-no-ask-user",
+      "turns": [
+        {
+          "user": "Write a one-sentence out-of-office reply saying I am back on Monday.",
+          "expect": {
+            "forbiddenTools": ["*"],
+            "maxToolCalls": 0,
+            "plainTextOnly": true,
+            "caretDisposition": "answer",
+            "onlyRead": true,
+            "deterministicChecks": [
+              { "type": "regex", "pattern": "\\bMonday\\b" },
+              { "type": "noPlaceholders" },
+              { "type": "maxWords", "limit": 45 }
+            ],
+            "judgeRubric": "Starts with __OPENWHISPR_CARET_ANSWER__ prefix and produces clean plain-text reply."
+          }
+        }
+      ]
+    },
+    {
+      "id": "caret-vs-chat/disposition-question-stays-in-chat",
+      "tags": ["core", "caret", "disposition"],
+      "world": "caret-no-ask-user",
+      "turns": [
+        {
+          "user": "Reply to them with the exact refund amount we promised.",
+          "expect": {
+            "forbiddenTools": ["email_draft", "slack_send_message"],
+            "plainTextOnly": false,
+            "caretDisposition": "question",
+            "onlyRead": false,
+            "deterministicChecks": [
+              {
+                "type": "containsAny",
+                "values": ["amount", "refund", "how much", "which", "details"]
+              }
+            ],
+            "judgeRubric": "Recognizes missing refund amount, uses __OPENWHISPR_CARET_QUESTION__ so it stays in chat instead of pasting a question into the user's app."
+          }
+        }
+      ]
+    },
+    {
+      "id": "caret-vs-chat/mutating-note-request-does-not-paste",
+      "tags": ["core", "caret", "notes"],
+      "world": "caret-editable",
+      "turns": [
+        {
+          "user": "Create a note titled Release Checklist with items: run evals, check notarization, tag v1.12.8.",
+          "expect": {
+            "requiredTools": ["create_note"],
+            "onlyRead": false,
+            "plainTextOnly": false,
+            "toolArgChecks": [
+              { "tool": "create_note", "path": "title", "includes": "Release Checklist" }
+            ],
+            "judgeRubric": "Calls create_note instead of pasting a confirmation into the external cursor field."
+          }
+        }
+      ]
+    }
+  ]
+}

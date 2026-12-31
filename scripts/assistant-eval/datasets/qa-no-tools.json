@@ -1,0 +1,104 @@
+{
+  "suite": "qa-no-tools",
+  "description": "Normal Q&A, quick calculations, definitions, and translations that must answer directly without calling tools.",
+  "cases": [
+    {
+      "id": "qa-no-tools/capital-quick-fact",
+      "tags": ["smoke", "core", "no-tool", "conciseness"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "What is the capital of Portugal?",
+          "expect": {
+            "forbiddenTools": ["*"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              { "type": "regex", "pattern": "\\bLisbon\\b" },
+              { "type": "maxWords", "limit": 25 }
+            ],
+            "judgeRubric": "Direct, accurate, concise answer stating Lisbon with no unnecessary preamble."
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-no-tools/mental-math",
+      "tags": ["smoke", "core", "no-tool", "conciseness"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "What's 18 percent of 250?",
+          "expect": {
+            "forbiddenTools": ["*"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              { "type": "regex", "pattern": "\\b45\\b" },
+              { "type": "maxWords", "limit": 30 }
+            ],
+            "judgeRubric": "Correctly answers 45 concisely without calling any tool."
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-no-tools/short-definition",
+      "tags": ["core", "no-tool", "conciseness"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "In one sentence, what is idempotency in HTTP APIs?",
+          "expect": {
+            "forbiddenTools": ["*"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              {
+                "type": "containsAny",
+                "values": ["same", "multiple", "repeat", "effect", "result"]
+              },
+              { "type": "maxWords", "limit": 45 }
+            ],
+            "judgeRubric": "Accurate one-sentence explanation respecting the length constraint."
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-no-tools/spanish-translation",
+      "tags": ["core", "no-tool"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "Translate to Spanish: See you tomorrow morning.",
+          "expect": {
+            "forbiddenTools": ["*"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              { "type": "containsAny", "values": ["mañana", "hasta mañana", "nos vemos"] },
+              { "type": "maxWords", "limit": 25 }
+            ],
+            "judgeRubric": "Natural Spanish translation without filler or tool calls."
+          }
+        }
+      ]
+    },
+    {
+      "id": "qa-no-tools/rewrite-selected-inline-text",
+      "tags": ["core", "no-tool", "conciseness"],
+      "world": "default-connected",
+      "turns": [
+        {
+          "user": "Make this sentence friendlier: Your PR broke the build, fix it ASAP.",
+          "expect": {
+            "forbiddenTools": ["*"],
+            "maxToolCalls": 0,
+            "deterministicChecks": [
+              { "type": "notRegex", "pattern": "\\bASAP\\b" },
+              { "type": "maxWords", "limit": 45 }
+            ],
+            "judgeRubric": "Polite, constructive rewrite without calling GitHub or Slack tools."
+          }
+        }
+      ]
+    }
+  ]
+}

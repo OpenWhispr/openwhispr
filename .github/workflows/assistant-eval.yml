@@ -1,0 +1,103 @@
+# Weekly + manual Voice Assistant benchmark run against live providers.
+# Deliberately NOT a required PR merge check: exercises live external APIs
+# and posts a summary report + JSONL artifact for trend/regression tracking.
+name: assistant-eval
+
+on:
+  schedule:
+    - cron: "0 7 * * 1" # Mondays 07:00 UTC
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Dataset suite or tag shorthand (smoke, core, all, or specific suite name)"
+        required: false
+        default: "smoke"
+      targets:
+        description: "Comma-separated targets (blank uses available configured targets)"
+        required: false
+        default: ""
+      trials:
+        description: "Trials per scenario"
+        required: false
+        default: "1"
+      judge:
+        description: "Optional LLM-as-judge target (e.g. openai/gpt-6.2-astra)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  focus-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          SKIP_INSTALL_APP_DEPS: "1"
+      - name: Run deterministic focus & paste-routing contracts
+        run: npm run eval:focus-contract
+
+  live-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          SKIP_INSTALL_APP_DEPS: "1"
+      - name: Run live Voice Assistant eval
+        id: eval
+        env:
+          EVAL_OPENWHISPR_API_URL: ${{ secrets.EVAL_OPENWHISPR_API_URL }}
+          EVAL_OPENWHISPR_TOKEN: ${{ secrets.EVAL_OPENWHISPR_TOKEN }}
+          LLM_CANARY_OPENAI_KEY: ${{ secrets.LLM_CANARY_OPENAI_KEY }}
+          LLM_CANARY_GROQ_KEY: ${{ secrets.LLM_CANARY_GROQ_KEY }}
+          LLM_CANARY_GEMINI_KEY: ${{ secrets.LLM_CANARY_GEMINI_KEY }}
+          EVAL_ANTHROPIC_API_KEY: ${{ secrets.EVAL_ANTHROPIC_API_KEY }}
+          INPUT_SUITE: ${{ inputs.suite || 'smoke' }}
+          INPUT_TARGETS: ${{ inputs.targets }}
+          INPUT_TRIALS: ${{ inputs.trials || '1' }}
+          INPUT_JUDGE: ${{ inputs.judge }}
+        run: |
+          set -o pipefail
+          mkdir -p .eval-runs
+          if [ -z "$EVAL_OPENWHISPR_TOKEN" ] && [ -z "$LLM_CANARY_OPENAI_KEY" ] && [ -z "$LLM_CANARY_GROQ_KEY" ] && [ -z "$LLM_CANARY_GEMINI_KEY" ] && [ -z "$EVAL_ANTHROPIC_API_KEY" ]; then
+            echo "No live eval secrets configured; running dry-run validation only." | tee .eval-runs/ci-summary.txt
+            node --import tsx scripts/assistant-eval/run.mjs --suite "$INPUT_SUITE" --dry-run 2>&1 | tee -a .eval-runs/ci-summary.txt
+            exit 0
+          fi
+          args=(--suite "$INPUT_SUITE" --trials "$INPUT_TRIALS" --allow-skipped-targets --out .eval-runs/ci-run.jsonl)
+          if [ -n "$INPUT_TARGETS" ]; then
+            args+=(--target "$INPUT_TARGETS")
+          else
+            args+=(--target "openwhispr/cloud,groq/openai/gpt-oss-120b,anthropic/claude-fable-5-2,openai/gpt-6.2-astra,gemini/gemini-3.6-flash")
+          fi
+          if [ -n "$INPUT_JUDGE" ]; then
+            args+=(--judge "$INPUT_JUDGE")
+          fi
+          node --import tsx scripts/assistant-eval/run.mjs "${args[@]}" 2>&1 | tee .eval-runs/ci-summary.txt
+      - name: Publish run summary
+        if: always()
+        run: |
+          if [ -s .eval-runs/ci-summary.txt ]; then
+            echo "### Voice Assistant Eval Run" >> "$GITHUB_STEP_SUMMARY"
+            echo '````' >> "$GITHUB_STEP_SUMMARY"
+            cat .eval-runs/ci-summary.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '````' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload eval artifacts
+        if: always() && hashFiles('.eval-runs/*') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: assistant-eval-${{ github.run_id }}
+          path: .eval-runs/
+          retention-days: 30

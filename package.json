@@ -96,7 +96,12 @@
     "compile:managed-policy": "node scripts/build-macos-managed-policy.js",
     "model-registry:verify": "node scripts/sync-model-registry.mjs --check && node model-registry/scripts/validate.cjs && node model-registry/scripts/check-compat.cjs",
     "model-registry:sync": "node scripts/sync-model-registry.mjs",
-    "model-registry:pin-release": "node scripts/sync-model-registry.mjs --pin-release"
+    "model-registry:pin-release": "node scripts/sync-model-registry.mjs --pin-release",
+    "eval:assistant": "node --import tsx scripts/assistant-eval/run.mjs",
+    "eval:assistant:diff": "node --import tsx scripts/assistant-eval/diff.mjs",
+    "eval:assistant:ab": "node --import tsx scripts/assistant-eval/ab.mjs",
+    "eval:focus-contract": "node --import tsx --test test/contracts/assistantFocusPaste.test.js",
+    "eval:focus-smoke:mac": "node scripts/assistant-eval/macos-focus-smoke.mjs"
   },
   "keywords": [
     "dictation",
