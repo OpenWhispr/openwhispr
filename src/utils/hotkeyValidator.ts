@@ -288,7 +288,6 @@ const LINUX_RESERVED_SHORTCUTS = [
   "F1",
   "F5",
   "F11",
-  "PrintScreen",
   "Shift+PrintScreen",
   "Super+PrintScreen",
 ] as const;

@@ -90,6 +90,15 @@ static int modifiers_satisfied(const unsigned char *bits) {
     return 1;
 }
 
+/* Desktop screenshot and SysRq chords share KEY_SYSRQ with extra modifiers. */
+static int has_extra_modifier(const unsigned char *bits) {
+    for (int i = 0; i < MODIFIER_COUNT; i++) {
+        if (modifiers[i].required != OPTIONAL) continue;
+        if (has_key(bits, modifiers[i].left) || has_key(bits, modifiers[i].right)) return 1;
+    }
+    return 0;
+}
+
 /* HotkeyInput stores both physical Enter keys as the accelerator "Enter". */
 static int has_target_key(const unsigned char *bits) {
     return target_key && (has_key(bits, target_key) ||
@@ -423,7 +432,9 @@ static void handle_key_event(int code, int value) {
     int activation_key = target_key
         ? code == target_key || (target_key == KEY_ENTER && code == KEY_KPENTER)
         : is_required_modifier(code);
-    if (activation_key && modifiers_satisfied(held_keys)) emit_key_down();
+    if (activation_key && modifiers_satisfied(held_keys) &&
+        (target_key != KEY_SYSRQ || !has_extra_modifier(held_keys)))
+        emit_key_down();
 }
 
 int main(int argc, char *argv[]) {
