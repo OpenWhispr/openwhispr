@@ -3579,6 +3579,55 @@ private extension KeyboardViewController {
       direct.cancels == cancelsBeforeTake + 1
     )
     direct.push(.idle)
+
+    // 3e. Poll re-syncs direct eligibility at rest so an expiring cooldown / stopped audio
+    //     disarms the handoff link without requiring a keyboard dismiss, while throttling
+    //     checks within the poll interval.
+    TestEnvironment.fullAccess = true
+    direct.requiresDocumentID = false
+    direct.canRecordHere = false
+    direct.canAssistHere = false
+    keyboard.touchTestUseDirect(direct)
+    keyboard.refreshRecordButton()
+    checks.check(
+      "direct poll recovery: pill starts on handoff while canRecordHere is false",
+      keyboard.touchTestPillLinkLive && keyboard.touchTestPillOpensApp
+    )
+    checks.check(
+      "direct poll recovery: wand starts on handoff while canAssistHere is false",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+    )
+
+    // Within the throttle interval, polling does not immediately redraw.
+    direct.canRecordHere = true
+    direct.canAssistHere = true
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: poll throttles eligibility checks within 1s",
+      keyboard.touchTestPillLinkLive
+    )
+
+    // Once the poll interval elapses, polling disarms the handoff link for both pill and wand.
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: pill switches from handoff to direct once eligible",
+      !keyboard.touchTestPillLinkLive && !keyboard.touchTestPillOpensApp
+        && keyboard.touchTestPillActions == ["handleDirectRecordTapped"]
+    )
+    checks.check(
+      "direct poll recovery: wand switches from handoff to direct once eligible",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
+    )
+
+    // And if eligibility drops while open (e.g., other audio starts), polling re-arms handoff.
+    direct.canRecordHere = false
+    keyboard.lastDirectEligibilityCheck = 0
+    keyboard.touchTestPoll()
+    checks.check(
+      "direct poll recovery: pill switches back to handoff when eligibility drops",
+      keyboard.touchTestPillLinkLive && keyboard.touchTestPillOpensApp
+    )
   }
 }
 

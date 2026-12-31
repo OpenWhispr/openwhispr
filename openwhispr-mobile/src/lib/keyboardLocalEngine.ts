@@ -10,12 +10,18 @@ import { selectLocalEngine, type LocalEngineChoice } from '@/services/transcript
  */
 
 let current: LocalEngineChoice | null = null;
+let resolved = false;
 let latestRefresh = 0;
 const listeners = new Set<() => void>();
 
 /** The last resolved choice; null before the first refresh or when availability can't be read. */
 export function readKeyboardLocalEngine(): LocalEngineChoice | null {
   return current;
+}
+
+/** True once at least one availability refresh has settled (including on error). */
+export function hasResolvedKeyboardLocalEngine(): boolean {
+  return resolved;
 }
 
 /** Resolves the engine the way LocalTranscriptionService.transcribe does, stores it, notifies. */
@@ -35,6 +41,7 @@ export async function refreshKeyboardLocalEngine(): Promise<void> {
   // A refresh started later read newer state; an older one finishing last mustn't overwrite it.
   if (refresh !== latestRefresh) return;
   current = next;
+  resolved = true;
   listeners.forEach((listener) => listener());
 }
 

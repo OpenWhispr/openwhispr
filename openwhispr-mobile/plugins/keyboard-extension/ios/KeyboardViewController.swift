@@ -1642,10 +1642,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// a meeting that started (or stay off after one ended) while the keyboard sat open.
   private var micDrawnForMeeting = false
   private var micDrawnInPlace = false
+  private var micDrawnDirect = false
   private var micDrawnHadDocumentID = false
   private var agentDrawnForMeeting = false
   private var agentDrawnInPlace = false
   private var agentDrawnHadDocumentID = false
+  private var lastDirectEligibilityCheck: TimeInterval = 0
+  private static let directEligibilityPollInterval: TimeInterval = 1.0
 
   // Between viewWillAppear and viewWillDisappear: the only time the field may be read from a
   // deferred block.
@@ -6530,6 +6533,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard hasFullAccess else {
       micDrawnForMeeting = false
       micDrawnInPlace = false
+      micDrawnDirect = false
       micDrawnHadDocumentID = false
       loadedDirectDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
@@ -6610,7 +6614,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
     micDrawnForMeeting = meetingRecording
     micDrawnInPlace = recordsInPlace
+    micDrawnDirect = recordsDirect
     micDrawnHadDocumentID = currentDocumentID != nil
+    lastDirectEligibilityCheck = ProcessInfo.processInfo.systemUptime
     let route = MeetingCaptureLease.micTapRoute(
       meetingRecording: meetingRecording, recordsInPlace: recordsInPlace, recordsDirect: recordsDirect
     )
@@ -6693,17 +6699,37 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       || provider.isContainingAppForeground()
   }
 
-  /// Called by the poll: a meeting started or ended, or the app's warm background session came
-  /// or went while the keyboard sat open. Only a resting pill is redrawn; a take, a pending start
-  /// or a timed state redraws when it ends.
+  /// Called by the poll: a meeting started or ended, the app's warm background session came or
+  /// went, or direct-capture eligibility changed (e.g. brief audio stopped, a capture/memory
+  /// cooldown expired, or the direct snapshot finished syncing) while the keyboard sat open.
+  /// Only a resting pill is redrawn; a take, a pending start or a timed state redraws when it ends.
   private func syncMicWithMeetingLease() {
     guard hasFullAccess else { return }
     let provider = KeyboardHandoffProvider.shared
     let meetingRecording = provider.isMeetingRecording()
     let recordsInPlace = canRecordInPlace(logStale: false)
-    if (meetingRecording != micDrawnForMeeting || recordsInPlace != micDrawnInPlace), isRecordButtonAtRest {
+    let now = ProcessInfo.processInfo.systemUptime
+    let shouldCheckDirect =
+      !recordsInPlace && !meetingRecording && !isDirectTakeActive
+      && Self.directOwner === self
+      && (now - lastDirectEligibilityCheck >= Self.directEligibilityPollInterval)
+    if shouldCheckDirect {
+      lastDirectEligibilityCheck = now
+    }
+    let directRecordChanged =
+      shouldCheckDirect && isRecordButtonAtRest
+      && (directDictation?.canRecordHere ?? false) != micDrawnDirect
+    let directAssistChanged =
+      shouldCheckDirect && !agentButton.isHidden
+      && (directDictation?.canAssistHere ?? false) != agentDrawnDirect
+    if (meetingRecording != micDrawnForMeeting || recordsInPlace != micDrawnInPlace || directRecordChanged),
+      isRecordButtonAtRest
+    {
+      if directRecordChanged, !micDrawnDirect {
+        directDictation?.attach(to: view)
+      }
       refreshRecordButton()
-    } else if meetingRecording != agentDrawnForMeeting || recordsInPlace != agentDrawnInPlace {
+    } else if meetingRecording != agentDrawnForMeeting || recordsInPlace != agentDrawnInPlace || directAssistChanged {
       refreshAgentButton()
       // The review card's follow-up wake link opens the app to record, so it follows too.
       if isAgentReviewShown { refreshAgentReviewControls() }

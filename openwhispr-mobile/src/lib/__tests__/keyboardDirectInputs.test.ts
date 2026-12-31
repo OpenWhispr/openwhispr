@@ -113,6 +113,7 @@ jest.mock('@/lib/localReasoning', () => ({
 }));
 
 jest.mock('@/lib/keyboardLocalEngine', () => ({
+  hasResolvedKeyboardLocalEngine: jest.fn(() => true),
   readKeyboardLocalEngine: jest.fn(() => null),
   refreshKeyboardLocalEngine: jest.fn(async () => {}),
   subscribeKeyboardLocalEngine: jest.fn(() => jest.fn()),

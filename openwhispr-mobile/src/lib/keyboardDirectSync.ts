@@ -132,6 +132,8 @@ export interface KeyboardDirectInputs {
   pauseOtherAudio: boolean;
   /** The signed-in real account's id; null for a guest, an anonymous session or nobody. */
   userId: string | null;
+  /** False on launch until sign-in state has been restored (prevents clobbering the saved snapshot). */
+  authInitialized?: boolean;
   /** `keyboardOpenAIOwner`: undefined until sign-in is restored, null for nobody. */
   openAIOwner?: string | null;
   hasSessionCookie: boolean;
@@ -177,6 +179,8 @@ export interface KeyboardDirectInputs {
   snippets: { trigger: string; replacement: string }[];
   /** The on-device engine a Local Mode dictation resolves to; null until it has been read. */
   localEngine: LocalEngineChoice | null;
+  /** True on launch before the first async local-engine availability check finishes. */
+  localEnginePending?: boolean;
   /** The single selected language for Ribbon 1 / Parakeet's decoder hint; null for none or several. */
   localLanguageHint: string | null;
   /** `isTranslationApplicable` for the dictation route, as the keyboard's Translate menu sees it. */
@@ -481,12 +485,20 @@ export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDe
 
   const sync = (): void => {
     const inputs = deps.gather();
-    // Whose OpenAI takes these are isn't known until sign-in is restored, and on launch Apple
-    // Intelligence readiness hasn't been probed yet: keep the last launch's snapshot and key.
+    // On launch, auth restoration and async native readiness checks (local model availability,
+    // Apple Intelligence) may not have finished yet: preserve the previous launch's snapshot
+    // rather than temporarily overwriting it with disabled/signed_out/local_model_missing.
     if (
       inputs.supportsDirectOpenAI &&
       inputs.route?.openAI &&
       (inputs.openAIOwner === undefined || (written === null && inputs.openAIAppleReadinessPending))
+    ) {
+      return;
+    }
+    if (
+      inputs.settingEnabled &&
+      written === null &&
+      (inputs.authInitialized === false || (isLocal(inputs) && inputs.localEnginePending))
     ) {
       return;
     }

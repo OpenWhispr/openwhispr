@@ -1056,6 +1056,61 @@ describe('startKeyboardDirectSync', () => {
     unsupported.stop();
   });
 
+  it('preserves the previous launch snapshot for Local Ribbon 1 + BYOK cleanup until auth and local engine resolve', () => {
+    const ribbonWithByokCleanup = {
+      provider: 'local' as const,
+      cleanupMode: 'providers' as const,
+      cleanupUnavailable: false,
+    };
+    const sync = harness(
+      inputs({
+        route: ribbonWithByokCleanup,
+        userId: null,
+        authInitialized: false,
+        localEngine: null,
+        localEnginePending: true,
+      }),
+    );
+    // Neither auth nor local model availability has resolved yet: do not clobber App Group snapshot.
+    expect(sync.written).toEqual([]);
+
+    // Auth resolves first while local availability is still pending: still wait.
+    sync.change({ userId: 'u1', authInitialized: true });
+    expect(sync.written).toEqual([]);
+
+    // Local availability resolves with Ribbon 1: write the enabled snapshot once.
+    sync.change({
+      localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+      localEnginePending: false,
+    });
+    expect(sync.written).toHaveLength(1);
+    expect(JSON.parse(sync.written[0])).toMatchObject({
+      enabled: true,
+      engine: 'local',
+      local: { model: 'openwhispr-ribbon-1' },
+      userId: 'u1',
+    });
+    sync.stop();
+
+    // Turning the setting off writes immediately even while startup probes are still pending.
+    const disabled = harness(
+      inputs({
+        settingEnabled: false,
+        route: ribbonWithByokCleanup,
+        userId: null,
+        authInitialized: false,
+        localEngine: null,
+        localEnginePending: true,
+      }),
+    );
+    expect(disabled.written).toHaveLength(1);
+    expect(JSON.parse(disabled.written[0])).toMatchObject({
+      enabled: false,
+      disabledReason: 'setting_off',
+    });
+    disabled.stop();
+  });
+
   it('does not rewrite an identical snapshot', () => {
     const sync = harness(inputs());
     sync.change({ appVersion: '1.2.6' });

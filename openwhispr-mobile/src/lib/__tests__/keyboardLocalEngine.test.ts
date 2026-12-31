@@ -1,4 +1,5 @@
 import {
+  hasResolvedKeyboardLocalEngine,
   readKeyboardLocalEngine,
   refreshKeyboardLocalEngine,
   subscribeKeyboardLocalEngine,
@@ -21,6 +22,7 @@ const mockGetAvailability = LocalTranscriptionService.getAvailability as jest.Mo
 
 describe('keyboardLocalEngine', () => {
   it('refresh resolves the picked model and notifies', async () => {
+    expect(hasResolvedKeyboardLocalEngine()).toBe(false);
     mockGetAvailability.mockResolvedValueOnce({
       parakeetSupported: true,
       parakeetV2Downloaded: true,
@@ -30,6 +32,7 @@ describe('keyboardLocalEngine', () => {
     const listener = jest.fn();
     const unsubscribe = subscribeKeyboardLocalEngine(listener);
     await refreshKeyboardLocalEngine();
+    expect(hasResolvedKeyboardLocalEngine()).toBe(true);
     expect(readKeyboardLocalEngine()).toEqual({ engine: 'parakeet', version: 'v2' });
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
