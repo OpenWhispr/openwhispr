@@ -12718,6 +12718,8 @@ class IPCHandlers {
     const LOCAL_MEETING_BACKLOG_WARNING_MS = 45_000;
     const LOCAL_MEETING_CAUGHT_UP_MS = 10_000;
     const LOCAL_MEETING_STOP_DRAIN_ERROR_LIMIT = 2;
+    const LOCAL_MEETING_RETRY_MAX_DECODE_MS = 30_000;
+    const LOCAL_MEETING_STOP_RETRY_DELAY_MS = 500;
     // Must outlast one max real-time transcription cycle (5.6 s) so a straddling
     // remote utterance's next-cycle system transcript can confirm buffered echo.
     // A backlog cycle can run longer; its late system final retracts the mic row.
@@ -15970,6 +15972,7 @@ class IPCHandlers {
         return this.whisperManager.transcribeLocalWhisper(wav, whisperOptions);
       };
 
+      const decodeStartedAt = Date.now();
       try {
         // Chunks belong to the meeting's lease, so a token rotation can't refuse
         // one and end the meeting while its verdict is still being re-resolved.
@@ -15985,6 +15988,24 @@ class IPCHandlers {
         )
           return false;
         assertMeetingAllowed();
+        // Local engines return { success: false } on broken decodes instead of throwing.
+        // Silence/no-speech outcomes remain non-errors; anything else enters retry & error handling.
+        if (
+          !selfHosted &&
+          result &&
+          !result.success &&
+          !result.skipped &&
+          result.code !== "NO_SPEECH_DETECTED" &&
+          result.message !== "No audio detected"
+        ) {
+          const decodeError = new Error(
+            result.message || result.error || "Local transcription failed"
+          );
+          if (result.error === "invalid_response") {
+            decodeError.code = "INVALID_RESPONSE";
+          }
+          throw decodeError;
+        }
         meetingLocalBuffers.startupBacklogMs ??= localBacklogMs();
         // The server answered, so its next failure is news again.
         if (selfHosted) selfHosted.reportedCode = null;
@@ -16212,6 +16233,27 @@ class IPCHandlers {
           // A server that stays down would otherwise raise the same toast every few seconds.
           if (selfHosted.reportedCode === error?.code) return "error";
           selfHosted.reportedCode = error?.code;
+        } else {
+          const maxDecodeMs =
+            typeof LOCAL_MEETING_RETRY_MAX_DECODE_MS === "number"
+              ? LOCAL_MEETING_RETRY_MAX_DECODE_MS
+              : 30_000;
+          const decodeMs = Date.now() - decodeStartedAt;
+          const freshConsumed = consumedEntries.filter((e) => !e.isOverlapPrefix);
+          const pending = meetingLocalBuffers[source].filter((e) => !e.isOverlapPrefix);
+          let lostAudio = freshConsumed.length > 0;
+          if (
+            !isLocalModelPolicyRefusal(error) &&
+            typeof requeueSelfHostedEntries === "function" &&
+            decodeMs <= maxDecodeMs &&
+            freshConsumed.length > 0
+          ) {
+            const retried = (meetingLocalBuffers.retried ??= new WeakSet());
+            const nextEntries = requeueSelfHostedEntries(freshConsumed, pending, retried);
+            meetingLocalBuffers[source] = nextEntries;
+            lostAudio = nextEntries.length - pending.length < freshConsumed.length;
+          }
+          if (!lostAudio) return "requeued";
         }
         if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
           meetingLocalWin.webContents.send(
@@ -16328,6 +16370,10 @@ class IPCHandlers {
       meetingLocalTranscribePromise = (async () => {
         try {
           const errorStreak = { mic: 0, system: 0 };
+          const stopRetryDelayMs =
+            typeof LOCAL_MEETING_STOP_RETRY_DELAY_MS === "number"
+              ? LOCAL_MEETING_STOP_RETRY_DELAY_MS
+              : 500;
           // True while the channel may have more to give. The next tick retries a
           // failed channel; after Stop there is none, so the flush tries again here.
           const drainChunk = async (source) => {
@@ -16337,8 +16383,22 @@ class IPCHandlers {
             decodingLocalAudioStart[source] = meetingLocalBuffers[source][0]?.startAt ?? null;
             const result = await transcribeLocalMeetingChunk(source, { periodic });
             decodingLocalAudioStart[source] = null;
-            errorStreak[source] = result === "error" ? errorStreak[source] + 1 : 0;
-            return result === true || (result === "error" && !periodic);
+            if (result === true) {
+              errorStreak[source] = 0;
+            } else if (result === "error") {
+              errorStreak[source] += 1;
+            }
+            if (
+              !periodic &&
+              result === "requeued" &&
+              stopRetryDelayMs > 0 &&
+              !shouldStopLocalDrain() &&
+              typeof setTimeout === "function"
+            ) {
+              // Give a crashed local server a brief window to clear or restart before retrying at Stop.
+              await new Promise((resolve) => setTimeout(resolve, stopRetryDelayMs));
+            }
+            return result === true || ((result === "error" || result === "requeued") && !periodic);
           };
           do {
             const didSystem = await drainChunk("system");
