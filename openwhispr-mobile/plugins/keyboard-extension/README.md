@@ -35,6 +35,8 @@ A custom iOS keyboard extension that lets the user dictate from any text field s
 
 5. **Handoff.** Only when neither of those applies does the tap open the app. The pill still reads **Tap to speak** (it read **Activate** before, which looked like a different state for something the user can't act on); a link over the pill opens `<scheme>://keyboard-dictation` (handled by [src/hooks/useKeyboardHandoff.ts](../../src/hooks/useKeyboardHandoff.ts)). The app starts a native recording, then sends the user back to the host app (`returnToHost` in [src/lib/handoffReturn.ts](../../src/lib/handoffReturn.ts)). iOS 26.4+ hides the host from the extension, so the containing app learns it from UIKit ([`HostAppObserver.swift`](../../modules/app-group-storage/ios/HostAppObserver.swift)). When no host is found, the app shows the "Swipe back to your app" screen instead. The transcript is pasted on the keyboard's next focus.
 
+While the recording canvas shows, the keyboard turns the idle timer off (`ScreenAwakeLock` in `KeyboardInteractions.swift`), so Auto-Lock can't lock the phone during a take nobody touches the screen through. `UIApplication.shared` is unavailable to extensions, so the application is looked up at runtime; the timer comes back when the canvas hides or the keyboard goes away.
+
 ## Typing
 
 Everything here runs on the device. Keystrokes and typing history never leave the phone or reach the logs, and learned words stay in the App Group container. Without Full Access none of it loads and the keyboard types plainly.
