@@ -488,19 +488,22 @@ export function startKeyboardDirectSync(deps: KeyboardDirectSyncDeps = defaultDe
     // On launch, auth restoration and async native readiness checks (local model availability,
     // Apple Intelligence) may not have finished yet: preserve the previous launch's snapshot
     // rather than temporarily overwriting it with disabled/signed_out/local_model_missing.
-    if (
-      inputs.supportsDirectOpenAI &&
-      inputs.route?.openAI &&
-      (inputs.openAIOwner === undefined || (written === null && inputs.openAIAppleReadinessPending))
-    ) {
-      return;
-    }
-    if (
-      inputs.settingEnabled &&
-      written === null &&
-      (inputs.authInitialized === false || (isLocal(inputs) && inputs.localEnginePending))
-    ) {
-      return;
+    if (inputs.settingEnabled) {
+      if (
+        inputs.supportsDirectOpenAI &&
+        inputs.route?.openAI &&
+        (inputs.openAIOwner === undefined ||
+          (written === null && inputs.openAIAppleReadinessPending))
+      ) {
+        return;
+      }
+      if (
+        written === null &&
+        (inputs.authInitialized === false ||
+          (isLocal(inputs) && Boolean(inputs.userId) && inputs.localEnginePending))
+      ) {
+        return;
+      }
     }
     const config = buildKeyboardDirectConfig(inputs);
     openAIKey.share(config.openAI ? config.userId : null);

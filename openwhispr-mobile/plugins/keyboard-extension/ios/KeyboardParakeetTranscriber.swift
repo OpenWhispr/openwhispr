@@ -46,7 +46,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
   /// Models that loaded off the Neural Engine: not retried in this process.
   private var offNeuralEngine: Set<DirectLocalModel> = []
   private var residency = ParakeetResidency()
-  private var lastRefusal: String?
+  private var lastRefusalKey: String?
   private var loadRetry = ParakeetLoadRetry()
   private var readyWaiters = ParakeetReadyWaiters()
 
@@ -97,8 +97,8 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     for model: DirectLocalModel,
     recordRefusal: Bool
   ) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
-    func fail(_ reason: String) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
-      if recordRefusal { refuse(model, reason) }
+    func fail(_ key: String, _ reason: String? = nil) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
+      if recordRefusal { refuse(model, key: key, reason: reason ?? key) }
       return nil
     }
     guard let directory = speechModels?.appendingPathComponent(model.folderName, isDirectory: true) else {
@@ -115,14 +115,20 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     // minimum can never fit regardless.
     if manager == nil {
       guard KeyboardParakeetBudget.allowsLoad(footprint: before.footprint, available: before.available) else {
-        return fail(String(format: "no room (limit %.0f MB, available %.0f MB)",
-                           Self.mb(before.footprint + before.available), Self.mb(before.available)))
+        return fail(
+          "no room",
+          String(format: "no room (limit %.0f MB, available %.0f MB)",
+                 Self.mb(before.footprint + before.available), Self.mb(before.available))
+        )
       }
     } else if before.available != 0,
       before.footprint + before.available < KeyboardParakeetBudget.minimumLimit
     {
-      return fail(String(format: "no room (limit %.0f MB, available %.0f MB)",
-                         Self.mb(before.footprint + before.available), Self.mb(before.available)))
+      return fail(
+        "no room",
+        String(format: "no room (limit %.0f MB, available %.0f MB)",
+               Self.mb(before.footprint + before.available), Self.mb(before.available))
+      )
     }
     return (directory, before)
   }
@@ -140,7 +146,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     let directory = preflight.directory
     let before = preflight.before
 
-    lastRefusal = nil
+    lastRefusalKey = nil
     let replaced = detachModel()
     loading = model
     let loadGeneration = generation
@@ -372,12 +378,12 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     if let old = detachModel() { Task { await old.cleanup() } }
   }
 
-  private func refuse(_ model: DirectLocalModel, _ reason: String) {
-    // prepare runs on every eligibility read: log a reason once, not on every read.
-    let line = "load \(model.rawValue) refused: \(reason)"
-    guard line != lastRefusal else { return }
-    lastRefusal = line
-    log?(line)
+  private func refuse(_ model: DirectLocalModel, key: String, reason: String) {
+    // prepare runs on every eligibility read: log a reason category once, not on every MB fluctuation.
+    let refusalKey = "\(model.rawValue):\(key)"
+    guard refusalKey != lastRefusalKey else { return }
+    lastRefusalKey = refusalKey
+    log?("load \(model.rawValue) refused: \(reason)")
   }
 
   private static func failLater(

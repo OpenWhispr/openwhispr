@@ -348,6 +348,8 @@ final class DirectDictation {
 
   private var heldReported = false
   private var heldExpiryTimer: DirectCancellable?
+  private var cachedConfigJSON: String?
+  private var cachedConfig: DirectDictationConfig?
 
   private func reportHeldChange() {
     heldExpiryTimer?.cancel()
@@ -387,9 +389,20 @@ final class DirectDictation {
     return !deps.isMeetingRecording() && !audioRouteBlocks(config)
   }
 
+  /// Read-only eligibility for background polling: checks `canLoad` for Local models without
+  /// triggering a Core ML model load while the user is passively typing.
+  var isEligibleWithoutPreparing: Bool {
+    guard let (config, _, _, _) = newTakeContext(prepareLocal: false) else { return false }
+    return !deps.isMeetingRecording() && !audioRouteBlocks(config)
+  }
+
   /// As `isEligible` without the translation check, for preparing capture: picking Off later in
   /// the same keyboard session must find the microphone ready.
-  var isEligibleIgnoringTranslation: Bool { eligibleContext() != nil }
+  var isEligibleIgnoringTranslation: Bool { isEligibleIgnoringTranslation(prepareLocal: true) }
+
+  func isEligibleIgnoringTranslation(prepareLocal: Bool) -> Bool {
+    eligibleContext(prepareLocal: prepareLocal) != nil
+  }
 
   /// Starts warming the microphone on touch-down so hardware spin-up overlaps the user's tap.
   func prepareCapture() {
@@ -1526,7 +1539,7 @@ final class DirectDictation {
   }
 
   private func isCurrent(_ owner: AssistantOwner) -> Bool {
-    guard let config = DirectDictationConfig.decode(deps.readConfigJSON()), config.assistant != nil,
+    guard let config = decodedConfig(from: deps.readConfigJSON()), config.assistant != nil,
       let cookie = deps.readCookie(config.userId)
     else { return false }
     return owner == AssistantOwner(config, cookie)
@@ -1549,7 +1562,7 @@ final class DirectDictation {
   /// OpenWhispr's server decides for a Cloud take.
   private func mayStillSend(_ context: DirectRequestContext) -> Bool {
     guard context.config.isOpenAI else { return true }
-    guard let config = DirectDictationConfig.decode(deps.readConfigJSON()), config.isOpenAI,
+    guard let config = decodedConfig(from: deps.readConfigJSON()), config.isOpenAI,
       config.userId == context.config.userId
     else { return false }
     return deps.readOpenAIKey(config.userId) == context.providerKey
@@ -1622,7 +1635,7 @@ final class DirectDictation {
   }
 
   private func assistContext(forCapture: Bool = true) -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
-    guard !assistantNeedsSetup, let (config, cookie) = cloudContext(forCapture: forCapture),
+    guard !assistantNeedsSetup, let (config, cookie) = cloudContext(forCapture: forCapture, requireAssistant: true),
       let assistant = config.assistant
     else { return nil }
     // The snapshot bakes the global output language into `assistant.promptPrefix`; hand off to the
@@ -1633,9 +1646,10 @@ final class DirectDictation {
     return (config, cookie, assistant)
   }
 
-  private func cloudContext(forCapture: Bool) -> (DirectDictationConfig, String)? {
+  private func cloudContext(forCapture: Bool, requireAssistant: Bool = false) -> (DirectDictationConfig, String)? {
     guard let config = currentConfig(forCapture: forCapture),
       case .cloud = config.engine,
+      !requireAssistant || config.assistant != nil,
       let cookie = deps.readCookie(config.userId), !cookie.isEmpty
     else { return nil }
     return (config, cookie)
@@ -1850,12 +1864,22 @@ final class DirectDictation {
     )
   }
 
-  private func currentConfig(forCapture: Bool = true) -> DirectDictationConfig? {
-    guard !isPathRefused(forCapture: forCapture) else { return nil }
-    return DirectDictationConfig.decode(deps.readConfigJSON())
+  private func decodedConfig(from json: String?) -> DirectDictationConfig? {
+    if json == cachedConfigJSON { return cachedConfig }
+    cachedConfigJSON = json
+    cachedConfig = DirectDictationConfig.decode(json)
+    return cachedConfig
   }
 
-  private func eligibleContext(forCapture: Bool = true) -> (DirectDictationConfig, EligibleEngine)? {
+  private func currentConfig(forCapture: Bool = true) -> DirectDictationConfig? {
+    guard !isPathRefused(forCapture: forCapture) else { return nil }
+    return decodedConfig(from: deps.readConfigJSON())
+  }
+
+  private func eligibleContext(
+    forCapture: Bool = true,
+    prepareLocal: Bool = true
+  ) -> (DirectDictationConfig, EligibleEngine)? {
     guard let config = currentConfig(forCapture: forCapture) else {
       // Keep a loaded Local model across a transient capture cooldown; only drop it when
       // the snapshot itself no longer names a Local model or a non-capture refusal applies.
@@ -1884,7 +1908,8 @@ final class DirectDictation {
       if transcriber.readyModel != model {
         // Never mutate or swap the transcriber while a take is active (job != nil): doing so
         // mid-recording would unload the active take's model or fail its cold-start waiters.
-        if job == nil {
+        // Passive background polling also avoids starting a Core ML load while typing.
+        if job == nil, prepareLocal {
           // Single preflight: starts loading on the Neural Engine in parallel while capture
           // begins immediately, or logs the refusal and returns false to hand off.
           guard transcriber.prepare(model) else { return nil }
@@ -1928,13 +1953,13 @@ final class DirectDictation {
   /// language wouldn't be translated there either, so it keeps app-closed dictation. Returns the
   /// target it checked, so the take records only a target that passed this gate (only a Cloud
   /// take has one). Recovery and delivery don't come through here: a take already started keeps its own target.
-  private func newTakeContext() -> (
+  private func newTakeContext(prepareLocal: Bool = true) -> (
     config: DirectDictationConfig,
     engine: EligibleEngine,
     translation: (code: String, label: String)?,
     styleRule: DirectStyleRule?
   )? {
-    guard let (config, eligible) = eligibleContext() else { return nil }
+    guard let (config, eligible) = eligibleContext(prepareLocal: prepareLocal) else { return nil }
     let styleRule = deps.readStyleRule()
     let isLocal: Bool
     if case .local = eligible { isLocal = true } else { isLocal = false }
@@ -1997,7 +2022,7 @@ final class DirectDictation {
   private func routeBlock(
     config: DirectDictationConfig, credential: String? = nil, failure: DirectFailure? = nil
   ) -> RouteBlock? {
-    guard let json = deps.readConfigJSON(), DirectDictationConfig.decode(json) == config else { return nil }
+    guard let json = deps.readConfigJSON(), decodedConfig(from: json) == config else { return nil }
     return RouteBlock(
       snapshot: json, userId: config.userId, credential: credential.map(Self.credentialDigest),
       failure: failure, recordedAtMs: deps.store.now(), isOpenAI: config.isOpenAI

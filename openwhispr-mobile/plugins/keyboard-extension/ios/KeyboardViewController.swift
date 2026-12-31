@@ -1637,9 +1637,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The resting pill hands the dictation to the app (it reads "Tap to speak" either way).
   private var pillOpensApp = false
 
-  /// Whether the pill and the agent button were last drawn for a meeting the app is recording.
-  /// The poll redraws them when this goes out of date, so the handoff links never stay live over
-  /// a meeting that started (or stay off after one ended) while the keyboard sat open.
+  /// Routing state last drawn onto the pill and agent button (meeting lease, warm in-place
+  /// session, direct-capture eligibility, and document ID). The poll redraws them when state
+  /// drifts while the keyboard stays open, skipping mid-press ticks so UIKit's touch-down target
+  /// is never swapped out under a held finger.
   private var micDrawnForMeeting = false
   private var micDrawnInPlace = false
   private var micDrawnDirect = false
@@ -1647,6 +1648,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var agentDrawnForMeeting = false
   private var agentDrawnInPlace = false
   private var agentDrawnHadDocumentID = false
+  private var isRecordButtonPressed = false
+  private var isAgentButtonPressed = false
   private var lastDirectEligibilityCheck: TimeInterval = 0
   private static let directEligibilityPollInterval: TimeInterval = 1.0
 
@@ -1768,6 +1771,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     super.viewWillDisappear(animated)
     isKeyboardOnScreen = false
     didDisappear = true
+    isRecordButtonPressed = false
+    isAgentButtonPressed = false
     logRecordMarker("viewWillDisappear")
     resetKeyInteractionState()
     hideEmojiPanel()
@@ -6503,7 +6508,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshMicKey()
   }
 
-  private func refreshRecordButton() {
+  private func refreshRecordButton(prepareLocal: Bool = true) {
     issueResetTimer?.invalidate()
     issueResetTimer = nil
 
@@ -6607,7 +6612,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let recordsInPlace = backgroundReady || selfHosted
     // With the app gone, the keyboard can still record and transcribe itself.
     // An alive app keeps its own path, which runs the full pipeline.
-    let recordsDirect = !recordsInPlace && (directDictation?.canRecordHere ?? false)
+    let canRecordDirect =
+      prepareLocal
+      ? (directDictation?.canRecordHere ?? false)
+      : (directDictation?.canRecordHereWithoutPreparing ?? false)
+    let recordsDirect = !recordsInPlace && canRecordDirect
     // A meeting the app is recording holds the microphone: every route below would take it (the
     // warm mic's start, a take of the keyboard's own, the app opened to record), so the tap
     // starts nothing and says why. The link stays off, since it opens the app with no callback.
@@ -6645,7 +6654,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       title: "Tap to speak", image: CachedImages.brandLogoMark, opensApp: route == .handoff
     )
     resetVoiceMeterBars()
-    refreshAgentButton()
+    if !isAgentButtonPressed {
+      refreshAgentButton()
+    }
     logRecordMarker(
       "refreshRecordButton",
       extra:
@@ -6702,35 +6713,49 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Called by the poll: a meeting started or ended, the app's warm background session came or
   /// went, or direct-capture eligibility changed (e.g. brief audio stopped, a capture/memory
   /// cooldown expired, or the direct snapshot finished syncing) while the keyboard sat open.
-  /// Only a resting pill is redrawn; a take, a pending start or a timed state redraws when it ends.
+  /// Only a resting, unpressed control is redrawn; a take, a pending start, a press or a timed
+  /// state redraws when it ends.
   private func syncMicWithMeetingLease() {
     guard hasFullAccess else { return }
     let provider = KeyboardHandoffProvider.shared
     let meetingRecording = provider.isMeetingRecording()
     let recordsInPlace = canRecordInPlace(logStale: false)
-    let now = ProcessInfo.processInfo.systemUptime
-    let shouldCheckDirect =
+    let canRedrawRecord = isRecordButtonAtRest && !isRecordButtonPressed
+    let canPollDirect =
       !recordsInPlace && !meetingRecording && !isDirectTakeActive
       && Self.directOwner === self
+    let canCheckDirectRecord = canPollDirect && canRedrawRecord
+    let canCheckDirectAssist =
+      canPollDirect && !isAgentButtonPressed && !isAgentReviewShown && !agentButton.isHidden
+    let now = ProcessInfo.processInfo.systemUptime
+    let shouldCheckDirect =
+      (canCheckDirectRecord || canCheckDirectAssist)
       && (now - lastDirectEligibilityCheck >= Self.directEligibilityPollInterval)
     if shouldCheckDirect {
       lastDirectEligibilityCheck = now
     }
-    let directRecordChanged =
-      shouldCheckDirect && isRecordButtonAtRest
-      && (directDictation?.canRecordHere ?? false) != micDrawnDirect
-    let directAssistChanged =
-      shouldCheckDirect && !agentButton.isHidden
-      && (directDictation?.canAssistHere ?? false) != agentDrawnDirect
-    if (meetingRecording != micDrawnForMeeting || recordsInPlace != micDrawnInPlace || directRecordChanged),
-      isRecordButtonAtRest
+    let meetingOrLeaseChangedForMic =
+      meetingRecording != micDrawnForMeeting || recordsInPlace != micDrawnInPlace
+    if canRedrawRecord,
+      meetingOrLeaseChangedForMic
+        || (shouldCheckDirect && canCheckDirectRecord
+          && (directDictation?.canRecordHereWithoutPreparing ?? false) != micDrawnDirect)
     {
-      if directRecordChanged, !micDrawnDirect {
+      let wasDirect = micDrawnDirect
+      refreshRecordButton(prepareLocal: false)
+      if !wasDirect, micDrawnDirect {
         directDictation?.attach(to: view)
       }
-      refreshRecordButton()
-    } else if meetingRecording != agentDrawnForMeeting || recordsInPlace != agentDrawnInPlace || directAssistChanged {
+    } else if !isAgentButtonPressed,
+      meetingRecording != agentDrawnForMeeting || recordsInPlace != agentDrawnInPlace
+        || (shouldCheckDirect && canCheckDirectAssist
+          && (directDictation?.canAssistHere ?? false) != agentDrawnDirect)
+    {
+      let wasDirect = agentDrawnDirect
       refreshAgentButton()
+      if !wasDirect, agentDrawnDirect {
+        directDictation?.attach(to: view)
+      }
       // The review card's follow-up wake link opens the app to record, so it follows too.
       if isAgentReviewShown { refreshAgentReviewControls() }
     } else if isAgentReviewShown, !isDirectReview,
@@ -6890,11 +6915,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   @objc private func handleRecordButtonPress(_ gesture: UILongPressGestureRecognizer) {
     switch gesture.state {
     case .began:
+      isRecordButtonPressed = true
       setRecordButtonPressed(true)
       // At touch-down, before the link over the pill can open the app on touch-up: a meeting
       // that started since the pill was drawn turns the link off now rather than at the next poll.
       refreshRecordButtonIfMeetingChanged()
     case .ended:
+      isRecordButtonPressed = false
       setRecordButtonPressed(false)
       // When the pill opens the app, the tap itself is handled by the SwiftUI link
       // overlay, which gives no callback. Stamp the tap in the App Group so
@@ -6906,6 +6933,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         KeyboardHandoffProvider.shared.markHandoffIntent(agent: false)
       }
     case .cancelled, .failed:
+      isRecordButtonPressed = false
       setRecordButtonPressed(false)
       loadedDirectDictation?.cancelPreparedCapture()
     default:
@@ -6930,6 +6958,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   @objc private func handleAgentButtonPress(_ gesture: UILongPressGestureRecognizer) {
     switch gesture.state {
     case .began:
+      isAgentButtonPressed = true
       UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
         self.agentButton.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
       }
@@ -6940,11 +6969,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         agentLinkHosting?.view.isUserInteractionEnabled = false
       }
     case .ended:
+      isAgentButtonPressed = false
       UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
         self.agentButton.transform = .identity
       }
       handleAgentButtonTapped()
     case .cancelled, .failed:
+      isAgentButtonPressed = false
       UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
         self.agentButton.transform = .identity
       }
@@ -7575,7 +7606,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard Self.directOwner === self, hasFullAccess, !isDirectTakeActive, let direct = directDictation else { return }
     direct.attach(to: view)
     // A handoff or the review card owns the pill; a timed state redraws it when it ends.
-    guard !isRemoteRecordingActive, !isDarwinStartPending, !isAgentReviewShown,
+    guard !isRemoteRecordingActive, !isDarwinStartPending, !isAgentReviewShown, !isRecordButtonPressed,
       issueResetTimer == nil, waitForTranscriptTimer == nil, waitForAgentResultTimer == nil
     else { return }
     refreshRecordButton()

@@ -263,6 +263,7 @@ final class Harness {
   var configJSON: String? = DirectDictationTests.validConfig
   var assistantContextJSON: String?
   var cookie: String? = "session=1"
+  var cookieReads = 0
   var openAIKey: String?
   /// The account the shared session belongs to.
   var cookieUser = "u1"
@@ -317,7 +318,10 @@ final class Harness {
       store: store,
       readConfigJSON: { [unowned self] in self.configJSON },
       readAssistantContextJSON: { [unowned self] in self.assistantContextJSON },
-      readCookie: { [unowned self] userId in userId == self.cookieUser ? self.cookie : nil },
+      readCookie: { [unowned self] userId in
+        self.cookieReads += 1
+        return userId == self.cookieUser ? self.cookie : nil
+      },
       readOpenAIKey: { [unowned self] userId in userId == self.cookieUser ? self.openAIKey : nil },
       readTone: { [unowned self] in self.tone },
       readStyleRule: { [unowned self] in self.styleRule },
@@ -470,6 +474,7 @@ extension DirectDictationTests {
     machineRecoverQuietSpeech()
     machineCleanupMissingFlag()
     testLocalEligibleOnlyWhenModelReady()
+    testPassiveEligibilityAvoidsPrepareAndSkipsUnusedCookie()
     testLocalNotEligibleWhenLoadedModelDiffers()
     testLocalTakeTranscribesWithoutNetwork()
     testLocalTranscriptionFailureKeepsPcm()
@@ -522,6 +527,32 @@ extension DirectDictationTests {
     h.restartProcess()
     expect(h.dictation.isEligible, false, "local: never eligible where Parakeet can't run")
     expect(h.networkCalls, 0, "local eligibility: no network")
+  }
+
+  static func testPassiveEligibilityAvoidsPrepareAndSkipsUnusedCookie() {
+    // Passive polling uses canLoad without invoking prepare(), preventing mid-typing Core ML loads.
+    let local = Harness()
+    defer { local.cleanup() }
+    local.useLocal(.ribbon1, ready: false)
+    local.transcriber.loadableModels = [.ribbon1]
+    expect(local.dictation.isEligibleWithoutPreparing, true, "passive local: eligible via canLoad")
+    expect(local.dictation.isEligibleIgnoringTranslation(prepareLocal: false), true, "passive attach: eligible via canLoad")
+    expect(local.transcriber.prepared, [], "passive local: never calls prepare()")
+    // Explicit eligibility read still triggers prepare().
+    expect(local.dictation.isEligible, true, "active local: eligible via prepare")
+    expect(local.transcriber.prepared, [.ribbon1], "active local: calls prepare()")
+
+    // Cached config decode updates cleanly when raw JSON changes.
+    local.configJSON = validConfig
+    expect(local.dictation.isEligibleWithoutPreparing, true, "config cache: reflects updated snapshot")
+
+    // Cloud config without assistant never touches Keychain when checking canAssist.
+    let cloudNoAssistant = Harness()
+    defer { cloudNoAssistant.cleanup() }
+    cloudNoAssistant.configJSON = validConfig
+    let readsBefore = cloudNoAssistant.cookieReads
+    expect(cloudNoAssistant.dictation.canAssist, false, "canAssist: false when snapshot omits assistant")
+    expect(cloudNoAssistant.cookieReads, readsBefore, "canAssist: skips Keychain read when assistant is nil")
   }
 
   static func testLocalNotEligibleWhenLoadedModelDiffers() {

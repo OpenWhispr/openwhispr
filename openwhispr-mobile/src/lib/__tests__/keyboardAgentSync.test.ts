@@ -71,12 +71,15 @@ jest.mock('@/lib/uuid', () => ({
 
 jest.mock('@/store/useAuthStore', () => {
   const { create } = jest.requireActual('zustand');
-  return { useAuthStore: create(() => ({ user: null })) };
+  return { useAuthStore: create(() => ({ user: null, isInitialized: true })) };
 });
 
 const { useAuthStore: mockAuthStore } = jest.requireMock('@/store/useAuthStore') as {
   useAuthStore: {
-    setState: (state: { user: { id: string; isAnonymous: boolean } | null }) => void;
+    setState: (state: {
+      user?: { id: string; isAnonymous: boolean } | null;
+      isInitialized?: boolean;
+    }) => void;
   };
 };
 const ACCOUNT = { id: 'u', isAnonymous: false };
@@ -84,7 +87,7 @@ const ACCOUNT = { id: 'u', isAnonymous: false };
 beforeEach(() => {
   for (const key of Object.keys(store)) delete store[key];
   jest.clearAllMocks();
-  mockAuthStore.setState({ user: ACCOUNT });
+  mockAuthStore.setState({ user: ACCOUNT, isInitialized: true });
 });
 
 // ─── Mirror keys ───────────────────────────────────────────────────────────────
@@ -179,6 +182,32 @@ describe('startKeyboardAgentSync mirror keys', () => {
     useProcessingModeStore.setState({ activeMode: 'cloud' });
 
     const stop = startKeyboardAgentSync();
+    expect(store.keyboard_agent_applicable).toBe('0');
+    stop();
+  });
+
+  it('preserves prior applicable=1 while auth restoration is pending on launch', () => {
+    store.keyboard_agent_applicable = '1';
+    mockAuthStore.setState({ user: null, isInitialized: false });
+    useConfigStore.setState({
+      config: { defaultMode: 'private', dictationAgentEnabled: true } as any,
+    });
+    useProcessingModeStore.setState({ activeMode: 'private' });
+
+    const stop = startKeyboardAgentSync();
+    expect(store.keyboard_agent_enabled).toBe('1');
+    expect(store.keyboard_agent_applicable).toBe('1');
+
+    // Once auth settles without a signed-in account, applicable drops to 0.
+    mockAuthStore.setState({ user: null, isInitialized: true });
+    expect(store.keyboard_agent_applicable).toBe('0');
+
+    // Turning the assistant off writes applicable=0 immediately even before auth initializes.
+    store.keyboard_agent_applicable = '1';
+    mockAuthStore.setState({ user: null, isInitialized: false });
+    useConfigStore.setState({
+      config: { defaultMode: 'private', dictationAgentEnabled: false } as any,
+    });
     expect(store.keyboard_agent_applicable).toBe('0');
     stop();
   });
