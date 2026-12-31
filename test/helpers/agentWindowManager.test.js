@@ -188,6 +188,7 @@ function createWindowManager(overrides = {}) {
     textEditMonitor: { captureTargetPid: async () => 42 },
     selectionManager: { captureTarget: async () => events.push("captureTarget") },
     isDictationActive: () => false,
+    hasActivePushSession: () => false,
     syncUserRecording: () => events.push("syncUserRecording"),
     registerExternalLinkHandlers: () => undefined,
     loadWindowContent: async (_win, _isControlPanel, query) => events.push(["load", query]),
@@ -1214,4 +1215,135 @@ test("assistant window title and copy menu follow the selected UI language", () 
     uiLanguage = "en";
     localizedMenus.length = 0;
   }
+});
+
+test("AgentWindowManager push-to-talk captures target before showing and cancels cleanly on short tap", async (t) => {
+  const wm = createWindowManager();
+  const manager = new AgentWindowManager(wm, { platform: "darwin" });
+  t.after(() => manager.dragManager.cleanup());
+
+  // Prewarm and mark ready (hidden)
+  manager.prewarm();
+  const win = manager.window;
+  manager.markReady(fromAgent(win));
+  assert.equal(win.visible, false);
+
+  // preparePushToTalk captures target & selection without showing the window
+  assert.equal(manager.preparePushToTalk(), true);
+  assert.equal(win.visible, false, "window stays hidden during hold threshold");
+  assert.ok(wm.events.includes("captureTarget"));
+  assert.deepEqual(win.sent, []);
+
+  // Short-tap cancel clears pending context; the window never heard of the press
+  manager.cancelPushToTalkPreparation();
+  assert.equal(win.visible, false);
+  assert.deepEqual(win.sent, []);
+  assert.equal(manager.startPushToTalk(), false, "a cancelled press can't start a take");
+
+  // Full push: prepare -> start shows window and sends start-voice-agent -> stop sends stop-voice-agent
+  assert.equal(manager.preparePushToTalk(), true);
+  assert.equal(manager.startPushToTalk(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(win.visible, true);
+  assert.deepEqual(win.sent.at(-1), { channel: "start-voice-agent", payload: { external: true } });
+
+  assert.equal(manager.stopPushToTalk(), true);
+  assert.deepEqual(win.sent.at(-1), { channel: "stop-voice-agent", payload: undefined });
+
+  // Busy guard: transcribing voice state refuses a new push preparation
+  manager.voiceState = "transcribing";
+  assert.equal(manager.preparePushToTalk(), false);
+
+  // A take already recording (the Mic button's) is sent by the press, as in Tap
+  win.sent.length = 0;
+  manager.voiceState = "recording";
+  assert.equal(manager.preparePushToTalk(), false);
+  assert.deepEqual(
+    win.sent.map((e) => e.channel),
+    ["agent-window-hotkey"]
+  );
+});
+
+test("AgentWindowManager cold-start stop/cancel hides window instead of queuing stale stop-voice-agent", async (t) => {
+  const wm = createWindowManager();
+  const manager = new AgentWindowManager(wm, { platform: "darwin" });
+  t.after(() => manager.dragManager.cleanup());
+
+  manager.prewarm();
+  const win = manager.window;
+  assert.equal(manager.ready, false);
+
+  // Start push before window is ready -> shows window and queues start-voice-agent
+  assert.equal(manager.preparePushToTalk(), true);
+  assert.equal(manager.startPushToTalk(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(win.visible, true);
+  assert.equal(manager.pending?.channel, "start-voice-agent");
+
+  // Releasing before ready clears pending start and hides the window (never queues stop-voice-agent)
+  assert.equal(manager.stopPushToTalk(), true);
+  assert.equal(manager.pending, null);
+  assert.equal(win.visible, false);
+
+  manager.markReady(fromAgent(win));
+  assert.deepEqual(win.sent, [], "no stale start or stop delivered after cold-start abort");
+
+  // Same for cancelPushToTalk when not ready
+  manager.ready = false;
+  assert.equal(manager.preparePushToTalk(), true);
+  assert.equal(manager.startPushToTalk(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(win.visible, true);
+  manager.cancelPushToTalk();
+  assert.equal(manager.pending, null);
+  assert.equal(win.visible, false);
+});
+
+test("AgentWindowManager cancelPushToTalk uses dedicated cancel-voice-agent channel and respects active push sessions", async (t) => {
+  let activePush = false;
+  let attachConfirmed = false;
+  const wm = createWindowManager({
+    hasActivePushSession: () => activePush,
+    annotateWindow: {
+      isOpen: () => true,
+      opening: false,
+      activeSession: { mode: "assistant-attach" },
+      confirmAssistantAttachAndSubmit: () => attachConfirmed,
+    },
+  });
+  const manager = new AgentWindowManager(wm, { platform: "darwin" });
+  t.after(() => manager.dragManager.cleanup());
+
+  manager.prewarm();
+  const win = manager.window;
+  manager.markReady(fromAgent(win));
+
+  // cancelPushToTalk emits cancel-voice-agent, never generic cancel-hotkey-pressed (Escape)
+  manager.cancelPushToTalk();
+  assert.deepEqual(
+    win.sent.map((e) => e.channel),
+    ["cancel-voice-agent"]
+  );
+
+  // If confirmAssistantAttachAndSubmit returns false, stopPushToTalk falls through to stop-voice-agent
+  win.sent.length = 0;
+  manager.voiceState = "recording";
+  assert.equal(manager.stopPushToTalk(), true);
+  assert.deepEqual(
+    win.sent.map((e) => e.channel),
+    ["stop-voice-agent"]
+  );
+
+  // If confirmAssistantAttachAndSubmit returns true, stopPushToTalk delegates to it
+  win.sent.length = 0;
+  attachConfirmed = true;
+  assert.equal(manager.stopPushToTalk(), true);
+  assert.deepEqual(win.sent, []);
+
+  // Tap handleHotkey is blocked while another push session is active
+  manager.voiceState = "idle";
+  wm.annotateWindow = null;
+  activePush = true;
+  manager.handleHotkey();
+  assert.deepEqual(win.sent, []);
 });

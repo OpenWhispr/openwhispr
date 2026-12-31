@@ -40,11 +40,13 @@ const SPEECH_MOCKS = {
     import { create } from "zustand";
     export const useSettingsStore = create(set => ({
       isSignedIn: true, customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
+      voiceAgentActivationMode: "tap",
       dictationKey: "F8", meetingKey: "F7", voiceAgentKey: "F6", translationKey: "F5",
       meetingHotkeyLayoutMode: "side-panel", transformHotkeys: {}, customTransforms: [],
       meetingMicChannel: 0,
       setMeetingMicChannel: value => set({ meetingMicChannel: value }),
       setActivationMode: value => set({activationMode: value}),
+      setVoiceAgentActivationMode: value => set({voiceAgentActivationMode: value}),
       setDictationKey: value => set({dictationKey: value}),
       setMeetingKey: value => set({meetingKey: value}),
       setMeetingHotkeyLayoutMode: value => set({meetingHotkeyLayoutMode: value}),

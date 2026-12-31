@@ -49,7 +49,8 @@ Module._load = function loadWithMocks(request, parent, isMain) {
     parent?.filename === handlersModulePath &&
     (request.startsWith("./") || request.startsWith("../")) &&
     request !== "./hotkeyList" &&
-    request !== "./transformSlots"
+    request !== "./transformSlots" &&
+    request !== "./linuxCliControl"
   ) {
     return anything();
   }
@@ -87,10 +88,17 @@ test.before(() => {
       isUsingKDEHotkeys: () => hotkeyManager.isUsingKDE(),
       isUsingNativeShortcutHotkeys: () => hotkeyManager.isUsingNativeShortcut(),
       getActivationMode: () => "tap",
+      getVoiceAgentActivationMode: () => "push",
       reconcileNativeKeyListeners: () => {},
+      resetPushState: () => {},
+      _voiceAgentHotkeyCallback: () => {},
       _getTransformHotkeyCallback: () => () => {},
     },
-    environmentManager: { getActivationMode: () => "push" },
+    environmentManager: {
+      getActivationMode: () => "push",
+      getVoiceAgentActivationMode: () => "tap",
+      saveVoiceAgentKey: () => {},
+    },
   };
   IPCHandlers.prototype.setupHandlers.call(
     withDevicePolicy(
@@ -351,4 +359,55 @@ test("a transform rename relabels its slot without rebinding the key or emitting
   assert.deepEqual(bindings, [["transform:custom_1", "F7"]]);
   assert.equal(loaded.length, 0, "transform updates never consume the startup hotkey-loaded event");
   assert.equal(hotkeyManager.slots.get("transform:custom_1").label, "Very formal");
+});
+
+test("get-hotkey-mode-info scopes Hold availability and compositor command to voiceAgent", async () => {
+  hotkeyManager = Object.assign(new HotkeyManager(), {
+    isInitialized: true,
+    useGnome: true,
+    gnomeManager: { supportsPushToTalk: () => true },
+    nativeListenerProbe: inputDenied,
+  });
+  hotkeyManager.currentHotkey = "Control+Shift+D";
+
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+  try {
+    const dictationInfo = await handlers.get("get-hotkey-mode-info")(
+      {},
+      "Control+Shift+D",
+      "dictation"
+    );
+    const voiceAgentInfo = await handlers.get("get-hotkey-mode-info")({}, "Alt+V", "voiceAgent");
+    const emptyVoiceAgentInfo = await handlers.get("get-hotkey-mode-info")({}, "", "voiceAgent");
+
+    assert.equal(dictationInfo.supportsPushToTalk, true);
+    assert.equal(dictationInfo.linuxInputAccessDenied, false);
+    assert.equal(voiceAgentInfo.supportsPushToTalk, false);
+    assert.equal(voiceAgentInfo.linuxInputAccessDenied, true);
+    assert.equal(voiceAgentInfo.gnomeHoldReleaseKey, null);
+    assert.match(voiceAgentInfo.compositorBindCommand, /--toggle-voice-agent$/);
+    assert.equal(emptyVoiceAgentInfo.supportsPushToTalk, false);
+    assert.equal(emptyVoiceAgentInfo.linuxInputAccessDenied, true);
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+});
+
+test("get-voice-agent-activation-mode returns runtime mode and update-voice-agent-hotkey enforces Hold rules", async () => {
+  assert.equal(await handlers.get("get-voice-agent-activation-mode")({}), "push");
+
+  hotkeyManager = Object.assign(new HotkeyManager(), {
+    isInitialized: true,
+    voiceAgentActivationMode: "push",
+  });
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  try {
+    const rejected = await handlers.get("update-voice-agent-hotkey")({}, "F8");
+    assert.equal(rejected.success, false);
+    assert.match(rejected.message, /Hold-to-talk needs a key macOS can see you release/);
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
 });

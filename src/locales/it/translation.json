@@ -2341,7 +2341,8 @@
       },
       "voiceAgentHotkey": {
         "title": "Scorciatoia dell'assistente vocale",
-        "description": "Pronuncia una richiesta e l'assistente risponde nella sua finestra, usando le tue note, il calendario e gli strumenti web. Il testo che evidenzi prima lo accompagna come contesto."
+        "description": "Pronuncia una richiesta e l'assistente risponde nella sua finestra, usando le tue note, il calendario e gli strumenti web. Il testo che evidenzi prima lo accompagna come contesto.",
+        "waylandDescription": "Su questo desktop Wayland, OpenWhispr rileva le scorciatoie solo quando una finestra XWayland è attiva. Associa questo comando nella configurazione del tuo compositor per aprire l'assistente vocale da qualsiasi app:"
       },
       "soundEffects": {
         "dictationSounds": "Suoni di dettatura",

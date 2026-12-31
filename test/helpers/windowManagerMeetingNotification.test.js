@@ -258,6 +258,7 @@ test("native push-to-talk force-stops after the safety timeout", () => {
   const manager = createNormalWindowManager();
   let starts = 0;
   let stops = 0;
+  manager.mainWindow = { isDestroyed: () => false, webContents: { send: () => undefined } };
   manager.showDictationPanel = () => undefined;
   manager.hideDictationPanel = () => undefined;
   manager.sendPrepareDictation = () => undefined;

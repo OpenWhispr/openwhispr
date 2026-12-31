@@ -153,9 +153,11 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
       observed.locale.setState({ t: (key) => key });
       const api = globalThis.window.electronAPI;
       const modes = [];
+      const voiceAgentModes = [];
       const defaults = [];
       const pending = (queue) => new Promise((resolve, reject) => queue.push({ resolve, reject }));
-      api.getHotkeyModeInfo = () => pending(modes);
+      api.getHotkeyModeInfo = (_hotkey, slotName = "dictation") =>
+        pending(slotName === "voiceAgent" ? voiceAgentModes : modes);
       api.getEffectiveDefaultHotkey = () => pending(defaults);
       const normalMode = {
         isUsingNativeShortcut: false,
@@ -185,9 +187,11 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
 
       await render("hotkeys");
       assert.equal(modes.length, 1);
+      assert.equal(voiceAgentModes.length, 1);
       assert.equal(defaults.length, 1);
       await React.act(async () => {
         modes[0].resolve(normalMode);
+        voiceAgentModes[0].resolve(normalMode);
         defaults[0].resolve("F12");
       });
       assert.equal(container.querySelectorAll("[data-hotkey]").length, 4);

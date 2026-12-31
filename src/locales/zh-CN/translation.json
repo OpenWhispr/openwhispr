@@ -2341,7 +2341,8 @@
       },
       "voiceAgentHotkey": {
         "title": "语音助手快捷键",
-        "description": "说出请求，助手会在自己的窗口中回答，并使用你的笔记、日历和网页工具。事先选中的文本会作为上下文一并发送。"
+        "description": "说出请求，助手会在自己的窗口中回答，并使用你的笔记、日历和网页工具。事先选中的文本会作为上下文一并发送。",
+        "waylandDescription": "在此 Wayland 桌面上，OpenWhispr 仅在 XWayland 窗口聚焦时才能捕获快捷键。请在合成器配置中绑定以下命令，以便在任意应用中打开语音助手："
       },
       "soundEffects": {
         "dictationSounds": "听写音效",

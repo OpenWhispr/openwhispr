@@ -102,21 +102,31 @@ const MOCKS = {
     import { useSyncExternalStore } from "react";
     const listeners = new Set();
     let status = "idle";
+    let opening = false;
     globalThis.__voice = {
       cancels: 0,
       events: [],
       set(next) { status = next; listeners.forEach((listener) => listener()); },
+      setOpening(next) { opening = Boolean(next); listeners.forEach((listener) => listener()); },
     };
     export function useAgentVoice(options) { globalThis.__voice.callbacks = options;
       const current = useSyncExternalStore(
         (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
         () => status
       );
+      const isOpening = useSyncExternalStore(
+        (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+        () => opening
+      );
       return {
-        status: current, opening: false, readLevel: () => 0,
+        status: current, opening: isOpening,
+        getPhase: () => (opening ? "opening" : status),
+        getRecordedMs: () => globalThis.__voice.recordedMs ?? 1000,
+        readLevel: () => 0,
         streamingOnlyProvider: globalThis.__voice.streamingOnlyProvider ?? false,
         start: async () => {
           globalThis.__voice.events.push("start");
+          if (globalThis.__voice.onStartSync) globalThis.__voice.onStartSync();
           return globalThis.__voice.startResult ?? "started";
         },
         stop(intent) { globalThis.__voice.events.push("stop:" + intent); },
@@ -186,6 +196,9 @@ async function mountWindow(t, { platform, desktopControlEnabled = false, desktop
     agentWindowSetVoiceState: async () => true,
     captureSelectedText: async () => null,
     onAgentWindowHotkey: on("hotkey"),
+    onStartVoiceAgent: on("startVoiceAgent"),
+    onStopVoiceAgent: on("stopVoiceAgent"),
+    onCancelVoiceAgent: on("cancelVoiceAgent"),
     onAgentWindowOpen: on("open"),
     onAgentWindowCommand: on("command"),
     onAgentWindowDismiss: on("dismiss"),
@@ -4539,4 +4552,84 @@ test("unconfirmed automatic paste in a dormant Chromium browser expands the pane
   await view.settle();
   assert.equal(hides, 0, "unconfirmed typed paste must not auto-hide the panel");
   assert.equal(view.layout(), "modal", "panel expands so the reply stays accessible");
+});
+
+test("Voice Assistant push-to-talk start never double-toggles off and stop submits or cleans up opening state", async (t) => {
+  const view = await mountWindow(t, { platform: "darwin" });
+  let hides = 0;
+  view.happyWindow.electronAPI.agentWindowHide = async () => {
+    hides += 1;
+    return true;
+  };
+
+  // Stop while idle is a safe no-op
+  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  assert.deepEqual(globalThis.__voice.events, []);
+  assert.deepEqual(globalThis.__chat.sent, []);
+
+  // Push start opens pill and begins recording; duplicate start does not stop recording
+  await React.act(async () => {
+    view.main.handlers.startVoiceAgent({ external: true });
+    globalThis.__voice.set("recording");
+  });
+  await view.settle();
+  assert.equal(view.layout(), "pill");
+  assert.ok(globalThis.__voice.events.includes("start"));
+
+  const eventsBeforeDuplicate = [...globalThis.__voice.events];
+  await React.act(async () => view.main.handlers.startVoiceAgent({ external: true }));
+  assert.deepEqual(globalThis.__voice.events, eventsBeforeDuplicate);
+
+  // Push release stops with "submit" intent
+  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  assert.equal(globalThis.__voice.events.at(-1), "stop:submit");
+
+  // Releasing synchronously before React commits opening=true cancels cleanly via getPhase()
+  let hidesBeforeSyncRace = hides;
+  let cancelsBeforeSyncRace = globalThis.__voice.cancels;
+  globalThis.__voice.set("idle");
+  globalThis.__voice.setOpening(false);
+  globalThis.__voice.onStartSync = () => {
+    // Mimic useAgentVoice setting openingRef=true synchronously before React commits
+    globalThis.__voice.setOpening(true);
+  };
+  await React.act(async () => {
+    view.main.handlers.startVoiceAgent({ external: true });
+    view.main.handlers.stopVoiceAgent();
+  });
+  globalThis.__voice.onStartSync = null;
+  await React.act(async () => globalThis.__voice.setOpening(false));
+  await view.settle();
+  assert.ok(
+    globalThis.__voice.cancels > cancelsBeforeSyncRace,
+    "synchronous stop during opening cancels take"
+  );
+  assert.ok(hides > hidesBeforeSyncRace, "pill closes cleanly after fast release");
+  assert.equal(globalThis.__chat.newChats, 0, "a hold let go of early keeps the chat");
+
+  // A take the microphone barely opened for is dropped, never sent
+  globalThis.__voice.recordedMs = 120;
+  const cancelsBeforeShortTake = globalThis.__voice.cancels;
+  const eventsBeforeShortTake = globalThis.__voice.events.length;
+  await React.act(async () => {
+    view.main.handlers.startVoiceAgent({ external: true });
+    globalThis.__voice.set("recording");
+  });
+  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  await React.act(async () => globalThis.__voice.set("idle"));
+  await view.settle();
+  globalThis.__voice.recordedMs = undefined;
+  assert.ok(globalThis.__voice.cancels > cancelsBeforeShortTake);
+  assert.ok(!globalThis.__voice.events.slice(eventsBeforeShortTake).includes("stop:submit"));
+  assert.equal(globalThis.__chat.newChats, 0);
+
+  // Dedicated cancelVoiceAgent during an idle open modal does NOT close the modal
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  assert.equal(view.layout(), "modal");
+  const hidesBeforeModalCancel = hides;
+  await React.act(async () => view.main.handlers.cancelVoiceAgent());
+  await view.settle();
+  assert.equal(view.layout(), "modal", "Fn+key push cancel must not close an open modal");
+  assert.equal(hides, hidesBeforeModalCancel);
 });

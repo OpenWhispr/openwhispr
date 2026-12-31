@@ -757,6 +757,7 @@ export default function SettingsPage({
 
   // The Settings-wide Linux denial listener must work before Hotkeys is visited.
   const setActivationMode = useSettingsStore((s) => s.setActivationMode);
+  const setVoiceAgentActivationMode = useSettingsStore((s) => s.setVoiceAgentActivationMode);
   const meetingDetectionIgnoredApps = useSettingsStore(
     (state) => state.meetingDetectionIgnoredApps
   );
@@ -982,6 +983,7 @@ export default function SettingsPage({
   }, [usage?.isApproachingLimit, usage?.wordsUsed, usage?.limit, toast, t, i18n.language]);
 
   const [linuxPttAvailable, setLinuxPttAvailable] = useState(true);
+  const [voiceAgentLinuxPttAvailable, setVoiceAgentLinuxPttAvailable] = useState(true);
 
   const platform = getCachedPlatform();
   const appControl = activeSection === "privacyData" && usesAppControlPicker();
@@ -1188,18 +1190,25 @@ export default function SettingsPage({
   };
 
   useEffect(() => {
-    const cleanup = window.electronAPI?.onLinuxPttPermissionDenied?.(() => {
-      setLinuxPttAvailable(false);
+    const cleanup = window.electronAPI?.onLinuxPttPermissionDenied?.((payload) => {
       toast({
         title: t("settingsPage.general.hotkey.linuxPttPermissionTitle"),
         description: t("settingsPage.general.hotkey.linuxPttPermissionDescription"),
         variant: "destructive",
         duration: 15000,
       });
-      setActivationMode("tap");
+      const slots = payload?.slots;
+      if (!slots || slots.includes("dictation")) {
+        setLinuxPttAvailable(false);
+        setActivationMode?.("tap");
+      }
+      if (!slots || slots.includes("voiceAgent")) {
+        setVoiceAgentLinuxPttAvailable(false);
+        setVoiceAgentActivationMode?.("tap");
+      }
     });
     return () => cleanup?.();
-  }, [toast, t, setActivationMode]);
+  }, [toast, t, setActivationMode, setVoiceAgentActivationMode]);
 
   const resetAccessibilityPermissions = () => {
     const message = t("settingsPage.permissions.resetAccessibility.description");
@@ -2778,6 +2787,7 @@ export default function SettingsPage({
       <HotkeysSection
         active={activeSection === "hotkeys"}
         linuxPttAvailable={linuxPttAvailable}
+        voiceAgentLinuxPttAvailable={voiceAgentLinuxPttAvailable}
         showAlertDialog={showAlertDialog}
         onOpenTransforms={() => {
           const { openVocabulary, setSettingsOpen } = navigation.getState();

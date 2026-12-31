@@ -25,6 +25,7 @@ export function projectHelpSettings(
     add("translationKey", state.translationKey);
     add("meetingKey", state.meetingKey);
     add("activationMode", state.activationMode);
+    add("voiceAgentActivationMode", state.voiceAgentActivationMode);
   }
   if (topic === "microphone" || topic === "meetings") {
     add("microphoneSelectionMode", state.microphoneSelectionMode);

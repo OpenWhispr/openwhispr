@@ -221,6 +221,17 @@ const fullElectronApi = {
     "cancel-dictation-preparation",
     (callback) => () => callback()
   ),
+  onStartVoiceAgent: registerListener(
+    "start-voice-agent",
+    (callback) => (_event, payload) => callback(payload)
+  ),
+  onStopVoiceAgent: registerListener("stop-voice-agent", (callback) => () => callback()),
+  onPrepareVoiceAgent: registerListener("prepare-voice-agent", (callback) => () => callback()),
+  onCancelVoiceAgentPreparation: registerListener(
+    "cancel-voice-agent-preparation",
+    (callback) => () => callback()
+  ),
+  onCancelVoiceAgent: registerListener("cancel-voice-agent", (callback) => () => callback()),
   onDictationForceStopped: registerListener(
     "dictation-force-stopped",
     (callback) => (_event, payload) => callback(payload)
@@ -858,7 +869,8 @@ const fullElectronApi = {
   relaunchApp: (expectedGeneration) => ipcRenderer.invoke("relaunch-app", expectedGeneration),
   updateHotkey: (hotkey) => ipcRenderer.invoke("update-hotkey", hotkey),
   setHotkeyListeningMode: (enabled) => ipcRenderer.invoke("set-hotkey-listening-mode", enabled),
-  getHotkeyModeInfo: (hotkey) => ipcRenderer.invoke("get-hotkey-mode-info", hotkey),
+  getHotkeyModeInfo: (hotkey, slotName) =>
+    ipcRenderer.invoke("get-hotkey-mode-info", hotkey, slotName),
   getHyprlandConfigStatus: () => ipcRenderer.invoke("get-hyprland-config-status"),
   startWindowDrag: () => ipcRenderer.invoke("start-window-drag"),
   stopWindowDrag: () => ipcRenderer.invoke("stop-window-drag"),
@@ -1008,6 +1020,7 @@ const fullElectronApi = {
   // Activation mode persistence (file-based for reliable startup)
   getActivationMode: () => ipcRenderer.invoke("get-activation-mode"),
   saveActivationMode: (mode) => ipcRenderer.invoke("save-activation-mode", mode),
+  getVoiceAgentActivationMode: () => ipcRenderer.invoke("get-voice-agent-activation-mode"),
 
   saveAllKeysToEnv: () => ipcRenderer.invoke("save-all-keys-to-env"),
   syncStartupPreferences: (prefs) => ipcRenderer.invoke("sync-startup-preferences", prefs),
@@ -1463,7 +1476,7 @@ const fullElectronApi = {
   takeLinuxHotkeyRefusals: () => ipcRenderer.invoke("take-linux-hotkey-refusals"),
   onLinuxPttPermissionDenied: registerListener(
     "linux-ptt-permission-denied",
-    (callback) => () => callback()
+    (callback) => (_event, payload) => callback(payload)
   ),
 
   // Settings shortcut (Cmd+, / Ctrl+,)
@@ -1483,6 +1496,8 @@ const fullElectronApi = {
 
   // Notify main process of activation mode changes (for Windows Push-to-Talk)
   notifyActivationModeChanged: (mode) => ipcRenderer.send("activation-mode-changed", mode),
+  notifyVoiceAgentActivationModeChanged: (mode) =>
+    ipcRenderer.send("voice-agent-activation-mode-changed", mode),
   notifyHotkeyChanged: (hotkey) => ipcRenderer.send("hotkey-changed", hotkey),
   registerMeetingHotkey: (hotkey) => ipcRenderer.invoke("register-meeting-hotkey", hotkey),
 

@@ -3113,7 +3113,8 @@
       },
       "voiceAgentHotkey": {
         "title": "Voice Assistant Shortcut",
-        "description": "Speak a request and the assistant answers in its own window, using your notes, calendar, and web tools. Text you highlight first goes with it as context."
+        "description": "Speak a request and the assistant answers in its own window, using your notes, calendar, and web tools. Text you highlight first goes with it as context.",
+        "waylandDescription": "On this Wayland desktop, OpenWhispr only hears shortcuts while an XWayland window has focus. Bind this command in your compositor config to open the voice assistant from any app:"
       },
       "soundEffects": {
         "dictationSounds": "Dictation sounds",

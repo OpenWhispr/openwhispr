@@ -1746,12 +1746,64 @@ export const useAudioRecording = (toast, options = {}) => {
       }
     };
 
-    const handleStart = async () => {
-      await performStartRecording();
+    const handleStart = async ({ voiceAgentRequested = false } = {}) => {
+      await performStartRecording({ voiceAgentRequested });
     };
 
     const handleStop = async () => {
       await performStopRecording();
+    };
+
+    const handlePrepare = async ({ voiceAgentRequested = false } = {}) => {
+      if (!audioManagerRef.current || startLockRef.current || activeTransformRef.current) return;
+      if (!canStartDictation(audioManagerRef.current.getState())) return;
+      const manager = audioManagerRef.current;
+      const generation = ++preparationGenerationRef.current;
+      const attempt = reserveRecording();
+      setIsAssistantVoice(voiceAgentRequested);
+      setIsPreparing(true);
+      if (!(await attempt.admission) || !attempt.sameOwner()) {
+        if (generation === preparationGenerationRef.current) {
+          setIsPreparing(false);
+          setIsAssistantVoice(false);
+        }
+        reportManagerLifecycle(manager, attempt);
+        return;
+      }
+      if (
+        generation !== preparationGenerationRef.current ||
+        startLockRef.current ||
+        attempt.abandoned
+      )
+        return;
+      try {
+        const policyState = usePolicyStore.getState();
+        if (!isDictationRecordingAllowed(policyState)) return;
+        if (voiceAgentRequested && !isAgentAllowed(policyState)) return;
+        await manager.prepareMicCapture?.();
+      } catch (error) {
+        logger.warn("Mic preparation failed", { error: error?.message });
+      } finally {
+        reportManagerLifecycle(manager, attempt);
+        if (
+          generation === preparationGenerationRef.current &&
+          !manager.getState().isPreparing &&
+          !startLockRef.current
+        ) {
+          setIsPreparing(false);
+          setIsAssistantVoice(false);
+        }
+      }
+    };
+
+    const handleCancelPreparation = () => {
+      if (activeTransformRef.current) return;
+      preparationGenerationRef.current += 1;
+      if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
+      setIsPreparing(false);
+      setIsAssistantVoice(false);
+      audioManagerRef.current?.cancelPreparedMicCapture?.();
+      if (audioManagerRef.current) reportManagerLifecycle(audioManagerRef.current);
     };
 
     const disposeToggle = window.electronAPI.onToggleDictation(() => {
@@ -1937,51 +1989,35 @@ export const useAudioRecording = (toast, options = {}) => {
       onToggle?.();
     });
 
-    const disposePrepare = window.electronAPI.onPrepareDictation?.(async () => {
-      if (!audioManagerRef.current || startLockRef.current || activeTransformRef.current) return;
-      if (!canStartDictation(audioManagerRef.current.getState())) return;
-      const manager = audioManagerRef.current;
-      const generation = ++preparationGenerationRef.current;
-      const attempt = reserveRecording();
-      setIsAssistantVoice(false);
-      setIsPreparing(true);
-      if (!(await attempt.admission) || !attempt.sameOwner()) {
-        if (generation === preparationGenerationRef.current) setIsPreparing(false);
-        reportManagerLifecycle(manager, attempt);
-        return;
-      }
-      if (
-        generation !== preparationGenerationRef.current ||
-        startLockRef.current ||
-        attempt.abandoned
-      )
-        return;
-      try {
-        if (!isDictationRecordingAllowed()) return;
-        await manager.prepareMicCapture?.();
-      } catch (error) {
-        logger.warn("Mic preparation failed", { error: error?.message });
-      } finally {
-        reportManagerLifecycle(manager, attempt);
-        if (
-          generation === preparationGenerationRef.current &&
-          !manager.getState().isPreparing &&
-          !startLockRef.current
-        )
-          setIsPreparing(false);
-      }
-    });
+    const disposePrepare = window.electronAPI.onPrepareDictation?.(() =>
+      handlePrepare({ voiceAgentRequested: false })
+    );
 
     const disposeCancelPreparation = window.electronAPI.onCancelDictationPreparation?.(() => {
-      if (activeTransformRef.current) return;
-      preparationGenerationRef.current += 1;
-      if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
-      setIsPreparing(false);
-      audioManagerRef.current?.cancelPreparedMicCapture?.();
-      if (audioManagerRef.current) reportManagerLifecycle(audioManagerRef.current);
+      handleCancelPreparation();
     });
 
     const disposeStop = window.electronAPI.onStopDictation?.(() => {
+      handleStop();
+      onToggle?.();
+    });
+
+    const disposeStartVoiceAgent = window.electronAPI.onStartVoiceAgent?.(() => {
+      handleStart({ voiceAgentRequested: true });
+      onToggle?.();
+    });
+
+    const disposePrepareVoiceAgent = window.electronAPI.onPrepareVoiceAgent?.(() =>
+      handlePrepare({ voiceAgentRequested: true })
+    );
+
+    const disposeCancelVoiceAgentPreparation = window.electronAPI.onCancelVoiceAgentPreparation?.(
+      () => {
+        handleCancelPreparation();
+      }
+    );
+
+    const disposeStopVoiceAgent = window.electronAPI.onStopVoiceAgent?.(() => {
       handleStop();
       onToggle?.();
     });
@@ -2012,6 +2048,10 @@ export const useAudioRecording = (toast, options = {}) => {
       disposePrepare?.();
       disposeCancelPreparation?.();
       disposeStop?.();
+      disposeStartVoiceAgent?.();
+      disposePrepareVoiceAgent?.();
+      disposeCancelVoiceAgentPreparation?.();
+      disposeStopVoiceAgent?.();
       disposeForceStopped?.();
       // cleanup() ends recording without a state report, so release these here.
       if (wasRecordingRef.current) {
@@ -2064,6 +2104,7 @@ export const useAudioRecording = (toast, options = {}) => {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       setIsPreparing(false);
+      setIsAssistantVoice(false);
       setIsStopping(false);
       audioManagerRef.current.cancelPreparedMicCapture?.();
       window.electronAPI?.unregisterCancelHotkey?.();

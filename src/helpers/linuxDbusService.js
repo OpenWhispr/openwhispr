@@ -154,7 +154,19 @@ class LinuxDbusService {
       const invokeToggle = (slot) => {
         this.onHotkeyEvent?.(slot, "press");
         const cb = this.callbacks[slot] || this.defaultCallbacks[slot];
-        if (typeof cb === "function") cb();
+        if (typeof cb !== "function") return;
+        // The Voice Assistant callback also takes Hold's down/up, so a toggle is
+        // named: it toggles whatever the shortcut's activation mode.
+        if (slot === "voiceAgent") cb(undefined, "toggle");
+        else cb();
+      };
+
+      // Sent by a compositor binding, the app's own on Hyprland or one the user
+      // wrote where no desktop backend binds.
+      const invokeVoiceAgentPtt = (phase) => {
+        this.onHotkeyEvent?.("voiceAgent", phase);
+        const cb = this.callbacks.voiceAgent || this.defaultCallbacks.voiceAgent;
+        if (typeof cb === "function") cb(undefined, phase);
       };
 
       const invokeStart = () => {
@@ -207,6 +219,8 @@ class LinuxDbusService {
           this.onHotkeyEvent?.("dictation", "up");
           this.callbacks.dictation?.(undefined, "up");
         },
+        VoiceAgentPttDown: () => invokeVoiceAgentPtt("down"),
+        VoiceAgentPttUp: () => invokeVoiceAgentPtt("up"),
         ToggleMeeting: () => invokeToggle("meeting"),
         ToggleVoiceAgent: () => invokeToggle("voiceAgent"),
         ToggleTranslation: () => invokeToggle("translation"),

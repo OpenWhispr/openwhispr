@@ -3643,7 +3643,7 @@ class IPCHandlers {
 
     ipcMain.handle("force-stop-dictation", () => {
       if (this.windowManager?.forceStopMacCompoundPush) {
-        this.windowManager.forceStopMacCompoundPush("manual");
+        this.windowManager.forceStopMacCompoundPush("manual", { slotName: "dictation" });
       }
       return { success: true };
     });
@@ -6333,6 +6333,10 @@ class IPCHandlers {
         this.windowManager.agentWindow?._readSlackTitle(targetPidPromise);
         if (options.readSelection === false) return { status: "none" };
       }
+      // Linux reads a selection with a copy chord, which can't be injected into
+      // the keys of a hold still down (the read would give up as modifiers_held),
+      // so a held take's selection is read at its release.
+      if (process.platform === "linux") await this.windowManager?.pushReleased?.("voiceAgent");
       return this.selectionManager.captureSelectedText({
         assistant: isFromWindow(event, this.windowManager.agentWindow?.window),
         probeEditable: options.probeEditable === true,
@@ -7825,6 +7829,10 @@ class IPCHandlers {
           // Retired listeners cannot release an active Hold. End it before capture
           // mode blocks the stop event sent to the recording renderer.
           this.windowManager.resetWindowsPushState();
+        } else if (enabled && process.platform === "darwin") {
+          // Capture disables mouse-button hooks and blocks stop delivery while
+          // listening; settle any active macOS native push before entering capture.
+          this.windowManager.resetMacNativePushState();
         }
         this.windowManager.setHotkeyListeningMode(enabled);
         ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
@@ -8065,6 +8073,10 @@ class IPCHandlers {
             }
           }
 
+          // Reconcile native key listeners once all slots have been restored so
+          // any failed or adjusted slot re-registration is reflected accurately.
+          this.windowManager.reconcileNativeKeyListeners();
+
           if (this._pendingAnnotatePolicyRestore) {
             this._pendingAnnotatePolicyRestore = false;
             this._restoreAnnotateForPolicy();
@@ -8079,15 +8091,31 @@ class IPCHandlers {
         : await runCaptureTransition();
     });
 
-    ipcMain.handle("get-hotkey-mode-info", async (_event, requestedHotkey) => {
+    ipcMain.handle("get-hotkey-mode-info", async (_event, requestedHotkey, requestedSlotName) => {
       const hotkeyManager = this.windowManager.hotkeyManager;
+      const slotName = requestedSlotName === "voiceAgent" ? "voiceAgent" : "dictation";
+      const hasExplicitHotkey = typeof requestedHotkey === "string";
       const requestedList =
-        typeof requestedHotkey === "string" && requestedHotkey.trim() ? requestedHotkey : undefined;
+        hasExplicitHotkey && requestedHotkey.trim() ? requestedHotkey : undefined;
+      const slotHotkeys = hotkeyManager.getSlotHotkeys?.(slotName) ?? [];
+      const fallbackPrimary =
+        slotName === "dictation"
+          ? hotkeyManager.getCurrentHotkey()
+          : (hotkeyManager.getSlotHotkey?.("voiceAgent") ?? null);
       const primaryHotkey =
-        (requestedList && parseHotkeyList(requestedList)[0]) || hotkeyManager.getCurrentHotkey();
-      const holdFailure = hotkeyManager.getHoldFailure(requestedList);
+        (requestedList && parseHotkeyList(requestedList)[0]) ||
+        (hasExplicitHotkey && slotName === "voiceAgent" ? null : fallbackPrimary);
+      const holdCheckHotkeys =
+        requestedList ?? (hasExplicitHotkey && slotName === "voiceAgent" ? "" : slotHotkeys);
+      const holdFailure = hotkeyManager.getHoldFailure(holdCheckHotkeys, slotName);
       const isUsingNativeShortcut = this.windowManager.isUsingNativeShortcutHotkeys();
-      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(primaryHotkey);
+      const gnomeHoldRelease = hotkeyManager.getGnomeHoldReleaseHelp(primaryHotkey, slotName);
+      // Dictation keeps its answer: only a session with no desktop backend. The
+      // Voice Assistant also holds through the listener on COSMIC and GNOME.
+      const holdReliesOnLinuxListener =
+        slotName === "voiceAgent"
+          ? hotkeyManager.holdReliesOnLinuxKeyListener("voiceAgent")
+          : hotkeyManager.reliesOnLinuxKeyListener();
 
       return {
         isUsingGnome: this.windowManager.isUsingGnomeHotkeys(),
@@ -8100,13 +8128,16 @@ class IPCHandlers {
         pushToTalkUnavailableReason: holdFailure?.error ?? null,
         // Lets the renderer show the setup box outside push mode, where the
         // disabled-Hold tooltip is the only other place this surfaces. Desktop
-        // backends see their own hotkeys, so access matters only without one.
+        // backends see their own hotkeys, so access matters only when Hold uses
+        // the Linux evdev listener.
         linuxInputAccessDenied:
-          hotkeyManager.reliesOnLinuxKeyListener() && holdFailure?.reason === "input_access_denied",
+          holdReliesOnLinuxListener && holdFailure?.reason === "input_access_denied",
         waylandXWaylandOnly: hotkeyManager.isWaylandXWaylandOnly?.(primaryHotkey) ?? false,
         compositorBindCommand:
-          require("./linuxCliControl").resolveLinuxCompositorBindCommand?.() ||
-          "open-whispr --toggle-dictation",
+          require("./linuxCliControl").resolveLinuxCompositorBindCommand?.(slotName) ||
+          (slotName === "voiceAgent"
+            ? "open-whispr --toggle-voice-agent"
+            : "open-whispr --toggle-dictation"),
       };
     });
 
@@ -9341,6 +9372,10 @@ class IPCHandlers {
 
     ipcMain.handle("save-activation-mode", async (event, mode) => {
       return this.environmentManager.saveActivationMode(mode);
+    });
+
+    ipcMain.handle("get-voice-agent-activation-mode", async () => {
+      return this.windowManager.getVoiceAgentActivationMode();
     });
 
     ipcMain.handle("get-ui-language", async () => {
@@ -22172,20 +22207,31 @@ class IPCHandlers {
           const removed = await hotkeyManager.unregisterSlot("voiceAgent");
           if (removed === false) return { success: false };
           this.environmentManager.saveVoiceAgentKey?.("");
+          this.windowManager.resetPushState("voiceAgent");
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
           return { success: true, message: "Voice assistant shortcut cleared" };
         }
 
+        const hotkeys = parseHotkeyList(hotkey);
+        if (hotkeyManager.getSlotActivationMode("voiceAgent") === "push") {
+          const holdFailure = hotkeyManager.getHoldFailure(hotkeys, "voiceAgent");
+          if (holdFailure) {
+            return { success: false, message: holdFailure.error };
+          }
+        }
+
         const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
           atomic: true,
         });
-        this.windowManager.reconcileNativeKeyListeners();
         if (result.success) {
+          this.windowManager.resetPushState("voiceAgent");
+          this.windowManager.reconcileNativeKeyListeners();
           this.environmentManager.saveVoiceAgentKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
           return { success: true, message: `Voice assistant shortcut updated to: ${hotkey}` };
         }
+        this.windowManager.reconcileNativeKeyListeners();
 
         return { success: false, message: result.error };
       })

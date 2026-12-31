@@ -6,6 +6,7 @@ import { expandSnippetsWithRuntimeContext } from "../../utils/snippetRuntimeCont
 
 /** What a finished take is for: a request to send, or text for the typed draft. */
 export type AgentVoiceIntent = "submit" | "draft";
+export type AgentVoicePhase = "idle" | "opening" | "recording" | "transcribing";
 
 interface UseAgentVoiceOptions {
   onTranscript: (text: string, intent: AgentVoiceIntent) => void;
@@ -32,7 +33,9 @@ export function useAgentVoice({
   const [opening, setOpening] = useState(false);
   const attemptRef = useRef<{ id: string; abandoned: boolean } | null>(null);
   const openingRef = useRef(false);
+  const phaseRef = useRef<AgentVoicePhase>("idle");
   const captureEndedRef = useRef(true);
+  const recordingSinceRef = useRef(0);
   const report = useCallback((state: "idle" | "recording" | "transcribing") => {
     const attempt = attemptRef.current;
     if (!attempt) return;
@@ -60,11 +63,15 @@ export function useAgentVoice({
   const { status, start: startTake, stop: stopTake, cancel: cancelTake } = voice;
 
   useEffect(() => {
-    if (!openingRef.current) report(status);
+    if (!openingRef.current) {
+      phaseRef.current = status;
+      report(status);
+    }
   }, [status, opening, report]);
 
   const cancel = useCallback(() => {
     if (attemptRef.current) attemptRef.current.abandoned = true;
+    phaseRef.current = "idle";
     cancelTake();
     if (!openingRef.current && captureEndedRef.current) report("idle");
   }, [cancelTake, report]);
@@ -85,6 +92,7 @@ export function useAgentVoice({
     const attempt = { id: crypto.randomUUID(), abandoned: false };
     attemptRef.current = attempt;
     openingRef.current = true;
+    phaseRef.current = "opening";
     setOpening(true);
     let started = false;
     try {
@@ -100,6 +108,8 @@ export function useAgentVoice({
         if (started) cancelTake();
         return "failed";
       }
+      phaseRef.current = "recording";
+      recordingSinceRef.current = performance.now();
       intentRef.current = "submit";
       void playStartCue();
       return "started";
@@ -107,6 +117,7 @@ export function useAgentVoice({
       return "refused";
     } finally {
       openingRef.current = false;
+      if (!started || attempt.abandoned) phaseRef.current = "idle";
       setOpening(false);
       if (!started && attemptRef.current === attempt) report("idle");
     }
@@ -115,16 +126,27 @@ export function useAgentVoice({
   const stop = useCallback(
     (intent: AgentVoiceIntent) => {
       intentRef.current = intent;
-      if (openingRef.current && attemptRef.current) attemptRef.current.abandoned = true;
-      if (status === "recording") void playStopCue();
+      if (openingRef.current && attemptRef.current) {
+        attemptRef.current.abandoned = true;
+        phaseRef.current = "idle";
+      } else if (phaseRef.current === "recording" || status === "recording") {
+        phaseRef.current = "transcribing";
+        void playStopCue();
+      }
       stopTake();
     },
     [status, stopTake]
   );
 
+  const getPhase = useCallback((): AgentVoicePhase => phaseRef.current, []);
+  /** How long the take has been recording, in ms. */
+  const getRecordedMs = useCallback(() => performance.now() - recordingSinceRef.current, []);
+
   return {
     status,
     opening,
+    getPhase,
+    getRecordedMs,
     readLevel: voice.readLevel,
     streamingOnlyProvider: voice.streamingOnlyProvider,
     start,

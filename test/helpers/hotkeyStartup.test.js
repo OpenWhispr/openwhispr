@@ -161,7 +161,7 @@ function startupHoldCheck(windowManager, { writes = [], notifications = [] } = {
   const fn = main.slice(start, main.indexOf("\n}\n", recheck) + 3);
   return vm.runInNewContext(`(async () => {${fn}\nawait checkStartupHold();})()`, {
     windowManager: {
-      resetWindowsPushState() {},
+      resetPushState() {},
       reconcileNativeKeyListeners() {},
       ...windowManager,
     },
@@ -189,6 +189,7 @@ async function startWithSavedHold(f, mode) {
   await startupHoldCheck(
     {
       getActivationMode: () => f.cache._cachedActivationMode,
+      getVoiceAgentActivationMode: () => "tap",
       hotkeyManager: f.manager,
       setActivationModeCache: (next) => f.cache.setActivationModeCache(next),
     },
@@ -298,6 +299,7 @@ for (const backend of ["GNOME", "Hyprland"]) {
     await f.manager.initializeHotkey(f.window, () => {});
     const check = startupHoldCheck({
       getActivationMode: () => f.cache._cachedActivationMode,
+      getVoiceAgentActivationMode: () => "tap",
       hotkeyManager: f.manager,
       setActivationModeCache: (next) => f.cache.setActivationModeCache(next),
     });
@@ -459,6 +461,7 @@ test("startup Tap fallback preserves the saved preference when registration fail
   await startupHoldCheck(
     {
       getActivationMode: () => "push",
+      getVoiceAgentActivationMode: () => "tap",
       hotkeyManager: {
         once() {},
         isUsingNativeShortcut: () => true,
@@ -481,6 +484,7 @@ test("startup checks the registered hotkey when no desktop backend delays it", a
   await startupHoldCheck(
     {
       getActivationMode: () => "push",
+      getVoiceAgentActivationMode: () => "tap",
       hotkeyManager: {
         once() {},
         isUsingNativeShortcut: () => false,
@@ -529,8 +533,9 @@ async function triggerWindowsListenerStartupFailure(fixtureState, writes) {
       hotkeyManager: manager,
       mainWindow: window,
       getActivationMode: () => cache._cachedActivationMode,
+      getVoiceAgentActivationMode: () => "tap",
       setActivationModeCache: (mode) => cache.setActivationModeCache(mode),
-      resetWindowsPushState() {},
+      resetPushState() {},
       reconcileNativeKeyListeners() {},
       initializeNativeKeyListeners: async () => {},
     },
@@ -724,12 +729,13 @@ async function refuseLinuxListenerKey(f, key, { duringStartupProbe = false } = {
         hotkeyManager: f.manager,
         mainWindow: f.window,
         getActivationMode: () => f.cache._cachedActivationMode,
+        getVoiceAgentActivationMode: () => "tap",
         setActivationModeCache: (mode) => f.cache.setActivationModeCache(mode),
         initializeNativeKeyListeners: async () => {},
         reconcileNativeKeyListeners() {
           watched = f.manager.getNativeListenerKeys(f.cache._cachedActivationMode);
         },
-        resetWindowsPushState() {
+        resetPushState() {
           pushResets++;
         },
         sendToggleDictation() {
@@ -870,6 +876,7 @@ for (const fallbackTiming of ["before hydration", "during hydration", "after hyd
       window: {
         electronAPI: {
           getActivationMode: async () => (recovered ? "tap" : "push"),
+          getVoiceAgentActivationMode: () => "tap",
           getActiveDictationKey: async () => (recovered ? "F9" : "Control+Super"),
           async getTranslationKey() {
             if (fallbackTiming === "during hydration") recover();
@@ -967,7 +974,8 @@ for (const [platform, savedMode, persist] of [
       windowManager: {
         setActivationModeCache: async () => false,
         getActivationMode: () => "tap",
-        resetWindowsPushState() {},
+        getVoiceAgentActivationMode: () => "tap",
+        resetPushState() {},
         reconcileNativeKeyListeners() {},
       },
       BrowserWindow: { getAllWindows: () => [window] },

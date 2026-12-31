@@ -2339,6 +2339,11 @@ declare global {
       onStopDictation?: (callback: () => void) => () => void;
       onPrepareDictation?: (callback: () => void) => () => void;
       onCancelDictationPreparation?: (callback: () => void) => () => void;
+      onStartVoiceAgent?: (callback: (payload: { external: boolean }) => void) => () => void;
+      onStopVoiceAgent?: (callback: () => void) => () => void;
+      onPrepareVoiceAgent?: (callback: () => void) => () => void;
+      onCancelVoiceAgentPreparation?: (callback: () => void) => () => void;
+      onCancelVoiceAgent?: (callback: () => void) => () => void;
       onDictationForceStopped?: (
         callback: (payload?: { reason?: "timeout" | "reset" | "manual" }) => void
       ) => () => void;
@@ -3617,7 +3622,10 @@ declare global {
       // Hotkey management
       updateHotkey: (key: string) => Promise<{ success: boolean; message: string }>;
       setHotkeyListeningMode?: (enabled: boolean) => Promise<{ success: boolean }>;
-      getHotkeyModeInfo?: (hotkey?: string) => Promise<{
+      getHotkeyModeInfo?: (
+        hotkey?: string,
+        slotName?: "dictation" | "voiceAgent"
+      ) => Promise<{
         isUsingGnome: boolean;
         gnomeHoldReleaseKey?: string | null;
         gnomeHoldInputAccessDenied?: boolean;
@@ -3660,7 +3668,9 @@ declare global {
       } | null>;
       onLinuxHotkeyUnrecognized?: (callback: (hotkey: string) => void) => () => void;
       takeLinuxHotkeyRefusals?: () => Promise<{ hotkey: string; error: string }[]>;
-      onLinuxPttPermissionDenied?: (callback: () => void) => () => void;
+      onLinuxPttPermissionDenied?: (
+        callback: (payload?: { slots?: Array<"dictation" | "voiceAgent"> }) => void
+      ) => () => void;
 
       // Settings shortcut (Cmd+, / Ctrl+,)
       onShowSettings?: (
@@ -3933,6 +3943,7 @@ declare global {
       // Activation mode persistence (file-based for reliable startup)
       getActivationMode?: () => Promise<"tap" | "push">;
       saveActivationMode?: (mode: "tap" | "push") => Promise<void>;
+      getVoiceAgentActivationMode?: () => Promise<"tap" | "push">;
 
       // Debug logging
       getLogLevel?: () => Promise<string>;
@@ -3997,6 +4008,7 @@ declare global {
 
       // Windows Push-to-Talk notifications
       notifyActivationModeChanged?: (mode: "tap" | "push") => void;
+      notifyVoiceAgentActivationModeChanged?: (mode: "tap" | "push") => void;
       notifyHotkeyChanged?: (hotkey: string) => void;
       registerMeetingHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       notifyFloatingIconAutoHideChanged?: (enabled: boolean) => void;
