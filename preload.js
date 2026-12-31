@@ -231,6 +231,7 @@ const fullElectronApi = {
     "cancel-voice-agent-preparation",
     (callback) => () => callback()
   ),
+  onCancelVoiceAgent: registerListener("cancel-voice-agent", (callback) => () => callback()),
   onDictationForceStopped: registerListener(
     "dictation-force-stopped",
     (callback) => (_event, payload) => callback(payload)

@@ -119,10 +119,13 @@ const MOCKS = {
         () => opening
       );
       return {
-        status: current, opening: isOpening, readLevel: () => 0,
+        status: current, opening: isOpening,
+        getPhase: () => (opening ? "opening" : status),
+        readLevel: () => 0,
         streamingOnlyProvider: globalThis.__voice.streamingOnlyProvider ?? false,
         start: async () => {
           globalThis.__voice.events.push("start");
+          if (globalThis.__voice.onStartSync) globalThis.__voice.onStartSync();
           return globalThis.__voice.startResult ?? "started";
         },
         stop(intent) { globalThis.__voice.events.push("stop:" + intent); },
@@ -195,6 +198,7 @@ async function mountWindow(t, { platform, desktopControlEnabled = false, desktop
     onStartVoiceAgent: on("startVoiceAgent"),
     onStopVoiceAgent: on("stopVoiceAgent"),
     onCancelVoiceAgentPreparation: on("cancelVoiceAgentPreparation"),
+    onCancelVoiceAgent: on("cancelVoiceAgent"),
     onAgentWindowOpen: on("open"),
     onAgentWindowCommand: on("command"),
     onAgentWindowDismiss: on("dismiss"),
@@ -4580,14 +4584,35 @@ test("Voice Assistant push-to-talk start never double-toggles off and stop submi
   await React.act(async () => view.main.handlers.stopVoiceAgent());
   assert.equal(globalThis.__voice.events.at(-1), "stop:submit");
 
-  // Releasing while mic is still opening cancels cleanly and closes the pill
-  await React.act(async () => {
-    globalThis.__voice.set("idle");
+  // Releasing synchronously before React commits opening=true cancels cleanly via getPhase()
+  let hidesBeforeSyncRace = hides;
+  let cancelsBeforeSyncRace = globalThis.__voice.cancels;
+  globalThis.__voice.set("idle");
+  globalThis.__voice.setOpening(false);
+  globalThis.__voice.onStartSync = () => {
+    // Mimic useAgentVoice setting openingRef=true synchronously before React commits
     globalThis.__voice.setOpening(true);
+  };
+  await React.act(async () => {
+    view.main.handlers.startVoiceAgent({ external: true });
+    view.main.handlers.stopVoiceAgent();
   });
-  await React.act(async () => view.main.handlers.stopVoiceAgent());
+  globalThis.__voice.onStartSync = null;
   await React.act(async () => globalThis.__voice.setOpening(false));
   await view.settle();
-  assert.ok(globalThis.__voice.cancels >= 1);
-  assert.ok(hides >= 1);
+  assert.ok(
+    globalThis.__voice.cancels > cancelsBeforeSyncRace,
+    "synchronous stop during opening cancels take"
+  );
+  assert.ok(hides > hidesBeforeSyncRace, "pill closes cleanly after fast release");
+
+  // Dedicated cancelVoiceAgent during an idle open modal does NOT close the modal
+  await React.act(async () => view.main.handlers.open({ layout: "modal" }));
+  await view.settle();
+  assert.equal(view.layout(), "modal");
+  const hidesBeforeModalCancel = hides;
+  await React.act(async () => view.main.handlers.cancelVoiceAgent());
+  await view.settle();
+  assert.equal(view.layout(), "modal", "Fn+key push cancel must not close an open modal");
+  assert.equal(hides, hidesBeforeModalCancel);
 });

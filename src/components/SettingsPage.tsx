@@ -983,6 +983,7 @@ export default function SettingsPage({
   }, [usage?.isApproachingLimit, usage?.wordsUsed, usage?.limit, toast, t, i18n.language]);
 
   const [linuxPttAvailable, setLinuxPttAvailable] = useState(true);
+  const [voiceAgentLinuxPttAvailable, setVoiceAgentLinuxPttAvailable] = useState(true);
 
   const platform = getCachedPlatform();
   const appControl = activeSection === "privacyData" && usesAppControlPicker();
@@ -1190,7 +1191,6 @@ export default function SettingsPage({
 
   useEffect(() => {
     const cleanup = window.electronAPI?.onLinuxPttPermissionDenied?.((payload) => {
-      setLinuxPttAvailable(false);
       toast({
         title: t("settingsPage.general.hotkey.linuxPttPermissionTitle"),
         description: t("settingsPage.general.hotkey.linuxPttPermissionDescription"),
@@ -1199,9 +1199,11 @@ export default function SettingsPage({
       });
       const slots = payload?.slots;
       if (!slots || slots.includes("dictation")) {
+        setLinuxPttAvailable(false);
         setActivationMode?.("tap");
       }
       if (!slots || slots.includes("voiceAgent")) {
+        setVoiceAgentLinuxPttAvailable(false);
         setVoiceAgentActivationMode?.("tap");
       }
     });
@@ -2785,6 +2787,7 @@ export default function SettingsPage({
       <HotkeysSection
         active={activeSection === "hotkeys"}
         linuxPttAvailable={linuxPttAvailable}
+        voiceAgentLinuxPttAvailable={voiceAgentLinuxPttAvailable}
         showAlertDialog={showAlertDialog}
         onOpenTransforms={() => {
           const { openVocabulary, setSettingsOpen } = navigation.getState();

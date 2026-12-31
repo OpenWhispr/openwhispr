@@ -97,7 +97,9 @@ export function useHotkeyModeInfo(
       }
     );
     const unsubscribeLinux = window.electronAPI?.onLinuxHotkeyUnrecognized?.((refusedKey) => {
-      if (!hotkey || parseHotkeyList(hotkey).includes(refusedKey)) void checkHotkeyMode();
+      if (hotkey === undefined || parseHotkeyList(hotkey).includes(refusedKey)) {
+        void checkHotkeyMode();
+      }
     });
     const unsubscribeLinuxPermission = window.electronAPI?.onLinuxPttPermissionDenied?.(() => {
       void checkHotkeyMode();

@@ -106,6 +106,7 @@ class AgentWindowManager {
   handleHotkey() {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
+    if (windowManager.hasActivePushSession?.()) return;
     if (windowManager.isDictationActive()) return;
     if (windowManager.annotateWindow?.isOpen?.() || windowManager.annotateWindow?.opening) {
       // Pressing the Voice Assistant hotkey while cropping in assistant-attach
@@ -194,12 +195,28 @@ class AgentWindowManager {
     if (
       this.isRecording() &&
       windowManager.annotateWindow?.isOpen?.() &&
-      windowManager.annotateWindow.activeSession?.mode === "assistant-attach"
+      windowManager.annotateWindow.activeSession?.mode === "assistant-attach" &&
+      windowManager.annotateWindow.confirmAssistantAttachAndSubmit?.() === true
     ) {
-      windowManager.annotateWindow.confirmAssistantAttachAndSubmit?.();
       return true;
     }
+    if (
+      this.isRecording() &&
+      windowManager.annotateWindow?.opening &&
+      windowManager.annotateWindow.activeSession?.mode === "assistant-attach"
+    ) {
+      windowManager.annotateWindow.dismissAssistantAttach?.();
+    }
     if (!this.window || this.window.isDestroyed()) return false;
+    if (!this.ready) {
+      if (this.pending?.channel === "start-voice-agent") {
+        this.pending.resolve?.(false);
+        this.pending = null;
+        this._clearPressSlackTitle();
+        this._hide();
+      }
+      return true;
+    }
     this._send("stop-voice-agent");
     return true;
   }
@@ -209,20 +226,26 @@ class AgentWindowManager {
   cancelPushToTalkPreparation() {
     this.pendingPushContext = null;
     this._clearPressSlackTitle();
+    let clearedPendingStart = false;
     if (this.pending?.channel === "start-voice-agent") {
       this.pending.resolve?.(false);
       this.pending = null;
+      clearedPendingStart = true;
+    }
+    if (clearedPendingStart && !this.ready) {
+      this._hide();
     }
     if (this.window && !this.window.isDestroyed() && this.ready) {
       this.window.webContents.send("cancel-voice-agent-preparation");
     }
   }
 
-  // Interrupted mid-hold (e.g. macOS Fn+key navigation): cancel any active take.
+  // Interrupted mid-hold (e.g. macOS Fn+key navigation): cancel only an active
+  // or opening voice take without closing open modals or ending calls.
   cancelPushToTalk() {
     this.cancelPushToTalkPreparation();
     if (this.window && !this.window.isDestroyed() && this.ready) {
-      this.window.webContents.send("cancel-hotkey-pressed");
+      this.window.webContents.send("cancel-voice-agent");
     }
   }
 

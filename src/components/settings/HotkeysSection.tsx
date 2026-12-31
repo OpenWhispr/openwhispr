@@ -32,6 +32,7 @@ import { KeepAlive } from "./KeepAlive";
 interface Props {
   active: boolean;
   linuxPttAvailable: boolean;
+  voiceAgentLinuxPttAvailable?: boolean;
   showAlertDialog: (options: { title: string; description?: string }) => void;
   onOpenTransforms?: () => void;
 }
@@ -42,7 +43,13 @@ const meetingRegisterFn = async (hotkey: string) => {
   return result ?? { success: false };
 };
 
-function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTransforms }: Props) {
+function HotkeysControls({
+  active,
+  linuxPttAvailable,
+  voiceAgentLinuxPttAvailable = linuxPttAvailable,
+  showAlertDialog,
+  onOpenTransforms,
+}: Props) {
   const { t } = useTranslation();
   const {
     dictationKey,
@@ -447,7 +454,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                 onClear={() => commitAgentHotkey(setVoiceAgentKey, "")}
                 validate={validateVoiceAgentHotkey}
                 disabled={isAgentHotkeyCommitting}
-                maxHotkeys={isUsingNativeShortcut ? 1 : undefined}
+                maxHotkeys={voiceAgentModeInfo.isUsingNativeShortcut ? 1 : undefined}
               />
             </SettingsPanelRow>
             {(!voiceAgentModeInfo.isUsingNativeShortcut || getCachedPlatform() === "linux") && (
@@ -478,7 +485,9 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTra
                   (voiceAgentActivationMode === "push" ||
                     voiceAgentModeInfo.linuxInputAccessDenied) && (
                     <LinuxPttSetupInfo
-                      isAvailable={!voiceAgentModeInfo.linuxInputAccessDenied && linuxPttAvailable}
+                      isAvailable={
+                        !voiceAgentModeInfo.linuxInputAccessDenied && voiceAgentLinuxPttAvailable
+                      }
                     />
                   )}
               </SettingsPanelRow>

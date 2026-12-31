@@ -900,8 +900,22 @@ class WindowManager {
     return Boolean(this.mainWindow && !this.mainWindow.isDestroyed());
   }
 
+  hasActivePushSession(slotName = null) {
+    const winActive =
+      Boolean(this.winPushState?.active) &&
+      (!slotName || (this.winPushState.slotName || "dictation") === slotName);
+    const macCompoundActive =
+      Boolean(this.macCompoundPushState?.active) &&
+      (!slotName || (this.macCompoundPushState.slotName || "dictation") === slotName);
+    const macNativeState = this._getMacNativePushState?.();
+    const macNativeActive =
+      Boolean(macNativeState) &&
+      (!slotName || (macNativeState.slotName || "dictation") === slotName);
+    return winActive || macCompoundActive || macNativeActive;
+  }
+
   startMacCompoundPushToTalk(hotkey, slotName = "dictation") {
-    if (this.macCompoundPushState?.active || this.winPushState?.active) {
+    if (this.hasActivePushSession()) {
       return;
     }
     if (!this.canStartSlotPush(slotName)) {
@@ -932,29 +946,33 @@ class WindowManager {
       }
     }, MAX_PUSH_DURATION_MS);
 
-    this.macCompoundPushState = {
+    const session = {
       active: true,
       slotName,
       hotkey,
       downTime,
       isRecording: false,
       requiredModifiers,
+      holdTimerId: null,
       safetyTimeoutId,
     };
+    this.macCompoundPushState = session;
 
-    setTimeout(() => {
-      if (!this.macCompoundPushState || this.macCompoundPushState.downTime !== downTime) {
+    session.holdTimerId = setTimeout(() => {
+      if (this.macCompoundPushState !== session || session.isRecording) {
         return;
       }
-
-      if (!this.macCompoundPushState.isRecording) {
-        this.macCompoundPushState.isRecording = true;
-        if (slotName === "voiceAgent") {
-          this.sendStartVoiceAgent();
-        } else {
-          this.sendStartDictation();
+      session.holdTimerId = null;
+      const started =
+        slotName === "voiceAgent" ? this.sendStartVoiceAgent() : this.sendStartDictation();
+      if (started === false) {
+        if (this.macCompoundPushState === session) {
+          clearTimeout(session.safetyTimeoutId);
+          this.macCompoundPushState = null;
         }
+        return;
       }
+      session.isRecording = true;
     }, MIN_HOLD_DURATION_MS);
   }
 
@@ -970,6 +988,9 @@ class WindowManager {
     // The press came through globalShortcut, which can't see the release.
     this.hotkeyManager.logHotkeyEvent("macos-native", "up", this.macCompoundPushState.hotkey);
 
+    if (this.macCompoundPushState.holdTimerId) {
+      clearTimeout(this.macCompoundPushState.holdTimerId);
+    }
     if (this.macCompoundPushState.safetyTimeoutId) {
       clearTimeout(this.macCompoundPushState.safetyTimeoutId);
     }
@@ -1002,17 +1023,24 @@ class WindowManager {
     }
   }
 
-  forceStopMacCompoundPush(reason = "manual") {
+  forceStopMacCompoundPush(reason = "manual", { slotName: targetSlotName } = {}) {
     if (!this.macCompoundPushState) {
       return;
     }
 
+    const slotName = this.macCompoundPushState.slotName || "dictation";
+    if (targetSlotName && slotName !== targetSlotName) {
+      return;
+    }
+
+    if (this.macCompoundPushState.holdTimerId) {
+      clearTimeout(this.macCompoundPushState.holdTimerId);
+    }
     if (this.macCompoundPushState.safetyTimeoutId) {
       clearTimeout(this.macCompoundPushState.safetyTimeoutId);
     }
 
     const wasRecording = this.macCompoundPushState.isRecording;
-    const slotName = this.macCompoundPushState.slotName || "dictation";
     this.macCompoundPushState = null;
 
     if (slotName === "dictation" || this._onboardingActive) {
@@ -1076,7 +1104,7 @@ class WindowManager {
   }
 
   startWindowsPushToTalk(key, slotName = "dictation") {
-    if (this.winPushState?.active || this.macCompoundPushState?.active) {
+    if (this.hasActivePushSession()) {
       return;
     }
     if (!this.canStartSlotPush(slotName)) {
@@ -1100,28 +1128,32 @@ class WindowManager {
       this.handleWindowsPushKeyUp(undefined, { reason: "timeout", slotName });
     }, MAX_PUSH_DURATION_MS);
 
-    this.winPushState = {
+    const session = {
       active: true,
       slotName,
       key,
       downTime,
       isRecording: false,
+      holdTimerId: null,
       safetyTimeoutId,
     };
+    this.winPushState = session;
 
-    setTimeout(() => {
-      if (!this.winPushState || this.winPushState.downTime !== downTime) {
+    session.holdTimerId = setTimeout(() => {
+      if (this.winPushState !== session || session.isRecording) {
         return;
       }
-
-      if (!this.winPushState.isRecording) {
-        this.winPushState.isRecording = true;
-        if (slotName === "voiceAgent") {
-          this.sendStartVoiceAgent();
-        } else {
-          this.sendStartDictation();
+      session.holdTimerId = null;
+      const started =
+        slotName === "voiceAgent" ? this.sendStartVoiceAgent() : this.sendStartDictation();
+      if (started === false) {
+        if (this.winPushState === session) {
+          clearTimeout(session.safetyTimeoutId);
+          this.winPushState = null;
         }
+        return;
       }
+      session.isRecording = true;
     }, MIN_HOLD_DURATION_MS);
   }
 
@@ -1141,6 +1173,9 @@ class WindowManager {
       return;
     }
 
+    if (this.winPushState.holdTimerId) {
+      clearTimeout(this.winPushState.holdTimerId);
+    }
     if (this.winPushState.safetyTimeoutId) {
       clearTimeout(this.winPushState.safetyTimeoutId);
     }
@@ -1184,9 +1219,51 @@ class WindowManager {
       this.macCompoundPushState?.active &&
       (!slotName || (this.macCompoundPushState.slotName || "dictation") === slotName)
     ) {
-      this.forceStopMacCompoundPush("reset");
+      this.forceStopMacCompoundPush("reset", { slotName });
     }
     this._onResetNativePushState?.(slotName);
+  }
+
+  cancelPushState(slotName = null) {
+    if (
+      this.winPushState?.active &&
+      (!slotName || (this.winPushState.slotName || "dictation") === slotName)
+    ) {
+      const session = this.winPushState;
+      this.winPushState = null;
+      if (session.holdTimerId) clearTimeout(session.holdTimerId);
+      if (session.safetyTimeoutId) clearTimeout(session.safetyTimeoutId);
+      const activeSlot = session.slotName || "dictation";
+      if (session.isRecording) {
+        if (activeSlot === "voiceAgent") this.sendCancelVoiceAgent();
+        else this.sendCancelDictation();
+      } else if (activeSlot === "voiceAgent") {
+        this.sendCancelVoiceAgentPreparation();
+      } else {
+        this.sendCancelDictationPreparation();
+        this.hideDictationPanel();
+      }
+    }
+    if (
+      this.macCompoundPushState?.active &&
+      (!slotName || (this.macCompoundPushState.slotName || "dictation") === slotName)
+    ) {
+      const session = this.macCompoundPushState;
+      this.macCompoundPushState = null;
+      if (session.holdTimerId) clearTimeout(session.holdTimerId);
+      if (session.safetyTimeoutId) clearTimeout(session.safetyTimeoutId);
+      const activeSlot = session.slotName || "dictation";
+      if (session.isRecording) {
+        if (activeSlot === "voiceAgent") this.sendCancelVoiceAgent();
+        else this.sendCancelDictation();
+      } else if (activeSlot === "voiceAgent") {
+        this.sendCancelVoiceAgentPreparation();
+      } else {
+        this.sendCancelDictationPreparation();
+        this.hideDictationPanel();
+      }
+    }
+    this._onCancelNativePushState?.(slotName);
   }
 
   _isOnboardingInputAllowed(inputKind) {
@@ -1223,6 +1300,7 @@ class WindowManager {
 
   _sendDictationToggle(channel, inputKind) {
     if (!this._isOnboardingInputAllowed(inputKind)) return;
+    if (this.hasActivePushSession()) return;
     if (this._shouldBlockDictationInput()) {
       return;
     }
@@ -1353,7 +1431,7 @@ class WindowManager {
     if (this._onboardingActive) return false;
     if (this.hotkeyManager.isInListeningMode()) return false;
     if (this.isDictationActive()) return false;
-    if (this.macCompoundPushState?.active || this.winPushState?.active) return false;
+    if (this.hasActivePushSession()) return false;
     if (this.annotateWindow?.isOpen?.() || this.annotateWindow?.opening) return false;
     if (this.agentWindow?.blocksSelectionTransforms()) return false;
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
@@ -1401,22 +1479,24 @@ class WindowManager {
   }
 
   sendStartDictation() {
-    if (!this._isOnboardingInputAllowed("dictation")) return;
+    if (!this._isOnboardingInputAllowed("dictation")) return false;
     if (this._shouldBlockDictationInput()) {
-      return;
+      return false;
     }
     if (this.hotkeyManager.isInListeningMode()) {
-      return;
+      return false;
     }
     if (shouldIgnoreDictationHotkey(this._dictationLifecycleState)) {
-      return;
+      return false;
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
       void this.selectionManager?.captureTarget?.();
       this.showDictationPanel({ reposition: true, targetPidPromise });
       this.mainWindow.webContents.send("start-dictation");
+      return true;
     }
+    return false;
   }
 
   sendStopDictation() {
@@ -1565,7 +1645,10 @@ class WindowManager {
       this.macCompoundPushState?.active &&
       (this.macCompoundPushState.slotName || "dictation") === "dictation"
     ) {
-      this.forceStopMacCompoundPush("external");
+      this.forceStopMacCompoundPush("external", { slotName: "dictation" });
+      return true;
+    }
+    if (this._stopMacNativePushExternal?.("dictation")) {
       return true;
     }
     if (
@@ -1599,6 +1682,9 @@ class WindowManager {
     if (this.winPushState?.active && (this.winPushState.slotName || "dictation") === "dictation") {
       hadActivePush = true;
       wasPushRecording = Boolean(this.winPushState.isRecording);
+      if (this.winPushState.holdTimerId) {
+        clearTimeout(this.winPushState.holdTimerId);
+      }
       if (this.winPushState.safetyTimeoutId) {
         clearTimeout(this.winPushState.safetyTimeoutId);
       }
@@ -1610,10 +1696,18 @@ class WindowManager {
     ) {
       hadActivePush = true;
       wasPushRecording = wasPushRecording || Boolean(this.macCompoundPushState.isRecording);
+      if (this.macCompoundPushState.holdTimerId) {
+        clearTimeout(this.macCompoundPushState.holdTimerId);
+      }
       if (this.macCompoundPushState.safetyTimeoutId) {
         clearTimeout(this.macCompoundPushState.safetyTimeoutId);
       }
       this.macCompoundPushState = null;
+    }
+    const nativeCancel = this._cancelMacNativePushExternal?.("dictation");
+    if (nativeCancel?.hadActivePush) {
+      hadActivePush = true;
+      wasPushRecording = wasPushRecording || Boolean(nativeCancel.wasPushRecording);
     }
 
     const isPreparing =
@@ -2300,8 +2394,7 @@ class WindowManager {
     if (
       this._mainWindowPlacementCoordinator?.isPending?.() ||
       this.isDictationActive() ||
-      this.macCompoundPushState?.active ||
-      this.winPushState?.active ||
+      this.hasActivePushSession() ||
       this.dragManager?.isDragActive?.() ||
       this._mainWindowInteractive ||
       typeof this.mainWindow.getBounds !== "function"
@@ -2401,6 +2494,7 @@ class WindowManager {
     }
 
     if (nextActive) {
+      this.cancelPushState();
       this._onboardingActive = true;
       this._stopIdleScreenFollow();
       this.sendCancelDictation();
@@ -2408,6 +2502,7 @@ class WindowManager {
       return true;
     }
 
+    this.cancelPushState();
     this.endOnboardingDemo();
     this.sendCancelDictation();
     this.hideDictationPanel();
@@ -2429,6 +2524,7 @@ class WindowManager {
 
   beginOnboardingDemo(kind) {
     if (!ONBOARDING_DEMO_KINDS.has(kind)) return false;
+    this.cancelPushState();
     this._onboardingActive = true;
     this._onboardingDemoKind = kind;
     // A prior recording must not leak into a new correlated demo session.
@@ -2458,6 +2554,7 @@ class WindowManager {
     // session broadcasts every later dictation on onboarding-demo-event.
     this.onOnboardingDemoTeardown?.();
     if (!this._onboardingDemoKind) return false;
+    this.cancelPushState();
     // Leaving/retrying is cancellation, not a transcription request. The
     // overlay owns AudioManager, so route cleanup must be delivered there.
     this.sendCancelDictation();
@@ -2647,10 +2744,7 @@ class WindowManager {
   }
 
   hideDictationPanel({ onlyIfIdle = false } = {}) {
-    if (
-      onlyIfIdle &&
-      (this.isDictationActive() || this.macCompoundPushState?.active || this.winPushState?.active)
-    ) {
+    if (onlyIfIdle && (this.isDictationActive() || this.hasActivePushSession())) {
       return;
     }
     this._mainWindowPlacementCoordinator.cancelPending();

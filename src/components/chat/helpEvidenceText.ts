@@ -12,7 +12,6 @@ const factLabels: Record<string, string> = {
   translationKey: "settingsPage.general.translationHotkey.title",
   meetingKey: "settingsPage.general.meetingHotkey.title",
   activationMode: "settingsPage.general.hotkey.activationMode",
-  voiceAgentActivationMode: "settingsPage.general.hotkey.activationMode",
   microphoneSelectionMode: "microphoneSettings.inputDevice",
   microphonePermission: "productHelp.microphonePermission",
   accessibilityPermission: "onboarding.permissions.accessibilityTitle",
@@ -72,6 +71,9 @@ providerNames.set("parakeet", "NVIDIA Parakeet");
 
 export function helpFactLabel(key: string, t: TFunction): string {
   if (factLabels[key]) return t(factLabels[key]);
+  if (key === "voiceAgentActivationMode") {
+    return `${t("settingsPage.general.voiceAgentHotkey.title")} (${t("settingsPage.general.hotkey.activationMode")})`;
+  }
   const activity = activityKeys[key];
   if (activity)
     return `${t(`settingsPage.speechToText.tabs.${activity[0]}`)} (${t(`productHelp.${activity[1]}`)})`;

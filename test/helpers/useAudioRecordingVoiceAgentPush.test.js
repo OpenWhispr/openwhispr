@@ -44,6 +44,10 @@ export default class FakeAudioManager {
     this.state.isRecording = false;
     return true;
   }
+  cancelRecording() {
+    this.state.isRecording = false;
+    return true;
+  }
   shouldUseStreaming() { return false; }
   getRecordingAudioLevel() { return 0; }
   isSttConfigStale() { return false; }
@@ -98,7 +102,11 @@ async function mountAudioRecording(t) {
     mockModules: {
       "/helpers/audioManager": FAKE_AUDIO_MANAGER_SOURCE,
       "/stores/settingsStore": `export const getSettings = () => ({ snippets: [], uiLanguage: "en", autoPasteEnabled: true, pauseMediaOnDictation: false, showTranscriptionPreview: false, voiceAgentScreenContext: false, useLocalWhisper: false, transcriptionMode: "openwhispr" });`,
-      "/stores/policyStore": `export const usePolicyStore = { getState: () => ({ status: "unmanaged" }), subscribe: () => () => {} };`,
+      "/stores/policyStore": `
+        let state = { status: "unmanaged" };
+        globalThis.__setVaPushPolicy = (next) => { state = next; };
+        export const usePolicyStore = { getState: () => state, subscribe: () => () => {} };
+      `,
       "/utils/logger": `const n = () => {}; export default { trace: n, debug: n, info: n, warn: n, error: n, fatal: n, logReasoning: n };`,
       "/i18n": `export default { language: "en", t: (k) => k };`,
       "react-i18next": `export const useTranslation = () => ({ t: (k) => k }); export const initReactI18next = { type: "3rdParty", init() {} };`,
@@ -170,4 +178,32 @@ test("useAudioRecording handles voiceAgent push prepare, start, stop, and short-
     await flush();
   });
   assert.equal(getManager().stopCalls, 1);
+
+  // Escape (cancelRecording) during prepare-voice-agent resets isAssistantVoice
+  await React.act(async () => {
+    listeners.prepareVoiceAgent();
+    await flush();
+  });
+  assert.equal(getHook().isAssistantVoice, true);
+  await React.act(async () => {
+    await getHook().cancelRecording();
+    await flush();
+  });
+  assert.equal(getHook().isAssistantVoice, false);
+
+  // Org policy disabling assistant blocks prepare-voice-agent
+  const prepareBeforePolicy = getManager().prepareCalls;
+  globalThis.__setVaPushPolicy({
+    status: "managed",
+    policy: { features: { agentEnabled: false } },
+  });
+  await React.act(async () => {
+    listeners.prepareVoiceAgent();
+    await flush();
+  });
+  assert.equal(
+    getManager().prepareCalls,
+    prepareBeforePolicy,
+    "disallowed assistant policy must not prepare mic capture"
+  );
 });

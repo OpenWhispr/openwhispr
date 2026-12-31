@@ -1676,10 +1676,11 @@ async function dropUnsupportedStartupHold() {
   await dropUnsupportedVoiceAgentStartupHold();
 }
 
-async function dropUnsupportedVoiceAgentStartupHold() {
+async function dropUnsupportedVoiceAgentStartupHold(candidateHotkeys) {
   if (windowManager.getVoiceAgentActivationMode?.() !== "push") return;
   const manager = windowManager.hotkeyManager;
-  const hotkeys = manager.getSlotHotkeys("voiceAgent");
+  const hotkeys =
+    candidateHotkeys !== undefined ? candidateHotkeys : manager.getSlotHotkeys("voiceAgent");
   const failure = manager.getHoldFailure(hotkeys, "voiceAgent");
   if (failure) {
     if (failure.reason === "unrecognized_key" && failure.hotkey) {
@@ -2006,7 +2007,10 @@ async function startApp() {
   windowManager._voiceAgentHotkeyCallback = voiceAgentHotkeyCallback;
 
   const savedVoiceAgentKey = environmentManager.getVoiceAgentKey?.() || "";
+  // Drop unsupported Hold before registering so KDE/Hyprland modifier-only keys
+  // register cleanly in Tap mode instead of failing registration and staying stuck.
   if (savedVoiceAgentKey) {
+    await dropUnsupportedVoiceAgentStartupHold(savedVoiceAgentKey);
     const result = await hotkeyManager.registerSlot(
       "voiceAgent",
       savedVoiceAgentKey,
@@ -2310,9 +2314,16 @@ async function startApp() {
       debugLogger,
       isMainWindowLive: () => isLiveWindow(windowManager.mainWindow),
     });
+    windowManager._getMacNativePushState = () => macNativePush.getState();
     windowManager._onResetNativePushState = (slotName) => {
       macNativePush.reset(slotName);
     };
+    windowManager._onCancelNativePushState = (slotName) => {
+      macNativePush.cancelActive(slotName);
+    };
+    windowManager._stopMacNativePushExternal = (slotName) => macNativePush.stopExternal(slotName);
+    windowManager._cancelMacNativePushExternal = (slotName) =>
+      macNativePush.cancelExternal(slotName);
 
     const dispatchMacAuxiliarySlots = (matchesSlot) => {
       let matched = false;
@@ -2620,14 +2631,6 @@ async function startApp() {
       if (!slotName) return;
       if (windowManager.winPushState?.active) {
         windowManager.handleWindowsPushKeyUp(key, { slotName });
-      } else if (
-        (typeof windowManager.getSlotActivationMode === "function"
-          ? windowManager.getSlotActivationMode(slotName)
-          : slotName === "voiceAgent"
-            ? windowManager.getVoiceAgentActivationMode?.()
-            : windowManager.getActivationMode()) === "push"
-      ) {
-        windowManager.handleWindowsPushKeyUp(key, { slotName });
       }
     };
 
@@ -2690,6 +2693,13 @@ async function startApp() {
         }
       });
     } else {
+      const slotHoldUsesLinuxListener = (slotName) =>
+        typeof hotkeyManager.holdReliesOnLinuxKeyListener === "function"
+          ? hotkeyManager.holdReliesOnLinuxKeyListener(slotName)
+          : hotkeyManager.reliesOnLinuxKeyListener() ||
+            hotkeyManager.isUsingCosmic() ||
+            (slotName === "voiceAgent" && hotkeyManager.isUsingGnome());
+
       nativeKeyManager.on("permission-denied", () => {
         debugLogger.warn(
           "[Push-to-Talk] Linux key listener has no permission to access input devices"
@@ -2698,17 +2708,20 @@ async function startApp() {
         // release source in Hold; COSMIC Hold, GNOME voiceAgent Hold, and
         // unmanaged sessions depend on it.
         const unmanaged = hotkeyManager.reliesOnLinuxKeyListener();
-        const cosmicHold =
-          hotkeyManager.isUsingCosmic() &&
-          (windowManager.getActivationMode() === "push" ||
+        const dictationAffected =
+          unmanaged ||
+          (slotHoldUsesLinuxListener("dictation") && windowManager.getActivationMode() === "push");
+        const voiceAgentAffected =
+          unmanaged ||
+          (slotHoldUsesLinuxListener("voiceAgent") &&
             windowManager.getVoiceAgentActivationMode?.() === "push");
-        const gnomeVoiceAgentHold =
-          hotkeyManager.isUsingGnome() && windowManager.getVoiceAgentActivationMode?.() === "push";
-        if (!unmanaged && !cosmicHold && !gnomeVoiceAgentHold) return;
-        const affectedSlots =
-          unmanaged || hotkeyManager.isUsingCosmic() ? ["dictation", "voiceAgent"] : ["voiceAgent"];
-        // Settings owns the recovery (toast, Hold disabled, back to Tap) and it
-        // renders in the control panel, not the pill this event used to reach.
+        if (!dictationAffected && !voiceAgentAffected) return;
+        const affectedSlots = [
+          ...(dictationAffected ? ["dictation"] : []),
+          ...(voiceAgentAffected ? ["voiceAgent"] : []),
+        ];
+        // Broadcast to open Settings windows AND run main-process Tap fallback so
+        // minimized/tray sessions still restore working Tap bindings immediately.
         for (const browserWindow of BrowserWindow.getAllWindows()) {
           if (!browserWindow.isDestroyed()) {
             browserWindow.webContents.send("linux-ptt-permission-denied", {
@@ -2716,19 +2729,69 @@ async function startApp() {
             });
           }
         }
+        const recoverSlots = async () => {
+          for (const slotName of affectedSlots) {
+            if (slotName === "dictation" && windowManager.getActivationMode() === "push") {
+              const changed = await windowManager.setActivationModeCache("tap");
+              if (changed) {
+                if (typeof windowManager.resetPushState === "function") {
+                  windowManager.resetPushState("dictation");
+                } else {
+                  windowManager.resetWindowsPushState?.();
+                }
+                for (const browserWindow of BrowserWindow.getAllWindows()) {
+                  if (!browserWindow.isDestroyed()) {
+                    browserWindow.webContents.send("setting-updated", {
+                      key: "activationMode",
+                      value: "tap",
+                      persist: false,
+                    });
+                  }
+                }
+              }
+            } else if (
+              slotName === "voiceAgent" &&
+              windowManager.getVoiceAgentActivationMode?.() === "push"
+            ) {
+              const changed = await windowManager.setVoiceAgentActivationModeCache?.("tap");
+              if (changed) {
+                if (typeof windowManager.resetPushState === "function") {
+                  windowManager.resetPushState("voiceAgent");
+                } else {
+                  windowManager.resetWindowsPushState?.();
+                }
+                for (const browserWindow of BrowserWindow.getAllWindows()) {
+                  if (!browserWindow.isDestroyed()) {
+                    browserWindow.webContents.send("setting-updated", {
+                      key: "voiceAgentActivationMode",
+                      value: "tap",
+                      persist: false,
+                    });
+                  }
+                }
+              }
+            }
+          }
+          windowManager.reconcileNativeKeyListeners();
+        };
+        void (
+          hotkeyManager.runExclusive ? hotkeyManager.runExclusive(recoverSlots) : recoverSlots()
+        ).catch((err) => {
+          debugLogger.warn("[Push-to-Talk] Permission-denied Tap fallback failed", {
+            error: err.message,
+          });
+        });
       });
 
       // A desktop backend still owns the press and release. With evdev, keep
       // working alternates and leave Hold only if a watched slot can no longer hold.
       nativeKeyManager.on("unrecognized-key", (key) => {
         const dictationUsesListener =
-          (hotkeyManager.reliesOnLinuxKeyListener() || hotkeyManager.isUsingCosmic()) &&
+          slotHoldUsesLinuxListener("dictation") &&
           windowManager.getActivationMode() === "push" &&
           hotkeyManager.slotHasHotkey("dictation", key);
         const voiceAgentUsesListener =
-          (hotkeyManager.reliesOnLinuxKeyListener() ||
-            hotkeyManager.isUsingCosmic() ||
-            hotkeyManager.isUsingGnome()) &&
+          slotHoldUsesLinuxListener("voiceAgent") &&
           windowManager.getVoiceAgentActivationMode?.() === "push" &&
           hotkeyManager.slotHasHotkey("voiceAgent", key);
         if (!dictationUsesListener && !voiceAgentUsesListener) return;

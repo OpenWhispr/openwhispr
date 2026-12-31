@@ -2343,6 +2343,7 @@ declare global {
       onStopVoiceAgent?: (callback: () => void) => () => void;
       onPrepareVoiceAgent?: (callback: () => void) => () => void;
       onCancelVoiceAgentPreparation?: (callback: () => void) => () => void;
+      onCancelVoiceAgent?: (callback: () => void) => () => void;
       onDictationForceStopped?: (
         callback: (payload?: { reason?: "timeout" | "reset" | "manual" }) => void
       ) => () => void;

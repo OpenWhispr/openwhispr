@@ -91,18 +91,11 @@ function createMacNativePushController({
       }
     }
 
-    if (activationMode !== "push") {
-      if (slotName === "voiceAgent") {
-        windowManager.sendToggleVoiceAgent();
-      } else {
-        windowManager.sendToggleDictation();
-      }
-      return true;
-    }
-
-    // Mutual exclusion across all active push holds (native + compound)
+    // Mutual exclusion across all active push holds (native + compound), including
+    // blocking Tap on another slot while a push hold is active.
     if (
       active ||
+      windowManager.hasActivePushSession?.() ||
       windowManager.macCompoundPushState?.active ||
       windowManager.winPushState?.active
     ) {
@@ -111,6 +104,15 @@ function createMacNativePushController({
         activeSlot: active?.slotName ?? null,
       });
       return false;
+    }
+
+    if (activationMode !== "push") {
+      if (slotName === "voiceAgent") {
+        windowManager.sendToggleVoiceAgent();
+      } else {
+        windowManager.sendToggleDictation();
+      }
+      return true;
     }
 
     if (!windowManager.canStartSlotPush(slotName)) {
@@ -148,13 +150,19 @@ function createMacNativePushController({
     session.holdTimerId = setTimeout(() => {
       if (active !== session || session.isRecording) return;
       session.holdTimerId = null;
-      session.isRecording = true;
       debugLogger?.debug(`[MacNativePush:${source}] Starting ${slotName} (push hold)`);
-      if (slotName === "voiceAgent") {
-        windowManager.sendStartVoiceAgent();
-      } else {
-        windowManager.sendStartDictation();
+      const started =
+        slotName === "voiceAgent"
+          ? windowManager.sendStartVoiceAgent()
+          : windowManager.sendStartDictation();
+      if (started === false) {
+        if (active === session) {
+          active = null;
+          clearTimers(session);
+        }
+        return;
       }
+      session.isRecording = true;
     }, minHoldDurationMs);
 
     session.safetyTimeoutId = setTimeout(() => {
@@ -189,6 +197,27 @@ function createMacNativePushController({
     return finishActive({ reason: "interrupt", interrupted: true });
   };
 
+  const stopExternal = (slotName = null) => {
+    if (!active || (slotName && active.slotName !== slotName)) return false;
+    return finishActive({ reason: "external" });
+  };
+
+  const cancelExternal = (slotName = null) => {
+    if (!active || (slotName && active.slotName !== slotName)) {
+      return { hadActivePush: false, wasPushRecording: false };
+    }
+    const session = active;
+    active = null;
+    clearTimers(session);
+    lastStopTime[session.slotName] = now();
+    return { hadActivePush: true, wasPushRecording: Boolean(session.isRecording) };
+  };
+
+  const cancelActive = (slotName = null) => {
+    if (!active || (slotName && active.slotName !== slotName)) return false;
+    return finishActive({ reason: "cancel", interrupted: true });
+  };
+
   const reset = (slotName = null) => {
     if (active && (!slotName || active.slotName === slotName)) {
       finishActive({ reason: "reset" });
@@ -203,6 +232,9 @@ function createMacNativePushController({
     handleDown,
     handleUp,
     handleInterrupted,
+    stopExternal,
+    cancelExternal,
+    cancelActive,
     reset,
     getState,
   };

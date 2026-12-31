@@ -111,6 +111,8 @@ function makeHarness({ onboarding = false } = {}) {
     handleHotkey() {
       agentCalls.push("toggle");
     },
+    dismiss() {},
+    prewarm() {},
   };
   return {
     manager,
@@ -323,4 +325,107 @@ test("onboarding assistant demo routes explicit prepare/start/stop/cancel IPC to
     "start-voice-agent",
     "stop-voice-agent",
   ]);
+});
+
+test("rejected start clears push session across all controllers and avoids spurious stop", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const { manager, agentCalls } = makeHarness();
+  manager._cachedVoiceAgentActivationMode = "push";
+  manager.agentWindow.startPushToTalk = () => {
+    agentCalls.push("start-failed");
+    return false;
+  };
+
+  // Windows/Linux native push
+  manager.startWindowsPushToTalk("Control+Alt+V", "voiceAgent");
+  t.mock.timers.tick(150);
+  assert.equal(manager.winPushState, null, "winPushState cleared when start returns false");
+  manager.handleWindowsPushKeyUp("Control+Alt+V", { slotName: "voiceAgent" });
+  assert.deepEqual(agentCalls, ["prepare", "start-failed"]);
+
+  // macOS compound push
+  agentCalls.length = 0;
+  manager.startMacCompoundPushToTalk("Control+Shift+V", "voiceAgent");
+  t.mock.timers.tick(150);
+  assert.equal(manager.macCompoundPushState, null, "macCompoundPushState cleared on start failure");
+  manager.handleMacPushModifierUp("control");
+  assert.deepEqual(agentCalls, ["prepare", "start-failed"]);
+
+  // macOS native push controller
+  agentCalls.length = 0;
+  const controller = createMacNativePushController({ windowManager: manager, now: () => 5000 });
+  assert.equal(
+    controller.handleDown({ source: "rightModifier", key: "RightOption", slotName: "voiceAgent" }),
+    true
+  );
+  t.mock.timers.tick(150);
+  assert.equal(controller.getState(), null, "macNativePush cleared on start failure");
+  assert.equal(
+    controller.handleUp({ source: "rightModifier", key: "RightOption", slotName: "voiceAgent" }),
+    false
+  );
+  assert.deepEqual(agentCalls, ["prepare", "start-failed"]);
+});
+
+test("cross-slot mutual exclusion blocks macOS compound & Tap during macNativePush, scopes force-stop, and cancels on onboarding transitions", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const { manager, agentCalls, mainChannels } = makeHarness();
+  manager._cachedActivationMode = "tap";
+  manager._cachedVoiceAgentActivationMode = "push";
+  const controller = createMacNativePushController({ windowManager: manager, now: () => 10_000 });
+  manager._getMacNativePushState = () => controller.getState();
+  manager._onCancelNativePushState = (slot) => controller.cancelActive(slot);
+  manager._stopMacNativePushExternal = (slot) => controller.stopExternal(slot);
+  manager._cancelMacNativePushExternal = (slot) => controller.cancelExternal(slot);
+
+  // Hold RightOption for Voice Assistant -> blocks Tap Dictation and macOS compound Dictation
+  assert.equal(
+    controller.handleDown({ source: "rightModifier", key: "RightOption", slotName: "voiceAgent" }),
+    true
+  );
+  assert.equal(
+    controller.handleDown({ source: "globe", key: "GLOBE", slotName: "dictation" }),
+    false,
+    "Tap dictation must not fire while Voice Assistant push is held"
+  );
+  manager.startMacCompoundPushToTalk("Control+Shift+Space", "dictation");
+  assert.equal(
+    manager.macCompoundPushState,
+    null,
+    "compound push blocked while native push active"
+  );
+  assert.deepEqual(mainChannels(), []);
+
+  controller.handleUp({ source: "rightModifier", key: "RightOption", slotName: "voiceAgent" });
+  assert.deepEqual(agentCalls, ["prepare", "cancel-preparation"]);
+
+  // forceStopMacCompoundPush scoped to dictation does not kill an active voiceAgent compound push
+  agentCalls.length = 0;
+  manager.startMacCompoundPushToTalk("Control+Shift+V", "voiceAgent");
+  t.mock.timers.tick(150);
+  manager.forceStopMacCompoundPush("manual", { slotName: "dictation" });
+  assert.equal(manager.macCompoundPushState?.slotName, "voiceAgent");
+  assert.deepEqual(agentCalls, ["prepare", "start"]);
+
+  // Onboarding transition cancels active push without submitting
+  manager.setOnboardingActive(true);
+  assert.equal(manager.macCompoundPushState, null);
+  assert.equal(agentCalls.at(-1), "cancel");
+
+  // External dictation cancel clears an active macNativePush dictation hold during 150ms prep
+  manager.setOnboardingActive(false);
+  manager._cachedActivationMode = "push";
+  assert.equal(
+    controller.handleDown({ source: "globe", key: "GLOBE", slotName: "dictation" }),
+    true
+  );
+  assert.equal(manager.cancelDictationExternal(), true);
+  assert.equal(controller.getState(), null);
+  const channelsBeforeTick = mainChannels().length;
+  t.mock.timers.tick(150);
+  assert.equal(mainChannels().length, channelsBeforeTick, "cancelled hold timer must not start");
 });

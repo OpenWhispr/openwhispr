@@ -3643,7 +3643,7 @@ class IPCHandlers {
 
     ipcMain.handle("force-stop-dictation", () => {
       if (this.windowManager?.forceStopMacCompoundPush) {
-        this.windowManager.forceStopMacCompoundPush("manual");
+        this.windowManager.forceStopMacCompoundPush("manual", { slotName: "dictation" });
       }
       return { success: true };
     });
@@ -7825,6 +7825,10 @@ class IPCHandlers {
           // Retired listeners cannot release an active Hold. End it before capture
           // mode blocks the stop event sent to the recording renderer.
           this.windowManager.resetWindowsPushState();
+        } else if (enabled && process.platform === "darwin") {
+          // Capture disables mouse-button hooks and blocks stop delivery while
+          // listening; settle any active macOS native push before entering capture.
+          this.windowManager._onResetNativePushState?.();
         }
         this.windowManager.setHotkeyListeningMode(enabled);
         ipcMain.emit("hotkey-listening-mode-changed", null, enabled);
@@ -8064,6 +8068,10 @@ class IPCHandlers {
               debugLogger.warn(`[IPC] Slot "${slot}" was not restored after capture`);
             }
           }
+
+          // Reconcile native key listeners once all slots have been restored so
+          // any failed or adjusted slot re-registration is reflected accurately.
+          this.windowManager.reconcileNativeKeyListeners();
 
           if (this._pendingAnnotatePolicyRestore) {
             this._pendingAnnotatePolicyRestore = false;
@@ -22214,13 +22222,14 @@ class IPCHandlers {
         const result = await hotkeyManager.registerSlot("voiceAgent", hotkey, voiceAgentCallback, {
           atomic: true,
         });
-        this.windowManager.resetPushState?.("voiceAgent");
-        this.windowManager.reconcileNativeKeyListeners();
         if (result.success) {
+          this.windowManager.resetPushState?.("voiceAgent");
+          this.windowManager.reconcileNativeKeyListeners();
           this.environmentManager.saveVoiceAgentKey?.(hotkey);
           this._notifyHotkeyChanged(hotkey);
           return { success: true, message: `Voice assistant shortcut updated to: ${hotkey}` };
         }
+        this.windowManager.reconcileNativeKeyListeners();
 
         return { success: false, message: result.error };
       })

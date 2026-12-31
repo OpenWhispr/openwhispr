@@ -2211,19 +2211,19 @@ export default function AgentWindow() {
     [cancelCaretDelivery, dispatch]
   );
 
+  const getVoicePhase = useCallback((): "idle" | "opening" | "recording" | "transcribing" => {
+    if (typeof voice.getPhase === "function") return voice.getPhase();
+    if (voice.opening) return "opening";
+    return voice.status;
+  }, [voice]);
+
   const startListening = useCallback(
     async ({ external = false } = {}) => {
       if (refuseIfRestricted()) return;
       const card = external ? null : selectedApprovalField();
       // While a turn runs, a take only edits a selected draft field or answers the waiting card.
       const replyTo = busy && !card ? replyCard : null;
-      if (
-        (busy && !card && !replyTo) ||
-        editingSelection ||
-        voice.status !== "idle" ||
-        voice.opening
-      )
-        return;
+      if ((busy && !card && !replyTo) || editingSelection || getVoicePhase() !== "idle") return;
       if (voice.streamingOnlyProvider) {
         // A realtime-only provider can't transcribe a take: type instead.
         dispatch({ type: "useKeyboard", pending: replyTo !== null });
@@ -2235,13 +2235,16 @@ export default function AgentWindow() {
       // Answering is acting on the card, so its nudge is used up.
       if (replyTo) {
         pressRef.current += 1;
+        if (editTargetRef.current?.kind === "external") {
+          releaseCapture(editTargetRef.current.sessionId);
+        }
         editTargetRef.current = null;
         pressCaptureRef.current = null;
         cancelNudge();
       } else {
         capturePressContext(external, card);
       }
-      takeRef.current += 1;
+      const thisTake = ++takeRef.current;
       replyTakeRef.current = replyTo
         ? {
             cardId: replyTo.id,
@@ -2254,16 +2257,32 @@ export default function AgentWindow() {
       // The card a spoken yes would send shows while the user speaks.
       const { layout } = stateRef.current;
       if (replyTo && layout !== "modal" && layout !== "standalone") dispatch({ type: "expand" });
-      if ((await voice.start()) === "refused") {
+      const outcome = await voice.start();
+      if (outcome !== "started" && takeRef.current === thisTake) {
+        pressRef.current += 1;
+        pressCaptureRef.current = null;
+        cancelCaretDelivery();
+        if (editTargetRef.current?.kind === "external") {
+          releaseCapture(editTargetRef.current.sessionId);
+        }
+        editTargetRef.current = null;
+        if (!stateRef.current.attachment?.manual) {
+          dispatch({ type: "setAttachment", attachment: null });
+        }
+        dispatch({ type: "setContext", context: null });
+      }
+      if (outcome === "refused") {
         dispatch({ type: "notice", notice: "agentWindow.notices.dictationActive" });
       }
     },
     [
       busy,
+      cancelCaretDelivery,
       cancelNudge,
       capturePressContext,
       dispatch,
       editingSelection,
+      getVoicePhase,
       refuseIfRestricted,
       replyCard,
       stopReading,
@@ -2294,6 +2313,9 @@ export default function AgentWindow() {
       releaseCallCaret();
       selectionEditRef.current?.abort();
       selectionEditRef.current = null;
+      if (editTargetRef.current?.kind === "external") {
+        releaseCapture(editTargetRef.current.sessionId);
+      }
       editTargetRef.current = null;
       setEditingSelection(false);
       busyRef.current = chatBusyRef.current;
@@ -2386,15 +2408,15 @@ export default function AgentWindow() {
     return false;
   }, [cancelVoiceModelDownload, dispatch]);
 
-  const handleHotkey = useCallback(
-    ({ external }: { external: boolean }) => {
+  const triggerHotkeyTake = useCallback(
+    ({ external, toggleOff }: { external: boolean; toggleOff: boolean }) => {
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (showActiveCall()) return;
       const current = stateRef.current;
-      // The second press sends what was said.
-      if (listening) {
-        voice.stop("submit");
+      const phase = getVoicePhase();
+      if (phase === "opening" || phase === "recording") {
+        if (toggleOff) voice.stop("submit");
         return;
       }
       // A reply is running: show it, but don't listen over it, unless the take
@@ -2404,7 +2426,7 @@ export default function AgentWindow() {
         return;
       }
       // The last take is about to be sent; main showed the window for nothing.
-      if (voice.status === "transcribing") {
+      if (phase === "transcribing") {
         if (!current.visible) void window.electronAPI?.agentWindowHide?.();
         return;
       }
@@ -2418,13 +2440,20 @@ export default function AgentWindow() {
       busy,
       dispatch,
       editingSelection,
-      listening,
+      getVoicePhase,
       refuseIfRestricted,
-      showActiveCall,
       replyCard,
+      showActiveCall,
       startListening,
       voice,
     ]
+  );
+
+  const handleHotkey = useCallback(
+    ({ external }: { external: boolean }) => {
+      triggerHotkeyTake({ external, toggleOff: true });
+    },
+    [triggerHotkeyTake]
   );
 
   const handleEscape = useCallback(() => {
@@ -2514,58 +2543,41 @@ export default function AgentWindow() {
     dispatch({ type: "notice", notice: "agentWindow.desktopPausedForUser" });
   }, [cancelCaretDelivery, cancelTurn, dispatch, stopCallReply]);
 
+  const cancelOpeningOrActiveTake = useCallback(() => {
+    dropTake({ clearChat: false });
+    if (openedByTakeRef.current && stateRef.current.layout === "pill") void close();
+  }, [close, dropTake]);
+
   const handlePushStart = useCallback(
     ({ external = true }: { external?: boolean } = {}) => {
-      if (refuseIfRestricted()) return;
-      setRefusal(null);
-      if (showActiveCall()) return;
-      const current = stateRef.current;
-      // Push-to-talk start never toggles an active take off.
-      if (listening) return;
-      if (busy && (editingSelection || (!replyCard && (external || !selectedApprovalField())))) {
-        if (!current.visible) dispatch({ type: "show", layout: "modal", input: "voice" });
-        return;
-      }
-      if (voice.status === "transcribing") {
-        if (!current.visible) void window.electronAPI?.agentWindowHide?.();
-        return;
-      }
-      if (!current.visible) {
-        openedByTakeRef.current = true;
-        dispatch({ type: "show", layout: "pill", input: "voice" });
-      }
-      void startListening({ external });
+      triggerHotkeyTake({ external, toggleOff: false });
     },
-    [
-      busy,
-      dispatch,
-      editingSelection,
-      listening,
-      refuseIfRestricted,
-      showActiveCall,
-      replyCard,
-      startListening,
-      voice,
-    ]
+    [triggerHotkeyTake]
   );
 
   const handlePushStop = useCallback(() => {
-    if (voice.opening) {
-      dropTake({ clearChat: false });
-      if (openedByTakeRef.current && stateRef.current.layout === "pill") void close();
+    const phase = getVoicePhase();
+    if (phase === "opening") {
+      cancelOpeningOrActiveTake();
       return;
     }
-    if (voice.status === "recording") {
+    if (phase === "recording") {
       voice.stop("submit");
     }
-  }, [close, dropTake, voice]);
+  }, [cancelOpeningOrActiveTake, getVoicePhase, voice]);
 
   const handlePushCancelPreparation = useCallback(() => {
-    if (voice.opening) {
-      dropTake({ clearChat: false });
-      if (openedByTakeRef.current && stateRef.current.layout === "pill") void close();
+    if (getVoicePhase() === "opening") {
+      cancelOpeningOrActiveTake();
     }
-  }, [close, dropTake, voice.opening]);
+  }, [cancelOpeningOrActiveTake, getVoicePhase]);
+
+  const handlePushCancel = useCallback(() => {
+    const phase = getVoicePhase();
+    if (phase === "opening" || phase === "recording") {
+      cancelOpeningOrActiveTake();
+    }
+  }, [cancelOpeningOrActiveTake, getVoicePhase]);
 
   // Main's messages, read through a ref so each listener is registered once.
   const handlersRef = useRef({
@@ -2573,6 +2585,7 @@ export default function AgentWindow() {
     pushStart: handlePushStart,
     pushStop: handlePushStop,
     pushCancelPreparation: handlePushCancelPreparation,
+    pushCancel: handlePushCancel,
     escape: handleEscape,
     emergencyStop: handleEmergencyStop,
     humanTakeover: handleHumanTakeover,
@@ -2585,6 +2598,7 @@ export default function AgentWindow() {
     pushStart: handlePushStart,
     pushStop: handlePushStop,
     pushCancelPreparation: handlePushCancelPreparation,
+    pushCancel: handlePushCancel,
     escape: handleEscape,
     emergencyStop: handleEmergencyStop,
     humanTakeover: handleHumanTakeover,
@@ -2658,6 +2672,9 @@ export default function AgentWindow() {
       }),
       api?.onCancelVoiceAgentPreparation?.(() => {
         handlersRef.current.pushCancelPreparation();
+      }),
+      api?.onCancelVoiceAgent?.(() => {
+        handlersRef.current.pushCancel();
       }),
       api?.onAgentWindowOpen?.(({ layout }) => {
         setMovedAway(false);

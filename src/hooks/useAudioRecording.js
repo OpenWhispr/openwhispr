@@ -1777,7 +1777,9 @@ export const useAudioRecording = (toast, options = {}) => {
       )
         return;
       try {
-        if (!isDictationRecordingAllowed()) return;
+        const policyState = usePolicyStore.getState();
+        if (!isDictationRecordingAllowed(policyState)) return;
+        if (voiceAgentRequested && !isAgentAllowed(policyState)) return;
         await manager.prepareMicCapture?.();
       } catch (error) {
         logger.warn("Mic preparation failed", { error: error?.message });
@@ -2102,6 +2104,7 @@ export const useAudioRecording = (toast, options = {}) => {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       setIsPreparing(false);
+      setIsAssistantVoice(false);
       setIsStopping(false);
       audioManagerRef.current.cancelPreparedMicCapture?.();
       window.electronAPI?.unregisterCancelHotkey?.();

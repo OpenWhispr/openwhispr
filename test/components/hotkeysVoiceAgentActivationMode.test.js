@@ -106,4 +106,16 @@ test("HotkeysSection toggles Dictation and Voice Assistant Tap/Hold independentl
   assert.equal(updatedHoldButtons[0].disabled, false);
   assert.equal(updatedHoldButtons[1].disabled, true);
   assert.equal(updatedHoldButtons[1].getAttribute("title"), "Hold needs a modifier chord for F8");
+
+  // Help evidence gives distinct labels for Dictation vs Voice Assistant activation mode
+  const { helpFactLabel } = await vite.ssrLoadModule("/components/chat/helpEvidenceText.ts");
+  const translate = (key) => key;
+  assert.notEqual(
+    helpFactLabel("voiceAgentActivationMode", translate),
+    helpFactLabel("activationMode", translate)
+  );
+  assert.equal(
+    helpFactLabel("voiceAgentActivationMode", translate),
+    "settingsPage.general.voiceAgentHotkey.title (settingsPage.general.hotkey.activationMode)"
+  );
 });

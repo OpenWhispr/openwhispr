@@ -204,10 +204,11 @@ test("KDE re-registers voiceAgent slot with push flag and forwards globalShortcu
     manager.slots.set("voiceAgent", { hotkeys: ["Alt+V"], accelerators: [], callback: cb });
 
     assert.equal(await manager.setVoiceAgentActivationMode("push"), true);
-    assert.deepEqual(kdeCalls, [
-      ["unregister", "voiceAgent"],
-      ["register", "Alt+V", "voiceAgent", true],
-    ]);
+    assert.deepEqual(
+      kdeCalls,
+      [],
+      "KDE does not tear down KGlobalAccel when toggling activation mode"
+    );
 
     // KDEShortcutManager emits up events for voiceAgent
     const kde = new KDEShortcutManager();
@@ -372,4 +373,54 @@ test("EnvironmentManager defaults VOICE_AGENT_ACTIVATION_MODE to tap and persist
   await envManager.saveAllKeysToEnvFile();
   const persisted = fs.readFileSync(path.join(userDataDirectory, ".env"), "utf8");
   assert.match(persisted, /^VOICE_AGENT_ACTIVATION_MODE=push$/m);
+});
+
+test("setVoiceAgentActivationMode ignores dictation nativeRegistrationPending and GNOME/COSMIC reject Tap-incompatible Hold keys", async () => {
+  await withPlatform("linux", async () => {
+    const gnomeCalls = [];
+    const manager = new HotkeyManager();
+    manager.isInitialized = true;
+    manager.useGnome = true;
+    manager.nativeRegistrationPending = true;
+    manager.nativeListenerProbe = () => ({ available: true });
+    manager.gnomeManager = {
+      supportsPushToTalk: () => true,
+      unregisterKeybinding: async (slot) => {
+        gnomeCalls.push(["unregister", slot]);
+        return true;
+      },
+      setVoiceAgentCallback: () => {},
+      registerKeybinding: async (shortcut, slot) => {
+        gnomeCalls.push(["register", shortcut, slot]);
+        return true;
+      },
+    };
+    manager.voiceAgentActivationMode = "push";
+    manager.slots.set("voiceAgent", { hotkeys: ["Alt+V"], accelerators: [], callback: () => {} });
+
+    // Even while dictation's nativeRegistrationPending is true, switching voiceAgent to Tap must register on GNOME
+    assert.equal(await manager.setVoiceAgentActivationMode("tap"), true);
+    assert.deepEqual(gnomeCalls, [["register", "<Alt>v", "voiceAgent"]]);
+
+    // Modifier-only keys cannot enter Hold on GNOME (would trap the user on Tap fallback)
+    assert.equal(manager.supportsPushToTalk("Control+Super", "voiceAgent"), false);
+    assert.ok(manager.getHoldFailure("Control+Super", "voiceAgent"));
+
+    // Secondary unrecognized keys are ignored on GNOME because GNOME only binds the primary key
+    assert.equal(manager.getHoldFailure("Alt+V,Control+Super", "voiceAgent"), null);
+
+    // GNOME registerSlot in Hold rejects shortcuts GNOME cannot represent in Tap
+    manager.voiceAgentActivationMode = "push";
+    const badReg = await manager.registerSlot("voiceAgent", "Control+Super", () => {});
+    assert.equal(badReg.success, false);
+  });
+
+  await withPlatform("darwin", async () => {
+    const manager = new HotkeyManager();
+    assert.ok(
+      manager.getHoldFailure("Control+Space,F8", "voiceAgent"),
+      "macOS multi-hotkey voiceAgent Hold rejects non-holdable secondary keys"
+    );
+    assert.equal(manager.getHoldFailure("Control+Space,RightOption", "voiceAgent"), null);
+  });
 });
