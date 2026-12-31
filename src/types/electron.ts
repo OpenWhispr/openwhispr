@@ -2072,7 +2072,8 @@ export interface AnnotateStrokeSummary {
 
 export interface AnnotateSubmitPayload {
   sessionId: string;
-  pngBase64: string;
+  includeScreenshot?: boolean;
+  pngBase64?: string;
   width?: number;
   height?: number;
   cropMode?: "full" | "region";
@@ -2093,6 +2094,7 @@ export interface AnnotateDeliveryResult {
   success: boolean;
   sessionEnded?: boolean;
   delivered?: boolean;
+  deliveredVia?: string;
   autoSubmitted?: boolean;
   fallbackCopied?: boolean;
   mode?: string;

@@ -3352,6 +3352,8 @@
         "autoSubmitDescription": "Press Enter automatically after pasting the screenshot and transcript into your agent",
         "newChatLabel": "Start a new chat",
         "newChatDescription": "Open a fresh conversation before pasting in supported apps (Claude Desktop, ChatGPT Desktop)",
+        "omitEmptyScreenshotLabel": "Send text only when nothing is drawn",
+        "omitEmptyScreenshotDescription": "When you speak or type a note without drawing any annotations, send only the text to your agent instead of attaching a full-screen screenshot",
         "saveCapturesLabel": "Save captures for AI agents",
         "saveCapturesDescription": "Keep full-resolution annotated and raw screenshots locally so agents can inspect and zoom via the OpenWhispr CLI bridge",
         "retentionLabel": "Keep saved captures:",

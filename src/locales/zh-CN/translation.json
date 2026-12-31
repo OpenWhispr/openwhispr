@@ -2580,6 +2580,8 @@
         "autoSubmitDescription": "将截图和转写文本粘贴到智能体后自动按下 Enter",
         "newChatLabel": "新建对话",
         "newChatDescription": "在支持的应用（Claude Desktop、ChatGPT Desktop）中粘贴前自动开启新对话",
+        "omitEmptyScreenshotLabel": "未绘制标注时仅发送文本",
+        "omitEmptyScreenshotDescription": "当您口述或输入备注但未绘制任何标注时，仅向代理发送文本，而不附加全屏截图",
         "saveCapturesLabel": "为 AI 智能体保存截图",
         "saveCapturesDescription": "在本地保留全分辨率的标注截图和原始截图，以便智能体通过 OpenWhispr CLI 桥接查看和放大",
         "retentionLabel": "保留已保存的截图：",
