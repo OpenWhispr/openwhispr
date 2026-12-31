@@ -1,5 +1,10 @@
 import type { ReasoningConfig } from "../BaseReasoningService";
-import { getOpenAiApiConfig, type ReasoningEffortCapability } from "../../models/ModelRegistry";
+import {
+  getCloudModel,
+  getOpenAiApiConfig,
+  type OpenAiApiConfig,
+  type ReasoningEffortCapability,
+} from "../../models/ModelRegistry";
 import {
   getReasoningEffortCapability,
   hasSelectableReasoningEffort,
@@ -19,6 +24,22 @@ import { applyThinkingSuppression, isThinkingSuppressed } from "./thinkingSuppre
  * `max_completion_tokens`); local/lan are llama.cpp-style servers.
  */
 const LEGACY_CHAT_COMPLETIONS_PROVIDERS = new Set(["local", "lan", "groq", "tinfoil", "corti"]);
+
+/** OpenAI families sent `max_completion_tokens`, which the reasoning ones require. */
+const COMPLETION_TOKENS_FAMILIES = /^(?:gpt-4\.1|gpt-[56]|o[134])(?:[-.]|$)/;
+
+/**
+ * The OpenAI request shape for an id named like an OpenAI model, as a
+ * self-hosted gateway (LiteLLM, OpenWebUI) serves it. Null for any other id, so
+ * llama.cpp and Ollama models keep the legacy shape.
+ */
+function getLanOpenAiApiConfig(model: string): OpenAiApiConfig | null {
+  const upstream = model.slice(model.lastIndexOf("/") + 1).toLowerCase();
+  const needsCompletionTokens =
+    getCloudModel(upstream)?.tokenParam === "max_completion_tokens" ||
+    COMPLETION_TOKENS_FAMILIES.test(upstream);
+  return needsCompletionTokens ? getOpenAiApiConfig(upstream) : null;
+}
 
 /**
  * Single place that turns (model, provider, endpoint, config) into the
@@ -51,8 +72,11 @@ export function applyChatCompletionsParams(
   const defaultTemperature = config.systemPrompt ? 0.3 : 0;
 
   if (LEGACY_CHAT_COMPLETIONS_PROVIDERS.has(providerKey)) {
-    requestBody.max_tokens = maxTokens;
-    requestBody.temperature = config.temperature ?? defaultTemperature;
+    const lanOpenAiConfig = providerKey === "lan" ? getLanOpenAiApiConfig(model) : null;
+    requestBody[lanOpenAiConfig?.tokenParam ?? "max_tokens"] = maxTokens;
+    if (lanOpenAiConfig?.supportsTemperature !== false) {
+      requestBody.temperature = config.temperature ?? defaultTemperature;
+    }
   } else {
     // A known endpoint host knows its own request shape better than the model id does.
     const apiConfig = detectEndpointDialect(endpoint) ?? getOpenAiApiConfig(model, providerKey);
@@ -235,25 +259,69 @@ const STRIPPABLE_SHAPED_PARAMS = [
   "temperature",
 ] as const;
 
+type TokenLimitParam = OpenAiApiConfig["tokenParam"];
+
+const OTHER_TOKEN_LIMIT_PARAM: Record<TokenLimitParam, TokenLimitParam> = {
+  max_tokens: "max_completion_tokens",
+  max_completion_tokens: "max_tokens",
+};
+
+// No word boundaries here or in the name checks: error bodies are raw JSON, where
+// an escaped newline puts an "n" right before the word ("\nExtra inputs").
+const PARAM_REJECTION_HINT =
+  /unsupported|not support|unrecognized|unknown|unexpected|not permitted|not allowed|extra input|deprecated|invalid (?:parameter|argument|field|property)/i;
+const TOKEN_LIMIT_RANGE_HINT =
+  /too (?:large|high|big)|at most|exceed|maximum|less than|limit|range/i;
+
+function tokenLimitParam(requestBody: Record<string, unknown>): TokenLimitParam | null {
+  if ("max_tokens" in requestBody === "max_completion_tokens" in requestBody) return null;
+  return "max_tokens" in requestBody ? "max_tokens" : "max_completion_tokens";
+}
+
+/** Whether the error asks for the other token-limit param, not for a smaller value. */
+function rejectsTokenLimitParam(sent: TokenLimitParam, errorText: string): boolean {
+  const namesOther = errorText.includes(OTHER_TOKEN_LIMIT_PARAM[sent]);
+  if (!namesOther && !errorText.includes(sent)) return false;
+  if (PARAM_REJECTION_HINT.test(errorText)) return true;
+  return namesOther && !TOKEN_LIMIT_RANGE_HINT.test(errorText);
+}
+
+function swapTokenLimitParam(requestBody: Record<string, unknown>, from: TokenLimitParam): void {
+  requestBody[OTHER_TOKEN_LIMIT_PARAM[from]] = requestBody[from];
+  delete requestBody[from];
+}
+
 /**
- * Values a server rejected, as `endpoint, model, param=value` → when the
- * memory expires. Keyed by value, so another effort level is still sent; the
- * expiry retries a value once the model behind the endpoint may have changed.
+ * What a server rejected → when the memory expires. Shaped params are keyed as
+ * `endpoint, model, param=value`, so another effort level is still sent; a
+ * token-limit param is keyed without its value, since its name was the problem.
+ * The expiry retries once the model behind the endpoint may have changed.
  */
 const rejectedParams = new Map<string, number>();
 const REJECTION_MEMORY_MS = 10 * 60 * 1000;
-
-/** `remembered`: left out up front because an earlier retry proved it rejected. */
-export type ParamFallbackDetails = { status?: number; stripped: string[]; remembered?: true };
+const MAX_NAMED_RETRIES = 3;
 
 /**
- * Fetch with a bounded param-stripping ladder for 400/422 rejections.
- * Rung 1 (blind): old Ollama/strict proxies reject the `reasoning` object
- * without naming it — drop it and retry once. Rung 2 (named): strip exactly
- * the shaped params the error body names and retry once. At most two retries;
- * the caller must build the body inside `doFetch` so retries re-serialize.
- * A value the error named whose removal let the retry through is left out of
- * later requests to the same endpoint and model for REJECTION_MEMORY_MS, so
+ * `swapped`: the token-limit param renamed to its counterpart. `remembered`:
+ * adjusted up front because an earlier retry proved it rejected.
+ */
+export type ParamFallbackDetails = {
+  status?: number;
+  stripped: string[];
+  swapped?: TokenLimitParam;
+  remembered?: true;
+};
+
+/**
+ * Fetch with a bounded ladder for 400/422 rejections. Rung 1 (blind): old
+ * Ollama/strict proxies reject the `reasoning` object without naming it — drop
+ * it and retry once. Rung 2 (named): strip exactly the shaped params the error
+ * body names or, when it names none, swap `max_tokens` with
+ * `max_completion_tokens` (once) if it rejects the one sent. Servers that
+ * report one param at a time get up to MAX_NAMED_RETRIES of these. The caller
+ * must build the body inside `doFetch` so retries re-serialize.
+ * What the error named and whose change let a retry through is applied up front
+ * to later requests to the same endpoint and model for REJECTION_MEMORY_MS, so
  * each pays the rejection once rather than on every request. OpenRouter is
  * never remembered: it routes each request to one of several upstreams.
  */
@@ -263,51 +331,87 @@ export async function fetchWithParamFallback(
   requestBody: Record<string, unknown>,
   logRejection: (details: ParamFallbackDetails) => void
 ): Promise<Response> {
+  const target = `${endpoint}\n${requestBody.model}`;
   const rejectionKey = (param: string) =>
-    `${endpoint}\n${requestBody.model}\n${param}=${JSON.stringify(requestBody[param])}`;
-  const remembered = ["reasoning", ...STRIPPABLE_SHAPED_PARAMS].filter(
-    (param) => param in requestBody && (rejectedParams.get(rejectionKey(param)) ?? 0) > Date.now()
-  );
+    param in OTHER_TOKEN_LIMIT_PARAM
+      ? `${target}\n${param}`
+      : `${target}\n${param}=${JSON.stringify(requestBody[param])}`;
+  const isRemembered = (param: string) =>
+    (rejectedParams.get(rejectionKey(param)) ?? 0) > Date.now();
   const canRemember = !matchesHost(endpoint, "openrouter.ai");
-  if (remembered.length > 0) {
-    logRejection({ stripped: remembered, remembered: true });
-    for (const param of remembered) delete requestBody[param];
-  }
+  const remember = (keys: string[]) => {
+    if (!canRemember) return;
+    const expiresAt = Date.now() + REJECTION_MEMORY_MS;
+    for (const key of keys) rejectedParams.set(key, expiresAt);
+  };
+  const adjust = (stripped: readonly string[], swapped: TokenLimitParam | null) => {
+    for (const param of stripped) delete requestBody[param];
+    if (swapped) swapTokenLimitParam(requestBody, swapped);
+  };
+  const isRejection = (response: Response) => response.status === 400 || response.status === 422;
   const readError = (response: Response) =>
     response
       .clone()
       .text()
       .catch(() => "");
-  const retryWithout = async (params: readonly string[], remember: boolean) => {
-    const keys = params.map(rejectionKey);
-    for (const param of params) delete requestBody[param];
-    const retried = await doFetch();
-    if (remember && canRemember && retried.ok) {
-      const expiresAt = Date.now() + REJECTION_MEMORY_MS;
-      for (const key of keys) rejectedParams.set(key, expiresAt);
-    }
-    return retried;
-  };
 
-  let res = await doFetch();
-  if (res.ok || (res.status !== 400 && res.status !== 422)) return res;
-
-  if (requestBody.reasoning) {
-    // Remembered only when the error names it: a blind 400 may have come from
-    // one of several backends behind the same endpoint.
-    const reasoningNamed = (await readError(res)).toLowerCase().includes("reasoning");
-    logRejection({ status: res.status, stripped: ["reasoning"] });
-    void res.body?.cancel();
-    res = await retryWithout(["reasoning"], reasoningNamed);
-    if (res.ok || (res.status !== 400 && res.status !== 422)) return res;
+  const knownRejected = ["reasoning", ...STRIPPABLE_SHAPED_PARAMS].filter(
+    (param) => param in requestBody && isRemembered(param)
+  );
+  const sentTokenParam = tokenLimitParam(requestBody);
+  const knownSwap = sentTokenParam && isRemembered(sentTokenParam) ? sentTokenParam : null;
+  if (knownRejected.length > 0 || knownSwap) {
+    logRejection({
+      stripped: knownRejected,
+      ...(knownSwap && { swapped: knownSwap }),
+      remembered: true,
+    });
+    adjust(knownRejected, knownSwap);
   }
 
-  const errorText = await readError(res);
-  const named = STRIPPABLE_SHAPED_PARAMS.filter((p) => p in requestBody && errorText.includes(p));
-  if (named.length > 0) {
-    logRejection({ status: res.status, stripped: named });
+  let res = await doFetch();
+  if (!isRejection(res)) return res;
+
+  if (requestBody.reasoning) {
+    // Remembered only when the error names it and dropping it was enough: a
+    // blind 400 may have come from one of several backends behind the same
+    // endpoint, and `reasoning_effort` contains the name too.
+    const reasoningNamed = (await readError(res)).toLowerCase().includes("reasoning");
+    const key = rejectionKey("reasoning");
+    logRejection({ status: res.status, stripped: ["reasoning"] });
     void res.body?.cancel();
-    res = await retryWithout(named, true);
+    adjust(["reasoning"], null);
+    res = await doFetch();
+    if (res.ok && reasoningNamed) remember([key]);
+    if (!isRejection(res)) return res;
+  }
+
+  const rejectedKeys: string[] = [];
+  let swappedFrom: TokenLimitParam | null = null;
+  for (let retry = 0; retry < MAX_NAMED_RETRIES; retry++) {
+    const errorText = await readError(res);
+    const named = STRIPPABLE_SHAPED_PARAMS.filter((p) => p in requestBody && errorText.includes(p));
+    // A strict server rejecting another param may list the ones it accepts, the
+    // token limit among them, so the swap waits for an error that names no other.
+    const sent = swappedFrom || named.length > 0 ? null : tokenLimitParam(requestBody);
+    const swap = sent && rejectsTokenLimitParam(sent, errorText) ? sent : null;
+    if (named.length === 0 && !swap) return res;
+
+    rejectedKeys.push(...named.map(rejectionKey));
+    logRejection({ status: res.status, stripped: named, ...(swap && { swapped: swap }) });
+    void res.body?.cancel();
+    adjust(named, swap);
+    swappedFrom ??= swap;
+    res = await doFetch();
+    if (res.ok) {
+      if (swappedFrom) {
+        rejectedKeys.push(rejectionKey(swappedFrom));
+        // The server takes this one now, whatever it said before.
+        rejectedParams.delete(rejectionKey(OTHER_TOKEN_LIMIT_PARAM[swappedFrom]));
+      }
+      remember(rejectedKeys);
+    }
+    if (!isRejection(res)) return res;
   }
   return res;
 }
