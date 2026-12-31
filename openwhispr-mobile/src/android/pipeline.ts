@@ -17,7 +17,7 @@ import { useTranscriptStore } from '@/android/store/useTranscriptStore';
 import { modelReady } from './models';
 import { selectedCleanupModel, selectedTextModel } from './LocalTextModel';
 import { selectedSpeechModel } from './speechSelection';
-import { isSherpaSpeechModel, speechModelSupportsLanguages } from './speechCapabilities';
+import { speechModelSupportsLanguages, unsupportedLanguageMessage } from './speechCapabilities';
 import type { Recording } from '../../modules/android-dictation/src';
 import type { KeyboardTone } from '@/android/types';
 import { dictationToneStyle, type ToneKind } from './style/toneStyle';
@@ -154,9 +154,7 @@ export async function ensureAndroidModels(job: AndroidJob): Promise<void> {
       job.language ? [job.language] : getPreferredTranscriptionLanguages(),
     )
   )
-    throw new Error(
-      i18n.t(isSherpaSpeechModel(speech) ? 'unsupportedLanguage' : 'moonshineEnglishOnly'),
-    );
+    throw new Error(i18n.t(unsupportedLanguageMessage(speech)));
   if (job.route.provider === 'local' && !(await modelReady(speech)))
     throw new Error(i18n.t('speechDownloadNeeded'));
   const config = useConfigStore.getState().config;

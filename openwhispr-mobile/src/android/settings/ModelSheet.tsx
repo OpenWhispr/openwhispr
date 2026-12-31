@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { BottomSheet, Group, TextAction, showToast, useReduceMotion } from './kit';
 import { ModelRow } from './ModelRow';
-import { MODEL_ROWS, modelName, useModelsReady } from './modelCatalog';
+import { catalogRowsForKind, modelName, useModelsReady } from './modelCatalog';
 import { useSettingsT } from './strings';
 import type { AndroidSpeechModelId } from '../speechSelection';
 
@@ -49,7 +49,7 @@ export function SpeechModelSheet({
     >
       <View style={{ gap: 4 }}>
         <Group inset={56}>
-          {MODEL_ROWS.filter((row) => row.kind === 'speech').map((row) => (
+          {catalogRowsForKind('speech').map((row) => (
             <ModelRow
               key={row.id}
               row={row}

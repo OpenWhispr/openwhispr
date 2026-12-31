@@ -4,7 +4,7 @@ This is an Android implementation in the existing mobile app. Start with [the ac
 
 ## Build
 
-Use Node 24, Java 17, Python 3, curl and tar on macOS or Linux. Install Android SDK platform/build-tools 36, NDK 27.1.12297006 and CMake 3.22.1 through SDK Manager. Set `ANDROID_HOME` and `JAVA_HOME` to those installations.
+Use Node 24, Java 17, Python 3, curl and tar on macOS or Linux. Install Android SDK platform/build-tools 36, NDK 27.1.12297006 and CMake 3.22.1 through SDK Manager. For [TinyASR](tinyasr.md), install Rust 1.85 or newer, then run `rustup target add aarch64-linux-android`. Set `ANDROID_HOME` and `JAVA_HOME` to those installations.
 
 From `openwhispr-mobile/`:
 

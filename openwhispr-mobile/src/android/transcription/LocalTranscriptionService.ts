@@ -15,7 +15,7 @@ import { dlog, startTimer } from '@/android/lib/debugLog';
 import { failureFields } from '@/android/dictation/dictationLog';
 
 export interface LocalEngineDescriptor {
-  engine: 'parakeet' | 'whisper' | 'moonshine';
+  engine: 'parakeet' | 'whisper' | 'moonshine' | 'tinyasr';
   version?: ParakeetVersion;
   label: string;
 }
@@ -205,12 +205,14 @@ export class LocalTranscriptionService {
     if (Platform.OS === 'android') {
       const { selectedSpeechModel } =
         require('@/android/speechSelection') as typeof import('@/android/speechSelection');
-      const { isSherpaSpeechModel } =
+      const { speechEngine } =
         require('@/android/speechCapabilities') as typeof import('@/android/speechCapabilities');
       const model = selectedSpeechModel();
-      if (!isSherpaSpeechModel(model))
+      const engine = speechEngine(model);
+      if (engine === 'tinyasr') return { engine, label: 'TinyASR' };
+      if (engine === 'moonshine')
         return {
-          engine: 'moonshine',
+          engine,
           label:
             model === 'moonshine-tiny' ? 'Moonshine Tiny Streaming' : 'Moonshine Small Streaming',
         };

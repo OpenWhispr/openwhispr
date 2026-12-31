@@ -14,6 +14,7 @@ jest.mock('../../../modules/android-dictation/src', () => ({
     extractTarBz2: jest.fn(async () => undefined),
     cancelExtractTarBz2: jest.fn(),
     getTotalMemoryBytes: jest.fn((): number => 0),
+    supportsTinyAsr: jest.fn((): boolean => false),
     releaseParakeet: jest.fn(async () => undefined),
     releaseMoonshine: jest.fn(async () => undefined),
   },
@@ -57,7 +58,8 @@ import {
 import i18n from '../strings';
 import { keepDownloadedSpeechModel, keepDownloadedTextModel } from '../settings/androidModels';
 import { catalogRowsForKind, MODEL_ROWS } from '../settings/modelCatalog';
-import { DEFAULT_SPEECH_MODEL, meetingSpeechModels } from '../speechSelection';
+import { PARAKEET_LANGUAGES, speechModelSupportsLanguages } from '../speechCapabilities';
+import { DEFAULT_SPEECH_MODEL, meetingSpeechModels, selectedSpeechModel } from '../speechSelection';
 
 const id = 'qwen-small';
 const model = ANDROID_MODELS[id];
@@ -874,5 +876,34 @@ describe('OpenWhispr Text Edit (0.8B / 2B / 4B) specs, RAM defaults, and catalog
     expect(FileSystem.deleteAsync).toHaveBeenCalledWith(modelPath('openwhispr-ribbon-1'), {
       idempotent: true,
     });
+  });
+});
+
+describe('TinyASR', () => {
+  const supports = jest.mocked(AndroidDictation!.supportsTinyAsr!);
+  afterEach(() => supports.mockReturnValue(false));
+
+  it('knows exactly six languages', () => {
+    const known = [...PARAKEET_LANGUAGES, 'ja', 'zh', 'ar'].filter((language) =>
+      speechModelSupportsLanguages('tinyasr', [language]),
+    );
+    expect(known.sort()).toEqual(['de', 'en', 'es', 'fr', 'it', 'pt']);
+  });
+
+  it('needs space for the unpacked files too', async () => {
+    supports.mockReturnValue(true);
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({ exists: false } as never);
+    jest.mocked(FileSystem.getFreeDiskStorageAsync).mockResolvedValueOnce(100_000_000);
+    await expect(downloadAndroidModel('tinyasr')).rejects.toThrow('Free some storage');
+  });
+
+  it('is offered for dictation only, and only where its library runs', async () => {
+    const speechRows = () => catalogRowsForKind('speech').map((row) => row.id);
+    expect(speechRows()).not.toContain('tinyasr');
+    await expect(downloadAndroidModel('tinyasr')).rejects.toThrow('64-bit ARM');
+    supports.mockReturnValue(true);
+    expect(speechRows()).toContain('tinyasr');
+    expect(meetingSpeechModels()).not.toContain('tinyasr');
+    expect(selectedSpeechModel()).toBe(DEFAULT_SPEECH_MODEL);
   });
 });

@@ -34,11 +34,13 @@ class AndroidDictationModule : Module() {
     ParakeetEngine(context) { done, total -> sendEvent("onSpeechProgress", mapOf("done" to done, "total" to total)) }
   }
   private val moonshineRuntime = lazy { MoonshineEngine(context) }
+  private val tinyAsrRuntime = lazy { TinyAsrEngine(context) }
   private val diarizationRuntime = lazy { DiarizationEngine(context) }
   private val liveSpeakers = lazy { LiveSpeakerEmbedder() }
   private val providers by providerRuntime
   private val parakeet by speechRuntime
   private val moonshine by moonshineRuntime
+  private val tinyAsr by tinyAsrRuntime
   private val context get() = requireNotNull(appContext.reactContext)
   private fun localFile(uri: String): File {
     val file = File(Uri.parse(uri).path ?: error("Invalid file URI")).canonicalFile
@@ -115,6 +117,7 @@ class AndroidDictationModule : Module() {
       if (providerRuntime.isInitialized()) providers.close()
       if (speechRuntime.isInitialized()) parakeet.close()
       if (moonshineRuntime.isInitialized()) moonshine.close()
+      if (tinyAsrRuntime.isInitialized()) tinyAsr.close()
       if (diarizationRuntime.isInitialized()) diarizationRuntime.value.close()
       if (liveSpeakers.isInitialized()) liveSpeakers.value.close()
       recorder?.close(); HeadlessPipeline.ready = false; DictationService.emit = null
@@ -182,6 +185,11 @@ class AndroidDictationModule : Module() {
       moonshine.transcribe(localFile(uri), localFile(modelDirectory), model, promise)
     }
     Function("cancelMoonshine") { if (moonshineRuntime.isInitialized()) moonshine.cancel() }
+    AsyncFunction("transcribeTinyAsr") { uri: String, modelDirectory: String, languages: List<String>, promise: Promise ->
+      tinyAsr.transcribe(localFile(uri), localFile(modelDirectory), languages, promise)
+    }
+    Function("cancelTinyAsr") { if (tinyAsrRuntime.isInitialized()) tinyAsr.cancel() }
+    Function("supportsTinyAsr") { TinyAsr.supported }
     AsyncFunction("diarize") { uri: String, modelDirectory: String, numberOfSpeakers: Int, threshold: Double?, promise: Promise ->
       diarizationRuntime.value.diarize(localFile(uri), localFile(modelDirectory), numberOfSpeakers, promise, threshold?.toFloat() ?: 0.5f)
     }

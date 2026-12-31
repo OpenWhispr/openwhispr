@@ -15,6 +15,13 @@ const entries = [
     url: 'https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/LICENSE',
   },
   {
+    name: 'TinyASR',
+    license: 'Apache-2.0',
+    owner: 'Telegram',
+    note: 'modelTinyAsr',
+    url: 'https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE',
+  },
+  {
     name: 'NVIDIA Parakeet TDT 0.6B v3',
     license: 'CC-BY-4.0',
     owner: 'NVIDIA Corporation',

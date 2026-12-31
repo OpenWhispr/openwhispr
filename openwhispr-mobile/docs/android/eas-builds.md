@@ -12,6 +12,8 @@ The command uses EAS CLI 25.1.1 and selects Android. Use `android-billing-test` 
 
 Release builds run R8, which removes unused code, optimizes it and renames classes. `plugins/android-r8` turns the optimization step on and pins an Android Gradle Plugin whose scores Google Play can read and a patched R8. The scores are in the AAB, in `BUNDLE-METADATA/com.android.tools/r8.json`, as the percentage that is **not** covered: Play wants each `no…Percentage` at 75 or below. Code that is only reached by reflection can break in a release build alone, so test a library update on a release build and add any keep rule to `modules/android-dictation/android/consumer-rules.pro`. The AAB carries the mapping file that Play uses to show readable crash names, and the build also uploads it to Sentry beside the JS source map. `SENTRY_ALLOW_FAILURE` in `android-production` lets a build finish when either upload fails, for example because Sentry is down or the token has expired. The failure is then only in the build log, so search it for `sentry` if Sentry shows renamed classes.
 
+The `eas-build-pre-install` hook runs before the npm install on the build machine. For Android it installs CMake and, with `scripts/android-install-rust.sh`, a fixed Rust version for [TinyASR](tinyasr.md). `export` in a hook does not reach later steps, so `build-android-speech.py` looks for cargo in `~/.cargo/bin` itself. With `--local` the hook does not install Rust: install it as in [tinyasr.md](tinyasr.md).
+
 To inspect the archive without starting a remote build:
 
 ```sh

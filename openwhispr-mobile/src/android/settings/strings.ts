@@ -248,6 +248,7 @@ export const settingsEnglish = {
   cancelDownload: 'Cancel download of {{model}}',
   downloadModel: 'Download {{model}}',
   languages25: '25 languages',
+  languages6: '6 languages',
   englishOnly: 'English only',
   englishOnlyFastest: 'English only, fastest',
   greatQualityNeeds6gb: 'Great quality · Needs 6 GB+ RAM',

@@ -38,6 +38,7 @@ export const MODEL_ROWS: CatalogModelRow[] = [
   },
   { id: 'moonshine-small', kind: 'speech', name: 'Moonshine Small', line: 'englishOnly' },
   { id: 'moonshine-tiny', kind: 'speech', name: 'Moonshine Tiny', line: 'englishOnlyFastest' },
+  { id: 'tinyasr', kind: 'speech', name: 'TinyASR', line: 'languages6' },
   // Cleanup lists OpenWhispr Text Edit first (0.8B default at the top, 2B, 4B on 12 GB+), followed
   // by the general Qwen models in `catalogRowsForKind('cleanup')`. Each physical model lives once
   // in `MODEL_ROWS` so readiness hashing and unified views never duplicate Qwen.

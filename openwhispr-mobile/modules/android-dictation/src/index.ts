@@ -70,6 +70,7 @@ export interface BubbleMenuContext {
 }
 interface NativeDictation {
   getTotalMemoryBytes?(): number;
+  supportsTinyAsr?(): boolean;
   getDeviceProfile(): DeviceProfile;
   getLocale(): string;
   /** Every language set on the phone, in its order. Missing on builds before the Assistant page. */
@@ -149,6 +150,13 @@ interface NativeDictation {
   ): Promise<LocalSpeechResult>;
   cancelMoonshine(): void;
   releaseMoonshine(): Promise<void>;
+  /** With several languages, or none for any, it detects which one is spoken. */
+  transcribeTinyAsr(
+    uri: string,
+    modelDirectory: string,
+    languages: string[],
+  ): Promise<LocalSpeechResult>;
+  cancelTinyAsr(): void;
   diarize(
     uri: string,
     modelDirectory: string,

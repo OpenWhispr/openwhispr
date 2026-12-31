@@ -13,9 +13,10 @@ android {
 }
 def speechRuntime = layout.buildDirectory.dir('generated/speechRuntime')
 def speechBuildScript = file('../../../scripts/build-android-speech.py')
+def tinyAsrBridge = file('src/main/cpp/tinyasr_jni.c')
 def speechAbis = (findProperty('reactNativeArchitectures') ?: 'arm64-v8a').toString()
 def prepareSpeechRuntime = tasks.register('prepareSpeechRuntime', Exec) {
-  inputs.file(speechBuildScript)
+  inputs.files(speechBuildScript, tinyAsrBridge)
   inputs.property('abis', speechAbis)
   inputs.property('ndk', rootProject.ext.ndkVersion)
   outputs.dir(speechRuntime)
@@ -24,6 +25,7 @@ def prepareSpeechRuntime = tasks.register('prepareSpeechRuntime', Exec) {
     '--ndk', new File(android.sdkDirectory, "ndk/${rootProject.ext.ndkVersion}"),
     '--cache', new File(gradle.gradleUserHomeDir, 'caches/openwhispr/sherpa-speech-only'),
     '--output', speechRuntime.get().asFile,
+    '--tinyasr-bridge', tinyAsrBridge,
     '--abis', speechAbis
 }
 android.sourceSets.main.jniLibs.srcDir(speechRuntime.map { it.dir('jni') })

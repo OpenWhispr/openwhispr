@@ -38,7 +38,7 @@ The mobile app is MIT-licensed. Local transcription and BYOK are free; OpenWhisp
 | Capability                                   | iOS                                    | Android                                                       |
 | -------------------------------------------- | -------------------------------------- | ------------------------------------------------------------- |
 | OpenWhispr Cloud (free allowance, then paid) | Yes                                    | Yes                                                           |
-| On-device transcription                      | Yes (Whisper, Parakeet)                | Yes (Ribbon 1, Parakeet, Moonshine)                           |
+| On-device transcription                      | Yes (Whisper, Parakeet)                | Yes (Ribbon 1, Parakeet, Moonshine, TinyASR)                  |
 | Bring Your Own Key provider setup            | Yes (OpenAI, Groq, OpenRouter, Custom) | Yes (the same, plus Gemini, Deepgram, AssemblyAI, ElevenLabs) |
 | On-device text cleanup                       | Yes (Apple Intelligence)               | Yes (downloaded OpenWhispr Text Edit or Qwen models)          |
 | System-wide dictation                        | Yes (keyboard extension)               | Yes (floating bubble)                                         |
