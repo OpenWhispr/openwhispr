@@ -6049,12 +6049,15 @@ class AudioManager {
           code: result.code,
           clipboardCopied: true,
           transcript: text,
+          ...(result.targetAppName ? { targetAppName: result.targetAppName } : {}),
         });
         return { pasted: false };
       }
       return {
         pasted: result?.pasted === true,
         ...(result?.reason ? { reason: result.reason } : {}),
+        ...(result?.targetAppName ? { targetAppName: result.targetAppName } : {}),
+        ...(result?.appControlScoped ? { appControlScoped: true } : {}),
       };
     } catch (error) {
       const message =

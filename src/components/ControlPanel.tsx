@@ -122,6 +122,7 @@ import ProfileMenu from "./ProfileMenu";
 
 import { getCachedPlatform } from "../utils/platform";
 import { isAccessibilitySkipped } from "../utils/permissions";
+import { usesAppControlPicker } from "../utils/macAppControl";
 import { startRecordingForNote, useCreateNote } from "../hooks/useCreateNote";
 import { useSignInCloudNudge } from "../hooks/useSignInCloudNudge";
 import {
@@ -938,9 +939,14 @@ export default function ControlPanel({
       const migration = await window.electronAPI?.getPostMigrationState?.();
       if (migration?.justMigrated) return;
       openSettings("privacyData", "permissions");
+      const appControl = usesAppControlPicker();
       toast({
-        title: t("controlPanel.accessibilityMissing.title"),
-        description: t("controlPanel.accessibilityMissing.description"),
+        title: appControl
+          ? t("settingsPage.permissions.appControlTitle")
+          : t("controlPanel.accessibilityMissing.title"),
+        description: appControl
+          ? t("settingsPage.general.dictation.pasteNeedsAppControl")
+          : t("controlPanel.accessibilityMissing.description"),
         duration: 10000,
       });
     });

@@ -28,17 +28,94 @@
  */
 
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
-// macOS 27.3 lists input posting separately from assistive access. Keep the
+private let targetBundleIdentifierOptionKey = "AXTrustedCheckOptionTargetBundleIdentifier"
+
+private func isTrustedForTargetBundle(_ bundleId: String) -> Bool {
+    guard !bundleId.isEmpty else { return false }
+    let options: [String: Any] = [
+        targetBundleIdentifierOptionKey: bundleId,
+        kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false,
+    ]
+    return AXIsProcessTrustedWithOptions(options as CFDictionary)
+}
+
+private func targetBundleIdsFromArgs(_ args: ArraySlice<String>) -> [String] {
+    var targets: [String] = []
+    var i = args.startIndex
+    while i < args.endIndex {
+        if args[i] == "--target" {
+            let next = args.index(after: i)
+            if next < args.endIndex {
+                targets.append(args[next])
+                i = args.index(after: next)
+                continue
+            }
+        }
+        i = args.index(after: i)
+    }
+    return targets
+}
+
+private func authorizedTargetBundleIds(extraBundleIds: [String]) -> [String] {
+    guard #available(macOS 27.3, *) else { return [] }
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.35
+    let ownPid = ProcessInfo.processInfo.processIdentifier
+    let parentPid = getppid()
+    var seen: Set<String> = ["com.apple.systempreferences"]
+    for ownId in [
+        Bundle.main.bundleIdentifier,
+        NSRunningApplication(processIdentifier: parentPid)?.bundleIdentifier,
+    ] {
+        if let ownId = ownId, !ownId.isEmpty {
+            seen.insert(ownId)
+        }
+    }
+    var authorized: [String] = []
+    for bundleId in extraBundleIds where !bundleId.isEmpty && seen.insert(bundleId).inserted {
+        if ProcessInfo.processInfo.systemUptime >= deadline { break }
+        if isTrustedForTargetBundle(bundleId) {
+            authorized.append(bundleId)
+        }
+    }
+    // Check running regular apps only if we haven't already confirmed a grant
+    // from remembered targets, stopping on the first match to stay fast.
+    if authorized.isEmpty {
+        for app in NSWorkspace.shared.runningApplications
+            where app.activationPolicy == .regular
+            && app.processIdentifier != ownPid
+            && app.processIdentifier != parentPid {
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            if let bundleId = app.bundleIdentifier, !bundleId.isEmpty, seen.insert(bundleId).inserted,
+               isTrustedForTargetBundle(bundleId) {
+                authorized.append(bundleId)
+                break
+            }
+        }
+    }
+    return authorized
+}
+
+// macOS 27.3 lists input posting separately from assistive access and also allows
+// per-app grants under System & App Protection Override → Choose Apps. Keep the
 // request user-initiated and use a quiet preflight for permission polling.
 switch CommandLine.arguments.dropFirst().first {
 case "--request-post-event-access":
     if CGRequestPostEventAccess() { print("POST_EVENT_ALLOWED") }
     exit(0)
 case "--check-post-event-access":
-    if CGPreflightPostEventAccess() { print("POST_EVENT_ALLOWED") }
+    if CGPreflightPostEventAccess() {
+        print("POST_EVENT_ALLOWED")
+    } else if #available(macOS 27.3, *) {
+        let extraTargets = targetBundleIdsFromArgs(CommandLine.arguments.dropFirst(2))
+        let authorized = authorizedTargetBundleIds(extraBundleIds: extraTargets)
+        if !authorized.isEmpty {
+            print("POST_EVENT_ALLOWED_SCOPED " + authorized.joined(separator: " "))
+        }
+    }
     exit(0)
 default:
     break

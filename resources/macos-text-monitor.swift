@@ -281,7 +281,23 @@ if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-wind
     guard let pid = Int32(CommandLine.arguments[2]), pid > 0 else {
         exit(1)
     }
-    if !AXIsProcessTrusted() {
+    guard let runningApp = NSRunningApplication(processIdentifier: pid) else {
+        exit(1)
+    }
+    let trustedForPid: Bool = {
+        if AXIsProcessTrusted() { return true }
+        if #available(macOS 27.3, *),
+           let bundleId = runningApp.bundleIdentifier,
+           !bundleId.isEmpty {
+            let options: [String: Any] = [
+                "AXTrustedCheckOptionTargetBundleIdentifier": bundleId,
+                kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false,
+            ]
+            return AXIsProcessTrustedWithOptions(options as CFDictionary)
+        }
+        return false
+    }()
+    if !trustedForPid {
         exit(2)
     }
     let targetTitle = CommandLine.arguments[3]
@@ -548,6 +564,9 @@ for attempt in 1...maxRetries {
         break
     } else {
         writeError("Attempt \(attempt)/\(maxRetries): Cannot get focused element for PID \(monitoredPid) (error: \(elementResult.rawValue))")
+        if elementResult == .apiDisabled {
+            break
+        }
     }
 
     if attempt < maxRetries {

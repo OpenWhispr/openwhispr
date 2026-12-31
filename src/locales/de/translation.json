@@ -1415,6 +1415,8 @@
       },
       "pastePermission": {
         "appControlCopied": "Drücke {{shortcut}}, um den kopierten Text einzufügen. Erlaube OpenWhispr für automatisches Einfügen den Zugriff unter „System & App Protection Override“.",
+        "appControlTargetCopied": "Drücke {{shortcut}}, um den kopierten Text einzufügen. Um automatisch in {{appName}} einzufügen, erlaube die App für OpenWhispr unter „System & App Protection Override“.",
+        "appControlTargetDenied": "Um automatisch in {{appName}} einzufügen, erlaube die App für OpenWhispr unter „Datenschutz & Sicherheit“ → „System & App Protection Override“.",
         "title": "Automatisches Einfügen erlauben",
         "description": "Aktiviere OpenWhispr unter Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen.",
         "settingsFailed": "Die Einstellungen konnten nicht geöffnet werden. Öffne Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen und aktiviere OpenWhispr.",
@@ -3314,6 +3316,7 @@
         "openDictionary": "Wörterbuch öffnen",
         "autoLearnRequiresPaste": "Nur aktiv, wenn „Nach dem Diktieren“ auf „Am Cursor einfügen“ steht.",
         "pasteNeedsAccessibility": "Für automatisches Einfügen ist die Bedienungshilfen-Berechtigung erforderlich.",
+        "pasteNeedsAppControl": "Erlaube OpenWhispr für automatisches Einfügen unter „System & App Protection Override“.",
         "pasteNeedsWtype": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wtype erforderlich.",
         "pasteNeedsWlCopy": "Für automatisches Einfügen auf diesem Wayland-Desktop ist wl-clipboard (wl-copy) erforderlich.",
         "pasteNeedsWayland": "Für automatisches Einfügen unter Wayland ist eine zusätzliche Einrichtung erforderlich.",

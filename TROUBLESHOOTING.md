@@ -48,6 +48,26 @@
 2. Ensure the correct input device is selected
 3. Linux doesn't have app-level microphone permissions like macOS/Windows
 
+### Auto-Paste Permissions on macOS 27.3+
+
+**Symptoms:** Dictation works, but text is only copied to the clipboard instead of pasting automatically, or an antivirus suite alerts when opening Privacy & Security.
+
+**Setting up auto-paste (selected apps or all apps):**
+
+1. In OpenWhispr, click **Grant Access** on the **Auto-paste** permission card (this registers OpenWhispr under _Recently Requested_).
+2. Open **System Settings → Privacy & Security → System & App Protection Override**.
+3. Click **`+`** and select **OpenWhispr** (under _Recently Requested_, or from `/Applications`).
+4. Choose either:
+   - **Choose Apps** to allow OpenWhispr to auto-paste only into specific apps (such as Word, Excel, TextEdit, or Safari), set to **At Any Time**, or
+   - **Override System Protections** to auto-paste into any app.
+5. In apps you did not include under **Choose Apps**, OpenWhispr leaves the transcription on your clipboard so you can paste manually with **⌘V**.
+
+**Antivirus / Ransomware Shield alerts mentioning `SecurityPrivacyExtension` and `Photos.sqlite`:**
+
+- OpenWhispr **never** accesses `Photos.sqlite` or your Photos library.
+- `SecurityPrivacyExtension` is Apple's built-in macOS extension that renders the **Privacy & Security** pane in System Settings. Some antivirus Ransomware Shields (such as Avast One protecting `~/Pictures`) can trigger a false positive against Apple's `SecurityPrivacyExtension` simply from opening **Privacy & Security**.
+- If you prefer not to change antivirus settings or grant app-control permissions, set **After dictation** to **Copy to clipboard** (or keep **Paste at cursor** without granting app control) and paste manually with **⌘V**.
+
 ### Empty Transcriptions
 
 **Symptoms:** History shows "you" or empty entries

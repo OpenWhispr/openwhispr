@@ -13,5 +13,6 @@ export function isAppControlPickerVersion(version: string | undefined): boolean 
 
 export function usesAppControlPicker(): boolean {
   if (getCachedPlatform() !== "darwin") return false;
+  if (typeof window === "undefined") return false;
   return isAppControlPickerVersion(window.electronAPI?.getSystemInfo?.()?.osVersion);
 }

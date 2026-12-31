@@ -158,3 +158,47 @@ test("a post-event helper that cannot answer reports unknown, not denied", async
   assert.equal(await missing.queryPostEventAccess(true), null);
   assert.equal(missing.calls.length, 0);
 });
+
+test("app-control preflight distinguishes global and per-app grants and passes remembered targets", async () => {
+  const scoped = load({
+    execFile: succeed("POST_EVENT_ALLOWED_SCOPED com.microsoft.Word com.apple.Safari\n"),
+  });
+  const scopedResult = await scoped.queryAppControlAccess({
+    request: false,
+    targetBundleIds: ["com.microsoft.Word", "com.microsoft.Word", "", "com.apple.TextEdit"],
+  });
+  assert.deepEqual(
+    { scope: scopedResult.scope, authorizedBundleIds: [...scopedResult.authorizedBundleIds] },
+    { scope: "per-app", authorizedBundleIds: ["com.microsoft.Word", "com.apple.Safari"] }
+  );
+  assert.deepEqual(
+    [...scoped.calls[0].args],
+    [
+      "--check-post-event-access",
+      "--target",
+      "com.microsoft.Word",
+      "--target",
+      "com.apple.TextEdit",
+    ]
+  );
+  assert.equal(await scoped.queryPostEventAccess(false), true);
+
+  const globalGrant = load({ execFile: succeed("POST_EVENT_ALLOWED\n") });
+  const globalResult = await globalGrant.queryAppControlAccess({ request: false });
+  assert.deepEqual(
+    { scope: globalResult.scope, authorizedBundleIds: [...globalResult.authorizedBundleIds] },
+    { scope: "global", authorizedBundleIds: [] }
+  );
+
+  const denied = load({ execFile: succeed("") });
+  const deniedResult = await denied.queryAppControlAccess({
+    request: true,
+    targetBundleIds: ["com.apple.Safari"],
+  });
+  assert.deepEqual(
+    { scope: deniedResult.scope, authorizedBundleIds: [...deniedResult.authorizedBundleIds] },
+    { scope: "none", authorizedBundleIds: [] }
+  );
+  // Request mode never forwards --target flags.
+  assert.deepEqual([...denied.calls[0].args], ["--request-post-event-access"]);
+});

@@ -1415,6 +1415,8 @@
       },
       "pastePermission": {
         "appControlCopied": "Premi {{shortcut}} per incollare il testo copiato. Per l’incolla automatico, autorizza OpenWhispr in System & App Protection Override.",
+        "appControlTargetCopied": "Premi {{shortcut}} per incollare il testo copiato. Per l’incolla automatico in {{appName}}, autorizza questa app per OpenWhispr in System & App Protection Override.",
+        "appControlTargetDenied": "Per l’incolla automatico in {{appName}}, autorizza questa app per OpenWhispr in Privacy e sicurezza → System & App Protection Override.",
         "title": "Consenti di incollare automaticamente",
         "description": "Abilita OpenWhispr in Impostazioni di Sistema → Privacy e sicurezza → Accessibilità.",
         "settingsFailed": "Impossibile aprire le impostazioni. Apri Impostazioni di Sistema → Privacy e sicurezza → Accessibilità e abilita OpenWhispr.",
@@ -2542,6 +2544,7 @@
         "openDictionary": "Apri dizionario",
         "autoLearnRequiresPaste": "Attivo solo quando «Dopo la dettatura» è impostato su «Incolla al cursore».",
         "pasteNeedsAccessibility": "Per l’incollaggio automatico è richiesta l’autorizzazione di Accessibilità.",
+        "pasteNeedsAppControl": "Autorizza OpenWhispr in System & App Protection Override per l’incollaggio automatico.",
         "pasteNeedsWtype": "L’incollaggio automatico su questo desktop Wayland richiede wtype.",
         "pasteNeedsWlCopy": "L’incollaggio automatico su questo desktop Wayland richiede wl-clipboard (wl-copy).",
         "pasteNeedsWayland": "L’incollaggio automatico su Wayland richiede configurazioni aggiuntive.",

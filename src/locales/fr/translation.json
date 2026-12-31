@@ -1415,6 +1415,8 @@
       },
       "pastePermission": {
         "appControlCopied": "Appuyez sur {{shortcut}} pour coller le texte copié. Pour le collage automatique, autorisez OpenWhispr dans System & App Protection Override.",
+        "appControlTargetCopied": "Appuyez sur {{shortcut}} pour coller le texte copié. Pour le collage automatique dans {{appName}}, autorisez cette app pour OpenWhispr dans System & App Protection Override.",
+        "appControlTargetDenied": "Pour le collage automatique dans {{appName}}, autorisez cette app pour OpenWhispr dans Confidentialité et sécurité → System & App Protection Override.",
         "title": "Autoriser le collage automatique",
         "description": "Activez OpenWhispr dans Réglages Système → Confidentialité et sécurité → Accessibilité.",
         "settingsFailed": "Impossible d’ouvrir les réglages. Ouvrez Réglages Système → Confidentialité et sécurité → Accessibilité et activez OpenWhispr.",
@@ -3320,6 +3322,7 @@
         "openDictionary": "Ouvrir le dictionnaire",
         "autoLearnRequiresPaste": "Actif uniquement lorsque « Après la dictée » est réglé sur « Coller au curseur ».",
         "pasteNeedsAccessibility": "L’autorisation d’accessibilité est requise pour le collage automatique.",
+        "pasteNeedsAppControl": "Autorisez OpenWhispr dans System & App Protection Override pour le collage automatique.",
         "pasteNeedsWtype": "Le collage automatique sur ce bureau Wayland nécessite wtype.",
         "pasteNeedsWlCopy": "Le collage automatique sur ce bureau Wayland nécessite wl-clipboard (wl-copy).",
         "pasteNeedsWayland": "Le collage automatique sous Wayland nécessite une configuration supplémentaire.",

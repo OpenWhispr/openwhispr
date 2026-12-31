@@ -1415,6 +1415,8 @@
       },
       "pastePermission": {
         "appControlCopied": "按 {{shortcut}} 粘贴已拷贝的文本。如需自动粘贴，请在“System & App Protection Override”中授权 OpenWhispr。",
+        "appControlTargetCopied": "按 {{shortcut}} 粘贴已拷贝的文本。如需自动粘贴到 {{appName}}，请在“System & App Protection Override”中为 OpenWhispr 允许该 App。",
+        "appControlTargetDenied": "如需自动粘贴到 {{appName}}，请在“隐私与安全性”→“System & App Protection Override”中为 OpenWhispr 允许该 App。",
         "title": "允许自动粘贴",
         "description": "请在系统设置 → 隐私与安全性 → 辅助功能中启用 OpenWhispr。",
         "settingsFailed": "无法打开设置。请打开系统设置 → 隐私与安全性 → 辅助功能，并启用 OpenWhispr。",
@@ -2542,6 +2544,7 @@
         "openDictionary": "打开词典",
         "autoLearnRequiresPaste": "仅在“听写完成后”设为“粘贴到光标处”时生效。",
         "pasteNeedsAccessibility": "自动粘贴需要辅助功能权限。",
+        "pasteNeedsAppControl": "请在“System & App Protection Override”中授权 OpenWhispr 以使用自动粘贴。",
         "pasteNeedsWtype": "在此 Wayland 桌面上自动粘贴需要安装 wtype。",
         "pasteNeedsWlCopy": "在此 Wayland 桌面上自动粘贴需要安装 wl-clipboard (wl-copy)。",
         "pasteNeedsWayland": "在 Wayland 上自动粘贴需要额外设置。",

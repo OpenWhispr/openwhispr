@@ -1,5 +1,6 @@
 import type { PasteToolsResult, YdotoolStatus } from "../types/electron";
 import { needsLinuxPasteToolGuidance } from "./linuxPasteTools";
+import { usesAppControlPicker } from "./macAppControl";
 
 export type { YdotoolStatus };
 
@@ -59,9 +60,10 @@ export function getPasteReadinessWarning({
   t: (key: string) => string;
 }): string | null {
   if (platform === "darwin") {
-    return accessibilityPermissionGranted === false
-      ? t("settingsPage.general.dictation.pasteNeedsAccessibility")
-      : null;
+    if (accessibilityPermissionGranted !== false) return null;
+    return usesAppControlPicker()
+      ? t("settingsPage.general.dictation.pasteNeedsAppControl")
+      : t("settingsPage.general.dictation.pasteNeedsAccessibility");
   }
   if (platform === "linux") {
     if (ydotoolStatus?.isLinux && ydotoolStatus.isWayland) {

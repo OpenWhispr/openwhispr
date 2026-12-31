@@ -611,4 +611,33 @@ test("getPasteReadinessWarning reports accurate cross-platform setup messages", 
   );
 
   assert.equal(getPasteReadinessWarning({ platform: "win32", t: id }), null);
+
+  // macOS 27.3+ readiness warning points to System & App Protection Override, not Accessibility
+  const prevWindow = globalThis.window;
+  t.after(() => {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  });
+  globalThis.window = {
+    electronAPI: {
+      getPlatform: () => "darwin",
+      getSystemInfo: () => ({ osVersion: "27.3" }),
+    },
+  };
+  assert.equal(
+    getPasteReadinessWarning({
+      platform: "darwin",
+      accessibilityPermissionGranted: false,
+      t: id,
+    }),
+    "settingsPage.general.dictation.pasteNeedsAppControl"
+  );
+  assert.equal(
+    getPasteReadinessWarning({
+      platform: "darwin",
+      accessibilityPermissionGranted: true,
+      t: id,
+    }),
+    null
+  );
 });

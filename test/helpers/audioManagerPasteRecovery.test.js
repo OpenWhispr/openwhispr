@@ -84,4 +84,18 @@ test("safePaste forwards the confirmed clipboard fallback reason without an erro
     pasted: false,
     reason: "accessibility-missing",
   });
+
+  window.electronAPI.pasteText = async () => ({
+    success: true,
+    pasted: false,
+    reason: "accessibility-missing",
+    targetAppName: "Mail",
+    appControlScoped: true,
+  });
+  assert.deepEqual(await manager.safePaste("synthetic text"), {
+    pasted: false,
+    reason: "accessibility-missing",
+    targetAppName: "Mail",
+    appControlScoped: true,
+  });
 });

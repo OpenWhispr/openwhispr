@@ -402,6 +402,47 @@ test("macOS 27.3 paste recovery points to app control even when Settings fails t
   assert.doesNotMatch(failure.description, /Accessibility/);
 });
 
+test("macOS 27.3 per-app paste denial names the unauthorized target app once per app", async (t) => {
+  const h = await clipboardFallback(t, "27.3");
+  let currentApp = "Mail";
+  h.manager.safePaste = async () => ({
+    pasted: false,
+    reason: "accessibility-missing",
+    targetAppName: currentApp,
+    appControlScoped: true,
+  });
+  await h.complete();
+  const copied = h.toasts.at(-1);
+  assert.equal(copied.variant, "default");
+  assert.match(copied.description, /Cmd\+V/);
+  assert.match(copied.description, /Mail/);
+  assert.match(copied.description, /System & App Protection Override/);
+
+  // Second dictation into the same excluded app stays quiet.
+  const countAfterMail = h.toasts.length;
+  await h.complete();
+  assert.equal(h.toasts.length, countAfterMail);
+
+  // Switching to a different excluded app notifies once for that app.
+  currentApp = "Notes";
+  await h.complete();
+  assert.equal(h.toasts.length, countAfterMail + 1);
+  assert.match(h.toasts.at(-1).description, /Notes/);
+
+  await React.act(async () =>
+    h.manager.callbacks.onError({
+      title: "Paste Error",
+      code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+      clipboardCopied: true,
+      transcript: finalText,
+      targetAppName: "Mail",
+    })
+  );
+  const denied = h.toasts.at(-1);
+  assert.match(denied.description, /Mail/);
+  assert.match(denied.description, /System & App Protection Override/);
+});
+
 test("skipped Accessibility reports copied, not pasted after batch and streaming dictation", async (t) => {
   const h = await clipboardFallback(t);
   for (const source of ["local", "streaming"]) {

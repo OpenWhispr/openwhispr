@@ -121,6 +121,8 @@
       },
       "pastePermission": {
         "appControlCopied": "اضغط على {{shortcut}} للصق النص المنسوخ. للصق التلقائي، امنح OpenWhispr الإذن ضمن System & App Protection Override.",
+        "appControlTargetCopied": "اضغط على {{shortcut}} للصق النص المنسوخ. للصق التلقائي في {{appName}}، اسمح بهذا التطبيق لـ OpenWhispr ضمن System & App Protection Override.",
+        "appControlTargetDenied": "للصق التلقائي في {{appName}}، اسمح بهذا التطبيق لـ OpenWhispr ضمن «الخصوصية والأمن» ← System & App Protection Override.",
         "title": "السماح باللصق التلقائي",
         "description": "فعّل OpenWhispr في إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام.",
         "settingsFailed": "تعذّر فتح الإعدادات. افتح إعدادات النظام ← الخصوصية والأمن ← تسهيلات الاستخدام وفعّل OpenWhispr.",
@@ -6562,6 +6564,7 @@
         "openDictionary": "فتح القاموس",
         "autoLearnRequiresPaste": "يعمل فقط عند ضبط «بعد الإملاء» على «لصق عند المؤشر».",
         "pasteNeedsAccessibility": "يلزم إذن إمكانية الوصول لتفعيل اللصق التلقائي.",
+        "pasteNeedsAppControl": "اسمح لـ OpenWhispr ضمن System & App Protection Override لتفعيل اللصق التلقائي.",
         "pasteNeedsWtype": "يتطلب اللصق التلقائي في بيئة Wayland هذه تثبيت wtype.",
         "pasteNeedsWlCopy": "يتطلب اللصق التلقائي في بيئة Wayland هذه تثبيت wl-clipboard (wl-copy).",
         "pasteNeedsWayland": "يتطلب اللصق التلقائي على Wayland إعدادًا إضافيًا.",
