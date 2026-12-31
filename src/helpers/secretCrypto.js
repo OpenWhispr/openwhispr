@@ -14,6 +14,7 @@ const BACKUP_FILE = "master-key-backup.enc";
 
 let mode = null;
 let masterKey = null;
+let keychainLocked = false;
 
 function _backupPath() {
   return path.join(app.getPath("userData"), "secure-keys", BACKUP_FILE);
@@ -71,14 +72,24 @@ function _initKeychain() {
 
   try {
     const entry = new Entry(SERVICE, ACCOUNT);
-    let stored = null;
-    try {
-      stored = entry.getPassword();
-    } catch {}
+    // null only for a missing entry; a locked or denied keychain throws.
+    const stored = entry.getPassword();
     if (stored) {
       const key = _decodeMasterKey(stored);
       if (!key) throw new Error("stored key length invalid");
       masterKey = key;
+    } else if (_loadMasterKeyBackup()) {
+      debugLogger.info(
+        "recovered master key from safeStorage backup after missing keychain entry",
+        {},
+        "secretCrypto"
+      );
+      entry.setPassword(masterKey.toString("base64"));
+    } else if (!safeStorage.isEncryptionAvailable() && fs.existsSync(_backupPath())) {
+      // On Linux an entry also reads as missing while Secret Service isn't up,
+      // since the kernel keyring stands in for it. The backup can be read once
+      // it is, so a new key must not replace it.
+      throw new Error("entry missing and its backup can't be read yet");
     } else {
       masterKey = crypto.randomBytes(KEY_LEN);
       entry.setPassword(masterKey.toString("base64"));
@@ -88,6 +99,7 @@ function _initKeychain() {
     }
     return true;
   } catch (error) {
+    keychainLocked = true;
     debugLogger.warn(
       "OS keychain unavailable — falling back to safeStorage",
       { error: error?.message, platform: process.platform },
@@ -104,6 +116,7 @@ function _ensureInit() {
     return;
   }
   if (_loadMasterKeyBackup()) {
+    keychainLocked = false;
     mode = "keychain";
     debugLogger.info("recovered master key from safeStorage backup", {}, "secretCrypto");
     return;
@@ -114,6 +127,11 @@ function _ensureInit() {
 function isAvailable() {
   _ensureInit();
   return mode !== "unavailable";
+}
+
+function isKeychainLocked() {
+  _ensureInit();
+  return keychainLocked;
 }
 
 function encrypt(plaintext) {
@@ -158,6 +176,7 @@ function decrypt(blob) {
 // keyring backend protects nothing; log and continue.
 function deleteMasterKey() {
   mode = null;
+  keychainLocked = false;
   masterKey?.fill(0);
   masterKey = null;
   try {
@@ -168,4 +187,4 @@ function deleteMasterKey() {
   }
 }
 
-module.exports = { encrypt, decrypt, isAvailable, deleteMasterKey };
+module.exports = { encrypt, decrypt, isAvailable, isKeychainLocked, deleteMasterKey };

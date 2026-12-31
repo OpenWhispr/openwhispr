@@ -432,6 +432,49 @@ test("Apple sign-in is offered off macOS and shares the browser sign-in gate", a
   assert.equal(blockedTile.props.title, "auth.social.protocolUnavailable");
 });
 
+test("every way of signing in reports that it began before it can finish", async (t) => {
+  const { render, submitEmail } = await createAuthenticationRenderer(t);
+  const track = (harness) => {
+    const seen = [];
+    return {
+      seen,
+      onBeginAuth: () =>
+        seen.push({
+          social: harness.socialSignIns.length,
+          sso: harness.ssoCalls.length,
+          signedUp: Boolean(harness.signupPayload),
+        }),
+    };
+  };
+  const beforeAnyRequest = [{ social: 0, sso: 0, signedUp: false }];
+
+  const social = createHarness();
+  const socialAuth = track(social);
+  await providerTile(render(social, socialAuth), "Google").props.onClick();
+  assert.deepEqual(socialAuth.seen, beforeAnyRequest);
+  assert.deepEqual(social.socialSignIns, ["google"]);
+
+  const sso = createHarness();
+  sso.discoveryResult = {
+    exists: true,
+    sso: { available: true, required: true, domain: "example.com" },
+  };
+  const ssoAuth = track(sso);
+  // A company that requires SSO goes straight to it from the address.
+  await submitEmail(sso, "user@example.com", ssoAuth);
+  assert.deepEqual(ssoAuth.seen, beforeAnyRequest);
+  assert.deepEqual(sso.ssoCalls, ["user@example.com"]);
+
+  const signUp = createHarness();
+  const signUpAuth = track(signUp);
+  await submitEmail(signUp, "new@example.com", signUpAuth);
+  assert.deepEqual(signUpAuth.seen, [], "looking an address up isn't signing in");
+  const form = findElement(render(signUp, signUpAuth), (node) => node.type === "form");
+  await form.props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(signUpAuth.seen, beforeAnyRequest);
+  assert.equal(signUp.signupPayload.email, "new@example.com");
+});
+
 test("browser sign-in status preserves loading during exchange and handles cancel/failure", async (t) => {
   const { render, submitEmail } = await createAuthenticationRenderer(t);
   const focusListeners = new Set();

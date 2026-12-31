@@ -162,6 +162,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const {
     session,
     setSession,
+    persistSession,
     goTo,
     goBack,
     setAuthPath,
@@ -181,6 +182,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const handleLogout = useCallback(async () => {
     await signOut();
     resetOnboardingProgress(localStorage);
+    void window.electronAPI?.clearOnboardingCompleted?.();
     window.location.reload();
   }, []);
   // Set by Back on the permissions step: a signed-in user who asked to return to
@@ -1023,6 +1025,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             <CompactAuthenticationFlow
               resumeState={session.resume.auth}
               onResumeStateChange={updateAuthResumeState}
+              onBeginAuth={persistSession}
               autoContinue={!returnedToAuth}
               onSignOut={() => void handleLogout()}
               onContinueWithoutAccount={

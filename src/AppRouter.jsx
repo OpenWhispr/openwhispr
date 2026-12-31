@@ -8,8 +8,8 @@ import BackgroundModelDownloadTray from "./components/onboarding/BackgroundModel
 import { SettingsHost } from "./components/SettingsHost.tsx";
 import {
   createOnboardingSession,
+  isOnboardingInProgress,
   keepsOnboardingStepThroughPolicyRefetch,
-  LEGACY_ONBOARDING_STEP_KEY,
   ONBOARDING_FLOW_VERSION,
   ONBOARDING_SESSION_KEY,
 } from "./components/onboarding/flow";
@@ -30,11 +30,9 @@ import {
   isGuideOverlayWindow,
 } from "./utils/windowContext.ts";
 
-// Either marker means the flow is mid-way: the legacy step key is kept for
-// back-compat, the v2 session is what the rebuilt flow actually persists.
-const isOnboardingInProgress = () =>
-  localStorage.getItem(LEGACY_ONBOARDING_STEP_KEY) !== null ||
-  localStorage.getItem(ONBOARDING_SESSION_KEY) !== null;
+const isAuthSkipped = () =>
+  localStorage.getItem("authenticationSkipped") === "true" ||
+  localStorage.getItem("skipAuth") === "true";
 
 const ControlPanel = React.lazy(() => import("./components/ControlPanel.tsx"));
 const OnboardingFlow = React.lazy(() => import("./components/OnboardingFlow.tsx"));
@@ -158,6 +156,7 @@ function MainApp() {
   const [needsReauth, setNeedsReauth] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [postOnboardingSettingsSection, setPostOnboardingSettingsSection] = useState(undefined);
+  const [onboardingRestored, setOnboardingRestored] = useState(false);
 
   const isControlPanel = isControlPanelWindow();
   const isDictationPanel = !isControlPanel;
@@ -200,14 +199,39 @@ function MainApp() {
     return mirrorActiveAccountScope();
   }, [isDictationPanel]);
 
+  // Main keeps its own record of a finished onboarding, for when localStorage
+  // lost it. Applied once, never held: Reset app data clears both while this
+  // window is still open, and a held copy would write it back.
   useEffect(() => {
-    if (!authLoaded) return;
+    let cancelled = false;
+    Promise.resolve(window.electronAPI?.getOnboardingCompletionState?.())
+      .catch(() => null)
+      .then((saved) => {
+        if (cancelled) return;
+        if (
+          saved?.completed &&
+          localStorage.getItem("onboardingCompleted") !== "true" &&
+          !isOnboardingInProgress(localStorage)
+        ) {
+          localStorage.setItem("onboardingCompleted", "true");
+          if (saved.authSkipped) {
+            localStorage.setItem("authenticationSkipped", "true");
+            localStorage.setItem("skipAuth", "true");
+          }
+        }
+        setOnboardingRestored(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authLoaded || !onboardingRestored) return;
 
     const onboardingCompleted = localStorage.getItem("onboardingCompleted") === "true";
-    const authSkipped =
-      localStorage.getItem("authenticationSkipped") === "true" ||
-      localStorage.getItem("skipAuth") === "true";
-    const onboardingInProgress = isOnboardingInProgress();
+    const authSkipped = isAuthSkipped();
+    const onboardingInProgress = isOnboardingInProgress(localStorage);
     const isReturningUser =
       !onboardingCompleted && isSignedIn && !isGracePeriodOnly && !onboardingInProgress;
 
@@ -224,10 +248,13 @@ function MainApp() {
           localStorage.setItem(ONBOARDING_SESSION_KEY, JSON.stringify(createOnboardingSession()));
         }
         setShowOnboarding(true);
-      } else if (!isSignedIn && !localOnly && (requireSignIn || !authSkipped)) {
-        setNeedsReauth(true);
       } else {
-        setNeedsReauth(false);
+        // Onboarding may be showing already, if the sign-in resolved late.
+        setShowOnboarding(false);
+        setNeedsReauth(!isSignedIn && !localOnly && (requireSignIn || !authSkipped));
+        void window.electronAPI?.markOnboardingCompleted?.({
+          authSkipped: !isSignedIn && authSkipped,
+        });
       }
     }
 
@@ -245,6 +272,7 @@ function MainApp() {
     isGracePeriodOnly,
     isSignedIn,
     localOnly,
+    onboardingRestored,
     requireSignIn,
   ]);
 
@@ -255,10 +283,7 @@ function MainApp() {
     // Signed-out account users fall through so reauthentication can select the
     // compact window without first flashing restored control-panel dimensions.
     const completed = localStorage.getItem("onboardingCompleted") === "true";
-    const authSkipped =
-      localStorage.getItem("authenticationSkipped") === "true" ||
-      localStorage.getItem("skipAuth") === "true";
-    if (completed && !isOnboardingInProgress() && (isSignedIn || authSkipped)) {
+    if (completed && !isOnboardingInProgress(localStorage) && (isSignedIn || isAuthSkipped())) {
       void window.electronAPI?.setOnboardingWindowMode?.("restore");
     }
   }, [authLoaded, isControlPanel, isSignedIn]);
@@ -285,9 +310,6 @@ function MainApp() {
     const onboardingCompleted = localStorage.getItem("onboardingCompleted") === "true";
     const normalAppVisible =
       onboardingCompleted && (!isControlPanel || (!showOnboarding && !needsReauth));
-    const authSkipped =
-      localStorage.getItem("authenticationSkipped") === "true" ||
-      localStorage.getItem("skipAuth") === "true";
     // Main starts fail-closed. Only a renderer that has resolved the route and
     // actually committed the normal app may release global hotkeys and popup
     // surfaces; fresh installs and onboarding reloads keep them suppressed.
@@ -297,7 +319,7 @@ function MainApp() {
       normalAppVisible,
       isControlPanel,
       isSignedIn,
-      authSkipped,
+      authSkipped: isAuthSkipped(),
       // The hidden dictation window cannot resolve Better Auth itself. Its
       // persisted main-process scope proves this is a validated returning user.
       readActiveAccountScope: window.electronAPI?.getActiveAccountScope,
@@ -317,6 +339,7 @@ function MainApp() {
     }
     setShowOnboarding(false);
     localStorage.setItem("onboardingCompleted", "true");
+    void window.electronAPI?.markOnboardingCompleted?.({ authSkipped: isAuthSkipped() });
     // The onboarding milestone: only this real completion records it, never the
     // returning-user assignment above or a resumed session.
     void window.electronAPI?.recordOnboardingCompleted?.({
@@ -351,6 +374,7 @@ function MainApp() {
         onContinueWithoutAccount={() => {
           localStorage.setItem("authenticationSkipped", "true");
           localStorage.setItem("skipAuth", "true");
+          void window.electronAPI?.markOnboardingCompleted?.({ authSkipped: true });
           setNeedsReauth(false);
         }}
         onAuthComplete={() => setNeedsReauth(false)}

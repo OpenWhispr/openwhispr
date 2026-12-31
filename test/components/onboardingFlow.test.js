@@ -115,6 +115,15 @@ test("onboarding sizes the window from the current step", () => {
   assert.match(source, /setOnboardingWindowMode\?\.\(windowMode\);\s*\}, \[windowMode\]\);/);
 });
 
+test("onboarding saves progress as sign-in begins, and Log out forgets a finished one", () => {
+  const source = readFileSync("src/components/OnboardingFlow.tsx", "utf8");
+  assert.match(source, /onBeginAuth=\{persistSession\}/);
+  assert.match(
+    source,
+    /resetOnboardingProgress\(localStorage\);\s*void window\.electronAPI\?\.clearOnboardingCompleted\?\.\(\);\s*window\.location\.reload\(\);/
+  );
+});
+
 test("guest flow keeps permissions and the hotkey before setup choice", async () => {
   const { getOnboardingRoute } = await load();
   // finalizeOnboarding registers the dictation hotkey on every path, so guests

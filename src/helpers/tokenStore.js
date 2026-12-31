@@ -87,7 +87,7 @@ function get() {
     return cached || null;
   } catch (err) {
     debugLogger.error("tokenStore.get failed", { error: err?.message });
-    locked = false;
+    locked = secretCrypto.isKeychainLocked();
     cached = "";
     return null;
   }
