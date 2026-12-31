@@ -86,6 +86,8 @@ export const onboardingEnglish = {
   disclosureFixesBody: 'Added to your dictionary, on your phone',
   disclosureAppTitle: 'The app you’re in',
   disclosureAppBody: 'So the bubble shows only while you type',
+  disclosureShortcutTitle: 'Key presses if you set a dictation shortcut',
+  disclosureShortcutBody: 'Checked on your phone. Only the shortcut is saved.',
   disclosurePasswordsTitle: 'Never reads passwords',
   disclosurePasswordsBody: 'Never taps, sends or sells your text',
   disclosureCloudTitle: 'Nothing saved to our cloud',

@@ -1,12 +1,15 @@
 package com.openwhispr.dictation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -85,7 +88,73 @@ class InsertionService : AccessibilityService() {
     return InsertionPlan.partialText(true, classes)
   }
 
-  override fun onServiceConnected() { DebugLog.init(this); instance = this; DebugLog.event('I', "app", "accessibility.connected"); refreshTyping(); DictationService.emit?.invoke("onStatusChange", emptyMap()) }
+  private var shortcut: DictationShortcut? = null
+  private val press = ShortcutPress()
+  private var shortcutAvailable = false
+  private val releaseFilter = Runnable {
+    // A keyboard can disconnect before sending key-up. Don't keep filtering in that case.
+    press.clear()
+    updateKeyFilter()
+  }
+
+  override fun onServiceConnected() {
+    DebugLog.init(this)
+    instance = this
+    DebugLog.event('I', "app", "accessibility.connected")
+    reloadShortcut()
+    DictationService.emit?.invoke("onStatusChange", emptyMap())
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // Plugging in or removing a keyboard can leave the same editor focused.
+    if (shortcut != null) onEditorChanged()
+  }
+
+  internal fun reloadShortcut() {
+    shortcut = DictationShortcut.read(this)
+    refreshTyping()
+    updateKeyFilter()
+  }
+
+  internal fun onShortcutAvailability(available: Boolean) {
+    if (available == shortcutAvailable) return
+    shortcutAvailable = available
+    if (shortcut != null) updateKeyFilter()
+  }
+
+  /** Request keyboard events only while the user has a shortcut and the bubble is available. */
+  private fun updateKeyFilter() {
+    handler.removeCallbacks(releaseFilter)
+    val active = shortcut != null && shortcutAvailable
+    if (!active && press.held) handler.postDelayed(releaseFilter, 1_000L)
+    val info = serviceInfo ?: return
+    val filter = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+    val enable = active || press.held
+    if (enable == (info.flags and filter != 0)) return
+    info.flags = if (enable) info.flags or filter else info.flags and filter.inv()
+    serviceInfo = info
+  }
+
+  override fun onKeyEvent(event: KeyEvent): Boolean {
+    val binding = shortcut
+    if (!DictationShortcut.physical(event)) return false
+    val consumed = press.handle(binding, event.deviceId, event.keyCode, event.modifiers,
+      event.action, event.repeatCount) {
+      val bubble = DictationService.instance ?: return@handle false
+      if (!shortcutAvailable || !bubble.canUseShortcut()) return@handle false
+      // Return the filtering decision before any editor queries or audio work.
+      handler.post {
+        if (instance === this && shortcut === binding && DictationService.instance === bubble) {
+          bubble.toggleFromShortcut(this)
+        }
+      }
+      true
+    }
+    if (consumed && (!shortcutAvailable || binding == null) && !press.held) updateKeyFilter()
+    return consumed
+  }
+
   // Focus and window changes only decide whether the bubble shows. They check whether the focused
   // field takes text and isn't a password. A field's text is read when dictation starts, and again
   // for 45 s after the bubble typed into it, from that field alone, so a word fixed there can be
@@ -133,8 +202,12 @@ class InsertionService : AccessibilityService() {
     val service = DictationService.instance ?: return
     val keyboard = runCatching { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrNull()
     val top = keyboard?.let { Rect().also(it::getBoundsInScreen).top }
-    val field = if (keyboard == null) null else runCatching { focusedField() }.getOrNull()
-    if (keyboard != null && field == null && Build.VERSION.SDK_INT >= 33) {
+    // A physical keyboard can hide the IME. Leave normal bubble visibility unchanged until opt-in.
+    val checkField = keyboard != null || (shortcut != null && resources.configuration.let {
+      it.keyboard == Configuration.KEYBOARD_QWERTY && it.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
+    })
+    val field = if (checkField) runCatching { focusedField() }.getOrNull() else null
+    if (checkField && field == null && Build.VERSION.SDK_INT >= 33) {
       val editor = runCatching { ServiceTyping.focusedEditor(this, packageName) }.getOrNull()
       if (editor != null) {
         if (editor.key != editorFallbackLogged) {
@@ -178,7 +251,17 @@ class InsertionService : AccessibilityService() {
     return BubblePolicy.searchField(labels, classes)
   }
   override fun onInterrupt() { clearTarget(); stopWatch() }
-  override fun onDestroy() { handler.removeCallbacks(typingCheck); handler.removeCallbacks(lateTypingCheck); clearTarget(); stopWatch(); instance = null; DictationService.instance?.onTyping(false, null); DictationService.emit?.invoke("onStatusChange", emptyMap()); super.onDestroy() }
+  override fun onDestroy() {
+    handler.removeCallbacks(releaseFilter)
+    handler.removeCallbacks(typingCheck)
+    handler.removeCallbacks(lateTypingCheck)
+    clearTarget()
+    stopWatch()
+    instance = null
+    DictationService.instance?.onTyping(false, null)
+    DictationService.emit?.invoke("onStatusChange", emptyMap())
+    super.onDestroy()
+  }
   /** Moves the caret after edited words still highlighted from [insert], unless the user moved on. */
   private fun settleHighlight(start: Int, end: Int) {
     val node = focusedField() ?: return

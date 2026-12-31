@@ -346,6 +346,8 @@ class DictationService : Service() {
     if (!visible && dragging) endDrag()
     if (!visible) { closeMenu(); if (tab.showing) tab.hide(false); learnedTab?.hide(false) }
     root?.visibility = if (visible) View.VISIBLE else View.GONE
+    // A status tab can outlive its editor. In that case release the keyboard filter too.
+    InsertionService.instance?.onShortcutAvailability(visible && root != null && shortcutActionAvailable())
   }
   /**
    * Puts the bubble's windows above the notification shade while a Reply box in the shade has focus,
@@ -817,6 +819,29 @@ class DictationService : Service() {
     val at = IntArray(2); bubble.getLocationOnScreen(at)
     return event.rawX >= at[0] && event.rawX <= at[0] + bubble.width && event.rawY >= at[1] && event.rawY <= at[1] + bubble.height
   }
+  private fun shortcutActionAvailable() =
+    state == BubbleState.LISTENING || (canStartGesture() && typing)
+
+  internal fun canUseShortcut(): Boolean {
+    val view = root ?: return false
+    if (!view.isShown || view.display?.state != Display.STATE_ON || keyguard.isKeyguardLocked) return false
+    if (hidden || stopping || touched || dragging || cancelTouch || menu != null) return false
+    return shortcutActionAvailable()
+  }
+
+  internal fun toggleFromShortcut(insertion: InsertionService) {
+    if (!canUseShortcut()) return
+    if (state == BubbleState.LISTENING) {
+      finish(false)
+      return
+    }
+    // A focus event may still be waiting for its debounce timer. Never start on stale focus.
+    insertion.refreshTyping()
+    if (!canUseShortcut() || !typing) return
+    hideHint()
+    tapToDictate()
+  }
+
   /** A tap clears whatever the tab offered and dictates. */
   private fun tapToDictate() {
     if (state == BubbleState.RETRY) dismiss()
@@ -1160,6 +1185,7 @@ class DictationService : Service() {
     learnedTab?.destroy(); learnedTab = null
     root?.let { runCatching { overlays.removeView(it) } }; root = null; face = null; menu = null; column = null; cancelButton = null
     InsertionService.instance?.clearTarget(); deliver("onCancel")
+    InsertionService.instance?.onShortcutAvailability(false)
     DebugLog.event('I', "bubble", "service.destroyed", "state" to state)
     application.unregisterActivityLifecycleCallbacks(screens); runCatching { unregisterReceiver(screenChanges) }; HeadlessPipeline.stop(this)
     instance = null; emit?.invoke("onStatusChange", emptyMap()); super.onDestroy()

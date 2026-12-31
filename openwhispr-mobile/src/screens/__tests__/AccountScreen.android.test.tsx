@@ -6,6 +6,7 @@ import { requestSync } from '@/sync/syncEngine';
 import SettingsScreen from '../AccountScreen.android';
 
 const mockPush = jest.fn();
+const mockConfigureShortcut = jest.fn();
 const mockRegister = jest.fn(() => Promise.resolve(true));
 let mockBillingStatus: Record<string, string> = {};
 jest.mock('@/hooks/useSuperwallGate', () => ({
@@ -45,6 +46,8 @@ jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('reac
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: {
     getStatus: () => ({ overlay: true }),
+    getDictationShortcut: () => null,
+    configureDictationShortcut: () => mockConfigureShortcut(),
     setEnabled: jest.fn(),
     openSettings: jest.fn(),
   },
@@ -168,6 +171,26 @@ it('Go unlimited opens the paywall when no purchase is waiting', () => {
   expect(mockRegister).toHaveBeenCalledWith(
     expect.objectContaining({ placement: 'account_billing_open' }),
   );
+});
+
+it('lets the user save, replace and turn off a local dictation shortcut', async () => {
+  mockConfigureShortcut
+    .mockResolvedValueOnce('Ctrl + Alt + D')
+    .mockResolvedValueOnce('F8')
+    .mockResolvedValueOnce(null);
+  render(<SettingsScreen />);
+  expect(mockConfigureShortcut).not.toHaveBeenCalled();
+  expect(screen.queryByText('Ctrl + Alt + D')).toBeNull();
+  const change = () => act(async () => fireEvent.press(screen.getByText('dictationShortcut')));
+  await change();
+  expect(screen.getByText('Ctrl + Alt + D')).toBeTruthy();
+  expect(screen.getByText('shortcutNeedsAccess')).toBeTruthy();
+  await change();
+  expect(screen.getByText('F8')).toBeTruthy();
+  await change();
+  expect(screen.queryByText('F8')).toBeNull();
+  expect(screen.queryByText('shortcutNeedsAccess')).toBeNull();
+  expect(updateConfig).not.toHaveBeenCalled();
 });
 
 it('says how many permissions are still off', () => {

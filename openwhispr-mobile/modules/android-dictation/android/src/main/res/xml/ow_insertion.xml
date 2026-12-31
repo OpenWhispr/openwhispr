@@ -10,6 +10,7 @@
  android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowsChanged"
  android:accessibilityFeedbackType="feedbackGeneric"
  android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagInputMethodEditor"
+ android:canRequestFilterKeyEvents="true"
  android:canRetrieveWindowContent="true"
  android:notificationTimeout="100"
  android:isAccessibilityTool="false" />
