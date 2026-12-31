@@ -51,6 +51,24 @@ test("a CUDA build on Linux gets its folder on the library path and the pinned G
   assert.equal(env.CUDA_VISIBLE_DEVICES, "GPU-1");
 });
 
+// Overlapping CUDA kernels can lose some or all of the text on RTX 50-series
+// cards (#3215). The bundled server can be a CUDA build too (#2168), so this
+// can't depend on the CUDA pack being in use.
+for (const platform of ["linux", "win32"]) {
+  for (const usingCuda of [true, false]) {
+    const server = usingCuda ? "the CUDA pack" : "the bundled server";
+    test(`stops CUDA kernels from overlapping on ${platform} with ${server}`, () => {
+      const env = buildWhisperSpawnEnv({
+        serverBinaryDir: "/app/bin",
+        usingCuda,
+        platform,
+        baseEnv,
+      });
+      assert.equal(env.GGML_CUDA_PDL, "0");
+    });
+  }
+}
+
 test("does not modify the environment it copies", () => {
   const source = { PATH: "C:\\Windows" };
   buildWhisperSpawnEnv({
