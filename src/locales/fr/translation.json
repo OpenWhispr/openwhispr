@@ -1317,7 +1317,9 @@
         "viewTranscript": "Voir la transcription",
         "openSoundSettings": "Paramètres de son",
         "soundSettingsFailed": "Échec de l’ouverture",
-        "upgrade": "Passer au supérieur"
+        "upgrade": "Passer au supérieur",
+        "transcribeAgain": "Retranscrire",
+        "recordAgain": "Réenregistrer"
       },
       "noAudio": {
         "title": "Nous n’avons pas compris",

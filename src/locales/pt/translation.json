@@ -1281,7 +1281,9 @@
         "viewTranscript": "Ver transcrição",
         "openSoundSettings": "Configurações de som",
         "soundSettingsFailed": "Falha ao abrir",
-        "upgrade": "Fazer upgrade"
+        "upgrade": "Fazer upgrade",
+        "transcribeAgain": "Retranscrever",
+        "recordAgain": "Gravar novamente"
       },
       "noAudio": {
         "title": "Não conseguimos entender",

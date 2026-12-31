@@ -59,6 +59,8 @@ import { canStartDictation as isManagerReady } from "../utils/dictationReadiness
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
 import { describeTransformError } from "../utils/describeTransformError";
 import { subscribeAccountBoundary, subscribeAuthBoundary } from "../lib/authRequestContext";
+import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
+import { executeRetrySavedTranscription } from "../helpers/retrySavedTranscription";
 
 // Maps a failed selection-replacement code to its `selectionEditing.*` toast
 // detail key; unlisted codes fall back to the generic "unavailable" message.
@@ -729,6 +731,9 @@ export const useAudioRecording = (toast, options = {}) => {
         audioManagerRef.current?.streamingPartialText
       ).trim() || fallback.trim();
 
+    // Saved-audio recovery reads from `handleCompletedTranscription` once defined below.
+    let handleCompletedTranscription = async () => {};
+
     // `onRetry` replaces the default Retry (a new recording) for a pill whose
     // transcript is already kept and only needs delivering again.
     const showDictationError = ({
@@ -745,6 +750,8 @@ export const useAudioRecording = (toast, options = {}) => {
       settingsTarget,
       technicalDetails,
       offerTranscript = true,
+      savedRecordingPromise,
+      savedRecordingId,
     }) => {
       const errorGeneration = ++dictationErrorGenerationRef.current;
       const isCurrent = () => errorGeneration === dictationErrorGenerationRef.current;
@@ -867,13 +874,146 @@ export const useAudioRecording = (toast, options = {}) => {
           retrying = false;
         }
       };
+      const hasSavedAudio = savedRecordingId != null || savedRecordingPromise != null;
+      const retranscribeSavedAudio = async () => {
+        if (retrying || !isCurrent() || startLockRef.current) return;
+        retrying = true;
+        try {
+          const resolvedId =
+            savedRecordingId ?? (await Promise.resolve(savedRecordingPromise))?.id ?? null;
+          if (!isCurrent() || startLockRef.current) return;
+          if (resolvedId == null) {
+            showDictationError({
+              title: t("controlPanel.history.retryError"),
+              description: t("controlPanel.history.audioNotFound"),
+            });
+            return;
+          }
+          const outcome = await executeRetrySavedTranscription({
+            id: resolvedId,
+            userId: readStoredAccountScopeUserId(),
+            useCleanupModel: getSettings().useCleanupModel,
+            t,
+            shouldCommit: () => isCurrent() && !startLockRef.current,
+            onNotice: ({ titleKey, props }) => {
+              toast({
+                title: t(titleKey),
+                ...props,
+                variant: "destructive",
+              });
+            },
+          });
+          if (!isCurrent() || startLockRef.current || outcome.status === "aborted") return;
+          if (outcome.status === "managed-error") {
+            showDictationError({
+              title: t("controlPanel.history.retryError"),
+              description: outcome.managed.messageKey
+                ? t(outcome.managed.messageKey)
+                : outcome.managed.message,
+              savedRecordingId: resolvedId,
+            });
+            return;
+          }
+          if (outcome.status === "policy-refusal") {
+            showDictationError({
+              title: getRecordingErrorTitle(outcome.refusal, t),
+              description: getRecordingErrorDescription(outcome.refusal, t),
+              code: outcome.refusal?.code,
+              settingsTarget: outcome.refusal?.settingsTarget,
+              savedRecordingId: resolvedId,
+            });
+            return;
+          }
+          if (outcome.status === "error") {
+            const { failure } = outcome;
+            if (failure?.code === "NO_SPEECH_DETECTED") {
+              showDictationError({
+                title: t("hooks.audioRecording.noAudio.title"),
+                description: t("hooks.audioRecording.noAudio.description"),
+                savedRecordingId: resolvedId,
+              });
+              return;
+            }
+            if (!failure?.code && failure?.error === "Audio file not found") {
+              showDictationError({
+                title: t("controlPanel.history.retryError"),
+                description: t("controlPanel.history.audioNotFound"),
+              });
+              return;
+            }
+            const failureError = {
+              ...failure,
+              message: failure?.message || failure?.error,
+            };
+            showDictationError({
+              title: getRecordingErrorTitle(failureError, t),
+              description: getRecordingErrorDescription(failureError, t),
+              duration: failureError.code === "AUTH_EXPIRED" ? 8000 : undefined,
+              code: failureError.code,
+              settingsTarget:
+                failureError.settingsTarget ??
+                (isLocalChoiceRefusal(failureError.code) ? "speechToText" : undefined),
+              technicalDetails: failureError.technicalDetails,
+              savedRecordingId: resolvedId,
+            });
+            return;
+          }
+          if (!outcome.transcription?.text?.trim()) {
+            showDictationError({
+              title: t("hooks.audioRecording.noAudio.title"),
+              description: t("hooks.audioRecording.noAudio.description"),
+              savedRecordingId: resolvedId,
+            });
+            return;
+          }
+          await handleCompletedTranscription({
+            success: true,
+            text: outcome.transcription.text,
+            rawText: outcome.rawText,
+            source: outcome.transcription.provider || "retry",
+            ...(outcome.warning ? { warning: outcome.warning } : {}),
+            ...(outcome.deliveryOverrides ? { deliveryOverrides: outcome.deliveryOverrides } : {}),
+            skipHistorySave: true,
+          });
+        } catch {
+          if (isCurrent() && !startLockRef.current) {
+            showDictationError({
+              title: t("controlPanel.history.retryError"),
+              savedRecordingId,
+              savedRecordingPromise,
+            });
+          }
+        } finally {
+          retrying = false;
+        }
+      };
       const actions = [];
-      if (retryable || onRetry) {
+      if (onRetry) {
         actions.push({
           label: t("common.retry"),
           icon: "retry",
           dismissOnClick: false,
-          onClick: onRetry ? retry : () => performStartRecording(lastStartOptionsRef.current),
+          onClick: retry,
+        });
+      } else if (retryable && hasSavedAudio) {
+        actions.push({
+          label: t("hooks.audioRecording.errorActions.transcribeAgain"),
+          pendingLabel: t("controlPanel.history.retrying"),
+          icon: "retry",
+          dismissOnClick: false,
+          onClick: retranscribeSavedAudio,
+        });
+        actions.push({
+          label: t("hooks.audioRecording.errorActions.recordAgain"),
+          icon: "mic",
+          onClick: () => performStartRecording(lastStartOptionsRef.current),
+        });
+      } else if (retryable) {
+        actions.push({
+          label: t("common.retry"),
+          icon: "retry",
+          dismissOnClick: false,
+          onClick: () => performStartRecording(lastStartOptionsRef.current),
         });
       }
 
@@ -1084,6 +1224,7 @@ export const useAudioRecording = (toast, options = {}) => {
         if (error?.title !== "Paste Error") {
           window.electronAPI?.hideDictationPreview?.();
         }
+        const savedRecordingPromise = audioManagerRef.current?.takeLastFailedRecordingSave?.();
         const title = getRecordingErrorTitle(error, t);
         const description = getRecordingErrorDescription(error, t);
         if (error?.code === "LIMIT_REACHED") {
@@ -1106,11 +1247,13 @@ export const useAudioRecording = (toast, options = {}) => {
               error?.settingsTarget ??
               (isLocalChoiceRefusal(error?.code) ? "speechToText" : undefined),
             technicalDetails: error?.technicalDetails,
+            savedRecordingPromise,
           });
         }
         endMediaPauseSession();
       },
       onNoAudio: () => {
+        const savedRecordingPromise = audioManagerRef.current?.takeLastFailedRecordingSave?.();
         setIsPreparing(false);
         setIsStopping(false);
         onDemoEventRef.current?.({
@@ -1123,6 +1266,7 @@ export const useAudioRecording = (toast, options = {}) => {
         showDictationError({
           title: t("hooks.audioRecording.noAudio.title"),
           description: t("hooks.audioRecording.noAudio.description"),
+          savedRecordingPromise,
         });
       },
       onPartialTranscript: (text) => {
@@ -1134,17 +1278,19 @@ export const useAudioRecording = (toast, options = {}) => {
         setPartialTranscript("");
         syncStreamingPreview("");
       },
-      onTranscriptionComplete: async (result, sameOwner) => {
+      onTranscriptionComplete: (handleCompletedTranscription = async (result, sameOwner) => {
         if (result.success) {
           dictationErrorGenerationRef.current += 1;
           dismissDictationError?.();
           const transcribedText = result.text?.trim();
 
           if (!transcribedText) {
+            const savedRecordingPromise = audioManagerRef.current?.takeLastFailedRecordingSave?.();
             window.electronAPI?.hideDictationPreview?.();
             showDictationError({
               title: t("hooks.audioRecording.noAudio.title"),
               description: t("hooks.audioRecording.noAudio.description"),
+              savedRecordingPromise,
             });
             return;
           }
@@ -1308,45 +1454,47 @@ export const useAudioRecording = (toast, options = {}) => {
                 ? deliveryOverrides.keepInClipboard
                 : globalKeepTranscriptionInClipboard;
 
-          const persistencePromise = audioManagerRef.current
-            .saveTranscription(result.text, result.rawText ?? result.text, {
-              clientTranscriptionId: result.clientTranscriptionId,
-              ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
-              // Spread rather than set: a result with no analytics timestamp
-              // must not gain the key as undefined, matching how audioManager
-              // carries this field and keeping the options object exactly what
-              // callers without Insights data expect.
-              ...(result.analyticsOccurredAt
-                ? { analyticsOccurredAt: result.analyticsOccurredAt }
-                : {}),
-            })
-            .then(
-              (persisted) => {
-                if (!persisted) {
-                  logger.error(
-                    "Failed to persist transcription",
-                    {
-                      clientTranscriptionId: result.clientTranscriptionId,
-                      source: result.source,
-                    },
-                    "audio"
-                  );
-                }
-                return persisted;
-              },
-              (error) => {
-                logger.error(
-                  "Failed to persist transcription",
-                  {
-                    clientTranscriptionId: result.clientTranscriptionId,
-                    error: error?.message,
-                    source: result.source,
+          const persistencePromise = result.skipHistorySave
+            ? Promise.resolve(true)
+            : audioManagerRef.current
+                .saveTranscription(result.text, result.rawText ?? result.text, {
+                  clientTranscriptionId: result.clientTranscriptionId,
+                  ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
+                  // Spread rather than set: a result with no analytics timestamp
+                  // must not gain the key as undefined, matching how audioManager
+                  // carries this field and keeping the options object exactly what
+                  // callers without Insights data expect.
+                  ...(result.analyticsOccurredAt
+                    ? { analyticsOccurredAt: result.analyticsOccurredAt }
+                    : {}),
+                })
+                .then(
+                  (persisted) => {
+                    if (!persisted) {
+                      logger.error(
+                        "Failed to persist transcription",
+                        {
+                          clientTranscriptionId: result.clientTranscriptionId,
+                          source: result.source,
+                        },
+                        "audio"
+                      );
+                    }
+                    return persisted;
                   },
-                  "audio"
+                  (error) => {
+                    logger.error(
+                      "Failed to persist transcription",
+                      {
+                        clientTranscriptionId: result.clientTranscriptionId,
+                        error: error?.message,
+                        source: result.source,
+                      },
+                      "audio"
+                    );
+                    return false;
+                  }
                 );
-                return false;
-              }
-            );
 
           const keepInClipboard = async (delivery) => {
             try {
@@ -1610,7 +1758,7 @@ export const useAudioRecording = (toast, options = {}) => {
 
           await persistencePromise;
         }
-      },
+      }),
       onTranslationFallback: ({ reason, error }) => {
         // Fail-open: the raw text was still pasted; the toast removes the silence.
         if (error?.messageKey) {

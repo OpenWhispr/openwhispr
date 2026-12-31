@@ -1105,6 +1105,7 @@ class AudioManager {
     this.warmupFailureStreak = 0;
     this.lastAudioBlob = null;
     this.lastAudioMetadata = null;
+    this.lastFailedRecordingSave = null;
     this._localSpeechGateState = null;
     this._streamingCommitActive = false;
     this._previewFlushResolve = null;
@@ -2525,6 +2526,8 @@ class AudioManager {
         },
         "audio"
       );
+      this.lastAudioBlob = null;
+      this.lastFailedRecordingSave = null;
       if (!this._settleProcessingPipeline(processingPipeline)) return;
       this._localSpeechGateState = null;
       this.onTranscriptionComplete?.({ success: true, text: "" });
@@ -2793,12 +2796,19 @@ class AudioManager {
   }
 
   _startProcessingPipeline() {
+    this.lastFailedRecordingSave = null;
     const pipeline = {
       sameOwner: this._recordingOwner ?? captureInferenceOwner(DICTATION_INFERENCE_SCOPES),
       cancellationGeneration: this._processingCancellationGeneration ?? 0,
     };
     this._activeProcessingPipeline = pipeline;
     return pipeline;
+  }
+
+  takeLastFailedRecordingSave() {
+    const pending = this.lastFailedRecordingSave ?? null;
+    this.lastFailedRecordingSave = null;
+    return pending;
   }
 
   // A dictation fenced off a managed route it left is never sent anywhere else.
@@ -2818,6 +2828,8 @@ class AudioManager {
         { transcript: hasTranscript ? transcript : "", audioBlob }
       )
     ).then((saved) => {
+      // Account/workspace changed, so this recording belongs to the previous owner.
+      this.lastFailedRecordingSave = null;
       const persisted = Boolean(saved);
       const kind = !persisted ? "none" : hasTranscript ? "transcript" : "audio";
       this.onRouteFenced?.({ saved: persisted, kind });
@@ -2921,6 +2933,14 @@ class AudioManager {
         },
         "audio"
       );
+      if (!this.voiceAgentRequested && this.lastAudioBlob) {
+        pipeline.resultHandled = this.saveFailedTranscription(
+          "No audio detected",
+          "NO_SPEECH_DETECTED",
+          metadata,
+          { transcript: "" }
+        );
+      }
       if (!this._settleProcessingPipeline(pipeline)) return;
       this.onTranscriptionComplete?.({ success: true, text: "" });
       return;
@@ -3128,7 +3148,6 @@ class AudioManager {
       const outcome = transcriptionFailureOutcome(error);
       noAudioDetected = outcome.noAudio;
       const keepsRecording = outcome.keepAudio && Boolean(this.lastAudioBlob);
-      if (outcome.report) this.onError?.(limitRefusalReport(outcome.report, keepsRecording));
       if (keepsRecording) {
         pipeline.resultHandled = this.saveFailedTranscription(
           error.message,
@@ -3137,6 +3156,7 @@ class AudioManager {
           { transcript: error.transcript, clientTranscriptionId: error.transcriptClientId }
         );
       }
+      if (outcome.report) this.onError?.(limitRefusalReport(outcome.report, keepsRecording));
     } finally {
       const shouldNotifyNoAudio =
         !wasCancelled() && noAudioDetected && this._activeProcessingPipeline === pipeline;
@@ -6216,12 +6236,21 @@ class AudioManager {
     const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
     if (!dataRetentionEnabled) {
       logger.debug("Skipping failed transcription save — data retention disabled", {}, "audio");
+      this.lastFailedRecordingSave = null;
       if (ownsLastAudio) {
         this.lastAudioBlob = null;
         this.lastAudioMetadata = null;
       }
       return false;
     }
+
+    const canSaveAudio = Boolean(audioRetentionDays > 0 && audioBlob);
+    let resolveSavedRecording = null;
+    this.lastFailedRecordingSave = canSaveAudio
+      ? new Promise((resolve) => {
+          resolveSavedRecording = resolve;
+        })
+      : null;
 
     try {
       // Empty when transcription itself failed; otherwise the transcript a later
@@ -6284,8 +6313,10 @@ class AudioManager {
           this.lastAudioMetadata = null;
         }
       }
+      resolveSavedRecording?.(audioSaved && result?.id != null ? { id: result.id } : null);
       return Boolean(result?.id && (keptTranscript || audioSaved));
     } catch (error) {
+      resolveSavedRecording?.(null);
       logger.error(
         "Failed to save failed transcription record",
         {
@@ -7890,6 +7921,7 @@ class AudioManager {
     // finalization and reasoning interval.
     // Supersede cancelled batch work that may still be settling in the background.
     this._activeProcessingPipeline = null;
+    this.lastFailedRecordingSave = null;
     this.isRecording = false;
     this.isProcessing = true;
     this.recordingStartTime = null;
@@ -8146,6 +8178,7 @@ class AudioManager {
     let batchWarning = null;
     let batchFallbackResult = null;
     let failureReport = null;
+    let savedNoTextFallbackAudio = false;
     const isHostedSttStream = providerName === HOSTED_STT_PROVIDER;
     const detectedLanguageFields = isHostedSttStream
       ? hostedSttDetectedLanguageFields(hostedSttFinal)
@@ -8217,6 +8250,7 @@ class AudioManager {
         );
         if (outcome.keepAudio) {
           // error.transcript is Cloud's re-transcription, never Hosted STT's text.
+          savedNoTextFallbackAudio = true;
           delivery.resultHandled = this.saveFailedTranscription(
             error.message,
             error.code || null,
@@ -8577,6 +8611,7 @@ class AudioManager {
       );
       if (error.code === "AUTH_CONTEXT_CHANGED") this.lastAudioBlob = null;
       else if (outcome.keepAudio && fallbackBlob?.size) {
+        savedNoTextFallbackAudio = true;
         delivery.resultHandled = this.saveFailedTranscription(
           error.message,
           error.code || null,
@@ -8813,6 +8848,17 @@ class AudioManager {
     if (failureReport) {
       this.onError?.(failureReport);
     } else if (!finalText) {
+      if (!savedNoTextFallbackAudio && !this.voiceAgentRequested && this.lastAudioBlob?.size > 0) {
+        void this.saveFailedTranscription(
+          "No audio detected",
+          "NO_SPEECH_DETECTED",
+          {
+            durationSeconds,
+            analyticsOccurredAt: analyticsOccurredAt.toISOString(),
+          },
+          { transcript: "" }
+        );
+      }
       // Match the batch pipeline: settle processing first, then publish the
       // empty outcome so the warning cannot interrupt the thinking transition.
       this.onTranscriptionComplete?.({ success: true, text: "" });
@@ -8972,6 +9018,7 @@ class AudioManager {
     this.micStreamHold.drop();
     this.lastAudioBlob = null;
     this.lastAudioMetadata = null;
+    this.lastFailedRecordingSave = null;
     if (this.isStreaming || this.streamingStartInProgress) {
       this.isRecording = false;
       if (this.streamingStartInProgress) this.isProcessing = false;

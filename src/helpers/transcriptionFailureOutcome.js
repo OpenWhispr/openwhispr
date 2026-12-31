@@ -8,11 +8,12 @@ import { isTranscriptionPolicyRefusal } from "./transcriptionFallback.js";
 // silence, but its recording is kept for a manual retry like any real
 // failure's, or the utterance vanishes (#1547).
 export const transcriptionFailureOutcome = (error) => {
-  if (error.code === DICTIONARY_ECHO_CODE || error.code === "NO_SPEECH_DETECTED") {
+  if (
+    error.code === DICTIONARY_ECHO_CODE ||
+    error.code === "NO_SPEECH_DETECTED" ||
+    error.message === "No audio detected"
+  ) {
     return { noAudio: true, keepAudio: true, report: null };
-  }
-  if (error.message === "No audio detected") {
-    return { noAudio: true, keepAudio: false, report: null };
   }
   const report = {
     title: error.selectionEditFatal ? "Selection Edit Failed" : "Transcription Error",

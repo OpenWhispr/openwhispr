@@ -50,7 +50,7 @@ test("local silence becomes one no-audio outcome after processing is idle", asyn
 
   assert.equal(manager.isProcessing, false);
   assert.deepEqual(order, ["idle", "no-audio"]);
-  assert.deepEqual(saved, []);
+  assert.deepEqual(saved, [{ message: "No audio detected", code: null }]);
 });
 
 test("dictionary-echo silence keeps the recording but shares the settled outcome", async (t) => {

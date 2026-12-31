@@ -1319,7 +1319,9 @@
         "viewTranscript": "Показать расшифровку",
         "openSoundSettings": "Параметры звука",
         "soundSettingsFailed": "Не удалось открыть",
-        "upgrade": "Улучшить план"
+        "upgrade": "Улучшить план",
+        "transcribeAgain": "Повторить расшифровку",
+        "recordAgain": "Записать снова"
       },
       "noAudio": {
         "title": "Мы не расслышали",

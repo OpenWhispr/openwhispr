@@ -1317,7 +1317,9 @@
         "viewTranscript": "View Transcript",
         "openSoundSettings": "Sound Settings",
         "soundSettingsFailed": "Couldn’t open settings",
-        "upgrade": "Upgrade"
+        "upgrade": "Upgrade",
+        "transcribeAgain": "Transcribe again",
+        "recordAgain": "Record again"
       },
       "noAudio": {
         "title": "We didn’t catch that",

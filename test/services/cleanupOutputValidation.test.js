@@ -151,70 +151,23 @@ test("cleanup validates completed provider output using the request's prompt set
     const code = ts.transpileModule(`const retry = ${callback};`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText;
-    const settingsModule = await vite.ssrLoadModule("/stores/settingsStore.ts");
-    const { getEffectiveDictionaryWords, getKeytermDictionaryWords, limitBatchKeyterms } =
-      await vite.ssrLoadModule("/utils/snippets.ts");
-    // Supply the real imports the callback closes over in the renderer.
-    const { providerCleanupStandsIn } = await vite.ssrLoadModule("/helpers/dictationRouting.js");
-    const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite, canUseGeminiSmartCleanup } =
-      await vite.ssrLoadModule("/services/managedTranscription.ts");
-    const { resolveEffectiveGeminiMode } = await vite.ssrLoadModule("/utils/gemini.js");
-    const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
-    const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
-    const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
-    const { executeTranslationChain, shouldRunTranslateStep } = await vite.ssrLoadModule(
-      "/helpers/translationChain.js"
+    const { executeRetrySavedTranscription } = await vite.ssrLoadModule(
+      "/helpers/retrySavedTranscription.ts"
     );
+    const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
+    const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
     const toasts = [];
     let displayedRow;
     const retry = vm.runInNewContext(`${code}\nretry`, {
-      require: (id) => {
-        if (id === "../services/ReasoningService") return { __esModule: true, default: service };
-        if (id === "../stores/settingsStore") return settingsModule;
-        if (id === "../helpers/audioManager") return audioManagerModule;
-        throw new Error(`Unexpected history retry import: ${id}`);
-      },
-      window,
-      captureInferenceOwner: enterpriseIdentityModule.captureInferenceOwner,
-      DICTATION_INFERENCE_SCOPES: enterpriseIdentityModule.DICTATION_INFERENCE_SCOPES,
-      getManagedScopeResolution: enterpriseIdentityModule.getManagedScopeResolution,
-      getEffectiveDictionaryWords,
-      getDictionaryHintWords: (await vite.ssrLoadModule("/utils/snippets.ts"))
-        .getDictionaryHintWords,
-      getKeytermDictionaryWords,
+      executeRetrySavedTranscription,
       user: { id: "account-a" },
-      ...(await vite.ssrLoadModule("/helpers/fourierPilotSelection.js")),
-      ...(await vite.ssrLoadModule("/config/toneStyle.ts")),
-      limitBatchKeyterms,
-      sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
-        .sarvamTranscriptLanguage,
-      resolveEffectiveGeminiMode,
-      getEffectiveCleanupModel: settingsModule.getEffectiveCleanupModel,
-      isCloudCleanupMode: settingsModule.isCloudCleanupMode,
-      getSettings: settingsModule.getSettings,
-      getManagedTranscriptionResolution: () => null,
-      isTranscriptionContextAllowed: () => true,
-      usePolicyStore,
       useCleanupModel: true,
-      getAgentName: () => "OpenWhispr",
-      executeTranslationChain,
-      shouldRunTranslateStep,
-      logger: { warn() {} },
-      hasTextContent: (text) => typeof text === "string" && text.trim().length > 0,
-      ...(await vite.ssrLoadModule("/utils/chineseScript.js")),
-      ...(await vite.ssrLoadModule("/utils/englishSpelling.js")),
       updateInStore: (value) => {
         displayedRow = value;
       },
       toast: (value) => toasts.push(value),
       t: (key) => key,
       providerErrorToastProps,
-      providerCleanupStandsIn,
-      allowsPersonalDictationCleanup,
-      canUseAssemblyAiRewrite,
-      canUseGeminiSmartCleanup,
-      assertValidCleanupOutput: (await vite.ssrLoadModule("/utils/cleanupOutput.ts"))
-        .assertValidCleanupOutput,
     });
     useSettingsStore.setState({ cloudTranscriptionProvider: "sarvam" });
     await retry(row.id);
@@ -284,6 +237,7 @@ test("cleanup validates completed provider output using the request's prompt set
     usePolicyStore.setState({
       status: "managed",
       policy: managedPolicy({
+        transcription: { allowedModes: ["openwhispr"] },
         llm: { allowedModes: ["local", "providers"], allowedByokProviders: ["openai"] },
       }),
     });
@@ -541,6 +495,7 @@ test("cleanup validates completed provider output using the request's prompt set
     usePolicyStore.setState({
       status: "managed",
       policy: managedPolicy({
+        transcription: { allowedModes: ["providers"], allowedByokProviders: ["gemini"] },
         llm: { allowedModes: ["local", "providers"], allowedByokProviders: ["openai"] },
       }),
     });
