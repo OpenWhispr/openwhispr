@@ -359,11 +359,58 @@ test("reacquireIfDead falls back when the re-acquired track stays muted", async 
     // Let the retry's readiness timer register before firing it.
     await new Promise((resolve) => setImmediate(resolve));
     t.mock.timers.tick(600);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(fallback.calls.onDeviceRejected, 0, "does not reject after only 600ms");
+    t.mock.timers.tick(900);
     assert.equal(await pending, fallbackStream);
     assert.equal(fallback.calls.onDeviceRejected, 1);
     assert.equal(fallback.calls.onFallbackUnusable, 0);
     assert.equal(retry.track._stopped, true);
     assert.equal(retry.track._listenerCount, 0);
+  } finally {
+    restore();
+  }
+});
+
+test("reacquireIfDead gives a muted device the long wait only once", async (t) => {
+  const { reacquireIfDead } = await import("../../src/helpers/micTrackHealth.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const muted = () => new FakeStream(trackWithStop({ muted: true }));
+  const fallback = spyFallback();
+  const restore = stubGetUserMedia(async () => muted());
+  try {
+    const pending = reacquireIfDead(muted(), () => ({}), noopLogger, fallback.options);
+    for (const wait of [1500, 600, 600]) {
+      t.mock.timers.tick(wait);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(fallback.calls.onDeviceRejected, 1);
+    assert.equal(fallback.calls.onFallbackUnusable, 1);
+    await pending;
+  } finally {
+    restore();
+  }
+});
+
+test("reacquireIfDead keeps a waking Bluetooth/USB mic that unmutes between 600ms and 1500ms", async (t) => {
+  const { reacquireIfDead } = await import("../../src/helpers/micTrackHealth.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const track = trackWithStop({ muted: true });
+  const stream = new FakeStream(track);
+  const fallback = spyFallback();
+  let getUserMediaCalls = 0;
+  const restore = stubGetUserMedia(async () => {
+    getUserMediaCalls += 1;
+    return stream;
+  });
+  try {
+    const pending = reacquireIfDead(stream, () => ({}), noopLogger, fallback.options);
+    t.mock.timers.tick(1000);
+    track.muted = false;
+    track.fire("unmute");
+    assert.equal(await pending, stream);
+    assert.equal(getUserMediaCalls, 0);
+    assert.equal(fallback.calls.onDeviceRejected, 0);
   } finally {
     restore();
   }

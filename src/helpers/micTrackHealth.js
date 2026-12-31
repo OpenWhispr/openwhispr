@@ -1,4 +1,6 @@
-const TRACK_READY_TIMEOUT_MS = 600;
+// A Bluetooth or USB mic can take over a second to wake.
+const TRACK_READY_TIMEOUT_MS = 1500;
+const TRACK_RETRY_TIMEOUT_MS = 600;
 
 // Waits until a capture track is actually delivering audio (wake-after-idle re-acquire).
 // After the OS suspends the input during idle, getUserMedia can hand back a track that
@@ -65,6 +67,11 @@ export const reacquireIfDead = async (stream, getFreshConstraints, logger, fallb
     return stream;
   }
 
+  // One long wait per dictation: after a track that stayed muted, the retry and the
+  // fallback get the short one. A track that ended at once used up no wait.
+  const retryTimeoutMs =
+    track.readyState === "ended" ? TRACK_READY_TIMEOUT_MS : TRACK_RETRY_TIMEOUT_MS;
+
   // The stream we still own and must stop if a later hop replaces it.
   let current = stream;
   let retryStream = null;
@@ -90,7 +97,7 @@ export const reacquireIfDead = async (stream, getFreshConstraints, logger, fallb
   // The retry usually resolves back to the same device; a healthy track means it just woke up.
   if (retryStream) {
     const retryTrack = retryStream.getAudioTracks()[0];
-    if (retryTrack && (await waitForTrackReady(retryTrack, TRACK_READY_TIMEOUT_MS))) {
+    if (retryTrack && (await waitForTrackReady(retryTrack, retryTimeoutMs))) {
       return retryStream;
     }
   }
@@ -110,7 +117,7 @@ export const reacquireIfDead = async (stream, getFreshConstraints, logger, fallb
   logger.info("Fell back to the default microphone after a silent device", {}, "audio");
 
   const fallbackTrack = fallbackStream.getAudioTracks()[0];
-  if (!fallbackTrack || !(await waitForTrackReady(fallbackTrack, TRACK_READY_TIMEOUT_MS))) {
+  if (!fallbackTrack || !(await waitForTrackReady(fallbackTrack, retryTimeoutMs))) {
     fallback.onFallbackUnusable();
   }
   return fallbackStream;

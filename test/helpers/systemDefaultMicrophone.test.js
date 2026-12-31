@@ -193,3 +193,16 @@ test("win32 lookup runs Windows PowerShell without inherited PSModulePath or exe
     false
   );
 });
+
+test("macOS looks the default up every time, so a switch in System Settings shows", async () => {
+  let name = "MacBook Pro Microphone";
+  const resolve = helper.createSystemDefaultMicrophoneResolver({
+    platform: "darwin",
+    resolveBinary: () => "/fake/macos-mic-listener",
+    run: async () => JSON.stringify({ name, id: "1" }),
+  });
+
+  assert.equal((await resolve()).name, "MacBook Pro Microphone");
+  name = "Shure MV7";
+  assert.equal((await resolve()).name, "Shure MV7");
+});
