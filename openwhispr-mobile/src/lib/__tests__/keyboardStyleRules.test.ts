@@ -15,6 +15,7 @@ import {
   normalizeStyleRule,
   normalizeStyleRules,
   parseAppGroupStyleRuleItems,
+  resolveCleanupStyleForKeyboard,
   rewriteCustomStyleSentence,
   styleRuleHasEffect,
   summarizeStyleRule,
@@ -90,11 +91,53 @@ describe('keyboardStyleRules', () => {
     expect(styleRuleHasEffect({ mode: 'default' }, undefined)).toBe(false);
     expect(styleRuleHasEffect({ mode: 'default' }, { language: 'es' })).toBe(true);
 
-    expect(isStyleRuleApplicable(rawRule, 'private', false)).toBe(true);
-    expect(isStyleRuleApplicable(customRule, 'private', true)).toBe(false);
-    expect(isStyleRuleApplicable(customRule, 'cloud', false)).toBe(false);
-    expect(isStyleRuleApplicable(customRule, 'cloud', true)).toBe(true);
+    expect(isStyleRuleApplicable(rawRule, 'local', false)).toBe(true);
+    expect(isStyleRuleApplicable(customRule, 'local', true)).toBe(false);
+    expect(isStyleRuleApplicable(customRule, null, true)).toBe(false);
+    expect(isStyleRuleApplicable(customRule, 'openwhispr', false)).toBe(false);
+    expect(isStyleRuleApplicable(customRule, 'openwhispr', true)).toBe(true);
     expect(isStyleRuleApplicable(customRule, 'providers', true)).toBe(true);
+  });
+
+  it('resolves cleanup style from cleanup mode regardless of dictation mode', () => {
+    expect(
+      resolveCleanupStyleForKeyboard(
+        { cleanupMode: 'openwhispr', cleanupEnabled: true },
+        {
+          keyboardTone: 'default',
+          customStyle: 'Write it as a formal email.',
+          fromStyleRule: true,
+        },
+      ),
+    ).toEqual({ customStyle: 'Write it as a formal email.', fromStyleRule: true });
+
+    expect(
+      resolveCleanupStyleForKeyboard(
+        { cleanupMode: 'providers', cleanupEnabled: true },
+        { keyboardTone: 'formal', customStyle: undefined, fromStyleRule: false },
+      ),
+    ).toEqual({ tone: 'formal' });
+
+    expect(
+      resolveCleanupStyleForKeyboard(
+        { cleanupMode: 'local', cleanupEnabled: true },
+        { keyboardTone: 'formal', customStyle: 'Write it as a formal email.', fromStyleRule: true },
+      ),
+    ).toEqual({});
+
+    expect(
+      resolveCleanupStyleForKeyboard(
+        { cleanupMode: 'openwhispr', cleanupEnabled: false },
+        { keyboardTone: 'formal', customStyle: undefined, fromStyleRule: false },
+      ),
+    ).toEqual({});
+
+    expect(
+      resolveCleanupStyleForKeyboard(
+        { cleanupMode: undefined, cleanupEnabled: true },
+        { keyboardTone: 'formal', customStyle: undefined, fromStyleRule: false },
+      ),
+    ).toEqual({});
   });
 
   it('summarizes rules and resolves activeStyleLabel', () => {

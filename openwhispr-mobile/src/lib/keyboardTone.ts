@@ -1,4 +1,4 @@
-import type { KeyboardTone, ProcessingMode } from '@/types';
+import type { InferenceMode, KeyboardTone } from '@/types';
 
 export const KEYBOARD_TONES: { value: KeyboardTone; label: string; description: string }[] = [
   { value: 'default', label: 'Balanced', description: 'Clean and natural, no tone shift' },
@@ -10,13 +10,13 @@ export const KEYBOARD_TONES: { value: KeyboardTone; label: string; description: 
 
 export const DEFAULT_KEYBOARD_TONE: KeyboardTone = 'default';
 
-// Tone is a Cloud cleanup option: Private mode's On-Device cleanup takes none, and
-// cleanup-off skips the rewrite entirely.
+// Tones and custom styles apply when cleanup runs off-device (Cloud or Bring Your Own Key)
+// with Text Cleanup enabled. On-Device cleanup takes none, and cleanup-off skips the rewrite.
 export function isToneApplicable(
-  mode: ProcessingMode,
+  cleanupMode: InferenceMode | null | undefined,
   cleanupEnabled: boolean | undefined,
 ): boolean {
-  return (mode === 'cloud' || mode === 'providers') && (cleanupEnabled ?? true);
+  return (cleanupMode === 'openwhispr' || cleanupMode === 'providers') && (cleanupEnabled ?? true);
 }
 
 export function toneLabel(value: KeyboardTone): string {

@@ -181,10 +181,9 @@ describe('transcribeAndCleanup tone', () => {
     },
   );
 
-  // Tones are a Cloud cleanup option, so a tone picked before Private mode never reaches its
-  // cleanup, and On-Device cleanup never gets one.
+  // Tones are a Cloud/BYOK cleanup option: On-Device cleanup never receives one, while
+  // On-Device dictation with Cloud or BYOK cleanup forwards it.
   it.each([
-    ['a cleanup provider in Local Mode', 'private', PROVIDER_ROUTE],
     [
       'On-Device cleanup in Local Mode',
       'private',
@@ -211,6 +210,31 @@ describe('transcribeAndCleanup tone', () => {
     expect(mockCleanup).toHaveBeenCalledWith(
       'hello world',
       expect.objectContaining({ tone: undefined, inferenceRoute: cleanupRoute }),
+    );
+  });
+
+  it.each([
+    [
+      'OpenWhispr Cloud cleanup in Local Mode',
+      { mode: 'openwhispr' as const, scope: 'cleanup' as const },
+    ],
+    ['BYOK cleanup in Local Mode', PROVIDER_ROUTE],
+  ])('passes the tone to %s', async (_label, cleanupRoute) => {
+    mockActiveMode = 'private';
+    mockConfig = { cleanupEnabled: true, inference: { cleanup: { mode: cleanupRoute.mode } } };
+    mockTranscribe.mockResolvedValue({ text: 'hello world', provider: 'local', duration: 1 });
+
+    await transcribeAndCleanup({
+      audioUri: 'file://a.wav',
+      provider: 'local',
+      requestContext: 'keyboard',
+      keyboardTone: 'formal',
+      cleanupRoute,
+    });
+
+    expect(mockCleanup).toHaveBeenCalledWith(
+      'hello world',
+      expect.objectContaining({ tone: 'formal', inferenceRoute: cleanupRoute }),
     );
   });
 

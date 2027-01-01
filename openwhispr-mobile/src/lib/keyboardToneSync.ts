@@ -1,5 +1,6 @@
 import { AppState } from 'react-native';
 import type { KeyboardStyleRule, KeyboardTone } from '@/types';
+import { cloudAccessFor, cloudCleanupNeedsAccount, workflowSelection } from '@/lib/aiWorkflows';
 import { KEYBOARD_TONES, DEFAULT_KEYBOARD_TONE, isToneApplicable } from '@/lib/keyboardTone';
 import {
   findActiveStyleRule,
@@ -181,11 +182,20 @@ export async function reconcileKeyboardToneFromAppGroup(): Promise<void> {
   }
 }
 
+// Required lazily: the auth store loads the auth client, which callers like
+// KeyboardSettingsScreen don't otherwise need.
+function getAuthStore(): (typeof import('@/store/useAuthStore'))['useAuthStore'] {
+  return (require('@/store/useAuthStore') as typeof import('@/store/useAuthStore')).useAuthStore;
+}
+
 function writeAppGroupApplicable(): void {
   const config = useConfigStore.getState().config;
   const mode = useProcessingModeStore.getState().activeMode;
-  const cleanupOnDevice = config?.inference?.cleanup?.mode === 'local';
-  const applicable = !cleanupOnDevice && isToneApplicable(mode, config?.cleanupEnabled);
+  const cloudAccess = cloudAccessFor(getAuthStore().getState().user);
+  const cleanupMode = cloudCleanupNeedsAccount(config, mode, cloudAccess)
+    ? null
+    : workflowSelection(config, 'cleanup', mode, cloudAccess).mode;
+  const applicable = isToneApplicable(cleanupMode, config?.cleanupEnabled);
   AppGroupStorage.setItem(APP_GROUP_KEYS.KEYBOARD_TONE_APPLICABLE, applicable ? '1' : '0');
 }
 
@@ -298,6 +308,11 @@ export function startKeyboardToneSync(): () => void {
       writeAppGroupToneState();
     }
   });
+  const unsubAuth = getAuthStore().subscribe((state, prevState) => {
+    if (state.user !== prevState.user) {
+      writeAppGroupApplicable();
+    }
+  });
   const appStateSub = AppState.addEventListener('change', (state) => {
     if (state === 'active') {
       reconcileKeyboardToneFromAppGroup().catch(() => {});
@@ -307,6 +322,7 @@ export function startKeyboardToneSync(): () => void {
   return () => {
     unsubConfig();
     unsubMode();
+    unsubAuth();
     appStateSub.remove();
   };
 }

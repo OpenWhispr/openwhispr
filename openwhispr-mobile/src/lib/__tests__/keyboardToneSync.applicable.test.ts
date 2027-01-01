@@ -7,6 +7,7 @@ import {
   readConfiguredStyleRules,
 } from '@/lib/keyboardToneSync';
 import { StorageService } from '@/services/storage/StorageService';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 
@@ -45,18 +46,80 @@ jest.mock('@/services/storage/StorageService', () => ({
   StorageService: { saveConfig: jest.fn(async () => {}) },
 }));
 
+jest.mock('@/store/useAuthStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return { useAuthStore: create(() => ({ user: null })) };
+});
+
 beforeEach(() => {
   for (const key of Object.keys(store)) delete store[key];
+  useAuthStore.setState({ user: null });
 });
 
 describe('startKeyboardToneSync applicability', () => {
-  it('writes applicable=0 in private mode and 1 in cloud with cleanup on', () => {
+  const signedInUser = {
+    id: 'user-1',
+    email: 'a@example.com',
+    isAnonymous: false,
+  } as NonNullable<ReturnType<typeof useAuthStore.getState>['user']>;
+
+  it('writes applicable=0 in private mode without an account and 1 when signed in or in cloud', () => {
     useProcessingModeStore.setState({ activeMode: 'private' });
-    useConfigStore.setState({ config: { defaultMode: 'cloud', cleanupEnabled: true } as any });
+    useConfigStore.setState({ config: { defaultMode: 'private', cleanupEnabled: true } as any });
 
     const stop = startKeyboardToneSync();
     expect(store.keyboard_tone_applicable).toBe('0');
 
+    // Local Mode defaults cleanup to OpenWhispr Cloud for a signed-in account.
+    useAuthStore.setState({ user: signedInUser });
+    expect(store.keyboard_tone_applicable).toBe('1');
+
+    // Switching cleanup to On-Device turns applicability off even while signed in.
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'private',
+        cleanupEnabled: true,
+        inference: { cleanup: { mode: 'local' } },
+      } as any,
+    });
+    expect(store.keyboard_tone_applicable).toBe('0');
+
+    // BYOK cleanup in Local Mode makes tones applicable even without an OpenWhispr account.
+    useAuthStore.setState({ user: null });
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'private',
+        cleanupEnabled: true,
+        inference: {
+          cleanup: { mode: 'providers', providerId: 'openai', modelId: 'gpt-5-mini' },
+        },
+      } as any,
+    });
+    expect(store.keyboard_tone_applicable).toBe('1');
+
+    // Explicit Cloud cleanup in Local Mode still requires a signed-in account.
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'private',
+        cleanupEnabled: true,
+        inference: { cleanup: { mode: 'openwhispr' } },
+      } as any,
+    });
+    expect(store.keyboard_tone_applicable).toBe('0');
+
+    // Turning cleanup off disables applicability.
+    useAuthStore.setState({ user: signedInUser });
+    expect(store.keyboard_tone_applicable).toBe('1');
+    useConfigStore.setState({
+      config: {
+        defaultMode: 'private',
+        cleanupEnabled: false,
+        inference: { cleanup: { mode: 'openwhispr' } },
+      } as any,
+    });
+    expect(store.keyboard_tone_applicable).toBe('0');
+
+    useConfigStore.setState({ config: { defaultMode: 'cloud', cleanupEnabled: true } as any });
     useProcessingModeStore.getState().setActiveMode('cloud', true);
     expect(store.keyboard_tone_applicable).toBe('1');
     stop();

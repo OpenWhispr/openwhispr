@@ -17,9 +17,11 @@ import { CARD_RADIUS, CARD_SHADOW } from '@/components/ui/cardShadow';
 import { StyleRuleSheet } from '@/components/features/StyleRuleSheet';
 import { useThemePalette } from '@/hooks/useThemePalette';
 import { SPRING_INDICATOR, SPRING_SNAPPY, useReducedMotionFlag } from '@/hooks/useMotion';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useCustomPromptsStore } from '@/store/useCustomPromptsStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
+import { cloudAccessFor, cloudCleanupNeedsAccount, workflowSelection } from '@/lib/aiWorkflows';
 import { KEYBOARD_TONES, DEFAULT_KEYBOARD_TONE, isToneApplicable } from '@/lib/keyboardTone';
 import {
   MAX_STYLE_RULES,
@@ -547,6 +549,7 @@ function ToneSliderCard({
 export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boolean }) {
   const config = useConfigStore((state) => state.config);
   const activeMode = useProcessingModeStore((state) => state.activeMode);
+  const user = useAuthStore((state) => state.user);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [editingRule, setEditingRule] = useState<KeyboardStyleRule | null>(null);
 
@@ -588,14 +591,16 @@ export function KeyboardToneSettings({ showPreview = true }: { showPreview?: boo
     }
   }, [activeRule?.id, suppressedRuleId]);
 
-  const cleanupOnDevice = config?.inference?.cleanup?.mode === 'local';
-  const applicable = !cleanupOnDevice && isToneApplicable(activeMode, config?.cleanupEnabled);
+  const cloudAccess = cloudAccessFor(user);
+  const cleanupMode = cloudCleanupNeedsAccount(config, activeMode, cloudAccess)
+    ? null
+    : workflowSelection(config, 'cleanup', activeMode, cloudAccess).mode;
+  const applicable = isToneApplicable(cleanupMode, config?.cleanupEnabled);
   const hasCustomPrompt = useCustomPromptsStore(
     (state) => resolveCustomPrompt(state.customPrompts.cleanup) !== undefined,
   );
   const activeRuleNeedsCleanup =
-    activeRule !== null &&
-    !isStyleRuleApplicable(activeRule, activeMode, config?.cleanupEnabled, { cleanupOnDevice });
+    activeRule !== null && !isStyleRuleApplicable(activeRule, cleanupMode, config?.cleanupEnabled);
 
   const notice = !applicable
     ? activeRuleNeedsCleanup

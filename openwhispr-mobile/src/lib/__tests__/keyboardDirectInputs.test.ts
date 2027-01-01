@@ -540,4 +540,58 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       expect(gathered.cleanupAgentName).toBeUndefined();
     });
   });
+
+  describe('toneApplies gating', () => {
+    afterEach(() => {
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'cloud',
+        cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+      });
+    });
+
+    it('enables toneApplies in Local Mode when cleanup runs on Cloud or BYOK', () => {
+      useProcessingModeStore.setState({ activeMode: 'private' });
+
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'local',
+        cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+      });
+      expect(gatherKeyboardDirectInputs().toneApplies).toBe(true);
+
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'local',
+        cleanupRoute: {
+          mode: 'providers',
+          scope: 'cleanup',
+          providerId: 'openai',
+          modelId: 'gpt-5-mini',
+          endpoint: 'https://api.openai.com/v1',
+        },
+      });
+      expect(gatherKeyboardDirectInputs().toneApplies).toBe(true);
+    });
+
+    it('disables toneApplies for On-Device cleanup, unavailable cleanup, or cleanup off', () => {
+      useProcessingModeStore.setState({ activeMode: 'cloud' });
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'cloud',
+        cleanupRoute: { mode: 'local', scope: 'cleanup' },
+      });
+      expect(gatherKeyboardDirectInputs().toneApplies).toBe(false);
+
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'local',
+        cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+        cleanupUnavailable: 'Cleanup unavailable',
+      });
+      expect(gatherKeyboardDirectInputs().toneApplies).toBe(false);
+
+      jest.mocked(snapshotTranscriptionJob).mockReturnValue({
+        provider: 'local',
+        cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+      });
+      useConfigStore.setState({ config: { ...baseConfig, cleanupEnabled: false } });
+      expect(gatherKeyboardDirectInputs().toneApplies).toBe(false);
+    });
+  });
 });

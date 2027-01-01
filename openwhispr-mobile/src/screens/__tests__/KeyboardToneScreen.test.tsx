@@ -10,6 +10,7 @@ const mockReconcile = jest.fn(async () => {});
 
 let mockConfig: Record<string, unknown> | null = null;
 let mockActiveMode = 'cloud';
+let mockUser: { id: string; isAnonymous: boolean } | null = null;
 
 type MockPanCallbacks = {
   onStart?: (event: { x: number }) => void;
@@ -161,6 +162,9 @@ jest.mock('@/lib/keyboardToneSync', () => ({
   saveKeyboardStyleRules: (...args: unknown[]) => mockSaveKeyboardStyleRules(...args),
   reconcileKeyboardToneFromAppGroup: () => mockReconcile(),
 }));
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: (selector: (state: unknown) => unknown) => selector({ user: mockUser }),
+}));
 jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: (selector: (state: unknown) => unknown) => selector({ config: mockConfig }),
 }));
@@ -187,6 +191,7 @@ const slackRule: KeyboardStyleRule = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockActiveMode = 'cloud';
+  mockUser = { id: 'user-1', isAnonymous: false };
   mockConfig = {
     defaultMode: 'cloud',
     cleanupEnabled: true,
@@ -347,6 +352,80 @@ describe('KeyboardToneSettings with custom rules', () => {
     };
     render(<KeyboardToneSettings showPreview />);
 
+    expect(
+      screen.getByText(/Custom styles and tones require Cloud or Bring Your Own Key/),
+    ).toBeTruthy();
+  });
+
+  it('hides the cleanup notice in Local Mode when cleanup runs on Cloud or BYOK', () => {
+    mockActiveMode = 'private';
+    mockUser = { id: 'user-1', isAnonymous: false };
+    mockConfig = {
+      defaultMode: 'private',
+      cleanupEnabled: true,
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: 'rule-slack',
+    };
+    const { rerender } = render(<KeyboardToneSettings showPreview />);
+    expect(
+      screen.queryByText(/Custom styles and tones require Cloud or Bring Your Own Key/),
+    ).toBeNull();
+
+    mockUser = null;
+    mockConfig = {
+      defaultMode: 'private',
+      cleanupEnabled: true,
+      inference: {
+        cleanup: { mode: 'providers', providerId: 'openai', modelId: 'gpt-5-mini' },
+      },
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: 'rule-slack',
+    };
+    rerender(<KeyboardToneSettings showPreview />);
+    expect(
+      screen.queryByText(/Custom styles and tones require Cloud or Bring Your Own Key/),
+    ).toBeNull();
+  });
+
+  it('shows the cleanup notice in Local Mode when cleanup runs on-device or is turned off', () => {
+    mockActiveMode = 'private';
+    mockUser = null;
+    mockConfig = {
+      defaultMode: 'private',
+      cleanupEnabled: true,
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: 'rule-slack',
+    };
+    const { rerender } = render(<KeyboardToneSettings showPreview />);
+    expect(
+      screen.getByText(/Custom styles and tones require Cloud or Bring Your Own Key/),
+    ).toBeTruthy();
+
+    mockUser = { id: 'user-1', isAnonymous: false };
+    mockConfig = {
+      defaultMode: 'private',
+      cleanupEnabled: true,
+      inference: { cleanup: { mode: 'local' } },
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: 'rule-slack',
+    };
+    rerender(<KeyboardToneSettings showPreview />);
+    expect(
+      screen.getByText(/Custom styles and tones require Cloud or Bring Your Own Key/),
+    ).toBeTruthy();
+
+    mockConfig = {
+      defaultMode: 'private',
+      cleanupEnabled: false,
+      keyboardTone: 'default',
+      keyboardStyleRules: [slackRule],
+      activeKeyboardStyleRuleId: 'rule-slack',
+    };
+    rerender(<KeyboardToneSettings showPreview />);
     expect(
       screen.getByText(/Custom styles and tones require Cloud or Bring Your Own Key/),
     ).toBeTruthy();
