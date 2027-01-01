@@ -59,7 +59,7 @@ function OnboardingWindowControls() {
   const maximizeLabel = t(isMaximized ? "windowControls.restore" : "windowControls.maximize");
   const closeLabel = t("windowControls.close");
   const buttonClass =
-    "inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 text-[var(--onboarding-text-secondary)] hover:bg-[var(--onboarding-surface-tertiary)] focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_30%,transparent)]";
+    "inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 text-[var(--onboarding-text-primary)] hover:bg-[var(--onboarding-surface-tertiary)] focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_30%,transparent)]";
 
   return (
     <div className="flex items-center gap-1">
