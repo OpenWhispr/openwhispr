@@ -184,7 +184,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     apiBaseUrl: API_ENDPOINTS.OPENWHISPR_API,
     appVersion: getClientVersionHeader()['x-openwhispr-version'] ?? null,
     language,
-    toneApplies: isToneApplicable(activeMode, cleanupEnabled),
+    toneApplies: !route?.cleanupUnavailable && isToneApplicable(route?.cleanupMode, cleanupEnabled),
     dictionary: {
       personal: llm.personal,
       shared: llm.shared,

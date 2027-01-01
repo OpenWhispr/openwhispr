@@ -547,7 +547,6 @@ export function useKeyboardHandoff(
         const orphanCleanupStyle = resolveCleanupStyleForKeyboard(
           {
             cleanupMode: recoveredRoute?.cleanupRoute?.mode,
-            activeMode: useProcessingModeStore.getState().activeMode,
           },
           rawStyle,
         );

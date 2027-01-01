@@ -45,6 +45,11 @@ jest.mock('@/services/storage/StorageService', () => ({
   StorageService: { saveConfig: jest.fn(async () => {}) },
 }));
 
+jest.mock('@/store/useAuthStore', () => {
+  const { create } = jest.requireActual('zustand');
+  return { useAuthStore: create(() => ({ user: null })) };
+});
+
 beforeEach(() => {
   for (const key of Object.keys(store)) delete store[key];
 });

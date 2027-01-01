@@ -46,8 +46,9 @@ jest.mock('@/store/useConfigStore', () => ({
   },
 }));
 
+let mockActiveMode = 'cloud';
 jest.mock('@/store/useProcessingModeStore', () => ({
-  useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
+  useProcessingModeStore: { getState: () => ({ activeMode: mockActiveMode }) },
 }));
 
 jest.mock('@/store/useSnippetsStore', () => ({
@@ -73,6 +74,7 @@ import type { KeyboardStyleRule } from '@/types';
 beforeEach(() => {
   jest.clearAllMocks();
   mockUser = { id: 'u-1', isAnonymous: false };
+  mockActiveMode = 'cloud';
   mockConfig = {
     defaultMode: 'cloud',
     cleanupEnabled: true,
@@ -294,6 +296,58 @@ describe('transcribeAndCleanup with custom style rules', () => {
         tone: undefined,
         customStyle: undefined,
         fromStyleRule: undefined,
+      }),
+    );
+  });
+
+  it.each([
+    ['OpenWhispr Cloud', { mode: 'openwhispr' as const, scope: 'cleanup' as const }],
+    [
+      'BYOK',
+      {
+        mode: 'providers' as const,
+        scope: 'cleanup' as const,
+        providerId: 'openai',
+        modelId: 'gpt-5-mini',
+        endpoint: 'https://api.openai.com/v1',
+      },
+    ],
+  ])('forwards customStyle in Local Mode when cleanup runs on %s', async (_label, cleanupRoute) => {
+    mockActiveMode = 'private';
+    mockConfig = {
+      defaultMode: 'private',
+      cleanupEnabled: true,
+      preferredLanguage: 'en',
+      inference: { cleanup: { mode: cleanupRoute.mode } },
+    };
+    mockTranscribe.mockResolvedValue({
+      text: 'raw transcript sig',
+      provider: 'local',
+      duration: 2,
+    });
+    const formalEmailRule: KeyboardStyleRule = {
+      id: 'r-email',
+      name: 'Formal Email',
+      enabled: true,
+      style: { mode: 'custom', instruction: 'Write it as a formal email.' },
+    };
+
+    await transcribeAndCleanup({
+      audioUri: 'file:///a.m4a',
+      provider: 'local',
+      cleanupRoute,
+      language: 'en',
+      requestContext: 'keyboard',
+      keyboardStyleRule: formalEmailRule,
+    });
+
+    expect(mockCleanupTranscript).toHaveBeenCalledWith(
+      'raw transcript sig',
+      expect.objectContaining({
+        customStyle: 'Write it as a formal email.',
+        fromStyleRule: true,
+        tone: undefined,
+        inferenceRoute: cleanupRoute,
       }),
     );
   });

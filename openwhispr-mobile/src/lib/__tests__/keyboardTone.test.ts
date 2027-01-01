@@ -11,15 +11,19 @@ describe('keyboardTone', () => {
     ]);
   });
 
-  it('is applicable only in cloud mode with cleanup on', () => {
-    expect(isToneApplicable('cloud', true)).toBe(true);
-    expect(isToneApplicable('cloud', undefined)).toBe(true);
-    expect(isToneApplicable('cloud', false)).toBe(false);
-    expect(isToneApplicable('private', true)).toBe(false);
+  it('is applicable for Cloud and BYOK cleanup with cleanup enabled', () => {
+    expect(isToneApplicable('openwhispr', true)).toBe(true);
+    expect(isToneApplicable('openwhispr', undefined)).toBe(true);
+    expect(isToneApplicable('openwhispr', false)).toBe(false);
+    expect(isToneApplicable('providers', true)).toBe(true);
+    expect(isToneApplicable('providers', undefined)).toBe(true);
+    expect(isToneApplicable('providers', false)).toBe(false);
   });
-});
 
-it('supports Providers mode', () => {
-  expect(isToneApplicable('providers', true)).toBe(true);
-  expect(isToneApplicable('providers', false)).toBe(false);
+  it('is not applicable for On-Device or missing cleanup routes', () => {
+    expect(isToneApplicable('local', true)).toBe(false);
+    expect(isToneApplicable('local', undefined)).toBe(false);
+    expect(isToneApplicable(null, true)).toBe(false);
+    expect(isToneApplicable(undefined, true)).toBe(false);
+  });
 });

@@ -109,8 +109,7 @@ interface ResolvedDictationStyle {
 }
 
 // Tones and custom styles are a Cloud/BYOK cleanup option: On-Device cleanup never takes one,
-// and in Private mode the keyboard offers none (isToneApplicable), so a tone or custom style
-// picked earlier can't rewrite its dictations.
+// so only off-device cleanup routes receive them.
 function cleanupStyleForRequest(
   request: TranscriptionRequest,
   resolved: ResolvedDictationStyle,
@@ -123,7 +122,6 @@ function cleanupStyleForRequest(
   return resolveCleanupStyleForKeyboard(
     {
       cleanupMode: request.cleanupRoute?.mode,
-      activeMode: useProcessingModeStore.getState().activeMode,
       cleanupEnabled: useConfigStore.getState().config?.cleanupEnabled,
     },
     {

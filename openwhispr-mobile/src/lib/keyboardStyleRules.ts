@@ -1,4 +1,4 @@
-import type { KeyboardTone, ProcessingMode, UserConfig } from '@/types';
+import type { InferenceMode, KeyboardTone, UserConfig } from '@/types';
 import { toApiLanguage } from './languages';
 import { DEFAULT_KEYBOARD_TONE, isToneApplicable, toneLabel } from './keyboardTone';
 import { translationLabel } from './keyboardTranslation';
@@ -187,9 +187,9 @@ export function styleRuleHasEffect(
  */
 export function isStyleRuleApplicable(
   rule: KeyboardStyleRule,
-  mode: ProcessingMode,
+  cleanupMode: InferenceMode | null | undefined,
   cleanupEnabled: boolean | undefined,
-  options: { cleanupOnDevice?: boolean; translationApplicable?: boolean } = {},
+  options: { translationApplicable?: boolean } = {},
 ): boolean {
   if (rule.style.mode === 'raw') return true;
   if (rule.style.mode === 'default') {
@@ -201,8 +201,7 @@ export function isStyleRuleApplicable(
     }
     return true;
   }
-  if (options.cleanupOnDevice) return false;
-  return isToneApplicable(mode, cleanupEnabled);
+  return isToneApplicable(cleanupMode, cleanupEnabled);
 }
 
 export function findActiveStyleRule(
@@ -422,13 +421,12 @@ export function applyStyleRuleToRequest(
 
 /**
  * Resolves the effective tone / customStyle to forward to cleanup for a keyboard
- * dictation or recovered orphan, ensuring on-device/local cleanup and inapplicable
- * processing modes never receive tones or custom style instructions.
+ * dictation or recovered orphan, ensuring on-device cleanup or disabled cleanup
+ * never receives tones or custom style instructions.
  */
 export function resolveCleanupStyleForKeyboard(
   options: {
-    cleanupMode?: 'openwhispr' | 'providers' | 'local';
-    activeMode: ProcessingMode;
+    cleanupMode?: InferenceMode | null;
     cleanupEnabled?: boolean;
   },
   applied: Pick<AppliedKeyboardStyle, 'keyboardTone' | 'customStyle' | 'fromStyleRule'>,
@@ -437,8 +435,7 @@ export function resolveCleanupStyleForKeyboard(
   customStyle?: string;
   fromStyleRule?: boolean;
 } {
-  if (options.cleanupMode === 'local') return {};
-  if (!isToneApplicable(options.activeMode, options.cleanupEnabled)) return {};
+  if (!isToneApplicable(options.cleanupMode, options.cleanupEnabled)) return {};
   if (applied.customStyle) {
     return { customStyle: applied.customStyle, fromStyleRule: true };
   }
