@@ -94,18 +94,45 @@ test("measures a PCM16 chunk as one window", async () => {
   });
 });
 
-test("reads a quiet PCM16 chunk at the batch analyser's 8-bit resolution", async () => {
-  const { createLocalSpeechGateState, recordPcm16SpeechWindow, getLocalSpeechGateDecision } =
+test("reads quiet room noise as silence in batch and streaming", async () => {
+  const {
+    createLocalSpeechGateState,
+    recordFloatSpeechWindow,
+    recordPcm16SpeechWindow,
+    getLocalSpeechGateDecision,
+  } = await import("../../src/helpers/localSpeechGate.js");
+
+  // -58 dBFS
+  const noise = [40, -40, 40, -40];
+  const batch = createLocalSpeechGateState();
+  recordFloatSpeechWindow(
+    batch,
+    Float32Array.from(noise, (sample) => sample / 0x8000)
+  );
+  const streaming = createLocalSpeechGateState();
+  recordPcm16SpeechWindow(streaming, new Int16Array(noise).buffer);
+
+  const decision = getLocalSpeechGateDecision(batch);
+  assert.equal(decision.reason, "silence");
+  assert.equal(decision.peakRms, 40 / 0x8000);
+  assert.deepEqual(getLocalSpeechGateDecision(streaming), decision);
+});
+
+test("keeps quiet speech that rises above its background", async () => {
+  const { createLocalSpeechGateState, recordLocalSpeechWindow, getLocalSpeechGateDecision } =
     await import("../../src/helpers/localSpeechGate.js");
 
-  // ±40 is about -58 dBFS. The analyser's byte samples floor every negative
-  // sample to -1/128 and every small positive one to 0, so batch measures
-  // (1/128)·√½ and never calls this silence.
-  const state = createLocalSpeechGateState();
-  recordPcm16SpeechWindow(state, new Int16Array([40, -40, 40, -40]).buffer);
-  const decision = getLocalSpeechGateDecision(state);
-
-  assert.equal(decision.reason, "insufficient_speech");
-  assert.ok(Math.abs(decision.peakRms - 0.0055243) < 1e-6, `peakRms ${decision.peakRms}`);
-  assert.equal(decision.peakAmplitude, 0.0078125);
+  for (const [speechRms, flatReason] of [
+    [0.0015, "silence"],
+    [0.004, "insufficient_speech"],
+  ]) {
+    const speech = createLocalSpeechGateState();
+    const flat = createLocalSpeechGateState();
+    for (const level of [0.1, 0.1, 0.6, 1, 0.5]) {
+      recordLocalSpeechWindow(speech, speechRms * level, 0.01);
+      recordLocalSpeechWindow(flat, speechRms, 0.01);
+    }
+    assert.equal(getLocalSpeechGateDecision(speech).reason, "speech_detected");
+    assert.equal(getLocalSpeechGateDecision(flat).reason, flatReason);
+  }
 });

@@ -46,7 +46,7 @@ import {
 import {
   createLocalSpeechGateState,
   getLocalSpeechGateDecision,
-  recordLocalSpeechWindow,
+  recordFloatSpeechWindow,
   recordPcm16SpeechWindow,
 } from "./localSpeechGate";
 import { reacquireIfDead } from "./micTrackHealth";
@@ -2212,21 +2212,12 @@ class AudioManager {
         this._silenceSource = this._silenceCtx.createMediaStreamSource(micStream);
         this._silenceSource.connect(this._silenceAnalyser);
         this._localSpeechGateState = createLocalSpeechGateState();
-        const dataArray = new Uint8Array(this._silenceAnalyser.fftSize);
+        const samples = new Float32Array(this._silenceAnalyser.fftSize);
         this._silenceInterval = setInterval(() => {
           // A stalled context reads flat silence; recording no windows fails the gate open.
           if (this._silenceCtx?.state !== "running") return;
-          this._silenceAnalyser.getByteTimeDomainData(dataArray);
-          let sum = 0;
-          let peak = 0;
-          for (let i = 0; i < dataArray.length; i++) {
-            const v = (dataArray[i] - 128) / 128;
-            sum += v * v;
-            const abs = Math.abs(v);
-            if (abs > peak) peak = abs;
-          }
-          const rms = Math.sqrt(sum / dataArray.length);
-          recordLocalSpeechWindow(this._localSpeechGateState, rms, peak);
+          this._silenceAnalyser.getFloatTimeDomainData(samples);
+          recordFloatSpeechWindow(this._localSpeechGateState, samples);
         }, 100);
       } catch (e) {
         logger.warn("Audio level gate setup failed, skipping", { error: e.message }, "audio");
