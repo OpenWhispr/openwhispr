@@ -440,23 +440,29 @@ export default function AppRuleDialog({
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
+  // Counts the trimmed text Save keeps. normalizeAppRules would silently cut anything longer.
+  const customLength = customInstruction.trim().length;
+  const customTooLong = styleMode === "custom" && customLength > MAX_CUSTOM_STYLE_LENGTH;
+
   const hasEffect =
     styleMode === "raw" ||
     styleMode === "preset" ||
-    (styleMode === "custom" && customInstruction.trim().length > 0) ||
+    (styleMode === "custom" && customLength > 0) ||
     (styleMode === "inherit" && activeOverrideCount > 0);
 
-  const canSave = Boolean(selectedTarget) && !duplicateRule && hasEffect;
+  const canSave = Boolean(selectedTarget) && !duplicateRule && hasEffect && !customTooLong;
 
   const saveHint = !selectedTarget
     ? t("toneStyle.rules.dialog.targetNeededHint")
-    : duplicateRule || hasEffect
-      ? null
-      : styleMode === "inherit"
-        ? t("toneStyle.rules.dialog.inheritNeedsOverrideHint")
-        : activeOverrideCount > 0
-          ? t("toneStyle.rules.dialog.customEmptyHint")
-          : t("toneStyle.rules.dialog.customNeededHint");
+    : customTooLong
+      ? t("toneStyle.rules.dialog.customTooLongHint", { max: MAX_CUSTOM_STYLE_LENGTH })
+      : duplicateRule || hasEffect
+        ? null
+        : styleMode === "inherit"
+          ? t("toneStyle.rules.dialog.inheritNeedsOverrideHint")
+          : activeOverrideCount > 0
+            ? t("toneStyle.rules.dialog.customEmptyHint")
+            : t("toneStyle.rules.dialog.customNeededHint");
 
   const draftStyle: AppRuleStyle =
     styleMode === "preset"
@@ -859,7 +865,7 @@ export default function AppRuleDialog({
                     id={customStyleId}
                     dir="auto"
                     rows={3}
-                    maxLength={MAX_CUSTOM_STYLE_LENGTH}
+                    aria-invalid={customTooLong}
                     aria-label={t("toneStyle.rules.dialog.writingStyle")}
                     value={customInstruction}
                     onChange={(event) => setCustomInstruction(event.target.value)}
@@ -884,9 +890,14 @@ export default function AppRuleDialog({
                         </button>
                       ))}
                     </div>
-                    {customInstruction.length > MAX_CUSTOM_STYLE_LENGTH - 80 && (
-                      <span className="text-[11px] text-secondary tabular-nums">
-                        {customInstruction.length}/{MAX_CUSTOM_STYLE_LENGTH}
+                    {customLength > MAX_CUSTOM_STYLE_LENGTH - 80 && (
+                      <span
+                        className={cn(
+                          "text-[11px] tabular-nums",
+                          customTooLong ? "text-red" : "text-secondary"
+                        )}
+                      >
+                        {customLength}/{MAX_CUSTOM_STYLE_LENGTH}
                       </span>
                     )}
                   </div>

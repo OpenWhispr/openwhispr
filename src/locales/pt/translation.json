@@ -8282,6 +8282,7 @@
         "inheritNeedsOverrideHint": "Escolha um estilo ou adicione uma substituição abaixo para salvar.",
         "targetNeededHint": "Escolha um app ou site para salvar esta regra.",
         "customNeededHint": "Descreva um estilo para salvar esta regra.",
+        "customTooLongHint": "Reduza o estilo a {{max}} caracteres para salvar esta regra.",
         "discardTitle": "Você tem alterações não salvas",
         "discardDescription": "Abrir a regra existente descarta o que você inseriu aqui.",
         "discard": "Descartar",

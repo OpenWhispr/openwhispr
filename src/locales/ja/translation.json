@@ -8252,6 +8252,7 @@
         "inheritNeedsOverrideHint": "スタイルを選択するか、下の詳細オーバーライドを1つ以上設定してください。",
         "targetNeededHint": "このルールを保存するには、アプリまたはWebサイトを選択してください。",
         "customNeededHint": "このルールを保存するには、スタイルを入力してください。",
+        "customTooLongHint": "このルールを保存するには、スタイルを{{max}}文字以内に短縮してください。",
         "discardTitle": "保存されていない変更があります",
         "discardDescription": "既存のルールを開くと、ここで入力した内容は破棄されます。",
         "discard": "破棄",

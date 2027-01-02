@@ -8252,6 +8252,7 @@
         "inheritNeedsOverrideHint": "請選擇一種寫作風格，或在下方設定至少一項覆寫。",
         "targetNeededHint": "請選擇應用程式或網站以儲存此規則。",
         "customNeededHint": "請描述風格以儲存此規則。",
+        "customTooLongHint": "請將風格縮短至 {{max}} 個字元以內以儲存此規則。",
         "discardTitle": "您有未儲存的變更",
         "discardDescription": "開啟現有規則會捨棄你在此輸入的內容。",
         "discard": "捨棄",

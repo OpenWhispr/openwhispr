@@ -8282,6 +8282,7 @@
         "inheritNeedsOverrideHint": "Choisissez un style ou ajoutez un paramètre ci-dessous pour enregistrer.",
         "targetNeededHint": "Choisissez une app ou un site pour enregistrer cette règle.",
         "customNeededHint": "Décrivez un style pour enregistrer cette règle.",
+        "customTooLongHint": "Raccourcissez le style à {{max}} caractères pour enregistrer cette règle.",
         "discardTitle": "Vous avez des modifications non enregistrées",
         "discardDescription": "Ouvrir la règle existante supprime ce que vous avez saisi ici.",
         "discard": "Abandonner",

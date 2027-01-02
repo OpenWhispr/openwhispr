@@ -8842,6 +8842,7 @@
         "inheritNeedsOverrideHint": "اختر أسلوباً أو أضف تجاوزاً أدناه لحفظ هذه القاعدة.",
         "targetNeededHint": "اختر تطبيقاً أو موقعاً لحفظ هذه القاعدة.",
         "customNeededHint": "صف أسلوباً لحفظ هذه القاعدة.",
+        "customTooLongHint": "اختصر الأسلوب إلى {{max}} حرف لحفظ هذه القاعدة.",
         "discardTitle": "لديك تغييرات غير محفوظة",
         "discardDescription": "فتح القاعدة الموجودة يتجاهل ما أدخلته هنا.",
         "discard": "تجاهل",

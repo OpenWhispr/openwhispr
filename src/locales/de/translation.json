@@ -8252,6 +8252,7 @@
         "inheritNeedsOverrideHint": "Wählen Sie einen Stil oder fügen Sie unten eine Überschreibung hinzu, um diese Regel zu speichern.",
         "targetNeededHint": "Wählen Sie eine App oder Website aus, um diese Regel zu speichern.",
         "customNeededHint": "Beschreiben Sie einen Stil, um diese Regel zu speichern.",
+        "customTooLongHint": "Kürzen Sie den Stil auf {{max}} Zeichen, um diese Regel zu speichern.",
         "discardTitle": "Sie haben ungespeicherte Änderungen",
         "discardDescription": "Wenn Sie die vorhandene Regel öffnen, gehen Ihre Eingaben hier verloren.",
         "discard": "Verwerfen",
