@@ -193,7 +193,10 @@ export function StyleRuleSheet({
   }, [language, translationTarget]);
 
   const hasEffect = styleRuleHasEffect(draftStyle, draftOverrides);
-  const canSubmit = trimmedName.length > 0 && !isDuplicate && hasEffect;
+  // Counts the trimmed text Save keeps. normalizeStyleRule would silently cut anything longer.
+  const instructionTooLong =
+    mode === 'custom' && trimmedInstruction.length > MAX_CUSTOM_STYLE_LENGTH;
+  const canSubmit = trimmedName.length > 0 && !isDuplicate && hasEffect && !instructionTooLong;
 
   const duplicateNameError = isDuplicate ? 'A style rule with that name already exists.' : null;
   const missingEffectHint =
@@ -428,8 +431,12 @@ export function StyleRuleSheet({
               <Text className="text-[11px] font-semibold uppercase tracking-wider text-secondaryLabel">
                 Instructions
               </Text>
-              <Text className="text-[11px] font-medium text-tertiaryLabel">
-                {instruction.length}/{MAX_CUSTOM_STYLE_LENGTH}
+              <Text
+                className={`text-[11px] font-medium ${
+                  instructionTooLong ? 'text-red-text' : 'text-tertiaryLabel'
+                }`}
+              >
+                {trimmedInstruction.length}/{MAX_CUSTOM_STYLE_LENGTH}
               </Text>
             </View>
             <View
@@ -446,7 +453,6 @@ export function StyleRuleSheet({
                 placeholder="Describe how OpenWhispr should write your dictation…"
                 placeholderTextColor={palette.textTertiary}
                 selectionColor={palette.brandSolid}
-                maxLength={MAX_CUSTOM_STYLE_LENGTH}
                 multiline
                 style={[styles.input, styles.multiline, { color: palette.textPrimary }]}
               />
@@ -657,6 +663,11 @@ export function StyleRuleSheet({
           </View>
         ) : null}
 
+        {instructionTooLong ? (
+          <Text className="mt-3 px-1 text-[12.5px] leading-[18px] text-secondaryLabel">
+            Shorten the instructions to {MAX_CUSTOM_STYLE_LENGTH} characters to save.
+          </Text>
+        ) : null}
         {missingEffectHint ? (
           <Text className="mt-3 px-1 text-[12.5px] leading-[18px] text-secondaryLabel">
             {missingEffectHint}

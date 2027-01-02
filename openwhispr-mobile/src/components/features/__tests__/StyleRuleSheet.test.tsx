@@ -149,3 +149,40 @@ describe('StyleRuleSheet collapsible overrides', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('StyleRuleSheet custom style length', () => {
+  const submitDisabled = () =>
+    screen.getByTestId('form-sheet-submit').props.accessibilityState.disabled;
+
+  it('keeps an over-long paste whole and blocks Save until it fits', () => {
+    const onSubmit = jest.fn();
+    render(<StyleRuleSheet visible onClose={jest.fn()} existingNames={[]} onSubmit={onSubmit} />);
+    fireEvent.changeText(screen.getByLabelText('Rule name'), 'Long');
+    const field = () => screen.getByLabelText('Custom style instructions');
+
+    // The native input does the cutting, so check the prop that asks for it.
+    expect(field().props.maxLength).toBeUndefined();
+    fireEvent.changeText(field(), 'a'.repeat(620));
+    expect(field().props.value).toHaveLength(620);
+    expect(screen.getByText('620/500').props.className).toContain('text-red-text');
+    expect(screen.getByText('Shorten the instructions to 500 characters to save.')).toBeTruthy();
+    expect(submitDisabled()).toBe(true);
+
+    fireEvent.changeText(field(), `${'a'.repeat(500)}\n`);
+    expect(screen.getByText('500/500').props.className).not.toContain('text-red-text');
+    expect(submitDisabled()).toBe(false);
+    fireEvent.press(screen.getByTestId('form-sheet-submit'));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ style: { mode: 'custom', instruction: 'a'.repeat(500) } }),
+    );
+  });
+
+  it('lets another style be saved while the custom draft is too long', () => {
+    render(<StyleRuleSheet visible onClose={jest.fn()} existingNames={[]} onSubmit={jest.fn()} />);
+    fireEvent.changeText(screen.getByLabelText('Rule name'), 'Long');
+    fireEvent.changeText(screen.getByLabelText('Custom style instructions'), 'a'.repeat(501));
+    expect(submitDisabled()).toBe(true);
+    fireEvent.press(screen.getByTestId('style-mode-raw'));
+    expect(submitDisabled()).toBe(false);
+  });
+});

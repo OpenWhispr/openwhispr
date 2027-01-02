@@ -8252,6 +8252,7 @@
         "inheritNeedsOverrideHint": "请选择一种写作风格，或在下方设置至少一项覆盖。",
         "targetNeededHint": "请选择应用或网站以保存此规则。",
         "customNeededHint": "请描述风格以保存此规则。",
+        "customTooLongHint": "请将风格缩短至 {{max}} 个字符以内以保存此规则。",
         "discardTitle": "您有未保存的更改",
         "discardDescription": "打开现有规则会放弃你在此处输入的内容。",
         "discard": "放弃",

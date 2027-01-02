@@ -8253,6 +8253,7 @@
         "inheritNeedsOverrideHint": "Pick a style or add an override below to save this rule.",
         "targetNeededHint": "Pick an app or website to save this rule.",
         "customNeededHint": "Describe a style to save this rule.",
+        "customTooLongHint": "Shorten the style to {{max}} characters to save this rule.",
         "discardTitle": "You have unsaved changes",
         "discardDescription": "Opening the existing rule discards what you entered here.",
         "discard": "Discard",

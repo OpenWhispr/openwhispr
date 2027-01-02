@@ -245,3 +245,42 @@ test("only a custom style says a local cleanup model may ignore it", async (t) =
   await pick("raw");
   assert.equal(bodyText().includes(notice), false);
 });
+
+test("a custom style over the limit is kept whole and blocks Save until it fits", async (t) => {
+  const calls = await mount(t);
+  await type(input(), "github.com");
+  await press(input(), "Enter");
+  const textarea = () => doc().querySelector("textarea");
+  const save = () => button(`${D}.saveRule`);
+  const counter = (length) =>
+    [...doc().querySelectorAll("span")].find((el) => el.textContent === `${length}/500`);
+
+  // happy-dom never cuts a scripted value, so check the attribute that cuts a real paste.
+  assert.equal(textarea().hasAttribute("maxlength"), false);
+  await type(textarea(), "a".repeat(620));
+  assert.equal(textarea().value.length, 620);
+  assert.match(counter(620).className, /\btext-red\b/);
+  assert.equal(textarea().getAttribute("aria-invalid"), "true");
+  assert.equal(save().disabled, true);
+  const hint = doc().getElementById(save().getAttribute("aria-describedby"));
+  assert.equal(hint?.textContent, `${D}.customTooLongHint`);
+
+  await type(textarea(), `${"a".repeat(500)}\n`);
+  assert.doesNotMatch(counter(500).className, /\btext-red\b/, "the trimmed text is what counts");
+  assert.equal(save().disabled, false);
+  await click(save());
+  assert.deepEqual(calls.saved[0].style, { mode: "custom", instruction: "a".repeat(500) });
+});
+
+test("an over-long custom draft doesn't block saving another style", async (t) => {
+  const calls = await mount(t);
+  await type(input(), "github.com");
+  await press(input(), "Enter");
+  await type(doc().querySelector("textarea"), "a".repeat(501));
+  assert.equal(button(`${D}.saveRule`).disabled, true);
+  await click(
+    [...doc().querySelectorAll("button")].find((b) => /styleModes.raw/.test(b.textContent))
+  );
+  await click(button(`${D}.saveRule`));
+  assert.deepEqual(calls.saved[0]?.style, { mode: "raw" });
+});
